@@ -7,6 +7,7 @@ import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE } from './playf
 import { allLabels, labelScale } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
+import { pathZ, wireBrackets } from './hardware.js';
 
 // flashers: point lights that flare on big hits (they cost every lit pixel). glow (S4-22): one additive sprite that flares in the same
 // place instead, which costs a few pixels and no lighting; the medium tier, the phone tier, has it where it had no flash at all.
@@ -271,6 +272,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     geo[bucket].push(g);
   };
   const cyl = (x, y, r, h, y0, bucket, seg = 20) => { const g = new THREE.CylinderGeometry(r, r, h, seg); const m = P(x, y, y0 + h / 2); g.translate(m.x, m.y, m.z); geo[bucket].push(g); };
+  const rod = ({ a, b, r }, bucket, seg = 8) => { const p = P(...a), d = P(...b).sub(p), g = new THREE.CylinderGeometry(r, r, d.length(), seg); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize())); g.translate(p.x + d.x / 2, p.y + d.y / 2, p.z + d.z / 2); geo[bucket].push(g); };
   const targets = [], slingBands = [];
   const roundCap = (a, b, r, y0, bucket) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) + r * 2;
@@ -307,16 +309,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     }
   });
   // ramp: floor strip and side walls from the ramp centre line; wire rails as tubes
-  const rampZ = (r, x, y) => {
-    let best = 0, bd = Infinity;
-    for (let i = 0; i < r.pts.length - 1; i++) {
-      const p = r.pts[i], q = r.pts[i + 1], ux = q[0] - p[0], uy = q[1] - p[1], L2 = ux * ux + uy * uy;
-      const t = Math.max(0, Math.min(1, ((x - p[0]) * ux + (y - p[1]) * uy) / L2));
-      const d = (x - p[0] - ux * t) ** 2 + (y - p[1] - uy * t) ** 2;
-      if (d < bd) { bd = d; best = p[2] + (q[2] - p[2]) * t; }
-    }
-    return best;
-  };
+  const rampZ = pathZ;
   const ramp = T.ramps.find((r) => r.layer === LAYER.RAMP), wire = T.ramps.find((r) => r.layer === LAYER.WIRE);
   if (ramp) {
     { const [x0, y0] = ramp.pts[0], [x1, y1] = ramp.pts[1], ang = Math.atan2(y1 - y0, x1 - x0);
@@ -361,8 +354,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         geo.wire.push(new THREE.TubeGeometry(curve, 2, 1.6, 8, false));
       }
     }
-    // wire supports every ~80 mm
-    for (const p of densify(wire.pts, 80)) { cyl(p[0], p[1], 1.4, p[2] + 3, 0, 'chrome', 8); }
+    // it hangs from brackets on the walls: nothing stands in a lane below it
+    for (const q of wireBrackets(T)) rod(q, 'chrome');
     // cross-ties between the two rails every ~45 mm
     const wp = densify(wire.pts, 45);
     for (let i = 1; i < wp.length - 1; i++) {
@@ -887,6 +880,17 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     glowInfo() { const at = (l) => l.map((m) => m.emissiveIntensity); return { at: Array.from(sPos, Math.round), uploads: sGeo.attributes.position.version, windows: { row: at(glowMats.filter((m) => /glass_lit|neon|sign/.test(m.name || ''))), tower: at(towerGlass), arlington: at(arlGlass) } }; },
     /** For tests: each bathhouse's window levels and roof glow, the Arlington's roof (its lanterns and wash), the chase's dots and where the plunger's scale lies. */
     landmarkInfo() { const lv = (mesh, n) => Array.from({ length: n }, (_, i) => { const c = new THREE.Color(); mesh.getColorAt(i, c); return Math.max(c.r, c.g, c.b); }); return { houses: Object.fromEntries(houses.map((h) => [h.lamp, h.glass.map((m) => m.emissiveIntensity)])), roofs: Object.fromEntries(lv(roofs, houses.length).map((v, i) => [houses[i].lamp, v])), lanterns: lv(lanterns, LANDMARKS.lanterns.length), wash: wash.visible ? wash.material.opacity : 0, chase: chase.visible ? lv(chase, CHASE.dots) : null, pullScale: oz - pullMesh.position.z }; },
+    /** For tests: how many corner points of the solid meshes (no sprites, instances or light layers) lie inside a box in table mm, [x0, y0, z0] to [x1, y1, z1]. */
+    solidPoints(lo, hi) {
+      const v = new THREE.Vector3(); let n = 0;
+      scene.updateMatrixWorld();
+      scene.traverse((o) => {
+        if (!o.isMesh || o.isInstancedMesh || !o.visible || ballPool.some((B) => B.m === o || B.sh === o || B.rim === o || B.ghosts.includes(o)) || !o.geometry.attributes.position) return;
+        const p = o.geometry.attributes.position;
+        for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); const at = [v.x + ox, oz - v.z, v.y]; if (at.every((q, k) => q >= lo[k] && q <= hi[k])) n++; }
+      });
+      return n;
+    },
     nameInfo() { return { visible: nameSprite.visible, name: nameShown, opacity: nameSprite.material.opacity, height: nameSprite.scale.y }; },
     highlightInfo() { return { rims: ballPool.filter((B) => B.rim.visible).length, ghosts: ballPool.reduce((n, B) => n + B.ghosts.filter((g) => g.visible).length, 0), floorDark: pfDark.value }; },
     /** 'full' (default framing) or a close view {x, y, z, dist, pitch, yaw} in table mm and radians (review captures, attract). */
