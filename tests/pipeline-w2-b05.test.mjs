@@ -195,4 +195,20 @@ export const buildTests = [
   },
 ];
 
-export const tests = [...loadTests, ...packTests, ...buildTests];
+const tool = (s) => s.split('&&').map((c) => c.trim()).filter((c) => c.startsWith('node ')).map((c) => c.split(' ')[1]);
+export const scriptTests = [
+  {
+    name: 'W3-S5-03 every npm script runs a tool that is there, and verify is every headless check',
+    node: true,
+    async run(t) {
+      const { scripts } = JSON.parse(read('package.json'));
+      for (const [name, s] of Object.entries(scripts)) for (const f of tool(s)) t.expect(fs.existsSync(path.join(GAME, f)), `npm run ${name}: ${f}`);
+      t.expect(!scripts.table, 'the dead table script is gone');
+      t.equal([scripts['pack:art'], scripts['pack:models']], ['node tools/build-art.mjs', 'node tools/pack-models.mjs'], 'the packers have names');
+      for (const c of ['check-facts.mjs', 'check-layout.mjs', 'check-build.mjs', 'pack-models.mjs --check', 'flow.mjs', 'balance.mjs --check']) t.expect(scripts.verify.split(' && ').includes('node tools/' + c), 'verify runs ' + c);
+      t.expect(!/\|\||;/.test(scripts.verify), 'and stops at the first that fails');
+    },
+  },
+];
+
+export const tests = [...loadTests, ...packTests, ...buildTests, ...scriptTests];
