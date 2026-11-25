@@ -11,23 +11,16 @@
     {
       "name": "pf-mountain",
       "src": "pf-mountain-v2.png",
-      "w": 1536,
-      "h": 1024,
-      "quality": 0.76
-    },
-    {
-      "name": "pf-promenade",
-      "src": "pf-promenade.png",
-      "w": 1280,
-      "h": 853,
-      "quality": 0.74
+      "w": 512,
+      "h": 512,
+      "quality": 0.12
     },
     {
       "name": "pf-row",
       "src": "pf-row.png",
-      "w": 1024,
-      "h": 683,
-      "quality": 0.72
+      "w": 512,
+      "h": 512,
+      "quality": 0.3
     },
     {
       "name": "pf-derby",
