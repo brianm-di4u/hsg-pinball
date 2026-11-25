@@ -316,7 +316,8 @@ const input = createInput(tableEl, {
 // on-screen buttons
 // The Launch button holds the pull while the finger is on it. Sliding off it (or the touch being taken away) lets the pull go
 // without firing the ball (S6-14); lifting the finger on the button fires. The pointer is captured, so a thumb that drifts a little
-// still counts as on it until it leaves the button's own edge.
+// still counts as on it until it is LAUNCH_SLOP px past the button's edge (W6-S5-02).
+const LAUNCH_SLOP = 20;
 const launchBtn = $('#b-launch');
 let launchPtr = null;
 const abortLaunch = (e) => { if (launchPtr === null || (e && e.pointerId !== launchPtr)) return; launchPtr = null; if (!demo && !paused) plungerCancel(G); };
@@ -329,7 +330,7 @@ launchBtn.addEventListener('pointerdown', (e) => {
 launchBtn.addEventListener('pointermove', (e) => {
   if (e.pointerId !== launchPtr) return;
   const r = launchBtn.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) abortLaunch(e);
+  if (e.clientX < r.left - LAUNCH_SLOP || e.clientX > r.right + LAUNCH_SLOP || e.clientY < r.top - LAUNCH_SLOP || e.clientY > r.bottom + LAUNCH_SLOP) abortLaunch(e);
 });
 launchBtn.addEventListener('pointerup', (e) => { if (e.pointerId !== launchPtr) return; launchPtr = null; if (!demo && !paused) plunger(G, false); });
 launchBtn.addEventListener('pointercancel', abortLaunch);

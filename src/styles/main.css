@@ -198,8 +198,12 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   /* Menu and the speaker stack beside the display (S1-08): the bottom of the screen, under both thumbs, is left to the flippers and Launch (it was Menu over the left apron) */
   .buttons { grid-area: btn; flex-direction: column; gap: 6px; pointer-events: auto; }
   #b-menu, #b-mute { position: static; width: 44px; height: 44px; min-width: 44px; padding: 0; justify-content: center; }
-  .btn.launch { position: fixed; right: calc(13vw + var(--sar)); bottom: calc(6px + var(--sab)); z-index: 5; flex: none; width: 92px; height: 46px; visibility: hidden; background: rgba(30, 26, 48, 0.78); }   /* over the apron, clear of the shooter lane */
+  .btn.launch { position: fixed; right: calc(13vw + var(--sar)); bottom: calc(6px + var(--sab)); z-index: 5; flex: none; min-width: 92px; min-height: 46px; padding: 1px 0 5px; visibility: hidden; background: rgba(30, 26, 48, 0.78);   /* over the apron, clear of the shooter lane */
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 1px; }   /* the label, the skill marks and the pull stack, so the button grows with the text and they never overlap (W6-S5-02); the marks span the pull's own width */
   .btn.launch.ready { visibility: visible; }
+  .btn.launch .lbl { top: 0; padding: 0 8px; line-height: 1.2; white-space: nowrap; }
+  .btn.launch .skill { position: relative; order: 1; bottom: 0; align-self: stretch; height: calc(13px * var(--text-scale)); }
+  .btn.launch .skill i { font-size: calc(9px * var(--text-scale)); line-height: calc(12px * var(--text-scale)); }
   .btn.icon .lbl { display: none; }
   .table { width: 100%; height: calc(100% - var(--sab)); }   /* the flippers stay clear of the home indicator */
   .cols { grid-template-columns: 1fr; gap: 6px; }
