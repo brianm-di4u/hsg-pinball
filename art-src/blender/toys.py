@@ -9,7 +9,7 @@
 #   - every GLB is quantized after Blender wrote it (KHR_mesh_quantization): normals and vertex colours; points and UVs stay floats, to the hair
 #   - names the code drives: glass_lit, glass_dark, neon_turquoise, neon_coral, sign_panel, bumper_body,
 #     bumper_cap (top face UV disc 0..1), flipper_body (planar UV 0..1 from above), flipper_rubber, spinner_plate (UV 0..1 both faces),
-#     beacon
+#     beacon; Bathhouse Row is bh_body (matte), bh_gloss and its glass_lit, coloured in the vertices
 # After building, every GLB is re-read (JSON + binary) and checked: the nodes the game moves, the UVs it paints on, triangles, bytes, no images,
 # transforms applied. Any miss is a FAILED line and exit code 1 (so is an error while building), and nothing is rendered.
 # Then the GLBs are re-imported into a clean scene and rendered as a contact sheet: <out>/preview.png.
@@ -148,8 +148,8 @@ def prism_xz(pts, y0, y1, m, name='prism'):
 def prism_yz(pts, x0, x1, m, name='prism'):
     return loft([[(x0, y, z) for y, z in pts], [(x1, y, z) for y, z in pts]], m, name)
 
-def tube(path, r, m, closed=False, sides=6, normal=None, name='tube'):
-    """Round tube along a polyline. `normal` is the path's plane normal (keeps the rings from twisting)."""
+def tube(path, r, m, closed=False, sides=6, normal=None, name='tube', caps=True):
+    """Round tube along a polyline. `normal` is the path's plane normal (keeps the rings from twisting). caps: its ends are closed (not worth it inside another part)."""
     P = [Vector(p) for p in path]; n = len(P); rings = []
     for i in range(n):
         if closed: t = P[(i + 1) % n] - P[i - 1]
@@ -160,10 +160,10 @@ def tube(path, r, m, closed=False, sides=6, normal=None, name='tube'):
         if u.length < 1e-9: u = t.orthogonal()
         u.normalize(); v = t.cross(u)
         rings.append([tuple(P[i] + r * (math.cos(2 * PI * k / sides) * u + math.sin(2 * PI * k / sides) * v)) for k in range(sides)])
-    return loft(rings, m, name, (not closed, not closed), closed)
+    return loft(rings, m, name, (caps and not closed,) * 2, closed)
 
-def strut(p0, p1, r, m, sides=6, name='strut'):
-    return tube([p0, p1], r, m, sides=sides, name=name)
+def strut(p0, p1, r, m, sides=6, name='strut', caps=True):
+    return tube([p0, p1], r, m, sides=sides, name=name, caps=caps)
 
 def hip(x0, x1, y0, y1, z, h, m, ridge=0.0, inset=None, courses=1, lip=0.00012, caps=None, fascia=None, name='roof'):
     """Hipped tile roof over a rectangle, built as overlapping courses (each course's lip reads as a tile row).
@@ -200,9 +200,6 @@ def arch(xc, z0, w, h, y0, y1, m, n=6, name='arch'):
     pts = [(xc - w / 2, z0), (xc + w / 2, z0)] + [(xc + w / 2 * math.cos(PI * i / n), zc + w / 2 * math.sin(PI * i / n)) for i in range(n + 1)]
     return prism_xz(pts, y0, y1, m, name)
 
-def disc_y(x, z, r, y0, y1, m, n=10):
-    return prism_xz([(x + r * math.cos(2 * PI * i / n), z + r * math.sin(2 * PI * i / n)) for i in range(n)], y0, y1, m, 'disc')
-
 def sphere(c, r, m, segs=12, rings=6):
     prof = [(r * math.sin(PI * j / rings), -r * math.cos(PI * j / rings)) for j in range(rings + 1)]
     return lathe(prof, m, segs, c[0], c[1], c[2], name='ball')
@@ -213,7 +210,6 @@ def tb(x0, x1, y0, y1, z0, z1, m, bv=SB, name='trim'):
     return blk(x0, x1, y0, y1, z0, z1, m, bv, 1, name) if bv else blk(x0, x1, y0, y1, z0, z1, m, 0, name=name)
 
 # moulding profiles: (outward offset from the wall, height above the base line)
-CORNICE = [(0, 0), (0.00014, 0.0001), (0.00014, 0.00022), (0.0004, 0.0004), (0.0007, 0.0005), (0.0007, 0.00078), (0.00052, 0.00085), (0, 0.00085)]
 CORN_S = [(0, 0), (0.00012, 0.00008), (0.00012, 0.00018), (0.0004, 0.00034), (0.0004, 0.00056), (0, 0.00062)]
 BELT = [(0, 0), (0.0002, 0.00006), (0.0002, 0.00028), (0, 0.00034)]
 PLINTH = [(0.00028, 0), (0.00028, 0.0007), (0.0001, 0.0009), (0, 0.00095)]
@@ -221,14 +217,6 @@ PLINTH = [(0.00028, 0), (0.00028, 0.0007), (0.0001, 0.0009), (0, 0.00095)]
 def mould(x0, x1, y0, y1, z, prof, m, name='mould'):
     """A moulding run round a rectangular wall footprint (cornice, belt course, plinth)."""
     return loft([[(x0 - d, y0 - d, z + h), (x1 + d, y0 - d, z + h), (x1 + d, y1 + d, z + h), (x0 - d, y1 + d, z + h)] for d, h in prof], m, name)
-
-def ring_coping(x0, x1, y0, y1, z0, z1, t, m, o=0.00014):
-    """Coping capstones on a parapet ring of wall thickness t, overhanging both faces by o."""
-    parapet_ring(x0 - o, x1 + o, y0 - o, y1 + o, z0, z1, t + 2 * o, m, SB)
-
-def parapet_ring(x0, x1, y0, y1, z0, z1, t, m, bv=0.0):
-    tb(x0, x1, y0, y0 + t, z0, z1, m, bv); tb(x0, x1, y1 - t, y1, z0, z1, m, bv)
-    tb(x0, x0 + t, y0 + t, y1 - t, z0, z1, m, bv); tb(x1 - t, x1, y0 + t, y1 - t, z0, z1, m, bv)
 
 def arch_pts(x, z0, w, h, n=8):
     zc = z0 + h - w / 2
@@ -261,12 +249,6 @@ def archivolt(x, z0, w, h, y, m, off=0.00018, r=0.00012, n=10):
     path = [(x + R, y, z0)] + [(x + R * math.cos(PI * i / n), y, zc + R * math.sin(PI * i / n)) for i in range(n + 1)] + [(x - R, y, z0)]
     return tube(path, r, m, sides=4, normal=(0, 1, 0), name='archivolt')
 
-def medallion(x, z, r, y, m, m2=None):
-    """Round patera: a disc proud of the wall at y with a raised boss."""
-    disc_y(x, z, r, y - 0.00016, y + 0.0001, m, 12)
-    disc_y(x, z, r * 0.62, y - 0.00026, y - 0.0001, m2 or m, 10)
-    disc_y(x, z, r * 0.25, y - 0.00034, y - 0.0002, m, 6)
-
 def quoins(x, y, z0, z1, s, m, n=6):
     """Alternating long/short stone blocks up a front corner at (x, y); s = +1 right corner, -1 left."""
     hgt = (z1 - z0) / n
@@ -274,14 +256,6 @@ def quoins(x, y, z0, z1, s, m, n=6):
         L = 0.0011 if k % 2 == 0 else 0.0007
         xa, xb = sorted((x, x - s * L))
         tb(xa - (0.0001 if s < 0 else 0), xb + (0.0001 if s > 0 else 0), y - 0.0001, y + 0.0008, z0 + k * hgt + 0.00003, z0 + (k + 1) * hgt - 0.00003, m, 0)
-
-def pent(x0, x1, y0, y1, zlo, zhi, m, courses=3, th=0.00022, lip=0.00012):
-    """Tile pent roof sloping down toward -Y (front edge y0 at zlo, wall edge y1 at zhi), stepped tile courses."""
-    zf = lambda y: zlo + (zhi - zlo) * (y - y0) / (y1 - y0)
-    for k in range(courses):
-        ya, yb = y0 + (y1 - y0) * k / courses, y0 + (y1 - y0) * (k + 1) / courses
-        prism_yz([(ya - (lip if k == 0 else 0), zf(ya) - th), (yb, zf(yb) - th * 0.4), (yb, zf(yb)), (ya - (lip if k == 0 else 0), zf(ya) + th * 0.6)],
-                 x0, x1, m, 'pent')
 
 def carve(body, cuts):
     """Boolean-subtract the opening cutters from a wall body (exact solver; cutter materials transfer to the cut faces)."""
@@ -329,351 +303,312 @@ def finalize(name, objs=None, origin=None):
     ob.select_set(False)
     return ob
 
-# ---------- 1. bathhouse facade blocks (origin bottom-centre of the front face, body toward +Y) ----------
-# Each: a base slab at y = 0, a moulded plinth, wall bodies with recessed openings (carve), sills / glazing bars,
-# belt courses, a projecting cornice, parapet copings or tile roofs with rolled hip caps, roof furniture.
-def roof_box(x0, x1, y0, y1, z0, z1, m, cap=None):
-    """Small rooftop box (hatch, penthouse, chimney) with an overhanging cap slab."""
-    tb(x0, x1, y0, y1, z0, z1, m, 0.00008)
-    if cap: tb(x0 - 0.00015, x1 + 0.00015, y0 - 0.00015, y1 + 0.00015, z1, z1 + 0.0002, cap)
+# ---------- 1. Bathhouse Row: a low-poly kit (origin bottom-centre of the front face, body toward +Y) ----------
+# Each house is one list K of flat polygons, (points counter-clockwise seen from outside, material name): a stack of rectangles for the walls,
+# cornice, parapet and roof deck, panes that stand a hair proud of the wall, and its own roof. At the size of a house on the screen (about 20 by
+# 14 pixels) a bevel, a recess or a glazing bar is under a pixel: there are none (W3-S4-01). bake() then turns the materials into vertex colour.
+PROUD = 0.0001   # each layer on a wall (frame, then pane) stands this far out: far enough that the depth buffer keeps them apart
 
-def skylight(x, y, z, w, d):
-    """Low hipped glass skylight on a sash curb."""
-    tb(x - w / 2, x + w / 2, y - d / 2, y + d / 2, z, z + 0.0004, mt('sash'), 0.00005)
-    hip(x - w / 2 + 0.0001, x + w / 2 - 0.0001, y - d / 2 + 0.0001, y + d / 2 - 0.0001, z + 0.0004, 0.0006, mt('glass_dark'), ridge=0.5, caps=mt('sash'))
+def stack(K, rects, mats, cap=None):
+    """Rectangles (x0, x1, y0, y1, z) joined side by side from the first up; one material a band, or one for all. Open below; cap: the top face."""
+    ms = mats if isinstance(mats, list) else [mats] * (len(rects) - 1)
+    C = [[(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)] for x0, x1, y0, y1, z in rects]
+    for j, m in enumerate(ms):
+        for i in range(4): K.append(((C[j][i], C[j][(i + 1) % 4], C[j + 1][(i + 1) % 4], C[j + 1][i]), m))
+    if cap: K.append((tuple(C[-1]), cap))
 
-def vents(pts, z):
-    """Mushroom roof vents."""
-    for x, y in pts: lathe([(0.00022, 0.0), (0.00022, 0.0007), (0.00045, 0.0008), (0.00045, 0.00095), (0.0, 0.0011)], mt('tower_steel'), 8, x, y, z, name='vent')
+def box(K, x0, x1, y0, y1, z0, z1, m, top=None): stack(K, [(x0, x1, y0, y1, z0), (x0, x1, y0, y1, z1)], m, top or m)
+def poly(K, pts, y, m): K.append((tuple((x, y, z) for x, z in pts), m))   # a flat shape facing -Y, its (x, z) points counter-clockwise from the front
+def rect(x0, x1, z0, z1): return [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
+def band(K, x0, x1, z0, z1, y, m): poly(K, rect(x0, x1, z0, z1), y, m)
+def slab(K, pts, y0, y1, m, top=None):
+    """A shape standing in the facade's plane: its front and its rim (nobody sees its back)."""
+    poly(K, pts, y0, m)
+    for (xa, za), (xb, zb) in zip(pts, pts[1:] + pts[:1]):
+        if abs(xa - xb) > 1e-9 and xb > xa and zb <= pts[0][1] + 1e-9 and za <= pts[0][1] + 1e-9: continue   # its foot
+        K.append((((xb, y0, zb), (xa, y0, za), (xa, y1, za), (xb, y1, zb)), top or m))
+def pane(K, x, z0, w, h, y, m, frame=None, arch=False, f=0.0003):
+    """A window or door on a wall at y: the pane, and a frame a little wider behind it."""
+    shape = lambda d: arch_pts(x, z0 - (0 if z0 < 0.001 else d * 0.6), w + 2 * d, h + d * (1 if z0 < 0.001 else 1.6), 4) if arch else rect(x - w / 2 - d, x + w / 2 + d, z0 - d * 0.6, z0 + h + d)
+    if frame: poly(K, shape(f), y - PROUD, frame)
+    poly(K, shape(0), y - 2 * PROUD, m)
+def disc(K, x, z, r, y, m, n=6): poly(K, [(x + r * math.cos(2 * PI * i / n + PI / n), z + r * math.sin(2 * PI * i / n + PI / n)) for i in range(n)], y, m)
+def pier(K, x0, x1, y0, y1, z0, z1, m):
+    """Something that stands out of a wall: its front, sides and top."""
+    band(K, x0, x1, z0, z1, y0, m)
+    K.append((((x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1)), m)); K.append((((x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)), m))
+    K.append((((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)), m))
+def hiprects(x0, x1, y0, y1, z, h, ridge=0.0, at=(0, 1)):
+    """The rectangles of a hipped roof at these parts of its height (1: the ridge)."""
+    W, D = x1 - x0, y1 - y0
+    ax, ay = ((W / 2) * (1 - ridge), D / 2) if W >= D else (W / 2, (D / 2) * (1 - ridge))
+    return [(x0 + t * ax, x1 - t * ax, y0 + t * ay, y1 - t * ay, z + t * h) for t in at]
+def skylight(K, x, y, z, w, d):
+    stack(K, [(x - w / 2, x + w / 2, y - d / 2, y + d / 2, z), (x - w / 2, x + w / 2, y - d / 2, y + d / 2, z + 0.0004)] +
+          hiprects(x - w / 2 + 0.0001, x + w / 2 - 0.0001, y - d / 2 + 0.0001, y + d / 2 - 0.0001, z + 0.0004, 0.0006, 0.5), ['sash', 'sash', 'glass_dark'])
+def vents(K, pts, z):
+    for x, y in pts: box(K, x - 0.0004, x + 0.0004, y - 0.0004, y + 0.0004, z, z + 0.001, 'tower_steel')
+def hatch(K, x0, x1, y0, y1, z0, z1, m, cap=None):
+    """A box on the roof (hatch, penthouse, chimney), with its cap slab."""
+    o = 0.00015
+    stack(K, [(x0, x1, y0, y1, z0), (x0, x1, y0, y1, z1)] + ([(x0 - o, x1 + o, y0 - o, y1 + o, z1), (x0 - o, x1 + o, y0 - o, y1 + o, z1 + 0.0002)] if cap else []), [m, cap, cap] if cap else m, cap or m)
+def around(x0, x1, y0, y1): return lambda d, z: (x0 - d, x1 + d, y0 - d, y1 + d, z)   # this footprint, d wider all round, at a height
+GROUND = 0.0032   # the walls have a row of corners here: the ground's shade on them ends at it
+def glaze(seed, p_dark=0.2):
+    """Upper-floor glass: mostly glass_lit (glows at night), a few dark rooms."""
+    rnd = random.Random(seed)
+    return lambda: 'glass_dark' if rnd.random() < p_dark else 'glass_lit'
+def house(K, name='kit'):
+    """The polygons as one object (no point is shared, so every face is flat) and its materials by name."""
+    bm = bmesh.new(); names = sorted({m for _, m in K})
+    for pts, m in K:
+        out = []
+        for p in pts:   # corners that fall together (the ridge of a roof)
+            if not any((Vector(p) - Vector(r)).length < 1e-8 for r in out): out.append(p)
+        if len(out) > 2: bm.faces.new([bm.verts.new(p) for p in out]).material_index = names.index(m)
+    me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
+    for m in names: me.materials.append(mt(m))
+    return link(bpy.data.objects.new(name, me))
 
 def bh_superior():
     """1916: smallest on the Row. Cream brick, flat parapet with green tile coping, green tile medallion frieze."""
-    cb, st, tr, gt = mt('cream_brick'), mt('stucco'), mt('stone_trim'), mt('green_tile')
-    up = glazing(11)
-    X, Y0, Y1 = 0.0102, 0.0012, 0.0124
-    tb(-0.0108, 0.0108, 0.0, 0.0130, 0.0, 0.0005, tr, 0.00015)                     # stoop slab
-    mould(-X, X, Y0, Y1, 0.0005, PLINTH, tr)
-    body = blk(-X, X, Y0, Y1, 0.0005, 0.0106, cb, 0.0002)
-    cuts = [opening(0, 0.0010, 0.0026, 0.0044, Y0, mt('glass_lit'), st, 0.0006, arch=True, mull=mt('sash'), key=gt)]
-    cuts += [opening(x, 0.0022, 0.0021, 0.0029, Y0, mt('glass_dark'), st, sill=tr, mull=mt('sash')) for x in (-0.0080, -0.0047, 0.0047, 0.0080)]
-    cuts += [opening(x, 0.0071, 0.0021, 0.0021, Y0, up(), st, sill=tr, mull=mt('sash'), hood=st) for x in (-0.0080, -0.0040, 0.0, 0.0040, 0.0080)]
-    carve(body, cuts)
-    archivolt(0, 0.0010, 0.0026, 0.0044, Y0 - 0.0001, st)
-    for s in (-1, 1): tb(s * 0.0021 - 0.0003, s * 0.0021 + 0.0003, Y0 - 0.0003, Y0 + 0.0001, 0.0006, 0.0056, st)   # door pilasters
-    tb(-0.0027, 0.0027, Y0 - 0.00042, Y0 + 0.0001, 0.0056, 0.0061, st)              # door entablature
-    mould(-X, X, Y0, Y1, 0.0062, BELT, st)
-    tb(-X - 0.00012, X + 0.00012, Y0 - 0.00012, Y1 + 0.00012, 0.0095, 0.0106, st, 0.00005)   # frieze band
-    for k in range(7): medallion(-0.0084 + k * 0.0028, 0.01005, 0.00038, Y0 - 0.00012, gt)
-    mould(-X, X, Y0, Y1, 0.0106, CORNICE, st)
-    zc = 0.0106 + 0.00085
-    parapet_ring(-X, X, Y0, Y1, zc, 0.0131, 0.0008, cb)
-    ring_coping(-X, X, Y0, Y1, 0.0131, 0.01345, 0.0008, gt)
-    tb(-0.0040, 0.0040, Y0, Y0 + 0.0008, 0.01345, 0.0137, cb, 0)                   # raised centre panel
-    tb(-0.0042, 0.0042, Y0 - 0.00014, Y0 + 0.00094, 0.0137, 0.0140, gt)
-    disc_y(0, 0.0122, 0.00045, Y0 - 0.00012, Y0 + 0.0001, gt, 10)
-    tb(-X + 0.0007, X - 0.0007, Y0 + 0.0007, Y1 - 0.0007, zc, zc + 0.0002, mt('roof_flat'), 0)
-    roof_box(0.0030, 0.0062, 0.0074, 0.0102, zc + 0.0002, 0.0125, st, mt('roof_flat'))   # roof hatch
-    skylight(-0.0040, 0.0060, zc + 0.0002, 0.0050, 0.0030)
-    vents([(-0.0075, 0.0040), (0.0078, 0.0050)], zc + 0.0002)
-    roof_box(-0.0080, -0.0068, 0.0100, 0.0112, zc + 0.0002, 0.0132, cb, tr)        # flue
+    K = []; up = glaze(11); cb, st, tr, gt = 'cream_brick', 'stucco', 'stone_trim', 'green_tile'
+    X, Y0, Y1 = 0.0102, 0.0012, 0.0124; R = around(-X, X, Y0, Y1); zc = 0.01145
+    stack(K, [(-0.0108, 0.0108, 0.0, 0.0130, 0.0), (-0.0108, 0.0108, 0.0, 0.0130, 0.0005), R(0, 0.0005), R(0, GROUND), R(0, 0.0095), R(0.00012, 0.0095), R(0.00012, 0.0106),
+              R(0.0007, 0.0110), R(0.0007, zc), R(0, zc), R(0, 0.0131), R(0.00014, 0.0131), R(0.00014, 0.01345), R(-0.00094, 0.01345), R(-0.00094, zc)],
+          [tr, tr, cb, cb, st, st, st, st, st, cb, gt, gt, gt, cb], 'roof_flat')
+    P = around(-0.0040, 0.0040, Y0, Y0 + 0.0008)
+    stack(K, [P(0, 0.01345), P(0, 0.0137), P(0.00014, 0.0137), P(0.00014, 0.0140)], [cb, gt, gt], gt)      # raised centre panel
+    for x in (-0.0080, -0.0047, 0.0047, 0.0080): pane(K, x, 0.0022, 0.0021, 0.0029, Y0, 'glass_dark', st)
+    for x in (-0.0080, -0.0040, 0.0, 0.0040, 0.0080): pane(K, x, 0.0071, 0.0021, 0.0021, Y0, up(), st)
+    pane(K, 0, 0.0006, 0.0026, 0.0048, Y0, 'glass_lit', st, arch=True, f=0.0005)
+    pier(K, -0.0027, 0.0027, Y0 - 0.0004, Y0, 0.0056, 0.0061, st)                                          # door entablature
+    for k in range(7): disc(K, -0.0084 + k * 0.0028, 0.01005, 0.0004, Y0 - 0.00025, gt)
+    disc(K, 0, 0.0122, 0.0005, Y0 - 0.0002, gt)
+    hatch(K, 0.0030, 0.0062, 0.0074, 0.0102, zc, 0.0125, st, 'roof_flat')
+    skylight(K, -0.0040, 0.0060, zc, 0.0050, 0.0030)
+    vents(K, [(-0.0075, 0.0040), (0.0078, 0.0050)], zc)
+    hatch(K, -0.0080, -0.0068, 0.0100, 0.0112, zc, 0.0132, cb, tr)                                         # flue
+    house(K)
 
 def bh_hale():
-    """1892: oldest. Stucco block, red tile hip roof with bracketed eaves, Mission arcade porch with a bell gable."""
-    st, tr, rt, rs, ir = mt('stucco'), mt('stone_trim'), mt('red_tile'), mt('red_tile_shadow'), mt('iron')
-    up = glazing(12)
-    X, Y0, Y1 = 0.0096, 0.0040, 0.0142
-    tb(-0.0104, 0.0104, 0.0, 0.0150, 0.0, 0.0006, tr, 0.00015)                     # porch floor / base
-    mould(-X, X, Y0, Y1, 0.0006, PLINTH, tr)
-    body = blk(-X, X, Y0, Y1, 0.0006, 0.0114, st, 0.0002)
-    cuts = [opening(-0.0080 + k * 0.0032, 0.0077, 0.0018, 0.0024, Y0, up(), st, sill=tr, mull=mt('sash'), hood=st) for k in range(6)]
-    cuts += [opening(x, 0.0019, 0.0019, 0.0031, Y0, mt('glass_dark'), st, mull=mt('sash')) for x in (-0.0070, -0.0035, 0.0035, 0.0070)]
-    cuts.append(opening(0, 0.0006, 0.0022, 0.0042, Y0, mt('glass_lit'), st, 0.0005, mull=mt('sash')))
-    carve(body, cuts)
-    mould(-X, X, Y0, Y1, 0.0108, BELT, st)
-    for k in range(11):                                                            # exposed rafter brackets under the eave
-        x = -0.0090 + k * 0.0018
-        prism_yz([(Y0 - 0.0007, 0.0112), (Y0, 0.0110), (Y0, 0.0114), (Y0 - 0.0007, 0.0114)], x - 0.00012, x + 0.00012, rs, 'rafter')
-    hip(-0.0104, 0.0104, 0.0032, 0.0150, 0.0114, 0.0040, rt, ridge=0.35, courses=6, caps=rt, fascia=rs)
-    roof_box(0.0052, 0.0066, 0.0118, 0.0132, 0.0128, 0.0158, st, tr)               # chimney (back slope)
-    # porch: Mission arcade with five arches, tile pent above, bell gable over the centre arch
-    PY0, PY1 = 0.0004, 0.0012
-    arc = blk(-0.0094, 0.0094, PY0, PY1, 0.0006, 0.0064, st, 0.00015)
-    carve(arc, [opening(-0.0074 + k * 0.0037, 0.0006, 0.0026, 0.0040, PY0, mt('glass_dark'), st, through=True) for k in range(5)])
-    for s in (-1, 1): tb(s * 0.0094 - (0.0008 if s > 0 else 0), s * 0.0094 + (0.0008 if s < 0 else 0), PY1, Y0, 0.0006, 0.0064, st, 0.0001)
-    for k in range(5): archivolt(-0.0074 + k * 0.0037, 0.0006, 0.0026, 0.0040, PY0 - 0.00008, tr, 0.00012, 0.0001)
-    tb(-0.0096, 0.0096, PY0 - 0.0002, Y0, 0.0062, 0.0067, st)                       # porch beam
-    pent(-0.0098, 0.0098, PY0 - 0.0002, Y0, 0.0068, 0.0080, rt, 3)
-    g = [(-0.0030, 0.0064), (0.0030, 0.0064), (0.0030, 0.0080), (0.0022, 0.0082), (0.0016, 0.0087), (0.0008, 0.0091), (0.0, 0.0093),
-         (-0.0008, 0.0091), (-0.0016, 0.0087), (-0.0022, 0.0082), (-0.0030, 0.0080)]
-    gable = prism_xz(g, 0.0002, 0.0009, st, 'gable')
-    carve(gable, [opening(0, 0.0072, 0.0012, 0.0016, 0.0002, mt('glass_dark'), st, through=True)])
-    tube([(x, 0.00055, z + 0.00012) for x, z in g[2:]] , 0.0001, tr, sides=4, normal=(0, 1, 0), name='gable_cope')
-    lathe([(0.0, 0.0), (0.00034, 0.00006), (0.00032, 0.0003), (0.0002, 0.00052), (0.0, 0.00056)], mt('bronze'), 10, 0, 0.00055, 0.00745, name='bell')
-    strut((-0.00055, 0.00055, 0.0081), (0.00055, 0.00055, 0.0081), 0.00006, ir, 4)  # bell yoke
-    for s in (-1, 1):                                                              # iron lanterns beside the door
-        strut((s * 0.0018, Y0, 0.0040), (s * 0.0018, Y0 - 0.0005, 0.0040), 0.00006, ir, 4)
-        tb(s * 0.0018 - 0.00018, s * 0.0018 + 0.00018, Y0 - 0.00068, Y0 - 0.00032, 0.0033, 0.0039, mt('glass_lit'), 0)
+    """1892: oldest. Stucco block, red tile hip roof, Mission arcade porch with a bell gable."""
+    K = []; up = glaze(12); st, tr, rt, rs = 'stucco', 'stone_trim', 'red_tile', 'red_tile_shadow'
+    X, Y0, Y1 = 0.0096, 0.0040, 0.0142; R = around(-X, X, Y0, Y1)
+    stack(K, [(-0.0104, 0.0104, 0.0, 0.0150, 0.0), (-0.0104, 0.0104, 0.0, 0.0150, 0.0006), R(0, 0.0006), R(0, GROUND), R(0, 0.0112)], [tr, tr, st, st])
+    for k in range(6): pane(K, -0.0080 + k * 0.0032, 0.0077, 0.0018, 0.0024, Y0, up(), tr)
+    for x in (-0.0070, -0.0035, 0.0035, 0.0070): pane(K, x, 0.0019, 0.0019, 0.0031, Y0, 'glass_dark')
+    pane(K, 0, 0.0006, 0.0022, 0.0042, Y0, 'glass_lit')
+    stack(K, [R(0, 0.0112), (-0.0104, 0.0104, 0.0032, 0.0150, 0.0112)], rs)                                # under the eaves
+    stack(K, hiprects(-0.0104, 0.0104, 0.0032, 0.0150, 0.0114, 0.0040, 0.35, (0, 0.5, 1)), rt)
+    stack(K, [(-0.0104, 0.0104, 0.0032, 0.0150, 0.0112), (-0.0104, 0.0104, 0.0032, 0.0150, 0.0114)], rs)
+    hatch(K, 0.0052, 0.0066, 0.0118, 0.0132, 0.0125, 0.0158, st, tr)                                       # chimney (back slope)
+    P0, P1 = 0.0004, 0.0012                                                                               # the porch: five arches, a tile roof above
+    stack(K, [(-0.0094, 0.0094, P0, Y0, z) for z in (0.0006, GROUND, 0.0062)], st)
+    for k in range(5): pane(K, -0.0074 + k * 0.0037, 0.0006, 0.0026, 0.0042, P0, 'glass_dark', tr, arch=True)
+    stack(K, [(-0.0098, 0.0098, P0 - 0.0002, Y0, 0.0062), (-0.0098, 0.0098, P0 - 0.0002, Y0, 0.0068), (-0.0098, 0.0098, Y0, Y0, 0.0080)], [st, rt])
+    g = [(-0.0030, 0.0064), (0.0030, 0.0064), (0.0030, 0.0080), (0.0022, 0.0082), (0.0014, 0.0088), (0.0, 0.0093), (-0.0014, 0.0088), (-0.0022, 0.0082), (-0.0030, 0.0080)]
+    slab(K, g, 0.0002, 0.0012, st, tr)                                                                     # bell gable
+    pane(K, 0, 0.0071, 0.0012, 0.0017, 0.0002, 'glass_dark')
+    poly(K, [(-0.00034, 0.0074), (0.00034, 0.0074), (0.0002, 0.0081), (-0.0002, 0.0081)], 0.0002 - 3 * PROUD, 'bronze')      # the bell
+    for s in (-1, 1): box(K, s * 0.0018 - 0.0002, s * 0.0018 + 0.0002, Y0 - 0.0007, Y0 - 0.0003, 0.0033, 0.0039, 'glass_lit')   # lanterns by the door
+    house(K)
 
 def bh_maurice():
     """1912: white block, glazed sun porch of five terra-cotta arches, green tile mansard cap with dormers."""
-    st, tr, tc, gt = mt('stucco'), mt('stone_trim'), mt('terra_cotta'), mt('green_tile')
-    up = glazing(13)
-    X, Y0, Y1 = 0.0100, 0.0016, 0.0140
-    tb(-0.0108, 0.0108, 0.0, 0.0148, 0.0, 0.0005, tr, 0.00015)
-    mould(-X, X, Y0, Y1, 0.0005, PLINTH, tr)
-    body = blk(-X, X, Y0, Y1, 0.0005, 0.0134, st, 0.0002)
-    xs = [-0.0085 + k * 0.0034 for k in range(6)]
-    cuts = [opening(x, z, 0.0020, 0.0020, Y0, up(), st, sill=tc, mull=mt('sash')) for z in (0.0075, 0.0104) for x in xs]
-    carve(body, cuts)
-    mould(-X, X, Y0, Y1, 0.0098, BELT, tc)
-    mould(-X, X, Y0, Y1, 0.0134, CORNICE, st)
-    zc = 0.0134 + 0.00085
-    hip(-0.0106, 0.0106, 0.0010, 0.0146, zc, 0.0032, gt, inset=(0.0045, 0.0045), courses=4, caps=gt)
-    zt = zc + 0.0032
-    tb(-0.0061, 0.0061, 0.0055, 0.0101, zt - 0.0001, zt + 0.0001, mt('roof_flat'), 0)
-    roof_box(-0.0020, 0.0020, 0.0066, 0.0090, zt + 0.0001, 0.0178, st, mt('roof_flat'))        # stair penthouse
-    for x in (-0.0060, 0.0, 0.0060):                                                # dormers on the front slope
-        yd = 0.0026; z0 = zc + 0.0009
-        tb(x - 0.0009, x + 0.0009, yd, 0.0050, z0, z0 + 0.0014, st, 0.00005)
-        prism_xz([(x - 0.0011, z0 + 0.0014), (x + 0.0011, z0 + 0.0014), (x, z0 + 0.0022)], yd - 0.0002, 0.0050, gt, 'dormer_roof')
-        tb(x - 0.00055, x + 0.00055, yd - 0.00005, yd + 0.0001, z0 + 0.0003, z0 + 0.0011, mt('glass_lit'), 0)
-    # sun porch: projecting single storey, five glazed arches in terra-cotta archivolts, balustraded roof
-    PY0 = 0.0004
-    porch = blk(-0.0098, 0.0098, PY0, Y0 + 0.0004, 0.0005, 0.0062, st, 0.00015)
-    carve(porch, [opening(-0.0080 + k * 0.0040, 0.0011, 0.0028, 0.0044, PY0, mt('glass_lit'), st, 0.0004, arch=True, mull=mt('sash')) for k in range(5)])
-    for k in range(5):
-        x = -0.0080 + k * 0.0040
-        archivolt(x, 0.0011, 0.0028, 0.0044, PY0 - 0.00008, tc)
-        tb(x - 0.0017, x + 0.0017, PY0 - 0.00025, PY0 + 0.0001, 0.0008, 0.0011, tc)   # arch sill
-    tb(-0.0100, 0.0100, PY0 - 0.0002, Y0 + 0.0006, 0.0062, 0.0066, tc)              # porch coping
-    for k in range(11): tb(-0.0090 + k * 0.0018 - 0.00012, -0.0090 + k * 0.0018 + 0.00012, PY0 + 0.0001, PY0 + 0.0004, 0.0066, 0.0071, st, 0)
-    tb(-0.0098, 0.0098, PY0, PY0 + 0.0005, 0.0071, 0.0074, tc)                      # balustrade rail
+    K = []; up = glaze(13); st, tr, tc, gt = 'stucco', 'stone_trim', 'terra_cotta', 'green_tile'
+    X, Y0, Y1 = 0.0100, 0.0016, 0.0140; R = around(-X, X, Y0, Y1); zc = 0.01425; zt = zc + 0.0032
+    M0 = (-0.0106, 0.0106, 0.0010, 0.0146); M1 = (-0.0061, 0.0061, 0.0055, 0.0101); mix = lambda t: tuple(a + (b - a) * t for a, b in zip(M0, M1))
+    stack(K, [(-0.0108, 0.0108, 0.0, 0.0148, 0.0), (-0.0108, 0.0108, 0.0, 0.0148, 0.0005), R(0, 0.0005), R(0, GROUND), R(0, 0.0134), R(0.0006, 0.0138), R(0.0006, zc),
+              (*mix(0), zc), (*mix(0.5), zc + 0.0016), (*mix(1), zt)], [tr, tr, st, st, st, st, st, gt, gt], 'roof_flat')
+    for z in (0.0075, 0.0104):
+        for k in range(6): pane(K, -0.0085 + k * 0.0034, z, 0.0020, 0.0020, Y0, up(), tc, f=0.0002)
+    band(K, -X, X, 0.0098, 0.0101, Y0 - PROUD, tc)
+    hatch(K, -0.0020, 0.0020, 0.0066, 0.0090, zt, 0.0178, st, 'roof_flat')                                 # stair penthouse
+    for x in (-0.0060, 0.0, 0.0060):                                                                       # dormers on the front slope
+        yd, z0 = 0.0026, zc + 0.0009
+        pier(K, x - 0.0009, x + 0.0009, yd, 0.0050, z0, z0 + 0.0014, st)
+        a, b, c = (x - 0.0011, z0 + 0.0014), (x + 0.0011, z0 + 0.0014), (x, z0 + 0.0022)
+        poly(K, [a, b, c], yd - 0.0002, gt)
+        for p, q in ((b, c), (c, a)): K.append((((p[0], yd - 0.0002, p[1]), (p[0], 0.0050, p[1]), (q[0], 0.0050, q[1]), (q[0], yd - 0.0002, q[1])), gt))
+        pane(K, x, z0 + 0.0003, 0.0011, 0.0008, yd, 'glass_lit')
+    PY = 0.0004                                                                                            # sun porch: five glazed arches in terra-cotta, a balustraded roof
+    stack(K, [(-0.0098, 0.0098, PY, Y0, z) for z in (0.0005, GROUND, 0.0062)] + [(-0.0100, 0.0100, PY - 0.0002, Y0, 0.0062), (-0.0100, 0.0100, PY - 0.0002, Y0, 0.0066)], [st, st, tc, tc], tc)
+    for k in range(5): pane(K, -0.0080 + k * 0.0040, 0.0011, 0.0028, 0.0046, PY, 'glass_lit', tc, arch=True, f=0.0004)
+    box(K, -0.0098, 0.0098, PY, PY + 0.0005, 0.0066, 0.0074, st)                                           # balustrade
+    house(K)
 
 def bh_fordyce():
-    """1915: largest. Yellow brick, lozenge band, two red tile end pavilions with quoins, flat centre with a stained-glass
-    hipped skylight, copper-and-glass marquee over the entrance."""
-    yb, lz, tr, rt, cu, cp = mt('yellow_brick'), mt('lozenge_brick'), mt('stone_trim'), mt('red_tile'), mt('copper'), mt('copper_patina')
-    up = glazing(14)
-    tb(-0.0108, 0.0108, 0.0, 0.0154, 0.0, 0.0005, tr, 0.00015)
+    """1915: largest. Yellow brick, lozenge band, two red tile end pavilions, flat centre with a stained-glass hipped
+    skylight, copper-and-glass marquee over the entrance."""
+    K = []; up = glaze(14); yb, lz, tr, rt, cu, cp = 'yellow_brick', 'lozenge_brick', 'stone_trim', 'red_tile', 'copper', 'copper_patina'
+    stack(K, [(-0.0108, 0.0108, 0.0, 0.0154, 0.0), (-0.0108, 0.0108, 0.0, 0.0154, 0.0005)], tr, tr)
     CX, CY0, CY1 = 0.0066, 0.0018, 0.0148
-    mould(-CX, CX, CY0, CY1, 0.0005, PLINTH, tr)
-    centre = blk(-CX, CX, CY0, CY1, 0.0005, 0.0158, yb, 0.0002)
-    cuts = [opening(0, 0.0005, 0.0026, 0.0042, CY0, mt('glass_lit'), tr, 0.0006, mull=mt('sash'))]
-    cuts += [opening(x, 0.0013, 0.0020, 0.0031, CY0, mt('glass_dark'), tr, arch=True, mull=mt('sash')) for x in (-0.0043, 0.0043)]
-    cuts += [opening(x, z, 0.0018, 0.0023, CY0, up(), yb, sill=tr, mull=mt('sash'), hood=tr) for z in (0.0068, 0.0116) for x in (-0.0045, -0.0015, 0.0015, 0.0045)]
-    carve(centre, cuts)
-    for s in (-1, 1): tb(s * 0.0018 - 0.0003, s * 0.0018 + 0.0003, CY0 - 0.0003, CY0 + 0.0001, 0.0005, 0.0050, tr)
-    mould(-CX, CX, CY0, CY1, 0.0062, BELT, tr)
-    mould(-CX, CX, CY0, CY1, 0.0094, BELT, tr)
+    stack(K, [(-CX, CX, CY0, CY1, z) for z in (0.0005, GROUND, 0.0150)], yb)
+    pier(K, -CX, CX, CY0 - 0.0005, CY0, 0.0150, 0.0156, tr)                                                # cornice, between the pavilions
+    stack(K, [(-CX, CX, CY0, CY1, 0.0150), (-CX, CX, CY0, CY1, 0.0158)], yb, 'roof_flat')
+    box(K, -CX, CX, CY0, CY0 + 0.0008, 0.0158, 0.0164, yb); box(K, -CX - 0.00014, CX + 0.00014, CY0 - 0.00014, CY0 + 0.00094, 0.0164, 0.0167, tr)   # front parapet
+    pane(K, 0, 0.0005, 0.0026, 0.0042, CY0, 'glass_lit', tr)
+    for x in (-0.0043, 0.0043): pane(K, x, 0.0013, 0.0020, 0.0031, CY0, 'glass_dark', tr, arch=True)
+    for z in (0.0068, 0.0116):
+        for x in (-0.0045, -0.0015, 0.0015, 0.0045): pane(K, x, z, 0.0018, 0.0023, CY0, up(), tr, f=0.0002)
     for k in range(7):
-        x = -0.0054 + k * 0.0018
-        prism_xz([(x - 0.0007, 0.0104), (x, 0.0109), (x + 0.0007, 0.0104), (x, 0.0099)], CY0 - 0.00016, CY0 + 0.0001, lz, 'lozenge')
-    mould(-CX, CX, CY0, CY1, 0.0150, CORN_S, tr)
-    tb(-CX, CX, CY0, CY0 + 0.0008, 0.0156, 0.0164, yb, 0)                         # front parapet
-    tb(-CX - 0.00014, CX + 0.00014, CY0 - 0.00014, CY0 + 0.00094, 0.0164, 0.0167, tr)
-    tb(-CX, CX, CY0, CY1, 0.0156, 0.0158, mt('roof_flat'), 0)
-    # stained-glass skylight: copper curb, low hip of alternating cobalt / amber glass, copper ribs
-    tb(-0.0044, 0.0044, 0.0042, 0.0124, 0.0158, 0.0166, cu, 0.00008)
-    hip(-0.0042, 0.0042, 0.0044, 0.0122, 0.0166, 0.0020, [mt('skylight_cobalt'), mt('skylight_amber')], ridge=0.3, courses=4, caps=cp)
-    # copper-and-glass marquee
-    MX = 0.0058
-    tb(-MX, MX, 0.0000, 0.0003, 0.0050, 0.0057, cu, 0.00005)
-    for s in (-1, 1): tb(s * MX - (0.0003 if s > 0 else 0), s * MX + (0.0003 if s < 0 else 0), 0.0003, CY0, 0.0050, 0.0057, cu, 0.00005)
-    prism_yz([(0.0002, 0.0056), (CY0, 0.0060), (CY0, 0.0062), (0.0002, 0.0058)], -MX + 0.0002, MX - 0.0002, mt('glass_lit'), 'marquee_glass')
+        x = -0.0054 + k * 0.0018; poly(K, [(x, 0.0099), (x + 0.0007, 0.0104), (x, 0.0109), (x - 0.0007, 0.0104)], CY0 - 2 * PROUD, lz)
+    stack(K, [(-0.0044, 0.0044, 0.0042, 0.0124, 0.0158), (-0.0044, 0.0044, 0.0042, 0.0124, 0.0166)] + hiprects(-0.0042, 0.0042, 0.0044, 0.0122, 0.0166, 0.0020, 0.3, (0, 0.25, 0.5, 0.75, 1)),
+          [cu, cp, 'skylight_cobalt', 'skylight_amber', 'skylight_cobalt', 'skylight_amber'])              # stained glass in a copper curb, with a patina line
+    MX = 0.0058                                                                                            # marquee: a copper edge, a glass top
+    stack(K, [(-MX, MX, 0.0, CY0, 0.0050), (-MX, MX, 0.0, CY0, 0.0057)], cu)
+    K.append((((-MX, 0.0, 0.0057), (MX, 0.0, 0.0057), (MX, CY0, 0.0061), (-MX, CY0, 0.0061)), 'glass_lit'))
     for k in range(7):
-        x = -0.0051 + k * 0.0017
-        strut((x, 0.0002, 0.00585), (x, CY0, 0.00625), 0.00007, cp if k % 2 else cu, 4)
-    for k in range(13):                                                            # cresting
-        x = -0.0054 + k * 0.0009
-        prism_xz([(x - 0.0003, 0.0057), (x + 0.0003, 0.0057), (x, 0.0062)], 0.00005, 0.00025, cu, 'crest')
-    for s in (-1, 1): strut((s * 0.0052, CY0, 0.0088), (s * 0.0055, 0.0003, 0.0057), 0.00006, cp, 4)   # tie rods
+        x = -0.0054 + k * 0.0018; poly(K, [(x - 0.0005, 0.0057), (x + 0.0005, 0.0057), (x, 0.0063)], 0.0001, cu)   # cresting
     for s in (-1, 1):
-        x0, x1 = sorted((s * 0.0064, s * 0.0104)); cx = s * 0.0084
-        PY0 = 0.0008
-        mould(x0, x1, PY0, 0.0150, 0.0005, PLINTH, tr)
-        pav = blk(x0, x1, PY0, 0.0150, 0.0005, 0.0150, yb, 0.0002)
-        carve(pav, [opening(cx, 0.0013, 0.0020, 0.0031, PY0, mt('glass_dark'), tr, arch=True, mull=mt('sash')),
-                    opening(cx, 0.0068, 0.0018, 0.0023, PY0, up(), yb, sill=tr, mull=mt('sash'), hood=tr),
-                    opening(cx, 0.0116, 0.0018, 0.0023, PY0, up(), yb, sill=tr, mull=mt('sash'), hood=tr)])
-        archivolt(cx, 0.0013, 0.0020, 0.0031, PY0 - 0.00008, tr, 0.00015, 0.0001)
-        quoins(x1 if s > 0 else x0, PY0, 0.0010, 0.0146, s, tr, 10)
-        for k in (-1, 1): prism_xz([(cx + k * 0.0009 - 0.0007, 0.0104), (cx + k * 0.0009, 0.0109), (cx + k * 0.0009 + 0.0007, 0.0104), (cx + k * 0.0009, 0.0099)],
-                                   PY0 - 0.00016, PY0 + 0.0001, lz, 'lozenge')
-        mould(x0, x1, PY0, 0.0150, 0.0062, BELT, tr)
-        mould(x0, x1, PY0, 0.0150, 0.0145, CORN_S, tr)
+        x0, x1 = sorted((s * 0.0064, s * 0.0104)); cx = s * 0.0084; PY = 0.0008; R = around(x0, x1, PY, 0.0150)
+        stack(K, [R(0, 0.0005), R(0, GROUND), R(0, 0.0145), R(0.0004, 0.0149)], [yb, yb, tr])
+        pane(K, cx, 0.0013, 0.0020, 0.0031, PY, 'glass_dark', tr, arch=True)
+        for z in (0.0068, 0.0116): pane(K, cx, z, 0.0018, 0.0023, PY, up(), tr, f=0.0002)
+        xe = x1 - 0.0009 if s > 0 else x0; band(K, xe, xe + 0.0009, 0.0010, 0.0145, PY - PROUD / 2, tr)    # the quoins, as one strip
+        for k in (-1, 1): poly(K, [(cx + k * 0.0009, 0.0099), (cx + k * 0.0009 + 0.0007, 0.0104), (cx + k * 0.0009, 0.0109), (cx + k * 0.0009 - 0.0007, 0.0104)], PY - 2 * PROUD, lz)
         h0, h1 = sorted((s * 0.0060, s * 0.0108))
-        hip(h0, h1, 0.0002, 0.0154, 0.0151, 0.0043, rt, ridge=0.4, courses=6, caps=rt, fascia=mt('red_tile_shadow'))
-        rl = 0.0152 * 0.4 / 2
-        for yy in (0.0078 - rl, 0.0078 + rl):                                      # copper ridge finials
-            strut((cx, yy, 0.0194), (cx, yy, 0.0198), 0.00007, cu, 4)
-            sphere((cx, yy, 0.01985), 0.00015, cp, 8, 4)
+        stack(K, [(h0, h1, 0.0002, 0.0154, 0.0148)] + hiprects(h0, h1, 0.0002, 0.0154, 0.0151, 0.0043, 0.4, (0, 0.5, 1)), ['red_tile_shadow', rt, rt])
+        for yy in (0.0078 - 0.00304, 0.0078 + 0.00304): stack(K, [(cx - 0.00016, cx + 0.00016, yy - 0.00016, yy + 0.00016, 0.0193), (cx, cx, yy, yy, 0.0200)], cu)   # copper finials
+    house(K)
 
 def bh_quapaw():
     """1922: widest facade, seven-arch arcade, scalloped parapet with gold finials, chevron-tiled dome with copper lantern."""
-    bb, tt, tr, oc, tq = mt('buff_brick'), mt('tan_trim'), mt('stone_trim'), mt('dome_ochre'), mt('turquoise_tile')
-    X, Y0, Y1 = 0.0104, 0.0010, 0.0146
-    tb(-0.0110, 0.0110, 0.0, 0.0150, 0.0, 0.0005, tr, 0.00015)
-    mould(-X, X, Y0, Y1, 0.0005, PLINTH, tr)
-    body = blk(-X, X, Y0, Y1, 0.0005, 0.0100, bb, 0.0002)
-    xs = [-0.0090 + k * 0.0030 for k in range(7)]
-    carve(body, [opening(x, 0.0013, 0.0021, 0.0058, Y0, mt('glass_lit'), tt, 0.0006, arch=True, mull=mt('sash')) for x in xs])
-    for x in xs:
-        archivolt(x, 0.0013, 0.0021, 0.0058, Y0 - 0.00008, tt, 0.00016, 0.0001)
-        prism_xz([(x - 0.00022, 0.0071 - 0.0002), (x + 0.00022, 0.0071 - 0.0002), (x + 0.0003, 0.0074), (x - 0.0003, 0.0074)], Y0 - 0.0002, Y0 + 0.0001, oc, 'key')
-    for x in [xx + 0.0015 for xx in xs[:-1]]:                                       # tile insets over the piers
-        disc_y(x, 0.0078, 0.00028, Y0 - 0.00012, Y0 + 0.0001, tq, 4)
-    tb(-X - 0.00012, X + 0.00012, Y0 - 0.00012, Y1 + 0.00012, 0.0083, 0.0089, oc, 0.00005)   # ochre tile band
-    mould(-X, X, Y0, Y1, 0.0093, CORNICE, tr)
-    zc = 0.0093 + 0.00085
-    tb(-0.0106, 0.0106, Y0, Y0 + 0.0006, zc, 0.0110, bb, 0)
-    for k in range(9):
+    K = []; bb, tt, tr, oc, tq = 'buff_brick', 'tan_trim', 'stone_trim', 'dome_ochre', 'turquoise_tile'
+    X, Y0, Y1 = 0.0104, 0.0010, 0.0146; R = around(-X, X, Y0, Y1); zc = 0.01015
+    stack(K, [(-0.0110, 0.0110, 0.0, 0.0150, 0.0), (-0.0110, 0.0110, 0.0, 0.0150, 0.0005), R(0, 0.0005), R(0, GROUND), R(0, 0.0083), R(0.00012, 0.0083), R(0.00012, 0.0089), R(0, 0.0093),
+              R(0.0007, 0.0097), R(0.0007, zc), R(0.0002, zc), R(0.0002, 0.0108), R(-0.0004, 0.0108), R(-0.0004, zc)], [tr, tr, bb, bb, oc, oc, bb, tr, tr, tr, bb, bb, bb], 'roof_flat')
+    for k in range(7): pane(K, -0.0090 + k * 0.0030, 0.0013, 0.0021, 0.0058, Y0, 'glass_lit', tt, arch=True)
+    for k in range(6): disc(K, -0.0075 + k * 0.0030, 0.0078, 0.0003, Y0 - 2 * PROUD, tq, 4)                # tile insets over the piers
+    for k in range(9):                                                                                     # the scalloped parapet
         x = -0.0096 + k * 0.0024
-        prism_xz([(x + 0.0011 * math.cos(PI * i / 8), 0.0110 + 0.0011 * math.sin(PI * i / 8)) for i in range(9)], Y0, Y0 + 0.0006, bb, 'scallop')
-        tube([(x + 0.00115 * math.cos(PI * i / 8), Y0 + 0.0003, 0.0110 + 0.00115 * math.sin(PI * i / 8)) for i in range(9)], 0.0001, tt, sides=4, normal=(0, 1, 0), name='scallop_cope')
-    for x in (-0.0084, -0.0036, 0.0036, 0.0084):  # sculpin finials (abstract)
-        prism_xz([(x - 0.0005, 0.0108), (x + 0.0005, 0.0108), (x + 0.0003, 0.0118), (x, 0.0124), (x - 0.0003, 0.0118)], Y0 - 0.0001, Y0 + 0.0005, mt('gold'), 'finial')
-    parapet_ring(-0.0106, 0.0106, Y0 + 0.0006, 0.0148, zc, 0.0108, 0.0006, bb)
-    tb(-0.0100, 0.0100, Y0 + 0.0006, 0.0142, zc, zc + 0.0002, mt('roof_flat'), 0)
-    cy = 0.0078; zd = zc + 0.0002
-    lathe([(0.0060, 0.0), (0.0060, 0.0022)], [oc, tq], 24, 0, cy, zd, face_mat=lambda j, i: i % 2, name='drum')
-    lathe([(0.0060, 0.0), (0.0063, 0.00015), (0.0066, 0.0004), (0.0066, 0.0007), (0.0060, 0.0007)], tr, 36, 0, cy, zd + 0.0022, name='drum_cornice')
-    rings = 12; zb = zd + 0.0029
-    prof = [(0.0062 * math.cos(PI / 2 * j / rings), 0.0064 * math.sin(PI / 2 * j / rings)) for j in range(rings + 1)]
-    prof[-1] = (0.0, prof[-1][1])
-    dm = [mt('dome_cream'), mt('dome_tan'), mt('dome_buff'), tq]
-    def chevron(j, i):  # zigzag bands two faces thick: cream, tan, buff, tan ...; a turquoise panel row at the base
-        if j == 1 and i % 3 == 0: return 3
-        return (0, 1, 2, 1)[((j + abs(i % 6 - 3)) // 2) % 4]
-    lathe(prof, dm, 36, 0, cy, zb, face_mat=chevron, name='dome')
+        slab(K, [(x - 0.0012 * math.cos(PI * i / 4), 0.0108 + 0.0013 * math.sin(PI * i / 4)) for i in (0, 4, 3, 2, 1)], Y0 - 0.0002, Y0 + 0.0005, bb, tt)
+    for x in (-0.0084, -0.0036, 0.0036, 0.0084):                                                           # sculpin finials (abstract)
+        slab(K, [(x - 0.0005, 0.0108), (x + 0.0005, 0.0108), (x + 0.0003, 0.0118), (x, 0.0124), (x - 0.0003, 0.0118)], Y0 - 0.0004, Y0 + 0.0006, 'gold')
+    house(K)
+    cy, zd = 0.0078, zc
+    lathe([(0.0060, 0.0), (0.0060, 0.0022)], [mt(oc), mt(tq)], 20, 0, cy, zd, caps=False, face_mat=lambda j, i: i % 2, name='drum')
+    lathe([(0.0060, 0.0021), (0.0066, 0.0026), (0.0060, 0.0029)], mt(tr), 12, 0, cy, zd, caps=False, name='drum_cornice')
+    rings, zb = 5, zd + 0.0029
+    def ring(j):   # every other corner of a ring stands a little up the dome, so a band of one colour zigzags round it: the chevrons
+        at = lambda i: PI / 2 * min(rings, j + (0.55 if i % 2 and 0 < j < rings else 0)) / rings
+        return [(max(0.0012, 0.0062 * math.cos(at(i))) * math.cos(2 * PI * i / 20), cy + max(0.0012, 0.0062 * math.cos(at(i))) * math.sin(2 * PI * i / 20), zb + 0.0064 * math.sin(at(i))) for i in range(20)]
+    loft([ring(j) for j in range(rings + 1)], [mt('dome_cream'), mt('dome_tan'), mt('dome_buff'), mt(tq)], 'dome', (False, False), face_mat=lambda j, i: 3 if j == 0 and i % 5 == 0 else (0, 1, 0, 1, 2)[j])   # and turquoise panels at its foot
     zl = zb + 0.0060
-    lathe([(0.0018, 0.0), (0.0020, 0.0002), (0.0020, 0.0006), (0.0016, 0.0006)], mt('bronze'), 16, 0, cy, zl)
-    lathe([(0.0011, 0.0), (0.0011, 0.0032)], mt('glass_lit'), 12, 0, cy, zl + 0.0006)
+    lathe([(0.0018, 0.0), (0.0020, 0.0006), (0.0011, 0.0006)], mt('bronze'), 6, 0, cy, zl, caps=False, name='lantern_base')
+    lathe([(0.0011, 0.0006), (0.0011, 0.0040)], mt('glass_lit'), 6, 0, cy, zl, caps=False, name='lantern')
     for k in range(6):
-        a = 2 * PI * k / 6
-        strut((0.0016 * math.cos(a), cy + 0.0016 * math.sin(a), zl + 0.0006), (0.0016 * math.cos(a), cy + 0.0016 * math.sin(a), zl + 0.0038), 0.00026, mt('copper'), 4)
-    lathe([(0.0019, 0.0), (0.0022, 0.0002), (0.0022, 0.0004), (0.0019, 0.0004)], mt('copper'), 16, 0, cy, zl + 0.0038)
-    lathe([(0.0019, 0.0), (0.0012, 0.0012), (0.0004, 0.0026), (0.0, 0.0030)], [mt('copper_patina'), mt('copper')], 16, 0, cy, zl + 0.0042,
-          face_mat=lambda j, i: 0 if j < 2 else 1)
-    zs = zl + 0.0072
-    strut((0, cy, zs), (0, cy, 0.0292), 0.00022, mt('copper'), 6)
-    sphere((0, cy, 0.02955), 0.00045, mt('copper'), 10, 5)
+        a = 2 * PI * k / 6; strut((0.0016 * math.cos(a), cy + 0.0016 * math.sin(a), zl + 0.0006), (0.0016 * math.cos(a), cy + 0.0016 * math.sin(a), zl + 0.0038), 0.00028, mt('copper'), 3, caps=False)
+    lathe([(0.0022, 0.0038), (0.0022, 0.0042), (0.0012, 0.0054), (0.0004, 0.0068), (0.00018, 0.0090)], [mt('copper'), mt('copper_patina')], 6, 0, cy, zl, caps=False, face_mat=lambda j, i: 1 if j in (1, 2) else 0, name='lantern_cap')
+    lathe([(0.00018, 0.0290), (0.00045, 0.02955), (0.0, 0.0300)], mt('copper'), 6, 0, cy, 0, caps=False, name='ball')
+    strut((0, cy, zl + 0.0085), (0, cy, 0.0292), 0.0002, mt('copper'), 4, caps=False)
 
 def bh_ozark():
     """1922: low white block with an arched portal between two three-step towers with red tile caps."""
-    st, tr, rt = mt('stucco'), mt('stone_trim'), mt('red_tile')
-    up = glazing(16)
-    tb(-0.0110, 0.0110, 0.0, 0.0150, 0.0, 0.0005, tr, 0.00015)
-    Y0 = 0.0014
-    mould(-0.0050, 0.0050, Y0, 0.0144, 0.0005, PLINTH, tr)
-    ctr = blk(-0.0050, 0.0050, Y0, 0.0144, 0.0005, 0.0116, st, 0.0002)
-    carve(ctr, [opening(0, 0.0005, 0.0030, 0.0058, Y0, mt('glass_lit'), tr, 0.0007, arch=True, mull=mt('sash'), key=tr)] +
-               [opening(x, 0.0083, 0.0016, 0.0021, Y0, up(), st, sill=tr, mull=mt('sash'), hood=st) for x in (-0.0030, 0.0, 0.0030)])
-    archivolt(0, 0.0005, 0.0030, 0.0058, Y0 - 0.0001, tr, 0.0002, 0.00014)
-    for s in (-1, 1):                                                              # portal columns + entablature
-        strut((s * 0.0022, Y0 - 0.0003, 0.0006), (s * 0.0022, Y0 - 0.0003, 0.0066), 0.00022, tr, 8)
-        tb(s * 0.0022 - 0.0003, s * 0.0022 + 0.0003, Y0 - 0.0006, Y0, 0.0005, 0.0009, tr)
-    tb(-0.0029, 0.0029, Y0 - 0.0007, Y0 + 0.0001, 0.0066, 0.0072, tr)
-    prism_xz([(-0.0012, 0.0072), (0.0012, 0.0072), (0.0, 0.0077)], Y0 - 0.0005, Y0 + 0.0001, tr, 'pediment')
-    mould(-0.0050, 0.0050, Y0, 0.0144, 0.0114, CORN_S, st)
-    zc = 0.0114 + 0.00062
-    parapet_ring(-0.0050, 0.0050, Y0, 0.0144, zc, 0.0127, 0.0007, st)
-    ring_coping(-0.0050, 0.0050, Y0, 0.0144, 0.0127, 0.0130, 0.0007, tr)
-    tb(-0.0018, 0.0018, Y0, Y0 + 0.0007, 0.0130, 0.0136, st, 0)                    # stepped centre gablet
-    tb(-0.0020, 0.0020, Y0 - 0.00014, Y0 + 0.00084, 0.0136, 0.0139, tr)
-    tb(-0.0050, 0.0050, Y0 + 0.0007, 0.0137, zc, zc + 0.0002, mt('roof_flat'), 0)
-    skylight(0.0, 0.0090, zc + 0.0002, 0.0040, 0.0034)
-    vents([(-0.0030, 0.0040), (0.0030, 0.0125)], zc + 0.0002)
+    K = []; up = glaze(16); st, tr, rt = 'stucco', 'stone_trim', 'red_tile'
+    stack(K, [(-0.0110, 0.0110, 0.0, 0.0150, 0.0), (-0.0110, 0.0110, 0.0, 0.0150, 0.0005)], tr, tr)
+    Y0, zc = 0.0014, 0.0120; R = around(-0.0050, 0.0050, Y0, 0.0144)
+    stack(K, [R(0, 0.0005), R(0, GROUND), R(0, 0.0114), R(0.0004, 0.0117), R(0.0004, zc), R(0, zc), R(0, 0.0127), R(0.00014, 0.0127), R(0.00014, 0.0130), R(-0.00084, 0.0130), R(-0.00084, zc)],
+          [st, st, st, st, st, st, tr, tr, tr, st], 'roof_flat')
+    P = around(-0.0018, 0.0018, Y0, Y0 + 0.0007)
+    stack(K, [P(0, 0.0130), P(0, 0.0136), P(0.00014, 0.0136), P(0.00014, 0.0139)], [st, tr, tr], tr)       # stepped centre gablet
+    pane(K, 0, 0.0005, 0.0030, 0.0058, Y0, 'glass_lit', tr, arch=True, f=0.0005)
+    for x in (-0.0030, 0.0, 0.0030): pane(K, x, 0.0083, 0.0016, 0.0021, Y0, up(), tr)
+    for s in (-1, 1): pier(K, s * 0.0024 - 0.0003, s * 0.0024 + 0.0003, Y0 - 0.0005, Y0, 0.0005, 0.0066, tr)   # portal columns, entablature, pediment
+    pier(K, -0.0029, 0.0029, Y0 - 0.0007, Y0, 0.0066, 0.0072, tr)
+    poly(K, [(-0.0014, 0.0072), (0.0014, 0.0072), (0.0, 0.0078)], Y0 - 0.0005, tr)
+    skylight(K, 0.0, 0.0090, zc, 0.0040, 0.0034)
+    vents(K, [(-0.0030, 0.0040), (0.0030, 0.0125)], zc)
     for s in (-1, 1):
-        cx = s * 0.0078
-        T1 = (cx - 0.0031, cx + 0.0031, 0.0004, 0.0146)
-        mould(T1[0], T1[1], T1[2], T1[3], 0.0005, PLINTH, tr)
-        t1 = blk(*T1, 0.0005, 0.0146, st, 0.0002)
-        carve(t1, [opening(cx, 0.0016, 0.0022, 0.0030, T1[2], mt('glass_dark'), st, arch=True, mull=mt('sash'), sill=tr),
-                   opening(cx, 0.0062, 0.0012, 0.0074, T1[2], up(), st, sill=tr, mull=mt('sash'), hood=st)])
-        quoins(T1[1] if s > 0 else T1[0], T1[2], 0.0010, 0.0140, s, tr, 9)
-        mould(*T1, 0.0055, BELT, st)
-        mould(*T1, 0.0140, CORN_S, st)
-        T2 = (cx - 0.0026, cx + 0.0026, 0.0010, 0.0082)
-        t2 = blk(*T2, 0.0144, 0.0180, st, 0.00015)
-        carve(t2, [opening(cx, 0.0154, 0.0012, 0.0018, T2[2], up(), st, sill=tr, mull=mt('sash'))])
-        mould(*T2, 0.0174, CORN_S, st)
-        T3 = (cx - 0.0020, cx + 0.0020, 0.0016, 0.0076)
-        t3 = blk(*T3, 0.0178, 0.0210, st, 0.00015)
-        carve(t3, [opening(cx + d, 0.0186, 0.0007, 0.0016, T3[2], mt('glass_lit'), st, 0.0004, arch=True) for d in (-0.0006, 0.0006)])
-        mould(*T3, 0.0204, CORN_S, st)
-        hip(cx - 0.0025, cx + 0.0025, 0.0011, 0.0081, 0.02102, 0.0046, rt, ridge=0.25, courses=5, caps=rt, fascia=mt('red_tile_shadow'))
-        rl = (0.0070 / 2) * 0.25
-        strut((cx, 0.0046, 0.0256), (cx, 0.0046, 0.0259), 0.00008, mt('copper'), 4)
-        sphere((cx, 0.0046, 0.02595), 0.00014, mt('copper_patina'), 8, 4)
+        cx = s * 0.0078; A = around(cx - 0.0031, cx + 0.0031, 0.0004, 0.0146); B = around(cx - 0.0026, cx + 0.0026, 0.0010, 0.0082); C = around(cx - 0.0020, cx + 0.0020, 0.0016, 0.0076)
+        stack(K, [A(0, 0.0005), A(0, GROUND), A(0, 0.0140), A(0.0004, 0.0143), A(0.0004, 0.0146)], st, 'roof_flat')
+        stack(K, [B(0, 0.0146), B(0, 0.0174), B(0.0004, 0.0177), B(0.0004, 0.0180)], st, st)
+        stack(K, [C(0, 0.0180), C(0, 0.0206), (cx - 0.0025, cx + 0.0025, 0.0011, 0.0081, 0.0207)], [st, st])
+        stack(K, [(cx - 0.0025, cx + 0.0025, 0.0011, 0.0081, 0.0207)] + hiprects(cx - 0.0025, cx + 0.0025, 0.0011, 0.0081, 0.02102, 0.0046, 0.25, (0, 0.5, 1)), ['red_tile_shadow', rt, rt])
+        stack(K, [(cx - 0.00016, cx + 0.00016, 0.0046 - 0.00016, 0.0046 + 0.00016, 0.0255), (cx, cx, 0.0046, 0.0046, 0.0261)], 'copper')
+        xe = cx + 0.0031 - 0.0009 if s > 0 else cx - 0.0031; band(K, xe, xe + 0.0009, 0.0010, 0.0140, 0.0004 - PROUD / 2, tr)   # the quoins, as one strip
+        pane(K, cx, 0.0016, 0.0022, 0.0030, 0.0004, 'glass_dark', tr, arch=True)
+        pane(K, cx, 0.0062, 0.0012, 0.0074, 0.0004, up(), tr, f=0.0002)
+        pane(K, cx, 0.0154, 0.0012, 0.0018, 0.0010, up(), tr, f=0.0002)
+        for d in (-0.0006, 0.0006): pane(K, cx + d, 0.0186, 0.0008, 0.0016, 0.0016, 'glass_lit')
+    house(K)
 
 def bh_buckstaff():
-    """1912: seven bays between pilasters, brass paterae frieze, raised attic parapet with a central medallion."""
-    cb, st, tr, br = mt('cream_brick'), mt('stucco'), mt('stone_trim'), mt('brass')
-    up = glazing(17)
-    X, Y0, Y1 = 0.0101, 0.0010, 0.0133
-    tb(-0.0108, 0.0108, 0.0, 0.0140, 0.0, 0.0005, tr, 0.00015)
-    mould(-X, X, Y0, Y1, 0.0005, PLINTH, tr)
-    body = blk(-X, X, Y0, Y1, 0.0005, 0.0106, cb, 0.0002)
-    bays = [-0.0084 + b * 0.0028 for b in range(7)]
-    cuts = [opening(x, 0.0072, 0.0016, 0.0024, Y0, up(), st, sill=tr, mull=mt('sash'), hood=st) for x in bays]
-    cuts += [opening(x, 0.0020, 0.0018, 0.0032, Y0, mt('glass_dark'), st, sill=tr, mull=mt('sash')) for b, x in enumerate(bays) if b != 3]
-    cuts.append(opening(0, 0.0005, 0.0020, 0.0046, Y0, mt('glass_lit'), st, 0.0006, arch=True, mull=mt('sash'), key=st))
-    carve(body, cuts)
-    for k in range(8):                                                             # pilasters: base, shaft, capital
-        x = -0.0098 + k * 0.0028
-        tb(x - 0.0005, x + 0.0005, Y0 - 0.0005, Y0 + 0.0001, 0.0005, 0.0013, tr)
-        tb(x - 0.00034, x + 0.00034, Y0 - 0.00034, Y0 + 0.0001, 0.0013, 0.0098, st, 0.00004)
-        tb(x - 0.0005, x + 0.0005, Y0 - 0.0005, Y0 + 0.0001, 0.0098, 0.0104, st)
-    tb(-0.0015, 0.0015, Y0 - 0.0004, Y0 + 0.0001, 0.0056, 0.0062, br, 0.00004)     # brass plaque over the door
-    mould(-X, X, Y0, Y1, 0.0104, BELT, st)
-    tb(-X - 0.0001, X + 0.0001, Y0 - 0.0001, Y1 + 0.0001, 0.0107, 0.0120, st, 0.00005)   # frieze
-    for x in bays: medallion(x, 0.01135, 0.00042, Y0 - 0.0001, br)
-    mould(-X, X, Y0, Y1, 0.0120, CORNICE, st)
-    zc = 0.0120 + 0.00085
-    tb(-0.0104, 0.0104, Y0, Y0 + 0.0008, zc, 0.0150, cb, 0)                        # attic
-    for x in (-0.0070, 0.0070): tb(x - 0.0022, x + 0.0022, Y0 - 0.0001, Y0 + 0.0001, 0.0134, 0.0144, st, 0.00004)   # attic panels
-    tb(-0.0106, 0.0106, Y0 - 0.00016, Y0 + 0.00096, 0.0150, 0.0154, st)
-    tb(-0.0045, 0.0045, Y0, Y0 + 0.0008, 0.0154, 0.0175, cb, 0)
-    tb(-0.0047, 0.0047, Y0 - 0.00016, Y0 + 0.00096, 0.0175, 0.0180, st)
-    medallion(0, 0.0164, 0.00065, Y0, br)
-    for x in (-0.0028, 0.0028): disc_y(x, 0.0164, 0.0003, Y0 - 0.00012, Y0 + 0.0001, br, 8)
-    parapet_ring(-0.0104, 0.0104, Y0 + 0.0008, Y1, zc, 0.0138, 0.0007, cb)
-    ring_coping(-0.0104, 0.0104, Y0 + 0.0008, Y1, 0.0138, 0.0141, 0.0007, st)
-    tb(-0.0099, 0.0099, Y0 + 0.0008, Y1 - 0.0005, zc, zc + 0.0002, mt('roof_flat'), 0)
-    roof_box(-0.0035, 0.0035, 0.0075, 0.0120, zc + 0.0002, 0.0158, st, mt('roof_flat'))   # penthouse
-    tb(-0.0026, 0.0026, 0.0080, 0.0115, 0.0160, 0.0163, mt('glass_dark'), 0.00005)        # skylight on it
-    skylight(-0.0072, 0.0090, zc + 0.0002, 0.0034, 0.0040); skylight(0.0072, 0.0090, zc + 0.0002, 0.0034, 0.0040)
-    vents([(-0.0080, 0.0040), (0.0082, 0.0120)], zc + 0.0002)
+    """1912: seven bays between pilasters, brass paterae frieze, raised attic parapet with a central medallion. Its roof read least from above:
+    the deck is dark between pale parapets, and the attic carries its brass on top as well as on its face."""
+    K = []; up = glaze(17); cb, st, tr, br = 'cream_brick', 'stucco', 'stone_trim', 'brass'
+    X, Y0, Y1 = 0.0101, 0.0010, 0.0133; R = around(-X, X, Y0, Y1); zc = 0.01285
+    stack(K, [(-0.0108, 0.0108, 0.0, 0.0140, 0.0), (-0.0108, 0.0108, 0.0, 0.0140, 0.0005), R(0, 0.0005), R(0, GROUND), R(0, 0.0107), R(0.0001, 0.0107), R(0.0001, 0.0120),
+              R(0.0007, 0.0124), R(0.0007, zc), R(0.0003, zc), R(0.0003, 0.0138), R(0.00044, 0.0138), R(0.00044, 0.0141), R(-0.00054, 0.0141), R(-0.00054, zc)],
+          [tr, tr, cb, cb, st, st, st, st, st, cb, st, st, st, cb], 'roof_dark')
+    for x in [-0.0084 + b * 0.0028 for b in range(7)]:
+        pane(K, x, 0.0072, 0.0016, 0.0024, Y0, up(), st, f=0.0002)
+        if abs(x) > 0.001: pane(K, x, 0.0020, 0.0018, 0.0032, Y0, 'glass_dark', st, f=0.0002)
+        disc(K, x, 0.01135, 0.00046, Y0 - 0.0003, br)
+    pane(K, 0, 0.0005, 0.0020, 0.0046, Y0, 'glass_lit', st, arch=True)
+    for k in range(8): pier(K, -0.0098 + k * 0.0028 - 0.00034, -0.0098 + k * 0.0028 + 0.00034, Y0 - 0.0004, Y0, 0.0005, 0.0104, st)   # pilasters
+    band(K, -0.0015, 0.0015, 0.0056, 0.0062, Y0 - 0.0003, br)                                              # brass plaque over the door
+    P, Q = around(-0.0104, 0.0104, Y0, Y0 + 0.0008), around(-0.0045, 0.0045, Y0, Y0 + 0.0008)
+    stack(K, [P(0, zc), P(0, 0.0150), P(0.00016, 0.0150), P(0.00016, 0.0154)], [cb, st, st], st)           # attic, its raised middle, and the brass
+    for x in (-0.0070, 0.0070): band(K, x - 0.0022, x + 0.0022, 0.0134, 0.0144, Y0 - PROUD, br)
+    stack(K, [Q(0, 0.0154), Q(0, 0.0175), Q(0.00016, 0.0175), Q(0.00016, 0.0180)], [cb, br, br], br)
+    disc(K, 0, 0.0164, 0.0009, Y0 - 0.0002, br, 8)
+    for x in (-0.0028, 0.0028): disc(K, x, 0.0164, 0.00045, Y0 - 0.0002, br)
+    hatch(K, -0.0035, 0.0035, 0.0075, 0.0120, zc, 0.0158, st, 'roof_flat')                                 # penthouse, and the skylight on it
+    box(K, -0.0026, 0.0026, 0.0080, 0.0115, 0.0160, 0.0163, 'glass_dark')
+    skylight(K, -0.0072, 0.0090, zc, 0.0034, 0.0040); skylight(K, 0.0072, 0.0090, zc, 0.0034, 0.0040)
+    vents(K, [(-0.0080, 0.0040), (0.0082, 0.0120)], zc)
+    house(K)
 
 def bh_lamar():
     """1923: the simplest. Five tall bays between plain pilasters, flat parapet with red tile coping, tile pent over the door."""
-    st, tr, rt = mt('stucco'), mt('stone_trim'), mt('red_tile')
-    up = glazing(18)
-    X, Y0, Y1 = 0.0099, 0.0011, 0.0123
-    tb(-0.0106, 0.0106, 0.0, 0.0130, 0.0, 0.0005, tr, 0.00015)
-    mould(-X, X, Y0, Y1, 0.0005, PLINTH, tr)
-    body = blk(-X, X, Y0, Y1, 0.0005, 0.0112, st, 0.0002)
-    bays = [-0.00768 + b * 0.00384 for b in range(5)]
-    cuts = [opening(x, 0.0068, 0.0022, 0.0033, Y0, up(), st, sill=tr, mull=mt('sash')) for x in bays]
-    cuts += [opening(x, 0.0020, 0.0022, 0.0033, Y0, mt('glass_dark'), st, sill=tr, mull=mt('sash')) for b, x in enumerate(bays) if b != 2]
-    cuts.append(opening(0, 0.0005, 0.0024, 0.0046, Y0, mt('glass_lit'), st, 0.0006, mull=mt('sash')))
-    carve(body, cuts)
-    for k in range(6):
-        x = -0.0096 + k * 0.00384
-        tb(x - 0.0004, x + 0.0004, Y0 - 0.0003, Y0 + 0.0001, 0.0010, 0.0108, st, 0.00004)
-    mould(-X, X, Y0, Y1, 0.0060, BELT, st)
-    pent(-0.0021, 0.0021, 0.0002, Y0, 0.0058, 0.0066, rt, 2)                       # tile pent over the door
-    for s in (-1, 1): prism_yz([(Y0, 0.0052), (Y0, 0.0060), (0.0004, 0.0058)], s * 0.0018 - 0.0001, s * 0.0018 + 0.0001, st, 'bracket')
-    mould(-X, X, Y0, Y1, 0.0108, CORN_S, st)
-    zc = 0.0108 + 0.00062
-    parapet_ring(-0.0100, 0.0100, Y0, Y1, zc, 0.0130, 0.0008, st)
-    for (x0, x1, y0, y1) in ((-0.0102, 0.0102, Y0 - 0.0002, Y0 + 0.001), (-0.0102, 0.0102, Y1 - 0.001, Y1 + 0.0002),
-                             (-0.0102, -0.0090, Y0 + 0.001, Y1 - 0.001), (0.0090, 0.0102, Y0 + 0.001, Y1 - 0.001)):
-        hip(x0, x1, y0, y1, 0.0130, 0.0007, rt, ridge=0.9, courses=2, caps=rt)
-    tb(-0.0092, 0.0092, Y0 + 0.0008, Y1 - 0.0008, zc, zc + 0.0002, mt('roof_flat'), 0)
-    roof_box(0.0040, 0.0066, 0.0070, 0.0094, zc + 0.0002, 0.0128, st, mt('roof_flat'))
-    skylight(-0.0040, 0.0068, zc + 0.0002, 0.0060, 0.0030)
-    vents([(-0.0078, 0.0040), (0.0078, 0.0108), (0.0010, 0.0110)], zc + 0.0002)
+    K = []; up = glaze(18); st, tr, rt = 'stucco', 'stone_trim', 'red_tile'
+    X, Y0, Y1 = 0.0099, 0.0011, 0.0123; R = around(-X, X, Y0, Y1); zc = 0.01142
+    stack(K, [(-0.0106, 0.0106, 0.0, 0.0130, 0.0), (-0.0106, 0.0106, 0.0, 0.0130, 0.0005), R(0, 0.0005), R(0, GROUND), R(0, 0.0108), R(0.0004, 0.0111), R(0.0004, zc), R(0.0001, zc), R(0.0001, 0.0130),
+              R(0.0003, 0.0130), R(-0.0003, 0.0137), R(-0.0009, 0.0130), R(-0.0007, 0.0130), R(-0.0007, zc)], [tr, tr, st, st, st, st, st, st, rt, rt, rt, rt, st], 'roof_flat')
+    for b in range(5):
+        x = -0.00768 + b * 0.00384
+        pane(K, x, 0.0068, 0.0022, 0.0033, Y0, up(), tr)
+        if b != 2: pane(K, x, 0.0020, 0.0022, 0.0033, Y0, 'glass_dark', tr)
+    pane(K, 0, 0.0005, 0.0024, 0.0046, Y0, 'glass_lit', tr)
+    for k in range(6): pier(K, -0.0096 + k * 0.00384 - 0.0004, -0.0096 + k * 0.00384 + 0.0004, Y0 - 0.0003, Y0, 0.0005, 0.0108, st)
+    K.append((((-0.0021, 0.0002, 0.0058), (0.0021, 0.0002, 0.0058), (0.0021, Y0, 0.0066), (-0.0021, Y0, 0.0066)), rt))   # tile pent over the door
+    band(K, -0.0021, 0.0021, 0.0055, 0.0058, 0.0002, 'red_tile_shadow')
+    hatch(K, 0.0040, 0.0066, 0.0070, 0.0094, zc, 0.0128, st, 'roof_flat')
+    skylight(K, -0.0040, 0.0068, zc, 0.0060, 0.0030)
+    vents(K, [(-0.0078, 0.0040), (0.0078, 0.0108), (0.0010, 0.0110)], zc)
+    house(K)
+
+# What the Row's materials become: two in all, the colours in the vertices. Glossy: tile, metal, glass; everything else is matte. The lit glass stays
+# a material of its own, because the game lights each house's windows (glass_lit).
+ROW_GLOSS = {'red_tile', 'red_tile_shadow', 'green_tile', 'dome_buff', 'dome_tan', 'dome_cream', 'dome_ochre', 'turquoise_tile', 'copper', 'copper_patina', 'bronze', 'brass', 'gold',
+             'skylight_cobalt', 'skylight_amber', 'glass_dark'}
+AO_DIRS = [(math.cos(i * 2.399963) * math.sqrt(1 - z * z), math.sin(i * 2.399963) * math.sqrt(1 - z * z), z) for i, z in ((i, 1 - (i + 0.5) / 24) for i in range(24))]   # 24 ways up and out, spread evenly
+
+def bake(ob, reach=0.003, dark=0.5):
+    """Colour times shade into the vertices (COLOR_0), and the materials down to bh_body, bh_gloss and glass_lit. The shade is the ground's, as add_ao
+    gives it, times what stands close by: the share of 24 directions round the face that meet the house within `reach`."""
+    from mathutils.bvhtree import BVHTree
+    me = ob.data; old = [m.name for m in me.materials]
+    tree = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices for p in me.polygons])
+    ca = me.color_attributes.new('Col', 'FLOAT_COLOR', 'CORNER'); me.color_attributes.active_color = ca
+    body, gloss, lit = mat('bh_body', '#ffffff', 0, 0.8), mat('bh_gloss', '#ffffff', 0, 0.3), mt('glass_lit')
+    slot = []
+    for p in me.polygons:
+        name = old[p.material_index]; base = srgb(M[name][0]); n = p.normal; c = Vector(p.center)
+        t1 = n.orthogonal().normalized(); t2 = n.cross(t1)
+        for li in p.loop_indices:
+            if name in NO_AO: k = 1.0
+            else:
+                v = me.vertices[me.loops[li].vertex_index].co; at = v.lerp(c, 0.12) + n * 0.00004
+                hit = sum(1 for x, y, z in AO_DIRS if tree.ray_cast(at, t1 * x + t2 * y + n * z, reach)[0] is not None)
+                t = min(1.0, v.z / GROUND); k = (0.5 + 0.5 * t * t * (3 - 2 * t)) * (1 - dark * hit / len(AO_DIRS))
+            ca.data[li].color = (1, 1, 1, 1) if name == 'glass_lit' else (base[0] * k, base[1] * k, base[2] * k, 1.0)
+        slot.append(2 if name == 'glass_lit' else 1 if name in ROW_GLOSS else 0)
+    me.materials.clear()
+    for m in (body, gloss, lit): me.materials.append(m)
+    me.polygons.foreach_set('material_index', slot); me.update()
 
 # ---------- 2. Hot Springs Mountain Tower (origin base centre) ----------
 # The Mountain Tower at its full height (level 3), in real millimetres: the base with its legs, three sections of mast that slide down inside one
@@ -938,12 +873,13 @@ def spinner():
     return [bracket, plate]
 
 # (name, builder, most triangles, most KB of GLB): over either, the export fails
-MODELS = [('bh_superior', bh_superior, 5000, 140), ('bh_hale', bh_hale, 5000, 120), ('bh_maurice', bh_maurice, 5000, 140),
-          ('bh_fordyce', bh_fordyce, 5000, 210), ('bh_quapaw', bh_quapaw, 5000, 160), ('bh_ozark', bh_ozark, 5000, 180),
-          ('bh_buckstaff', bh_buckstaff, 5000, 230), ('bh_lamar', bh_lamar, 5000, 110), ('tower', tower, 4000, 110),
+MODELS = [('bh_superior', bh_superior, 800, 24), ('bh_hale', bh_hale, 800, 20), ('bh_maurice', bh_maurice, 800, 22),
+          ('bh_fordyce', bh_fordyce, 800, 26), ('bh_quapaw', bh_quapaw, 800, 40), ('bh_ozark', bh_ozark, 800, 32),
+          ('bh_buckstaff', bh_buckstaff, 800, 30), ('bh_lamar', bh_lamar, 800, 22), ('tower', tower, 4000, 110),
           ('arlington', arlington, 6000, 220), ('vapors', vapors, 6000, 160), ('bumper', bumper, 2000, 48),
           ('flipper', flipper, 2000, 52), ('spinner', spinner, 1000, 14)]
 AO_MODELS = {'bh_superior', 'bh_hale', 'bh_maurice', 'bh_fordyce', 'bh_quapaw', 'bh_ozark', 'bh_buckstaff', 'bh_lamar', 'arlington', 'vapors'}
+ROW = {m[0] for m in MODELS if m[0].startswith('bh_')}   # these get bake() in place of add_ao()
 UV_PARTS = {'bumper': 'bumper_cap', 'spinner': 'spinner_plate', 'vapors': 'sign_panel', 'flipper': 'flipper_body'}   # the game's code puts a picture on these: they must carry UVs that fill 0..1
 NO_AO = {'glass_lit', 'glass_dark', 'neon_turquoise', 'neon_coral', 'sign_panel', 'skylight_cobalt', 'skylight_amber'}
 
@@ -1030,7 +966,8 @@ def build():
         clear()
         res = fn()
         objs = res if res else [finalize(name)]
-        if name in AO_MODELS: add_ao(objs[0])
+        if name in ROW: bake(objs[0])
+        elif name in AO_MODELS: add_ao(objs[0])
         tris = 0
         for o in objs: o.data.calc_loop_triangles(); tris += len(o.data.loop_triangles)
         print('built %-14s %5d tris' % (name, tris))

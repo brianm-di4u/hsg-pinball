@@ -104,7 +104,7 @@ function model(name, file = path.join(GAME, 'art-src', 'models', name + '.glb'))
     const a = j.accessors[i], v = j.bufferViews[a.bufferView], k = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type], [size, get, one] = { 5120: [1, 'readInt8', 127], 5121: [1, 'readUInt8', 255], 5122: [2, 'readInt16LE', 32767], 5123: [2, 'readUInt16LE', 65535], 5126: [4, 'readFloatLE', 1] }[a.componentType];
     return Array.from({ length: a.count }, (_, q) => Array.from({ length: k }, (_, c) => bin[get]((v.byteOffset || 0) + (a.byteOffset || 0) + q * (v.byteStride || k * size) + c * size) / (a.normalized ? one : 1)));
   };
-  const parts = j.nodes.filter((q) => q.mesh != null).flatMap((q) => j.meshes[q.mesh].primitives.map((p) => ({ node: q.name, mat: j.materials[p.material].name, tris: j.accessors[p.indices].count / 3, prim: p, normals: num(p.attributes.NORMAL), colors: p.attributes.COLOR_0 == null ? null : num(p.attributes.COLOR_0), pts: num(p.attributes.POSITION).map(([x, y, z]) => { const t = q.translation || [0, 0, 0]; return [(x + t[0]) * 1000, -(z + t[2]) * 1000, (y + t[1]) * 1000]; }) })));
+  const parts = j.nodes.filter((q) => q.mesh != null).flatMap((q) => j.meshes[q.mesh].primitives.map((p) => ({ node: q.name, mat: j.materials[p.material].name, tris: j.accessors[p.indices].count / 3, ids: num(p.indices).map((r) => r[0]), prim: p, normals: num(p.attributes.NORMAL), colors: p.attributes.COLOR_0 == null ? null : num(p.attributes.COLOR_0), pts: num(p.attributes.POSITION).map(([x, y, z]) => { const t = q.translation || [0, 0, 0]; return [(x + t[0]) * 1000, -(z + t[2]) * 1000, (y + t[1]) * 1000]; }) })));
   const pts = parts.flatMap((p) => p.pts);
   return { j, parts, bytes: b.length, tris: parts.reduce((s, p) => s + p.tris, 0), span: [0, 1, 2].map((k) => [Math.min(...pts.map((p) => p[k])), Math.max(...pts.map((p) => p[k]))]) };
 }
@@ -146,4 +146,85 @@ export const modelTests = [
   },
 ];
 
-export const tests = [...artTests, ...modelTests];
+/** The top of a model (mm) over each of `n` strips of its front, from x = lo to hi: its roofline as a row of heights. */
+function roofline(m, lo, hi, n) {
+  const out = Array(n).fill(0);
+  for (const t of m.parts.flatMap(trisOf)) for (let e = 0; e < 3; e++) { const a = t.p[e], b = t.p[(e + 1) % 3]; for (let s = 0; s <= 24; s++) { const u = s / 24, i = Math.floor((a[0] + (b[0] - a[0]) * u - lo) / (hi - lo) * n); if (i >= 0 && i < n) out[i] = Math.max(out[i], a[2] + (b[2] - a[2]) * u); } }
+  return out;
+}
+/** The triangles of a part: their points, their colour (the middle of the three) and which way they face. */
+function trisOf(p) {
+  const out = [];
+  for (let i = 0; i < p.ids.length; i += 3) {
+    const v = [0, 1, 2].map((k) => p.ids[i + k]), [a, b, c] = v.map((k) => p.pts[k]), u = b.map((q, k) => q - a[k]), w = c.map((q, k) => q - a[k]), n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], L = Math.hypot(...n);
+    out.push({ p: [a, b, c], area: L / 2, up: L ? n[2] / L : 0, out: L ? -n[1] / L : 0, color: p.colors ? [0, 1, 2].map((k) => (p.colors[v[0]][k] + p.colors[v[1]][k] + p.colors[v[2]][k]) / 3) : null });
+  }
+  return out;
+}
+// the roofline of each house before it was made low-poly (c1f74bb), in 1 mm strips: what is recognised, from the Historic American Buildings Survey
+const ROOFLINE = {
+  superior: [0, 13.5, 13.5, 13.5, 13.5, 13.5, 13.5, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 13.5, 13.5, 13.5, 13.5, 13.5, 13.5, 0],
+  hale: [0, 11.7, 12.3, 12.9, 13.5, 14.1, 14.7, 15.2, 15.5, 15.5, 15.5, 15.5, 15.5, 15.5, 15.5, 15.5, 15.2, 16, 16, 13.5, 12.9, 12.3, 11.7, 0],
+  maurice: [0, 14.7, 15.4, 16.2, 16.9, 17.6, 17.6, 17.6, 17.6, 18, 18, 18, 18, 18, 18, 17.6, 17.6, 17.6, 17.6, 16.9, 16.2, 15.4, 14.7, 0],
+  fordyce: [0, 16.7, 18.5, 20, 18.8, 17, 16.7, 16.8, 17.5, 18.2, 18.7, 18.7, 18.7, 18.7, 18.2, 17.5, 16.8, 16.7, 17.1, 18.9, 20, 18.4, 16.7, 0],
+  quapaw: [10.1, 12.2, 12.2, 12.4, 12.2, 14.8, 17, 18.1, 18.8, 23.5, 25, 30, 30, 25, 23.5, 18.8, 18.1, 17, 14.8, 12.2, 12.4, 12.2, 12.2, 10.1],
+  ozark: [14.6, 21.7, 23.6, 25.3, 26.1, 24.3, 22.4, 18, 13.3, 13.8, 13.9, 13.9, 13.9, 13.9, 13.8, 13.3, 18, 22.4, 24.3, 26.1, 25.5, 23.6, 21.7, 14.6],
+  buckstaff: [0, 15.4, 15.4, 15.4, 15.4, 15.4, 15.4, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 15.4, 15.4, 15.4, 15.4, 15.4, 15.4, 0],
+  lamar: [0, 13.4, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.4, 0],
+};
+const HUE = { red: ([r, g, b]) => r > 3 * g && r > 3 * b, green: ([r, g, b]) => g > 1.5 * r && g > 1.3 * b, blue: ([r, g, b]) => b > 3 * r, amber: ([r, g, b]) => r > 1.5 * g && g > 4 * b, brass: ([r, g, b]) => r > 1.4 * g && r < 2.2 * g && g > 4 * b, turquoise: ([r, g, b]) => g > 4 * r && b > 4 * r, pale: ([r, g, b]) => b > 0.3 && r < 1.8 * b, dark: ([r, g, b]) => r < 0.12 && g < 0.13 && b < 0.14 };
+// what each roof shows from above: the share of what faces up, at least
+const ROOF = { superior: { green: 0.02 }, hale: { red: 0.5 }, maurice: { green: 0.3 }, fordyce: { red: 0.3, blue: 0.04, amber: 0.03 }, quapaw: { pale: 0.1 }, ozark: { red: 0.1 }, buckstaff: { brass: 0.02, dark: 0.3 }, lamar: { red: 0.04 } };
+
+export const rowTests = [
+  {
+    name: 'W3-S4-01 (CD-WF3-01) Bathhouse Row is a low-poly kit: 800 triangles a house, 5,500 in all, three draw parts each (matte, gloss and its own lit glass), its colours in the vertices, no UVs',
+    node: true,
+    async run(t) {
+      let tris = 0, prims = 0;
+      for (const h of Object.keys(ROOFLINE)) {
+        const m = model('bh_' + h); tris += m.tris; prims += m.parts.length;
+        t.expect(m.tris <= 800 && m.bytes <= 40 * 1024, `${h}: ${m.tris} triangles, ${m.bytes} bytes`);
+        t.equal(m.parts.map((p) => p.mat).sort(), ['bh_body', 'bh_gloss', 'glass_lit'], h + ': its parts');
+        t.expect(m.parts.every((p) => p.prim.attributes.TEXCOORD_0 == null) && !m.j.textures && !m.j.images, h + ': no UVs and no pictures');
+        for (const p of m.parts) t.expect(p.mat === 'glass_lit' ? p.colors === null : p.colors && new Set(p.colors.map(String)).size > 5, `${h} ${p.mat}: ` + (p.mat === 'glass_lit' ? 'its colour is the material\'s' : 'many colours in the vertices'));
+        t.expect(m.j.materials.filter((q) => /^bh_/.test(q.name)).every((q) => (q.pbrMetallicRoughness.baseColorFactor || [1, 1, 1]).slice(0, 3).every((v) => v === 1) && !(q.extensions || {}).KHR_materials_clearcoat), h + ': the material itself is white and plain, so the two are the same in all eight');
+      }
+      t.log(`${tris} triangles in ${prims} draw parts`);
+      t.expect(tris <= 5500 && prims <= 24, `${tris} triangles in ${prims} parts`);
+    },
+  },
+  {
+    name: 'W3-S4-01 (CD-WF3-02) the eight rooflines are the eight they were, no two alike, and each roof shows its own tile, glass or brass from above',
+    node: true,
+    async run(t) {
+      const lines = {};
+      for (const [h, was] of Object.entries(ROOFLINE)) {
+        const m = model('bh_' + h), now = (lines[h] = roofline(m, -12, 12, 24));
+        now.forEach((v, i) => t.expect(Math.abs(v - was[i]) <= 1, `${h}, strip ${i}: ${v.toFixed(1)} mm, it was ${was[i]}`));
+        t.expect(Math.abs(Math.max(...now) - Math.max(...was)) < 0.1, `${h}: as tall as it was: ${Math.max(...now).toFixed(2)}`);
+        const up = m.parts.flatMap(trisOf).filter((q) => q.up > 0.3 && q.color), all = up.reduce((s, q) => s + q.area, 0);
+        for (const [hue, least] of Object.entries(ROOF[h])) { const share = up.filter((q) => HUE[hue](q.color)).reduce((s, q) => s + q.area, 0) / all; t.expect(share >= least, `${h}: ${(100 * share).toFixed(1)}% of its roof is ${hue}`); }
+        if (h === 'quapaw') t.expect(m.parts.flatMap(trisOf).some((q) => q.color && HUE.turquoise(q.color)), 'quapaw: turquoise tile on its dome');
+        const lit = m.parts.find((p) => p.mat === 'glass_lit');
+        t.expect(trisOf(lit).some((q) => q.out > 0.5), h + ': lit windows on its front');
+      }
+      const names = Object.keys(lines);
+      names.forEach((a, i) => names.slice(i + 1).forEach((b) => t.expect(Math.max(...lines[a].map((v, k) => Math.abs(v - lines[b][k]))) > 0.5 || JSON.stringify(ROOF[a]) !== JSON.stringify(ROOF[b]), `${a} and ${b} are told apart`)));
+    },
+  },
+  {
+    name: 'W3-S4-01 (CD-WF3-01) the shade is baked: a wall is darker at the ground and under an eave or behind a parapet than in the open',
+    node: true,
+    async run(t) {
+      for (const h of Object.keys(ROOFLINE)) {
+        const b = model('bh_' + h).parts.find((p) => p.mat === 'bh_body'), lum = (i) => b.colors[i][0] + b.colors[i][1] + b.colors[i][2], at = (f) => { const l = b.pts.map((p, i) => (f(p, i) ? lum(i) : null)).filter((v) => v != null); return l.reduce((s, v) => s + v, 0) / Math.max(1, l.length); };
+        const wall = (p, i) => b.normals[i][2] < -0.9;   // the plain back wall: glTF's z is the front
+        t.expect(at((p, i) => wall(p, i) && p[2] < 0.61) < 0.75 * at((p, i) => wall(p, i) && Math.abs(p[2] - 3.2) < 0.1), h + ': the foot of its walls is in the ground\'s shade');
+        if (h === 'superior') t.expect(at((p, i) => b.normals[i][1] > 0.9 && Math.abs(p[2] - 11.45) < 0.05 && Math.abs(p[0]) < 9.5) < 0.85 * at((p, i) => b.normals[i][1] > 0.9 && Math.abs(p[2] - 12.7) < 0.05), h + ': its roof is darker behind the parapet than on top of the hatch, of the same colour');
+      }
+    },
+  },
+];
+
+export const tests = [...artTests, ...modelTests, ...rowTests];
