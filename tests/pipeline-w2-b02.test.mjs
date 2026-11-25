@@ -370,8 +370,8 @@ export const tests = [
         t.expect(run(dir).ok, 'the copy passes as it is');
         for (const [file, from, to, says] of [
           ['src/js/sim/labels.js', "'CENTRAL AVENUE', 40, 800", "'CENTRAL AVENUE', 40, 772", /CENTRAL AVENUE \(grown\) ↔ the spinner/],
-          ['src/js/gfx/hardware.js', 'scale: [1350, 1500, 1350]', 'scale: [1350, 2700, 1350]', /the tower is seen over the wire/],
-          ['src/js/gfx/hardware.js', 'deck: 1.35', 'deck: 1.8', /the tower is seen over the wire/],
+          ['src/js/gfx/hardware.js', 'scale: [1000, 1000, 1000], sections', 'scale: [1000, 1800, 1000], sections', /the tower is seen over the wire/],
+          ['src/js/gfx/hardware.js', 'scale: [1000, 1000, 1000], sections', 'scale: [1333, 1000, 1333], sections', /the tower is seen over the wire/],
           ['src/js/sim/lamps.js', "['laneA', 436]].forEach(([n, x]) => add(n, x, 935", "['laneA', 470]].forEach(([n, x]) => add(n, x, 893", /the turnaround covers insert laneA/],
           ['src/js/sim/labels.js', "['EXTRA BALL', VAP.x + 30, VAP.y - 140", "['EXTRA BALL', VAP.x - 30, VAP.y + 22", /EXTRA BALL.* ↔ the Vapors/],
         ]) {

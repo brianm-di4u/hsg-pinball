@@ -86,9 +86,10 @@ export function rampPosts(T) {
 }
 
 // Where the tall toys stand (table mm) and the scale of each model (thousandths: the models are in metres). The Mountain Tower is capped at 105 mm
-// so it is seen clear of the wire behind it, with its lit deck a third wider, which is what shows its height from above (it was 189 mm).
+// so it is seen clear of the wire behind it (it was 189 mm). It is made at that size, its deck wide, which is what shows its height from above; its
+// mast is `sections` of `step` mm, one raised a level from 0 to 3 (W3-S5-01).
 export const TOYS = {
-  tower: { x: 458, y: 487, scale: [1350, 1500, 1350], deck: 1.35, deckParts: ['deck_white', 'glass_lit', 'deck_floor', 'roof_dark'] },
+  tower: { x: 458, y: 487, scale: [1000, 1000, 1000], sections: 3, step: 16 },
   vapors: { x: 138, y: 585, back: 8, scale: [1250, 1250, 1250] },
   spinner: { x: 36, y: 700, scale: [1000, 1000, 1000], swing: 14, axle: 18 },
 };
@@ -103,6 +104,9 @@ export function flanges(T) {
     return { seg: s, half, a: [s.ax - ux * end, s.ay - uy * end], b: [s.bx + ux * end, s.by + uy * end], side: [[half, 0], [half, FLANGE.lip], [FLANGE.blade / 2, FLANGE.top]] };
   });
 }
+
+/** How far each section of the tower's mast, and then the deck and beacon over them, stand below their full height (mm), with the tower at a level (0 to 3, and between): a section rises out of the one below it, the lowest first. */
+export function towerDrops(level) { const { sections, step } = TOYS.tower, out = []; let d = 0; for (let k = 0; k < sections; k++) { d += step * (1 - Math.max(0, Math.min(1, level - k))); out.push(d); } return out; }
 
 /** A path's points with no more than `step` mm between them. */
 export function densify(pts, step) {

@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { K } from '../src/js/sim/physics.js';
-import { BUMPER_SKIRT } from '../src/js/gfx/view3d.js';
+import { TOYS, towerDrops } from '../src/js/gfx/hardware.js';
+import { BUMPER_SKIRT, MODE_ART } from '../src/js/gfx/view3d.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const T = compileTable(spec);
@@ -395,5 +396,52 @@ const bumperTests = [
   },
 ];
 rigTests.push(...bumperTests);
+const towerTests = [
+  {
+    name: 'W3-S5-01 the Mountain Tower is a base, three sections of mast, a deck and a beacon at their own size: at every level the sections stand in one another with no gap, never under the floor, and no taller than 105 mm',
+    node: true,
+    async run(t) {
+      const m = model('tower'), mast = ['tower_mast1', 'tower_mast2', 'tower_mast3'];
+      t.equal(Object.keys(m.nodes).sort(), ['tower_base', 'tower_beacon', 'tower_deck', ...mast], 'nodes');
+      t.equal(TOYS.tower.scale, [1000, 1000, 1000], 'it is placed at one scale');
+      const all = m.span();
+      t.expect(near(all[2][0], 0, 0.01) && all[2][1] <= 105.01 && all[2][1] > 104 && all[0][1] < 18, 'its size: ' + JSON.stringify(all));
+      const sp = Object.fromEntries(Object.keys(m.nodes).map((k) => [k, m.span(k)]));
+      for (const [a, b] of [['tower_base', mast[0]], [mast[0], mast[1]], [mast[1], mast[2]]]) t.expect(sp[b][0][1] < sp[a][0][1] && sp[b][1][1] < sp[a][1][1], b + ' is slimmer than ' + a + ', so it nests');
+      t.expect(near(m.nodes.tower_deck.at[1] * 1000, sp.tower_deck[2][0], 0.01), 'the deck turns and grows about its own foot');
+      t.equal(towerDrops(3), [0, 0, 0], 'level 3 is its full height');
+      const height = [];
+      for (let lv = 0; lv <= 3.001; lv += 0.25) {
+        const d = towerDrops(lv), at = (k) => sp[k][2].map((v) => v - (k === 'tower_base' ? 0 : d[Math.min(2, [...mast, 'tower_deck', 'tower_beacon'].indexOf(k))]));
+        const chain = ['tower_base', ...mast, 'tower_deck', 'tower_beacon'].map(at);
+        chain.forEach(([lo, hi], i) => { t.expect(lo >= -0.001, 'level ' + lv + ': nothing under the floor: ' + lo.toFixed(2)); if (i) t.expect(lo <= chain[i - 1][1] + 0.01 && hi >= chain[i - 1][1] - 3, `level ${lv}: part ${i} starts inside the one below and ends no lower: ${lo.toFixed(1)} to ${hi.toFixed(1)} over ${chain[i - 1][1].toFixed(1)}`); });
+        if (Number.isInteger(lv)) height.push(Math.max(...chain.map((c) => c[1])));
+      }
+      t.expect(height.every((h, i) => !i || near(h - height[i - 1], 16, 0.01)), 'a section of 16 mm a level: ' + height.map((h) => h.toFixed(1)));
+    },
+  },
+  {
+    name: 'W3-S5-01 in the game the tower rises a section a level, is never stretched, and its beacon lights with it; reduced motion goes straight there',
+    async run(t) {
+      await still(t);
+      const set = async (lv) => { await t.game('setState', { features: { towerLevel: lv } }); await t.page.waitForFunction((want) => Math.abs(window.__game.modeInfo().tower.level - want) < 0.003, lv, { timeout: 15000 }); await t.waitFrames(2); return (await t.game('modeInfo')).tower; };
+      const list = [];
+      for (const lv of [0, 1, 2, 3]) {
+        const i = await set(lv); list.push(i);
+        t.expect(i.scales.every(([a, b, c]) => near(a, b, 1e-6) && near(b, c, 1e-6)), 'level ' + lv + ': the same scale every way: ' + JSON.stringify(i.scales));
+        t.expect(i.scales.slice(0, 4).every(([a], k) => near(a, k ? 1 : 1000, 1e-6)) && near(i.scales[4][0], MODE_ART.towerDeck[lv], 0.002), 'level ' + lv + ': the lattice at its own size, the deck a little smaller below level 3');
+        const d = towerDrops(lv); t.expect([...d, d[2], d[2]].every((v, k) => near(i.down[k], v, 0.06)), 'level ' + lv + ': sections, deck and beacon down ' + i.down);
+        t.expect(i.low > -0.05, 'level ' + lv + ': nothing under the floor: ' + i.low);
+        await t.game('act', 'camera', { x: 460, y: 500, z: 40, dist: 420, pitch: 0.75, yaw: -0.3 }); await t.waitFrames(3); await shot(t, 'w3-s5-01-tower-' + lv); await t.game('act', 'camera', 'full');
+      }
+      t.expect(list.every((q, i) => !i || (q.height > list[i - 1].height + 12 && q.beacon[0] > list[i - 1].beacon[0])), 'taller and its beacon brighter at each level: ' + list.map((q) => q.height + '/' + q.beacon[0].toFixed(2)));
+      t.expect(near(list[0].beacon[0], 0, 0.01) && list[3].beacon[0] > 2 && list[3].height < 106, 'dark at 0, shining at 3');
+      await t.game('applySettings', { motion: 'reduced' }); await t.game('setState', { features: { towerLevel: 1 } }); await t.waitFrames(4);
+      const r = (await t.game('modeInfo')).tower;
+      t.expect(near(r.level, 1, 0.001) && near(r.down[2], towerDrops(1)[2], 0.01), 'reduced motion: at its level at once');
+    },
+  },
+];
+rigTests.push(...towerTests);
 
 export const tests = [...lifeTests, ...tierTests, ...artTests, ...rigTests];

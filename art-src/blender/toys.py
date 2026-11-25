@@ -5,7 +5,8 @@
 #   - one GLB per model: <out>/<name>.glb, transforms applied; origin as noted per model
 #   - materials are solid Principled BSDF colours (sRGB hex from research/town-content.md), no image textures
 #   - names the code drives: glass_lit, glass_dark, neon_turquoise, neon_coral, sign_panel, bumper_body,
-#     bumper_cap (top face UV disc 0..1), flipper_body (planar UV 0..1 from above), flipper_rubber, spinner_plate (UV 0..1 both faces)
+#     bumper_cap (top face UV disc 0..1), flipper_body (planar UV 0..1 from above), flipper_rubber, spinner_plate (UV 0..1 both faces),
+#     beacon
 # After building, every GLB is re-read (JSON + binary) and checked: node names, material names, triangles, bounds.
 # Then the GLBs are re-imported into a clean scene and rendered as a contact sheet: <out>/preview.png.
 import bpy, bmesh, math, os, sys, json, struct, random
@@ -68,7 +69,7 @@ M = {  # name: (hex, metallic, roughness, coat, emission, alpha)
     'bumper_base': ('#141414', 0, 0.4), 'chrome': ('#E6E8EA', 1, 0.12),
     'bumper_body': ('#F4EEDC', 0, 0.25, 0, 0, 0.8), 'bumper_cap': ('#F3EFE6', 0, 0.35, 0.4),
     'flipper_body': ('#F5F3EE', 0, 0.3, 0.5), 'flipper_rubber': ('#C8202A', 0, 0.65),
-    'spinner_plate': ('#E9E6DF', 0.3, 0.35),
+    'spinner_plate': ('#E9E6DF', 0.3, 0.35), 'beacon': ('#D9A640', 0, 0.35),
 }
 def mt(name):
     p = list(M[name]) + [None, 0, 0.5, 0, 0, 1.0][len(M[name]):]
@@ -664,7 +665,24 @@ def bh_lamar():
     vents([(-0.0078, 0.0040), (0.0078, 0.0108), (0.0010, 0.0110)], zc + 0.0002)
 
 # ---------- 2. Hot Springs Mountain Tower (origin base centre) ----------
+# The Mountain Tower at its full height (level 3), in real millimetres: the base with its legs, three sections of mast that slide down inside one
+# another and the legs, the observation deck (its origin at its foot) and the beacon on its antenna. The game raises a section a level; nothing is stretched.
+TOWER_XY, TOWER_Z, TOWER_DECK = 1.35, 1.5, 1.35   # the drawing below to the table's size; the deck and what stands on it a third wider again
+TOWER_WIDE = {'deck_white', 'glass_lit', 'deck_floor', 'roof_dark'}
+def native(ob, foot=0.0):
+    me = ob.data
+    wide = {v for p in me.polygons if me.materials[p.material_index].name in TOWER_WIDE for v in p.vertices}
+    for v in me.vertices:
+        k = TOWER_XY * (TOWER_DECK if v.index in wide else 1)
+        v.co = (v.co.x * k, v.co.y * k, (v.co.z - foot) * TOWER_Z)
+    me.update(); ob.location = (0, 0, foot * TOWER_Z)
+    return ob
+
 def tower():
+    parts = {}
+    def part(name):   # everything made since the last call is this node
+        seen = {o for l in parts.values() for o in l}
+        parts[name] = [o for o in bpy.context.scene.objects if o.type == 'MESH' and o not in seen]
     st, cc, wh = mt('tower_steel'), mt('concrete'), mt('deck_white')
     C = [(1, 1), (-1, 1), (-1, -1), (1, -1)]
     Z0, Z1 = 0.018, 0.050
@@ -680,18 +698,25 @@ def tower():
         strut(leg(*b, 0.0012), leg(*a, 0.0085), 0.00022, st, 4)
         strut(leg(*a, 0.0085), leg(*b, Z0), 0.00022, st, 4)
         strut(leg(*b, 0.0085), leg(*a, Z0), 0.00022, st, 4)
-    blk(-0.0011, 0.0011, -0.0011, 0.0011, 0.0, 0.0500, cc)   # elevator core
     col = lambda sx, sy, z: (sx * hw(z), sy * hw(z), z)
-    for sx, sy in C: strut(col(sx, sy, Z0), col(sx, sy, Z1), 0.00042, st, 6)
-    n = 8
+    n = 9
     zs = [Z0 + (Z1 - Z0) * i / n for i in range(n + 1)]
-    for i, z in enumerate(zs):
-        for k in range(4):
-            a, b = C[k], C[(k + 1) % 4]
-            strut(col(*a, z), col(*b, z), 0.00018, st, 4)
-            if i < n:
-                if (i + k) % 2: strut(col(*a, z), col(*b, zs[i + 1]), 0.00018, st, 4)
-                else: strut(col(*b, z), col(*a, zs[i + 1]), 0.00018, st, 4)
+    def ring(z):
+        for k in range(4): strut(col(*C[k], z), col(*C[(k + 1) % 4], z), 0.00018, st, 4)
+    blk(-0.0012, 0.0012, -0.0012, 0.0012, 0.0, Z0, cc)   # elevator core, a piece to a section, each a little slimmer so that they nest
+    ring(Z0)
+    part('tower_base')
+    for s in range(3):
+        a0, a1, w = zs[3 * s], zs[3 * s + 3], 0.0011 - 0.0001 * s
+        blk(-w, w, -w, w, a0, a1, cc)
+        for sx, sy in C: strut(col(sx, sy, a0), col(sx, sy, a1), 0.00042, st, 6)
+        for i in range(3 * s, 3 * s + 3):
+            ring(zs[i + 1])
+            for k in range(4):
+                a, b = C[k], C[(k + 1) % 4]
+                if (i + k) % 2: strut(col(*a, zs[i]), col(*b, zs[i + 1]), 0.00018, st, 4)
+                else: strut(col(*b, zs[i]), col(*a, zs[i + 1]), 0.00018, st, 4)
+        part('tower_mast%d' % (s + 1))
     a8 = PI / 8
     lathe([(0.0030, 0.0470), (0.0078, 0.0503), (0.0080, 0.0505), (0.0080, 0.0520)], wh, 8, a0=a8, name='deck')
     lathe([(0.0074, 0.0520), (0.0074, 0.0575)], mt('glass_lit'), 8, a0=a8, caps=False, name='glass')
@@ -700,14 +725,19 @@ def tower():
         strut((0.0075 * math.cos(a), 0.0075 * math.sin(a), 0.0520), (0.0075 * math.cos(a), 0.0075 * math.sin(a), 0.0575), 0.00028, wh, 4)
     lathe([(0.0084, 0.0575), (0.0084, 0.0588)], wh, 8, a0=a8, name='roofslab')
     lathe([(0.0081, 0.0588), (0.0081, 0.0590)], mt('deck_floor'), 8, a0=a8, name='floor')
-    ring = [(0.0081 * math.cos(a8 + 2 * PI * k / 8), 0.0081 * math.sin(a8 + 2 * PI * k / 8)) for k in range(8)]
-    for x, y in ring: strut((x, y, 0.0588), (x, y, 0.0620), 0.0002, wh, 4)
-    for zr in (0.0604, 0.0620): tube([(x, y, zr) for x, y in ring], 0.00022, wh, closed=True, sides=4, normal=(0, 0, 1))
+    rail = [(0.0081 * math.cos(a8 + 2 * PI * k / 8), 0.0081 * math.sin(a8 + 2 * PI * k / 8)) for k in range(8)]
+    for x, y in rail: strut((x, y, 0.0588), (x, y, 0.0620), 0.0002, wh, 4)
+    for zr in (0.0604, 0.0620): tube([(x, y, zr) for x, y in rail], 0.00022, wh, closed=True, sides=4, normal=(0, 0, 1))
     blk(-0.0020, 0.0020, -0.0016, 0.0024, 0.0588, 0.0640, wh, 0.00015)
     blk(-0.0023, 0.0023, -0.0019, 0.0027, 0.0640, 0.0646, mt('roof_dark'), 0.0001)
     panes([0.0], 0.0592, 0.0632, 0.0016, -0.0016, mt('glass_lit'), 0.0003)   # stair door, front
     strut((0, 0.0004, 0.0646), (0, 0.0004, 0.0700), 0.00028, st, 6)
     strut((-0.0011, 0.0004, 0.0682), (0.0011, 0.0004, 0.0682), 0.00014, st, 4)
+    part('tower_deck')
+    out = [native(finalize(k, v), 0.0470 if k == 'tower_deck' else 0.0) for k, v in parts.items()]
+    sphere((0, 0.0004 * TOWER_XY, 0.1000), 0.0028, mt('beacon'), 14, 10)              # in real size already: round, below the antenna's tip
+    part('tower_beacon')
+    return out + [finalize('tower_beacon', parts['tower_beacon'])]
 
 # ---------- 3. Arlington Hotel (origin bottom-centre-front) ----------
 def arlington():
@@ -979,7 +1009,8 @@ def glb_info(path):
 
 def verify():
     rep = {}
-    names = {'bumper': ['bumper_static', 'bumper_skirt'], 'spinner': ['spinner_bracket', 'spinner_plate']}   # the nodes the game moves
+    names = {'bumper': ['bumper_static', 'bumper_skirt'], 'spinner': ['spinner_bracket', 'spinner_plate'],
+             'tower': ['tower_base', 'tower_mast1', 'tower_mast2', 'tower_mast3', 'tower_deck', 'tower_beacon']}   # the nodes the game moves
     for name, _, budget in MODELS:
         p = os.path.join(OUT, name + '.glb')
         if not os.path.exists(p): continue

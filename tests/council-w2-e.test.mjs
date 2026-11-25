@@ -435,10 +435,10 @@ export const artTests = [
       const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
       const settle = (pred) => t.page.waitForFunction((p) => { const m = window.__game.modeInfo(); return new Function('m', 'return ' + p)(m); }, pred, { timeout: 8000 });
       await settle('m.tower.level < 0.02');
-      const heights = [(await t.game('modeInfo')).tower.scaleY];
-      for (const lvl of [1, 2, 3]) { await t.game('setState', { features: { towerLevel: lvl } }); await settle('Math.abs(m.tower.level - ' + lvl + ') < 0.02'); heights.push((await t.game('modeInfo')).tower.scaleY); }
+      const heights = [(await t.game('modeInfo')).tower.height];
+      for (const lvl of [1, 2, 3]) { await t.game('setState', { features: { towerLevel: lvl } }); await settle('Math.abs(m.tower.level - ' + lvl + ') < 0.02'); heights.push((await t.game('modeInfo')).tower.height); }
       t.expect(heights.every((h, i) => i === 0 || h > heights[i - 1]) && heights[3] > heights[0] * 1.5, 'the tower stands taller at each level: ' + heights.join(' < '));
-      t.expect(Math.abs(heights[3] - 1500) < 20, "and at level 3 it is at its cap, clear of the wire (W2-P-N04; it was 2700): " + heights[3]);
+      t.expect(Math.abs(heights[3] - 105) < 1.4, "and at level 3 it is at its cap of 105 mm, clear of the wire (W2-P-N04; it was 189, and a scale of 2700): " + heights[3]);
       await t.shot('S4-02-tower-level-3');
       await t.game('setState', { features: { towerLevel: 0 } }); await settle('m.tower.level < 0.02'); await t.shot('S4-02-tower-level-0');
       const glow = [];

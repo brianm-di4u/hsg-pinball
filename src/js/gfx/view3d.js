@@ -7,7 +7,7 @@ import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE } from './playf
 import { allLabels, labelScale } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
-import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP } from './hardware.js';
+import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
 
@@ -92,7 +92,8 @@ export const MODE_ART = {
   map: { derby: 'pf-derby', raid: 'pf-raid', tub: 'pf-tub', coaster: 'pf-coaster', valley: 'pf-vapors' },   // mode id (or 'valley', the wizard) to painting
   at: [254, 345], size: 300,   // where it lies on the table (mm) and how wide
   opacity: 0.5, fadeS: 0.9,    // how strong it gets, and how long a fade takes
-  towerY: [0.55, 0.7, 0.85, 1], towerXZ: [0.82, 0.88, 0.94, 1],   // the tower's height and width as a share of its full size, by level 0 to 3
+  towerDeck: [0.82, 0.88, 0.94, 1],                               // the size of the tower's deck, by level 0 to 3 (its mast rises a section a level: towerDrops)
+  towerBeacon: [0, 0.25, 0.6, 2.4],                               // the light of the beacon on its antenna
   towerGlass: [0.45, 0.65, 0.85, 1.05],                           // its windows' glow by level
   arlGlass: [0.3, 0.55, 0.8], arlMulti: 1.6, arlLockLit: 0.14,     // [0.1, 0.4, 0.7] before S4-10; the Arlington's windows by locks held (0 to 2), in multiball, and the pulse added while the lock is lit
   arlSize: [1050, 2100, 1150],   // the Arlington's width, height and depth scale: [820, 1640, 900] before S4-10, so its twin towers read from the player's camera
@@ -522,8 +523,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   }
   // landmarks sized to read from the player's camera: the tower stands in the dead area right of the ramp mouth,
   // the Arlington's twin towers rise twice as tall behind the lock, the Vapors sign is enlarged over its scoop
-  const TW = TOYS.tower, tw = place('tower', TW.x, TW.y, 0, 0, 1000);
-  if (tw) { tw.scale.set(...TW.scale); tw.traverse((n) => { if (n.isMesh && TW.deckParts.includes(n.material.name)) n.scale.set(TW.deck, 1, TW.deck); }); }   // a wider deck on a shorter mast
+  const TW = TOYS.tower, tw = place('tower', TW.x, TW.y, 0, 0, TW.scale[0]);
+  const twParts = tw ? ['tower_mast1', 'tower_mast2', 'tower_mast3', 'tower_deck', 'tower_beacon'].map((n) => tw.getObjectByName(n)) : [], twAt = twParts.map((o) => o.position.y), twDeck = twParts[3];
+  const beaconMats = []; if (tw) twParts[4].traverse((n) => { if (n.isMesh) { n.material.emissive = new THREE.Color('#ffb347'); beaconMats.push(n.material); } });
   const ar = place('arlington', CX, 766, 0, 0, 820); if (ar) ar.scale.set(...MODE_ART.arlSize);
   // their lit windows follow the game (below), not the shared shimmer
   const glassOf = (o) => { const out = []; if (o) o.traverse((n) => { if (n.isMesh) for (const m of (Array.isArray(n.material) ? n.material : [n.material])) if (/glass_lit/.test(m.name)) { out.push(m); const i = glowMats.indexOf(m); if (i >= 0) glowMats.splice(i, 1); } }); return out; };
@@ -889,6 +891,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
 
   // ------------------------------------------------------------------------------------------- runtime
   let lastT = 0;
+  // the tower as it stands: its level, how tall it is (mm), the scales of it and its parts, how far its sections and deck are down, and the beacon's light
+  function towerInfo() { scene.updateMatrixWorld(); return { level: +prog.tower.toFixed(3), height: +new THREE.Box3().setFromObject(tw).max.y.toFixed(1), low: +new THREE.Box3().setFromObject(tw).min.y.toFixed(2), scales: [tw, ...twParts].map((o) => o.scale.toArray()), down: twParts.map((o, k) => +((twAt[k] - o.position.y) * 1000).toFixed(2)), beacon: beaconMats.map((m) => m.emissiveIntensity) }; }
   const view = {
     kind: '3d',
     get tier() { return tierName; },
@@ -958,7 +962,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     /** For tests: the lettering's current scale factors, label by label, and its CSS size on this screen. */
     labelInfo() { return labelList.map((l, i) => ({ text: l.text, size: l.size, scale: lblScales[i] || 1, px: l.size * (lblScales[i] || 1) * cssPerMm(l.x, l.y, canvas.getBoundingClientRect().width) })); },
     /** For tests: how much of each mode painting shows, the tower's height factor and the Arlington's window glow. */
-    modeInfo() { return { art: Object.fromEntries(Object.entries(artPlanes).map(([id, e]) => [id, +e.a.toFixed(3)])), tower: tw ? { level: +prog.tower.toFixed(3), scaleY: +tw.scale.y.toFixed(1) } : null, arlington: { glow: +prog.arl.toFixed(3), windows: arlGlass.length, scale: ar ? [ar.scale.x, ar.scale.y, ar.scale.z] : null } }; },
+    modeInfo() { return { art: Object.fromEntries(Object.entries(artPlanes).map(([id, e]) => [id, +e.a.toFixed(3)])), tower: tw ? towerInfo() : null, arlington: { glow: +prog.arl.toFixed(3), windows: arlGlass.length, scale: ar ? [ar.scale.x, ar.scale.y, ar.scale.z] : null } }; },
     /** For tests: where each steam particle is, how often they were sent to the GPU, and the level of every lit window and neon. */
     glowInfo() { const at = (l) => l.map((m) => m.emissiveIntensity); return { at: Array.from(sPos, Math.round), uploads: sGeo.attributes.position.version, windows: { row: at(glowMats.filter((m) => /glass_lit|neon|sign/.test(m.name || ''))), tower: at(towerGlass), arlington: at(arlGlass) } }; },
     /** For tests: each bathhouse's window levels and roof glow, the Arlington's roof (its lanterns and wash), the chase's dots and where the plunger's scale lies. */
@@ -1134,7 +1138,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         for (const [id, e] of Object.entries(artPlanes)) { const goal = id === want && !o.demo ? 1 : 0; e.a += Math.max(-k, Math.min(k, goal - e.a)); e.plane.visible = e.a > 0.004; e.plane.material.opacity = e.a * MODE_ART.opacity; }
         const lvl = Math.max(0, Math.min(3, (G.f && G.f.towerLevel) || 0)), f = G.f || {};
         prog.tower += (lvl - prog.tower) * ke;
-        if (tw) { const i = Math.floor(prog.tower), j = Math.min(3, i + 1), u = prog.tower - i, mix = (arr) => arr[i] + (arr[j] - arr[i]) * u; tw.scale.set(TW.scale[0] * mix(MODE_ART.towerXZ), TW.scale[1] * mix(MODE_ART.towerY), TW.scale[2] * mix(MODE_ART.towerXZ)); prog.towerGlow = mix(MODE_ART.towerGlass); }
+        if (tw) { const i = Math.floor(prog.tower), j = Math.min(3, i + 1), u = prog.tower - i, mix = (arr) => arr[i] + (arr[j] - arr[i]) * u, drops = towerDrops(prog.tower); twParts.forEach((o, k) => { o.position.y = twAt[k] - drops[Math.min(k, 2)] / 1000; }); twDeck.scale.setScalar(mix(MODE_ART.towerDeck)); prog.towerGlow = mix(MODE_ART.towerGlass); for (const m of beaconMats) m.emissiveIntensity = mix(MODE_ART.towerBeacon); }
         for (const m of towerGlass) m.emissiveIntensity = (prog.towerGlow || 0.9) * (0.92 + 0.08 * shimmer(m));
         const locks = Math.max(0, Math.min(2, f.locks || 0)), arlGoal = G.mb && G.mb.kind === 'arlington' ? MODE_ART.arlMulti : MODE_ART.arlGlass[locks] + (f.lockLit && !o.reduced ? MODE_ART.arlLockLit * (0.5 + 0.5 * Math.sin(t * 4)) : 0);
         prog.arl += (arlGoal - prog.arl) * ke;

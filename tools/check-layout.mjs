@@ -34,7 +34,7 @@ for (const lab of LABELS) for (const grown of [false, true]) {
 }
 
 // ---- what stands up off the floor, as the play camera sees it: triangles on the floor, for the shapes of canvas the game has
-/** The triangles of a model in art-src/models, [x, y, z] in its own millimetres (z up, y away from its front), with each one's material. */
+/** The triangles of a model in art-src/models, [x, y, z] in its own millimetres (z up, y away from its front). */
 function modelTris(name) {
   const b = fs.readFileSync(new URL(`../art-src/models/${name}.glb`, import.meta.url)), n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n)), bin = b.subarray(28 + n), out = [];
   const read = (i) => {
@@ -44,11 +44,11 @@ function modelTris(name) {
   };
   for (const nd of j.nodes) if (nd.mesh != null) for (const p of j.meshes[nd.mesh].primitives) {
     const t = nd.translation || [0, 0, 0], at = read(p.attributes.POSITION).map(([x, y, z]) => [(x + t[0]) * 1000, -(z + t[2]) * 1000, (y + t[1]) * 1000]), ids = p.indices == null ? at.map((_, i) => i) : read(p.indices).map((q) => q[0]);
-    for (let i = 0; i < ids.length; i += 3) out.push({ part: j.materials[p.material].name, t: [at[ids[i]], at[ids[i + 1]], at[ids[i + 2]]] });
+    for (let i = 0; i < ids.length; i += 3) out.push([at[ids[i]], at[ids[i + 1]], at[ids[i + 2]]]);
   }
   return out;
 }
-const placed = (name, o, turn = 0, grow = () => 1) => modelTris(name).map(({ part, t }) => t.map(([x, y, z]) => { const k = grow(part), c = Math.cos(turn), s = Math.sin(turn), u = (x * k * o.scale[0]) / 1000, v = (y * k * o.scale[2]) / 1000; return [o.x + u * c - v * s, o.y + u * s + v * c, (z * o.scale[1]) / 1000]; }));
+const placed = (name, o, turn = 0) => modelTris(name).map((t) => t.map(([x, y, z]) => { const c = Math.cos(turn), s = Math.sin(turn), u = (x * o.scale[0]) / 1000, v = (y * o.scale[2]) / 1000; return [o.x + u * c - v * s, o.y + u * s + v * c, (z * o.scale[1]) / 1000]; }));
 const quad = (a, b, c, d) => [[a, b, c], [a, c, d]];
 const { tower, vapors, spinner } = TOYS, ramp = pathOf(T, LAYER.RAMP), wire = pathOf(T, LAYER.WIRE);
 const vx = 2 * CX - 177.5 - vapors.x, vy = 110 - vapors.y, vl = Math.hypot(vx, vy);   // the Vapors looks at the right flipper, as in view3d.js
@@ -56,7 +56,7 @@ const ribbon = (pts, z0, z1) => pts.slice(1).flatMap((b, i) => { const a = pts[i
 const bend = spec.walls.find((w) => w.name === 'rampOuter').pts;
 const TALL = {
   spinner: [...placed('spinner', spinner), ...[-1, 1].flatMap((s) => quad([spinner.x - 20, spinner.y, spinner.axle], [spinner.x + 20, spinner.y, spinner.axle], [spinner.x + 20, spinner.y + s * spinner.swing, spinner.axle], [spinner.x - 20, spinner.y + s * spinner.swing, spinner.axle]))],   // and its plate swung flat
-  tower: placed('tower', tower, 0, (part) => (tower.deckParts.includes(part) ? tower.deck : 1)),
+  tower: placed('tower', tower),   // the model is at its full height
   Vapors: placed('vapors', { ...vapors, x: vapors.x - (vx / vl) * vapors.back, y: vapors.y - (vy / vl) * vapors.back }, Math.atan2(vy, vx) + Math.PI / 2),
   turnaround: ribbon(bend, 0, 17.4),
   'posts at the mouths': entryPosts(T).flatMap(({ ball: [x, y, z], rods: [, c] }) => [[c.r, c.b[2]], [ENTRY.ball, z + ENTRY.ball]].flatMap(([r, h]) => [...quad([x - r, y - r, h], [x + r, y - r, h], [x + r, y + r, h], [x - r, y + r, h]), ...quad([x - r, y, 0], [x + r, y, 0], [x + r, y, h], [x - r, y, h])])),
