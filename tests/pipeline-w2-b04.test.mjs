@@ -2,7 +2,9 @@
 // one shows, and a lost WebGL context falls back to the flat one. W3-S5-02: a change of tier leaves nothing behind and nothing frozen, the lettering
 // included (ruling 20). W3-P-N03: the art packs rebuild from the repo alone. W3-S5-01: the flippers, bumpers and tower are rigged as they play.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -252,4 +254,67 @@ export const tierTests = [
   },
 ];
 
-export const tests = [...lifeTests, ...tierTests];
+// the sizes of a WebP from its own bytes
+function webpSize(b) {
+  const kind = b.toString('latin1', 12, 16);
+  if (kind === 'VP8 ') return [b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff];
+  if (kind === 'VP8L') { const n = b.readUInt32LE(21); return [(n & 0x3fff) + 1, ((n >> 14) & 0x3fff) + 1]; }
+  return [1 + b.readUIntLE(24, 3), 1 + b.readUIntLE(27, 3)];
+}
+const artOf = (file) => Object.fromEntries(Object.entries(JSON.parse(/window\.__PB_ART = (\{.*\});/.exec(fs.readFileSync(file, 'utf8'))[1])).map(([k, v]) => [k, Buffer.from(v.split(',')[1], 'base64')]));
+
+export const artTests = [
+  // ------------------------------------------------------------------------------------------------------ W3-P-N03
+  {
+    name: 'W3-P-N03 every painting is archived in art-src/packed as it ships, and assets/ holds only the packs',
+    node: true,
+    async run(t) {
+      const items = JSON.parse(read('art-src', 'art.json')).items, art = artOf(path.join(GAME, 'assets', 'art.js'));
+      for (const it of items) t.expect(fs.existsSync(path.join(GAME, 'art-src', 'packed', it.name + '.webp')), it.name + ' is archived');
+      for (const [k, b] of Object.entries(art)) t.equal(webpSize(b), (({ w, h }) => [w, h])(items.find((i) => i.name === k)), k + ': its size is the one art.json asks for');
+      t.equal(fs.readdirSync(path.join(GAME, 'assets')).sort(), ['art.js', 'manifest.json', 'models.js'], 'assets/');
+      const ignored = (() => { try { return execFileSync('git', ['check-ignore', 'art-src/packed/backglass.webp'], { cwd: GAME, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } })();
+      t.equal(ignored, '', 'the archive is not git-ignored');
+    },
+  },
+  {
+    name: 'W3-P-N03 build-art.mjs rebuilds the art pack that ships from a clean checkout with no raw paintings, resizes from the archive, takes a raw painting when there is one, and fails if both are missing',
+    node: true,
+    async run(t) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w2-b04-art-'));
+      const build = (...a) => { try { return { code: 0, out: execFileSync(process.execPath, ['tools/build-art.mjs', ...a], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) }; } catch (e) { return { code: e.status, out: (e.stdout || '') + (e.stderr || '') }; } };
+      const at = (...p) => path.join(dir, ...p), link = at('shared', 'test-harness', 'node_modules');
+      try {
+        for (const d of ['tools', 'shared/test-harness', 'assets', 'art-src/packed']) fs.mkdirSync(at(d), { recursive: true });
+        for (const f of ['tools/build-art.mjs', 'shared/test-harness/art-pack.mjs', 'art-src/art.json', 'package.json', ...fs.readdirSync(path.join(GAME, 'art-src', 'packed')).map((n) => 'art-src/packed/' + n)]) fs.copyFileSync(path.join(GAME, f), at(f));
+        fs.symlinkSync(path.join(GAME, 'shared', 'test-harness', 'node_modules'), link, 'junction');
+        // a clean checkout: no PNG, not even an old pack
+        let r = build();
+        t.equal(r.code, 0, 'exit code: ' + r.out.slice(-300));
+        const same = (a, b) => fs.readFileSync(a, 'utf8').replace(/\r/g, '') === fs.readFileSync(b, 'utf8').replace(/\r/g, '');
+        t.expect(same(at('assets', 'art.js'), path.join(GAME, 'assets', 'art.js')), 'the pack it makes is the one that ships');
+        t.expect(same(at('assets', 'manifest.json'), path.join(GAME, 'assets', 'manifest.json')), 'and its manifest');
+        t.equal(fs.readdirSync(at('assets')).sort(), ['art.js', 'manifest.json'], 'nothing else is put in assets/');
+        // a smaller size asked for is made from the archive, and the archive stays as it was
+        const spec = JSON.parse(fs.readFileSync(at('art-src', 'art.json'), 'utf8')), one = spec.items.find((i) => i.name === 'pf-full'), before = artOf(at('assets', 'art.js')), kept = fs.readFileSync(at('art-src', 'packed', 'pf-full.webp'));
+        Object.assign(one, { w: 320, h: 675 }); fs.writeFileSync(at('art-src', 'art.json'), JSON.stringify(spec));
+        r = build('--only', 'pf-full');
+        const after = artOf(at('assets', 'art.js'));
+        t.equal([r.code, webpSize(after['pf-full'])], [0, [320, 675]], 'resized');
+        delete one.crop; fs.writeFileSync(at('art-src', 'art.json'), JSON.stringify(spec)); build('--only', 'pf-full');
+        t.expect(artOf(at('assets', 'art.js'))['pf-full'].equals(after['pf-full']), 'the archive is cropped already: the crop of the raw painting is not applied to it again');
+        t.expect(kept.equals(fs.readFileSync(at('art-src', 'packed', 'pf-full.webp'))), 'the archive is untouched');
+        t.expect(Object.keys(before).length === Object.keys(after).length && Object.keys(before).every((k) => k === 'pf-full' || before[k].equals(after[k])), '--only leaves the others as they are');
+        // a raw painting beats the archive (any picture will do: one of the archive's under another name)
+        fs.copyFileSync(at('art-src', 'packed', 'pf-derby.webp'), at('art-src', spec.items.find((i) => i.name === 'pf-tub').src));
+        r = build('--only', 'pf-tub');
+        t.expect(r.code === 0 && /packed +pf-tub .*KB\s*$/m.test(r.out) && !artOf(at('assets', 'art.js'))['pf-tub'].equals(before['pf-tub']), 'the raw painting is used: ' + r.out.slice(0, 120));
+        fs.rmSync(at('art-src', 'packed', 'pf-raid.webp'));
+        r = build();
+        t.expect(r.code !== 0 && /missing +pf-raid/.test(r.out), 'with neither it says so and fails: ' + r.code);
+      } finally { try { fs.rmdirSync(link); } catch { try { fs.unlinkSync(link); } catch { /* not made */ } } fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+];
+
+export const tests = [...lifeTests, ...tierTests, ...artTests];
