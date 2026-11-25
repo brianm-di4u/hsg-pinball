@@ -6,6 +6,12 @@ import { governorUnderLoad } from './governor-load.mjs';
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const kb = (f) => fs.statSync(path.join(GAME, f)).size / 1024;
 
+// exports of tools/three-entry.js that nothing used when the check was made (W3-S5-03). The list only shrinks: pruning the entry (W3-S4-04) empties it.
+const UNUSED_YET = `OrthographicCamera Object3D LineSegments Line Uint16BufferAttribute InstancedBufferAttribute ConeGeometry RingGeometry LatheGeometry CurvePath
+  QuadraticBezierCurve3 MeshLambertMaterial ShaderMaterial LineBasicMaterial MeshDepthMaterial Texture DataTexture DepthTexture AmbientLight SpotLight RectAreaLight
+  Vector4 Matrix3 Sphere Plane Ray Raycaster MathUtils ColorManagement Clock LinearFilter NearestFilter LinearMipmapLinearFilter ClampToEdgeWrapping NoColorSpace
+  LinearSRGBColorSpace FrontSide NoToneMapping ACESFilmicToneMapping AgXToneMapping PCFSoftShadowMap VSMShadowMap RGBAFormat UnsignedByteType FloatType NormalBlending
+  MultiplyBlending DynamicDrawUsage REVISION ShaderPass SMAAPass mergeVertices`.split(/\s+/);
 
 export const tests = [
   {
@@ -17,6 +23,23 @@ export const tests = [
       t.log(`index.html ${html.toFixed(0)} KB, asset packs ${assets.toFixed(0)} KB, vendor ${vendor.toFixed(0)} KB`);
       t.expect(html <= 2048, 'index.html ≤ 2 MB');
       t.expect(assets + vendor <= 6144, 'lazy packs ≤ 6 MB');
+      t.expect(html + kb('assets/art.js') <= 2560, 'all the flat table downloads ≤ 2.5 MB (W3-S5-03)');
+      t.equal(fs.readdirSync(path.join(GAME, 'assets')).sort(), ['art.js', 'manifest.json', 'models.js'], 'and nothing else ships in assets/');
+    },
+  },
+  {
+    name: 'AC33 the three.js bundle holds what its entry asks for, and the entry asks for nothing new the game never uses', node: true,
+    async run(t) {
+      const read = (...p) => fs.readFileSync(path.join(GAME, ...p), 'utf8');
+      const asked = [...read('tools', 'three-entry.js').matchAll(/export \{([^}]*)\}/g)].flatMap((m) => m[1].split(',').map((s) => s.trim()).filter(Boolean)).sort();
+      const held = [...(/\{(?:[\w$]+:\(\)=>[\w$]+,?){20,}\}/.exec(read('vendor', 'three-r186.min.js')) || [''])[0].matchAll(/([\w$]+):\(\)=>/g)].map((m) => m[1]).sort();
+      t.equal(held, asked, 'vendor/three-r186.min.js was built from tools/three-entry.js (npm run vendor)');
+      const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+      const src = walk(path.join(GAME, 'src', 'js')).map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+      const unused = asked.filter((n) => !new RegExp(`\\bTHREE\\.${n}\\b`).test(src));
+      t.log(`${asked.length} exports, ${unused.length} of them unused`);
+      t.equal(unused.filter((n) => !UNUSED_YET.includes(n)), [], 'no export that nothing in src/js uses');
+      t.equal(UNUSED_YET.filter((n) => !unused.includes(n)), [], 'and the list of those still to go has only those');
     },
   },
   {

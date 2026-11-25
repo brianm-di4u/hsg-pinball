@@ -99,4 +99,74 @@ export const loadTests = [
   },
 ];
 
-export const tests = [...loadTests];
+const PACK = ['tools/pack-models.mjs', 'art-src/models', 'src/js', 'assets/models.js'], pack = (args, change) => inCopy(PACK, 'tools/pack-models.mjs', args, change);
+export const packTests = [
+  {
+    name: 'W3-S5-03 the model pack is refused, and left as it was, when a model is missing, unplaced, unpaintable, jointless or too much',
+    node: true,
+    async run(t) {
+      const ships = read('assets', 'models.js');
+      const ok = pack([], () => {});
+      t.expect(ok.code === 0 && ok.keep === ships, 'as committed it packs, to the byte: ' + ok.out);
+      const BREAKS = {
+        'no model': [(d) => fs.rmSync(path.join(d, 'art-src', 'models', 'bh_ozark.glb')), /bh_ozark: the game places it and there is no/],
+        'a model nothing places': [(d) => fs.copyFileSync(path.join(d, 'art-src', 'models', 'spinner.glb'), path.join(d, 'art-src', 'models', 'gazebo.glb')), /gazebo: nothing in view3d\.js places it/],
+        'no node': [(d) => reGlb(d, 'bumper', (j) => { j.nodes.find((n) => n.name === 'bumper_skirt').name = 'skirt'; }), /bumper: no node bumper_skirt/],
+        'no beacon': [(d) => reGlb(d, 'tower', (j) => { j.nodes.find((n) => n.name === 'tower_beacon').name = 'x'; }), /tower: no node tower_beacon/],
+        'no spinning plate': [(d) => reGlb(d, 'spinner', (j) => { j.nodes.find((n) => n.name === 'spinner_plate').name = 'x'; }), /spinner: no node spinner_plate/],
+        'no part to paint': [(d) => reGlb(d, 'vapors', (j) => { j.materials.find((m) => m.name === 'sign_panel').name = 'sign'; }), /sign_panel has no UVs/],
+        'an image': [(d) => reGlb(d, 'spinner', (j) => { j.images = [{ uri: 'x.png' }]; }), /spinner: it brings images/],
+        'too many triangles': [(d) => reGlb(d, 'spinner', (j) => { j.accessors[j.meshes[0].primitives[0].indices].count += 300000; }), /triangles, over /],
+        'too many draw parts': [(d) => reGlb(d, 'spinner', (j) => { const m = j.meshes[0]; for (let i = 0; i < 200; i++) m.primitives.push({ ...m.primitives[0] }); }), /draw parts, over /],
+        'too many bytes': [(d) => reGlb(d, 'spinner', (j) => { j.asset.extras = 'x'.repeat(3e6); }), /models\.js would be .* KB, over /],
+      };
+      for (const [part, name] of [['flipper_body', 'flipper'], ['bumper_cap', 'bumper'], ['spinner_plate', 'spinner'], ['sign_panel', 'vapors']]) {
+        const prims = (j) => j.meshes.flatMap((m) => m.primitives).filter((p) => j.materials[p.material].name === part);
+        BREAKS['no UVs on ' + part] = [(d) => reGlb(d, name, (j) => { for (const p of prims(j)) delete p.attributes.TEXCOORD_0; }), new RegExp(part + ' has no UVs')];
+        BREAKS['UVs of another part on ' + part] = [(d) => reGlb(d, name, (j) => { for (const p of prims(j)) j.accessors[p.attributes.TEXCOORD_0].count = 1; }), new RegExp('the UVs of ' + part + ' do not fill')];
+      }
+      for (const [what, [change, says]] of Object.entries(BREAKS)) for (const args of [[], ['--check']]) {
+        const r = pack(args, change);
+        t.expect(r.code === 1 && says.test(r.out), `${what} ${args}: exit ${r.code}, ${r.out.trim()}`);
+        t.expect(r.keep === ships, `${what} ${args}: the pack that ships is untouched`);
+      }
+    },
+  },
+  {
+    name: 'W3-S5-03 --check finds a pack that is not made of the committed models',
+    node: true,
+    async run(t) {
+      const ok = pack(['--check'], () => {});
+      t.expect(ok.code === 0 && /it is the pack of these GLBs/.test(ok.out), 'what ships is: ' + ok.out);
+      const stale = pack(['--check'], (d) => reGlb(d, 'spinner', (j) => { j.asset.generator = 'another export'; }));
+      t.expect(stale.code === 1 && /not the pack of these GLBs/.test(stale.out), 'a model exported and not packed: ' + stale.out);
+      const none = pack(['--check'], (d) => fs.rmSync(path.join(d, 'assets', 'models.js')));
+      t.expect(none.code === 1 && /not the pack/.test(none.out), 'no pack at all: ' + none.out);
+    },
+  },
+  {
+    name: 'W3-S5-03 toys.py ends with an error on every miss; with BLENDER_BIN set it starts Blender and gives the committed models',
+    node: true,
+    async run(t) {
+      const toys = read('art-src', 'blender', 'toys.py');
+      t.expect(!/OVER BUDGET/.test(toys) && !/'warn'/.test(toys) && !/Program Files/.test(toys), 'no warning that lets an export through, no fixed place for Blender');
+      for (const s of [/if i\['tris'\] > tris: i\['fail'\]/, /if i\['kb'\] > kb: i\['fail'\]/, /if i\['images'\]: i\['fail'\]/, /except Exception: traceback\.print_exc\(\); sys\.exit\(1\)/, /if bad: .*sys\.exit\(1\)/, /os\.environ\.get\('BLENDER_BIN'\)/]) t.expect(s.test(toys), String(s));
+      if (!process.env.BLENDER_BIN) { t.log('BLENDER_BIN is not set: the export itself is not run'); return; }
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsg-pinball-w2-b05-'));
+      try {
+        const py = process.platform === 'win32' ? 'python' : 'python3', run = (file, ...names) => spawnSync(py, [file, path.join(dir, 'out'), ...names, '--no-preview'], { encoding: 'utf8' });
+        const names = ['bumper', 'flipper', 'spinner'], r = run(path.join(GAME, 'art-src', 'blender', 'toys.py'), ...names);
+        t.expect(r.status === 0, 'the export: ' + r.stderr);
+        for (const n of names) t.expect(fs.readFileSync(path.join(dir, 'out', n + '.glb')).equals(fs.readFileSync(path.join(GAME, 'art-src', 'models', n + '.glb'))), n + ' is the committed one');
+        const [line, most, kb] = /\('flipper', flipper, (\d+), (\d+)\)/.exec(toys);
+        for (const [a, b, says] of [[line, `('flipper', flipper, 9, ${kb})`, /triangles, over its 9/], [line, `('flipper', flipper, ${most}, 9)`, /KB, over its 9/], ["'flipper': 'flipper_body'", "'flipper': 'flipper_rubber'", /its UVs do not fill/], ['def build():', 'def build():\n    raise RuntimeError("broken")\ndef unused():', /broken/]]) {
+          t.expect(toys.includes(a), a); fs.writeFileSync(path.join(dir, 'toys.py'), toys.replace(a, b));
+          const q = run(path.join(dir, 'toys.py'), 'flipper');
+          t.expect(q.status === 1 && says.test(q.stdout + q.stderr), `${b}: exit ${q.status}`);
+        }
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+];
+
+export const tests = [...loadTests, ...packTests];

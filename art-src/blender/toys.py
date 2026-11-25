@@ -1,5 +1,7 @@
 # Spa City Pinball: 3D toy models, built procedurally and exported as one GLB each.
-#   "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b --factory-startup --python art-src/blender/toys.py -- art-src/models [name ...] [--no-preview] [--review <dir>]
+#   python art-src/blender/toys.py art-src/models [name ...] [--no-preview] [--review <dir>]
+#       starts Blender on this file: the one BLENDER_BIN names, else `blender` on the PATH (the models were last exported with 5.2)
+#   blender -b --factory-startup --python art-src/blender/toys.py -- art-src/models [name ...]      the same, by hand
 # Conventions (the game code depends on them):
 #   - real scale in metres, Blender Z up (the glTF exporter converts to +Y up), front of every toy faces -Y
 #   - one GLB per model: <out>/<name>.glb, transforms applied; origin as noted per model
@@ -7,10 +9,18 @@
 #   - names the code drives: glass_lit, glass_dark, neon_turquoise, neon_coral, sign_panel, bumper_body,
 #     bumper_cap (top face UV disc 0..1), flipper_body (planar UV 0..1 from above), flipper_rubber, spinner_plate (UV 0..1 both faces),
 #     beacon
-# After building, every GLB is re-read (JSON + binary) and checked: node names, material names, triangles, bounds.
+# After building, every GLB is re-read (JSON + binary) and checked: the nodes the game moves, the UVs it paints on, triangles, bytes, no images,
+# transforms applied. Any miss is a FAILED line and exit code 1 (so is an error while building), and nothing is rendered.
 # Then the GLBs are re-imported into a clean scene and rendered as a contact sheet: <out>/preview.png.
-import bpy, bmesh, math, os, sys, json, struct, random
-from mathutils import Vector
+import math, os, sys, json, struct, random, traceback
+try:
+    import bpy, bmesh
+    from mathutils import Vector
+except ImportError:   # plain Python: hand this file to Blender and end as it ends
+    import shutil, subprocess
+    exe = os.environ.get('BLENDER_BIN') or shutil.which('blender')
+    if not exe: sys.exit('toys.py needs Blender: set BLENDER_BIN to its program file, or put blender on the PATH')
+    sys.exit(subprocess.call([exe, '-b', '--factory-startup', '--python-exit-code', '1', '--python', os.path.abspath(__file__), '--'] + sys.argv[1:]))
 
 ARGS = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 REVIEW = None
@@ -926,11 +936,12 @@ def spinner():
     plate = finalize('spinner_plate', [plate, axle], origin=(0, 0, PZ))
     return [bracket, plate]
 
-MODELS = [('bh_superior', bh_superior, 5000), ('bh_hale', bh_hale, 5000), ('bh_maurice', bh_maurice, 5000),
-          ('bh_fordyce', bh_fordyce, 5000), ('bh_quapaw', bh_quapaw, 5000), ('bh_ozark', bh_ozark, 5000),
-          ('bh_buckstaff', bh_buckstaff, 5000), ('bh_lamar', bh_lamar, 5000), ('tower', tower, 4000),
-          ('arlington', arlington, 6000), ('vapors', vapors, 6000), ('bumper', bumper, 2000),
-          ('flipper', flipper, 2000), ('spinner', spinner, 1000)]
+# (name, builder, most triangles, most KB of GLB): over either, the export fails
+MODELS = [('bh_superior', bh_superior, 5000, 220), ('bh_hale', bh_hale, 5000, 190), ('bh_maurice', bh_maurice, 5000, 220),
+          ('bh_fordyce', bh_fordyce, 5000, 320), ('bh_quapaw', bh_quapaw, 5000, 240), ('bh_ozark', bh_ozark, 5000, 270),
+          ('bh_buckstaff', bh_buckstaff, 5000, 350), ('bh_lamar', bh_lamar, 5000, 170), ('tower', tower, 4000, 145),
+          ('arlington', arlington, 6000, 340), ('vapors', vapors, 6000, 230), ('bumper', bumper, 2000, 60),
+          ('flipper', flipper, 2000, 60), ('spinner', spinner, 1000, 20)]
 AO_MODELS = {'bh_superior', 'bh_hale', 'bh_maurice', 'bh_fordyce', 'bh_quapaw', 'bh_ozark', 'bh_buckstaff', 'bh_lamar', 'arlington', 'vapors'}
 UV_PARTS = {'bumper': 'bumper_cap', 'spinner': 'spinner_plate', 'vapors': 'sign_panel', 'flipper': 'flipper_body'}   # the game's code puts a picture on these: they must carry UVs that fill 0..1
 NO_AO = {'glass_lit', 'glass_dark', 'neon_turquoise', 'neon_coral', 'sign_panel', 'skylight_cobalt', 'skylight_amber'}
@@ -960,7 +971,7 @@ def export(name, objs):
 
 def build():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    for name, fn, budget in MODELS:
+    for name, fn, _, _ in MODELS:
         if ONLY and name not in ONLY: continue
         clear()
         res = fn()
@@ -968,7 +979,7 @@ def build():
         if name in AO_MODELS: add_ao(objs[0])
         tris = 0
         for o in objs: o.data.calc_loop_triangles(); tris += len(o.data.loop_triangles)
-        print('built %-14s %5d tris%s' % (name, tris, '  OVER BUDGET %d' % budget if tris > budget else ''))
+        print('built %-14s %5d tris' % (name, tris))
         export(name, objs)
 
 # ---------- verification: read every GLB back ----------
@@ -985,12 +996,12 @@ def glb_info(path):
         st = bv.get('byteStride', 4 * n); base = bv.get('byteOffset', 0) + a.get('byteOffset', 0)
         return [struct.unpack_from('<%df' % n, binc, base + i * st) for i in range(a['count'])]
     mats = [m.get('name') for m in js.get('materials', [])]
-    info = {'nodes': [], 'materials': mats, 'images': len(js.get('images', [])), 'tris': 0, 'uv': {}, 'warn': [], 'fail': [], 'color0': False}
+    info = {'nodes': [], 'materials': mats, 'images': len(js.get('images', [])), 'tris': 0, 'uv': {}, 'fail': [], 'color0': False, 'kb': round(len(data) / 1024, 1)}
     lo, hi = [1e9] * 3, [-1e9] * 3
     for n in js['nodes']:
         t = n.get('translation', [0, 0, 0])
         info['nodes'].append('%s%s' % (n.get('name'), ' @(%.4f,%.4f,%.4f)' % (t[0], -t[2], t[1]) if any(t) else ''))
-        if 'rotation' in n or 'scale' in n: info['warn'].append('node %s has rotation/scale' % n.get('name'))
+        if 'rotation' in n or 'scale' in n: info['fail'].append('node %s has rotation/scale' % n.get('name'))
         if 'mesh' not in n: continue
         for p in js['meshes'][n['mesh']]['primitives']:
             pa = acc[p['attributes']['POSITION']]
@@ -1011,10 +1022,15 @@ def verify():
     rep = {}
     names = {'bumper': ['bumper_static', 'bumper_skirt'], 'spinner': ['spinner_bracket', 'spinner_plate'],
              'tower': ['tower_base', 'tower_mast1', 'tower_mast2', 'tower_mast3', 'tower_deck', 'tower_beacon']}   # the nodes the game moves
-    for name, _, budget in MODELS:
+    for name, _, tris, kb in MODELS:
         p = os.path.join(OUT, name + '.glb')
-        if not os.path.exists(p): continue
-        i = glb_info(p); i['budget'] = budget; rep[name] = i
+        if not os.path.exists(p):
+            if not ONLY or name in ONLY: rep[name] = {'fail': ['not exported']}
+            continue
+        i = glb_info(p); i['budget'] = [tris, kb]; rep[name] = i
+        if i['tris'] > tris: i['fail'].append('%d triangles, over its %d' % (i['tris'], tris))
+        if i['kb'] > kb: i['fail'].append('%.1f KB, over its %d' % (i['kb'], kb))
+        if i['images']: i['fail'].append('%d images: materials are plain colours' % i['images'])
         gone = [n for n in names.get(name, []) if n not in [q.split(' ')[0] for q in i['nodes']]]
         if gone: i['fail'].append('no node ' + ', '.join(gone))
         part = UV_PARTS.get(name)
@@ -1084,8 +1100,10 @@ def shoot(path, target, w, h, persp=None, ortho=None):
     print('rendered', path)
 
 if __name__ == '__main__':
-    build()
-    bad = ['%s: %s' % (name, f) for name, i in verify().items() for f in i['fail']]
+    try:
+        build()
+        bad = ['%s: %s' % (name, f) for name, i in verify().items() for f in i['fail']] + ['no model is called ' + n for n in sorted(ONLY - {m[0] for m in MODELS})]
+    except Exception: traceback.print_exc(); sys.exit(1)   # Blender itself ends with 0 after a script's error
     if bad: print('\n'.join('FAILED ' + b for b in bad)); sys.exit(1)
     if not NO_PREVIEW:
         stage()
