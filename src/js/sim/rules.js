@@ -122,7 +122,10 @@ function score(G, n, where) {
   cue(G, { k: 'score', n, where });
   return n;
 }
-function after(G, secs, fn) { G.timers.push({ at: G.t + secs, fn }); }
+// something to do later. tag: { bonus } part of the end-of-ball count, { kick } a saucer throwing its ball back; anything else belongs to
+// the ball in play and goes with it (W6-P-N01): a ball that ends, or a tilt, leaves no launch, call-out or sound waiting for the next one
+function after(G, secs, fn, tag) { G.timers.push({ at: G.t + secs, fn, ...tag }); }
+function dropTimers(G, keep = () => false) { G.timers = G.timers.filter(keep); }
 
 // ------------------------------------------------------------------------------------------------- game flow
 // firstMode (CL-02): the place on the ladder the Vapors starts at (0 to 5); the order after it is unchanged. Left out, the ladder starts at
@@ -166,6 +169,7 @@ function startBallSave(G, secs, delay = 0.2) {
 const inShooter = (b) => !b.held && b.x > 480 && b.y < 160;
 function autoLaunch(G, delay = 0.7, strength = 0.82) {
   // a new ball into the shooter lane, plunged for the player (saves, locks, multiball); waits while the lane is busy
+  if (G.scene !== 'game' || G.player.tilted) return null;   // never into the bonus count, a finished game or a tilted table
   if (G.w.balls.some(inShooter)) {
     // the lane is busy: plunge whatever is resting there, then feed this ball
     if (G.w.plunger.vel === 0 && !G.w.plunger.holding && G.w.balls.some((b) => inShooter(b) && b.still > 0.3)) autoPlunge(G.w, strength);
@@ -191,11 +195,12 @@ function onDrain(G, ballId) {
   if (left >= 2) return;
   if (left === 1) { if (G.mb) endMultiball(G); return; }
   // last ball gone
-  if (G.mb) endMultiball(G);
+  if (G.mb) endMultiball(G, true);
   endBall(G);
 }
 
 function endBall(G) {
+  dropTimers(G, (q) => q.bonus);
   if (G.mode) endMode(G, false);
   const f = G.f, p = G.player;
   const parts = [
@@ -231,6 +236,7 @@ export function skipBonus(G) {
 }
 
 function nextBall(G) {
+  dropTimers(G);
   G.bonus = null;
   const p = G.player;
   p.bonusX = 1;
@@ -249,6 +255,7 @@ function nextBall(G) {
 }
 
 function gameOver(G) {
+  dropTimers(G);
   G.scene = 'over';
   const p = G.player;
   p.match = G.rng.int(10) * 10;
@@ -307,7 +314,12 @@ function handle(G, e) {
 const flipX = (G, side) => G.T.width * (side === 'L' ? 0.22 : 0.78);
 
 function handleEvent(G, e) {
-  if (e.t === 'drain') { G.lastDrainX = e.x; if (G.scene === 'game' || G.scene === 'bonus') onDrain(G, e.ball); return; }
+  if (e.t === 'drain') {
+    G.lastDrainX = e.x;
+    if (G.scene === 'game') onDrain(G, e.ball);
+    else { const b = G.w.balls.find((q) => q.id === e.ball); if (b) removeBall(G.w, b); }   // the ball has already ended: it only leaves the table
+    return;
+  }
   if (e.t === 'flipEnd') { sound(G, 'flipStop', 1, flipX(G, e.side)); return; }
   if (e.t === 'plungerHit') { sound(G, 'plungerHit', 1, SHOOTER.x); return; }
   if (e.t === 'wall') { sound(G, 'wall', Math.min(1, e.speed / 2500), undefined, { kind: e.kind }); return; }   // kind: what it hit, so a rail, a rubber and a post sound different (S1-23)
@@ -493,7 +505,7 @@ function holdThen(G, ballId, secs, angle, speed, after2) {
     const b = G.w.balls.find((q) => q.id === ballId);
     if (b && b.held) { kickOut(G.w, b, angle, speed); sound(G, 'kick', 1, b.x); cue(G, { k: 'flash', name: 'kick' }); }
     if (after2) after2();
-  });
+  }, { kick: true });
 }
 
 function vapors(G, e) {
@@ -764,7 +776,7 @@ function tickMultiball(G) {
   }
 }
 
-function endMultiball(G) {
+function endMultiball(G, lastBall = false) {
   const mb = G.mb;
   if (!mb) return;
   G.mb = null;
@@ -772,7 +784,7 @@ function endMultiball(G) {
   dmd(G, mb.kind === 'valley' ? 'WIZARD MODE OVER' : 'MULTIBALL OVER', '', 1400, 2); sound(G, 'mbEnd', 1, null);
   if (mb.kind === 'valley') {
     G.f.modesPlayed = [0, 0, 0, 0, 0, 0]; G.f.modesWon = [0, 0, 0, 0, 0, 0]; G.f.nextMode = 0; G.f.wizards++;
-    if (roundOf(G) < ROUND.max) { G.f.round = roundOf(G) + 1; after(G, 1.6, () => { dmd(G, 'ROUND ' + (G.f.round + 1), 'GOALS AND VALUES UP', 2000, 3); sound(G, 'lit', 1, null, { n: 2 }); }); }
+    if (roundOf(G) < ROUND.max) { G.f.round = roundOf(G) + 1; after(G, 1.6, () => { dmd(G, 'ROUND ' + (G.f.round + 1), 'GOALS AND VALUES UP', 2000, 3); sound(G, 'lit', 1, null, { n: 2 }); }, { bonus: lastBall }); }   // ended by the last ball draining, it is said during the bonus count
   }
 }
 
@@ -818,6 +830,7 @@ export function nudge(G, dir) {
 function tilt(G) {
   G.player.tilted = true;
   G.w.dead = true;
+  dropTimers(G, (q) => q.kick);   // only the saucers still have something to do
   for (const f of G.w.flippers) f.held = false;
   // release anything sitting in a saucer
   for (const b of G.w.balls) if (b.held && !b.held.drained) { const h = G.T.holes.find((q) => q.sw === b.held.sw); if (h) holdThen(G, b.id, 0.6, h.kickAngle, h.kickSpeed); }
