@@ -50,6 +50,23 @@ export const artTests = [
     },
   },
   {
+    name: 'W3-S4-02 a build takes a picture that is archived at its shipped size as it is, and encodes nothing',
+    node: true,
+    async run(t) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsg-pinball-w2-b06-')), at = (...p) => path.join(dir, ...p), link = at('shared', 'test-harness', 'node_modules');
+      try {
+        for (const d of ['tools', 'shared/test-harness', 'assets', 'art-src/packed']) fs.mkdirSync(at(d), { recursive: true });
+        for (const f of ['tools/build-art.mjs', 'shared/test-harness/art-pack.mjs', 'art-src/art.json', 'package.json', ...fs.readdirSync(path.join(GAME, 'art-src', 'packed')).map((n) => 'art-src/packed/' + n)]) fs.copyFileSync(path.join(GAME, f), at(f));
+        fs.symlinkSync(path.join(GAME, 'shared', 'test-harness', 'node_modules'), link, 'junction');
+        // another picture of that size under its name: what is built can only have come from that file
+        const other = fs.readFileSync(at('art-src', 'packed', 'pf-row-512x512.webp')); fs.writeFileSync(at('art-src', 'packed', 'pf-mountain-512x512.webp'), other);
+        const r = spawnSync(process.execPath, ['tools/build-art.mjs', '--only', 'pf-mountain'], { cwd: dir, encoding: 'utf8' });
+        t.equal(r.status, 0, 'exit code: ' + r.stdout + r.stderr);
+        t.expect(Buffer.from(JSON.parse(/window\.__PB_ART = (\{.*\});/.exec(fs.readFileSync(at('assets', 'art.js'), 'utf8'))[1])['pf-mountain'].split(',')[1], 'base64').equals(other), 'the archived picture, byte for byte');
+      } finally { try { fs.rmdirSync(link); } catch { try { fs.unlinkSync(link); } catch { /* not made */ } } fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
     name: 'W3-S4-02 the 3D table decodes the paintings it draws and no other',
     initScript: countImages,
     async run(t) {
