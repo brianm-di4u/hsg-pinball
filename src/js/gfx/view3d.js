@@ -7,7 +7,7 @@ import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE } from './playf
 import { allLabels, labelScale } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
-import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen } from './hardware.js';
+import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 
 // flashers: point lights that flare on big hits (they cost every lit pixel). glow (S4-22): one additive sprite that flares in the same
@@ -327,6 +327,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     }
     const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); fg.computeVertexNormals();
     geo.ramp.push(fg);
+    for (const q of rampPosts(T)) rod(q, 'brass');   // what holds it up
   }
   if (ramp) for (const wl of T.spec.walls.filter((q) => (q.mask || 1) & LAYER.RAMP)) {
     // one continuous wall per rail: a vertical ribbon 16 mm tall following the ramp's height, plus a rounded lip
@@ -492,7 +493,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   }
   // landmarks sized to read from the player's camera: the tower stands in the dead area right of the ramp mouth,
   // the Arlington's twin towers rise twice as tall behind the lock, the Vapors sign is enlarged over its scoop
-  const tw = place('tower', 458, 487, 0, 0, 1000); if (tw) tw.scale.set(1350, 2700, 1350);
+  const TW = TOYS.tower, tw = place('tower', TW.x, TW.y, 0, 0, 1000);
+  if (tw) { tw.scale.set(...TW.scale); tw.traverse((n) => { if (n.isMesh && TW.deckParts.includes(n.material.name)) n.scale.set(TW.deck, 1, TW.deck); }); }   // a wider deck on a shorter mast
   const ar = place('arlington', CX, 766, 0, 0, 820); if (ar) ar.scale.set(...MODE_ART.arlSize);
   // their lit windows follow the game (below), not the shared shimmer
   const glassOf = (o) => { const out = []; if (o) o.traverse((n) => { if (n.isMesh) for (const m of (Array.isArray(n.material) ? n.material : [n.material])) if (/glass_lit/.test(m.name)) { out.push(m); const i = glowMats.indexOf(m); if (i >= 0) glowMats.splice(i, 1); } }); return out; };
@@ -500,7 +502,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   for (const h of houses) h.glass = glassOf(h.o);
   const prog = { tower: 0, arl: 0, wash: 0, towerLevel: -1, arlLevel: -1 };   // eased values: the tower's level (0 to 3) and the windows' glow
   { const fx = 2 * CX - 177.5 - VAP.x, fy = 110 - VAP.y, L = Math.hypot(fx, fy);
-    place('vapors', VAP.x - (fx / L) * 8, VAP.y - (fy / L) * 8, 0, face(fx / L, fy / L), 1250); }
+    place('vapors', VAP.x - (fx / L) * TOYS.vapors.back, VAP.y - (fy / L) * TOYS.vapors.back, 0, face(fx / L, fy / L), TOYS.vapors.scale[0]); }
   const bumperObjs = bumpers.map((c) => {
     const o = place('bumper', c.x, c.y, 0, 0, 1000 * (c.r / 25));
     if (o) return { c, o };
@@ -530,7 +532,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     return o;
   });
   // spinner
-  const spinner = place('spinner', 36, 700, 0, 0, 1000);
+  const spinner = place('spinner', TOYS.spinner.x, TOYS.spinner.y, 0, 0, TOYS.spinner.scale[0]);
   const spinPlate = spinner ? spinner.getObjectByName('spinner_plate') : null;
   if (spinner) spinner.traverse((n) => { if (n.isMesh && n.material.name === 'chrome') { n.material.roughness = 0.5; n.material.envMapIntensity = 0.2; } });
   let spinAngle = 0, spinVel = 0;
@@ -1056,7 +1058,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         for (const [id, e] of Object.entries(artPlanes)) { const goal = id === want && !o.demo ? 1 : 0; e.a += Math.max(-k, Math.min(k, goal - e.a)); e.plane.visible = e.a > 0.004; e.plane.material.opacity = e.a * MODE_ART.opacity; }
         const lvl = Math.max(0, Math.min(3, (G.f && G.f.towerLevel) || 0)), f = G.f || {};
         prog.tower += (lvl - prog.tower) * ke;
-        if (tw) { const i = Math.floor(prog.tower), j = Math.min(3, i + 1), u = prog.tower - i, mix = (arr) => arr[i] + (arr[j] - arr[i]) * u; tw.scale.set(1350 * mix(MODE_ART.towerXZ), 2700 * mix(MODE_ART.towerY), 1350 * mix(MODE_ART.towerXZ)); prog.towerGlow = mix(MODE_ART.towerGlass); }
+        if (tw) { const i = Math.floor(prog.tower), j = Math.min(3, i + 1), u = prog.tower - i, mix = (arr) => arr[i] + (arr[j] - arr[i]) * u; tw.scale.set(TW.scale[0] * mix(MODE_ART.towerXZ), TW.scale[1] * mix(MODE_ART.towerY), TW.scale[2] * mix(MODE_ART.towerXZ)); prog.towerGlow = mix(MODE_ART.towerGlass); }
         for (const m of towerGlass) m.emissiveIntensity = (prog.towerGlow || 0.9) * (0.92 + 0.08 * shimmer(m));
         const locks = Math.max(0, Math.min(2, f.locks || 0)), arlGoal = G.mb && G.mb.kind === 'arlington' ? MODE_ART.arlMulti : MODE_ART.arlGlass[locks] + (f.lockLit && !o.reduced ? MODE_ART.arlLockLit * (0.5 + 0.5 * Math.sin(t * 4)) : 0);
         prog.arl += (arlGoal - prog.arl) * ke;

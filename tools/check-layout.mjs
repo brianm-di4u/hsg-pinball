@@ -1,9 +1,14 @@
-// Layout check: every playfield label's box must stay clear of inserts (lamps), playfield walls, posts and holes.
+// Layout check: every playfield label's box must stay clear of inserts (lamps), playfield walls, posts and holes, and nothing tall may be seen
+// over it: the spinner, the Mountain Tower, the Vapors and the ramp's turnaround are projected from the play camera onto the floor (W2-P-N04).
 //   node tools/check-layout.mjs        (exit 1 on any overlap)
+import fs from 'node:fs';
 import { compileTable } from '../src/js/sim/table.js';
-import { spec } from '../src/js/sim/table-spa-city.js';
+import { spec, CX } from '../src/js/sim/table-spa-city.js';
 import { buildLamps } from '../src/js/sim/lamps.js';
 import { allLabels, labelBox, labelScale } from '../src/js/sim/labels.js';
+import { LAYER } from '../src/js/sim/physics.js';
+import { cameraFor, seenOnFloor } from '../src/js/gfx/camera.js';
+import { TOYS, pathZ, pathOf } from '../src/js/gfx/hardware.js';
 const T = compileTable(spec), L = buildLamps();
 const local = (b, x, y) => { const dx = x - b.x, dy = y - b.y, c = Math.cos(b.angle), s = Math.sin(b.angle); return [dx * c + dy * s, -dx * s + dy * c]; };
 const hitCircle = (b, x, y, r) => { const [u, v] = local(b, x, y); const cu = Math.max(-b.hw, Math.min(b.hw, u)), cv = Math.max(-b.hh, Math.min(b.hh, v)); return Math.hypot(u - cu, v - cv) < r; };
@@ -26,5 +31,52 @@ for (const lab of LABELS) for (const grown of [false, true]) {
   for (const c of T.circles) if ((c.mask & 1) && hitCircle(b, c.x, c.y, c.r + 1)) problems.push(`${lab.text}${grown ? " (grown)" : ""} ↔ post ${c.name || ''}`);
   for (const h of T.holes) if (hitCircle(b, h.x, h.y, h.r + 3)) problems.push(`${lab.text}${grown ? " (grown)" : ""} ↔ hole ${h.name}`);
 }
+
+// ---- what stands up off the floor, as the play camera sees it: triangles on the floor, for the shapes of canvas the game has
+/** The triangles of a model in art-src/models, [x, y, z] in its own millimetres (z up, y away from its front), with each one's material. */
+function modelTris(name) {
+  const b = fs.readFileSync(new URL(`../art-src/models/${name}.glb`, import.meta.url)), n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n)), bin = b.subarray(28 + n), out = [];
+  const read = (i) => {
+    const a = j.accessors[i], v = j.bufferViews[a.bufferView], k = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type];
+    const [size, get] = { 5121: [1, 'readUInt8'], 5123: [2, 'readUInt16LE'], 5125: [4, 'readUInt32LE'], 5126: [4, 'readFloatLE'] }[a.componentType];
+    return Array.from({ length: a.count }, (_, q) => Array.from({ length: k }, (_, c) => bin[get]((v.byteOffset || 0) + (a.byteOffset || 0) + q * (v.byteStride || k * size) + c * size)));
+  };
+  for (const nd of j.nodes) if (nd.mesh != null) for (const p of j.meshes[nd.mesh].primitives) {
+    const t = nd.translation || [0, 0, 0], at = read(p.attributes.POSITION).map(([x, y, z]) => [(x + t[0]) * 1000, -(z + t[2]) * 1000, (y + t[1]) * 1000]), ids = p.indices == null ? at.map((_, i) => i) : read(p.indices).map((q) => q[0]);
+    for (let i = 0; i < ids.length; i += 3) out.push({ part: j.materials[p.material].name, t: [at[ids[i]], at[ids[i + 1]], at[ids[i + 2]]] });
+  }
+  return out;
+}
+const placed = (name, o, turn = 0, grow = () => 1) => modelTris(name).map(({ part, t }) => t.map(([x, y, z]) => { const k = grow(part), c = Math.cos(turn), s = Math.sin(turn), u = (x * k * o.scale[0]) / 1000, v = (y * k * o.scale[2]) / 1000; return [o.x + u * c - v * s, o.y + u * s + v * c, (z * o.scale[1]) / 1000]; }));
+const quad = (a, b, c, d) => [[a, b, c], [a, c, d]];
+const { tower, vapors, spinner } = TOYS, ramp = pathOf(T, LAYER.RAMP), wire = pathOf(T, LAYER.WIRE);
+const vx = 2 * CX - 177.5 - vapors.x, vy = 110 - vapors.y, vl = Math.hypot(vx, vy);   // the Vapors looks at the right flipper, as in view3d.js
+const ribbon = (pts, z0, z1) => pts.slice(1).flatMap((b, i) => { const a = pts[i], za = pathZ(ramp, ...a), zb = pathZ(ramp, ...b); return quad([...a, za + z0], [...b, zb + z0], [...b, zb + z1], [...a, za + z1]); });
+const bend = spec.walls.find((w) => w.name === 'rampOuter').pts;
+const TALL = {
+  spinner: [...placed('spinner', spinner), ...[-1, 1].flatMap((s) => quad([spinner.x - 20, spinner.y, spinner.axle], [spinner.x + 20, spinner.y, spinner.axle], [spinner.x + 20, spinner.y + s * spinner.swing, spinner.axle], [spinner.x - 20, spinner.y + s * spinner.swing, spinner.axle]))],   // and its plate swung flat
+  tower: placed('tower', tower, 0, (part) => (tower.deckParts.includes(part) ? tower.deck : 1)),
+  Vapors: placed('vapors', { ...vapors, x: vapors.x - (vx / vl) * vapors.back, y: vapors.y - (vy / vl) * vapors.back }, Math.atan2(vy, vx) + Math.PI / 2),
+  turnaround: ribbon(bend, 0, 17.4),
+};
+const bounds = (t) => [Math.min(...t.map((p) => p[0])), Math.min(...t.map((p) => p[1])), Math.max(...t.map((p) => p[0])), Math.max(...t.map((p) => p[1]))];
+const meets = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+// separating axes between two convex shapes given as points
+const apart = (A, B) => [A, B].some((P) => P.some((p, i) => { const q = P[(i + 1) % P.length], n = [p[1] - q[1], q[0] - p[0]], on = (S) => S.map((v) => v[0] * n[0] + v[1] * n[1]), a = on(A), b = on(B); return Math.max(...a) <= Math.min(...b) || Math.max(...b) <= Math.min(...a); }));
+const ringOf = (x, y, r) => Array.from({ length: 8 }, (_, i) => [x + r * Math.cos((i * Math.PI) / 4), y + r * Math.sin((i * Math.PI) / 4)]);
+const over = (flat, shape) => { const at = bounds(shape); return flat.some((f) => meets(f.at, at) && !apart(f.t, shape)); };
+for (const aspect of [0.48, 0.56, 0.62, 0.72]) {
+  const shown = {}, cam = cameraFor(aspect, T.width, T.height), seen = (t) => t.map((p) => seenOnFloor(p, cam));
+  for (const [name, tris] of Object.entries(TALL)) {
+    const flat = tris.map((q) => { const t = seen(q); return { t, at: bounds(t) }; });
+    shown[name] = flat;
+    for (const lab of LABELS) for (const grown of [false, true]) { const box = corners(labelBox(lab, grown ? labelScale(0.55, lab.size, lab.cap) : 1)); if (over(flat, box)) problems.push(`${lab.text}${grown ? ' (grown)' : ''} ↔ the ${name}, from the play camera`); }
+    for (const l of L) if (over(flat, ringOf(l.x, l.y, l.size * 0.85))) problems.push(`the ${name} covers insert ${l.name}, from the play camera`);
+  }
+  // the tower beside the wire's rails: a gap at least as wide as a rail
+  const rails = T.segs.filter((s) => s.mask === LAYER.WIRE).flatMap((s) => [3, 15].map((dz) => seen([[s.ax, s.ay, pathZ(wire, s.ax, s.ay) + dz], [s.bx, s.by, pathZ(wire, s.bx, s.by) + dz]])));
+  const hit = rails.some(([a, b]) => { const n = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3)); for (let i = 0; i <= n; i++) { const x = a[0] + ((b[0] - a[0]) * i) / n, y = a[1] + ((b[1] - a[1]) * i) / n; if (over(shown.tower, ringOf(x, y, 1.7 + 2))) return true; } return false; });
+  if (hit) problems.push('the tower is seen over the wire');
+}
 const uniq = [...new Set(problems)];
-if (uniq.length) { console.log(uniq.join('\n')); process.exitCode = 1; } else console.log(`check-layout: ${LABELS.length} labels, at printed size and fully grown, clear of inserts, walls, posts and holes`);
+if (uniq.length) { console.log(uniq.join('\n')); process.exitCode = 1; } else console.log(`check-layout: ${LABELS.length} labels, at printed size and fully grown, clear of inserts, walls, posts and holes, and of the spinner, the tower, the Vapors and the ramp from the play camera`);

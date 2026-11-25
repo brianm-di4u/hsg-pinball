@@ -3,7 +3,9 @@
 // W2-S3-03: Reserve Street, the rollovers, the outlanes, the scoop, the saucer and the lane gate look like what they do.
 // W2-P-N04: the ramp stands on posts, and nothing tall is seen over a label, an insert or the wire.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
@@ -12,7 +14,7 @@ import { createGame, newGame, tick, kickbacksLeft } from '../src/js/sim/rules.js
 import { buildLamps, lampStates, KICK } from '../src/js/sim/lamps.js';
 import { allLabels, labelBox, labelScale } from '../src/js/sim/labels.js';
 import { paintPlayfield } from '../src/js/gfx/playfield.js';
-import { wireBrackets, gateMount, gateOpen, rollovers, rolloverWires, HOOD, GATE, RESERVE_INLAY, CHEVRONS, chevronX, pathZ, pathOf, LANE_WALL, RAIL_X } from '../src/js/gfx/hardware.js';
+import { wireBrackets, rampPosts, gateMount, gateOpen, rollovers, rolloverWires, HOOD, GATE, RESERVE_INLAY, CHEVRONS, chevronX, TOYS, pathZ, pathOf, LANE_WALL, RAIL_X } from '../src/js/gfx/hardware.js';
 import { cameraFor, seenOnFloor, pitchFor, PITCH_MAX } from '../src/js/gfx/camera.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -333,6 +335,66 @@ export const tests = [
       for (const [name, cam] of [['reserve', { x: 405, y: 750, dist: 330, pitch: 0.6, yaw: 0 }], ['scoop', { x: 150, y: 560, dist: 300, pitch: 0.7, yaw: -0.2 }], ['lock', { x: 242, y: 725, dist: 260, pitch: 0.6, yaw: 0 }], ['gate', { x: 490, y: 850, dist: 300, pitch: 0.8, yaw: -0.2 }], ['outlane', { x: 60, y: 260, dist: 360, pitch: 0.5, yaw: 0 }], ['spa', { x: 396, y: 925, dist: 320, pitch: 0.5, yaw: 0 }]]) { await t.game('act', 'camera', cam); await t.waitFrames(3); await shot(t, 'w2-s3-03-close-' + name); }
       await t.game('act', 'camera', 'full'); await t.game('act', 'tier', '2d'); await t.waitFrames(4); await t.game('step', 1);
       t.equal((await t.state()).view, '2d', 'the 2D table'); await shot(t, 'w2-s3-03-2d');
+    },
+  },
+  // ------------------------------------------------------------------------------------------------------ W2-P-N04
+  {
+    name: 'W2-P-N04 the ramp stands on posts on the ramp block, the lane wall and the cabinet rail: none comes out of a wall or into a ball on the ramp or the wire, and each reaches the ramp\'s edge',
+    node: true,
+    async run(t) {
+      const rods = rampPosts(T), ramp = pathOf(T, LAYER.RAMP);
+      const low = inLane(rods); t.expect(low.worst <= 0.001, 'out of a wall by ' + low.worst.toFixed(2) + ' mm at ' + low.at);
+      for (const layer of [LAYER.RAMP, LAYER.WIRE]) { const d = inPath(rods, pathOf(T, layer)); t.expect(d <= 0.01, 'into a ball on layer ' + layer + ' by ' + d.toFixed(2) + ' mm'); }
+      const posts = rods.filter((r) => r.b[2] - r.a[2] > 4);
+      t.expect(posts.length >= 8, posts.length + ' posts');
+      for (const p of posts) { const gap = pathZ(ramp, p.b[0], p.b[1]) - p.b[2]; t.expect(gap >= 0 && gap < 2.5, 'a post at ' + p.b.slice(0, 2) + ' comes up to the ramp: ' + gap.toFixed(2)); }
+      // along the climb, no more than a hand's width of it is unheld on either side; the turnaround is held at both feet and on the rail
+      const on = (x) => posts.filter((p) => Math.abs(p.a[0] - x) < 1).map((p) => p.a[1]).sort((a, b) => a - b);
+      for (const [x, y0, y1, most] of [[441, 610, 832, 80], [LANE_WALL, 610, 845, 125]]) { const ys = [y0, ...on(x), y1]; t.expect(ys.every((y, i) => !i || y - ys[i - 1] <= most), 'x ' + x + ': at ' + on(x)); }
+      t.expect(on(RAIL_X).length >= 2 && on(RAIL_X).every((y) => y > 775 && y < 830), 'the rail: ' + on(RAIL_X));
+      t.expect(!posts.some((p) => p.a[0] > 484 && p.a[0] < 513), 'none in the shooter lane or under the turnaround\'s mouth');
+    },
+  },
+  {
+    name: 'W2-P-N04 the layout check passes, and finds a label under the spinner, a tower over the wire and an insert under the turnaround',
+    node: true,
+    async run(t) {
+      const run = (dir) => { try { return { ok: true, out: execFileSync(process.execPath, ['tools/check-layout.mjs'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) }; } catch (e) { return { ok: false, out: (e.stdout || '') + (e.stderr || '') }; } };
+      const now = run(GAME); t.expect(now.ok && /from the play camera/.test(now.out), now.out);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w2-b02-layout-'));
+      try {
+        fs.cpSync(path.join(GAME, 'src', 'js'), path.join(dir, 'src', 'js'), { recursive: true });
+        fs.mkdirSync(path.join(dir, 'tools')); fs.copyFileSync(path.join(GAME, 'tools', 'check-layout.mjs'), path.join(dir, 'tools', 'check-layout.mjs'));
+        fs.mkdirSync(path.join(dir, 'art-src', 'models'), { recursive: true }); for (const m of ['spinner', 'tower', 'vapors']) fs.copyFileSync(path.join(GAME, 'art-src', 'models', m + '.glb'), path.join(dir, 'art-src', 'models', m + '.glb'));
+        fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
+        t.expect(run(dir).ok, 'the copy passes as it is');
+        for (const [file, from, to, says] of [
+          ['src/js/sim/labels.js', "'CENTRAL AVENUE', 40, 800", "'CENTRAL AVENUE', 40, 772", /CENTRAL AVENUE \(grown\) ↔ the spinner/],
+          ['src/js/gfx/hardware.js', 'scale: [1350, 1500, 1350]', 'scale: [1350, 2700, 1350]', /the tower is seen over the wire/],
+          ['src/js/gfx/hardware.js', 'deck: 1.35', 'deck: 1.8', /the tower is seen over the wire/],
+          ['src/js/sim/lamps.js', "['laneA', 436]].forEach(([n, x]) => add(n, x, 935", "['laneA', 470]].forEach(([n, x]) => add(n, x, 893", /the turnaround covers insert laneA/],
+          ['src/js/sim/labels.js', "['EXTRA BALL', VAP.x + 30, VAP.y - 140", "['EXTRA BALL', VAP.x - 30, VAP.y + 22", /EXTRA BALL.* ↔ the Vapors/],
+        ]) {
+          const p = path.join(dir, file), was = fs.readFileSync(p, 'utf8');
+          t.expect(was.includes(from), file + ' holds ' + from);
+          fs.writeFileSync(p, was.replace(from, to)); const r = run(dir); fs.writeFileSync(p, was);
+          t.expect(!r.ok && says.test(r.out), to + ' is found: ' + r.out.slice(0, 200));
+        }
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'W2-P-N04 in the game: the ramp\'s posts are there, the Mountain Tower at level 3 is no taller than 106 mm with its deck out to 14 mm, and the wire beside it is clear',
+    async run(t) {
+      await still(t);
+      await t.game('setState', { features: { towerLevel: 3 } });
+      await t.page.waitForFunction(() => Math.abs(window.__game.modeInfo().tower.level - 3) < 0.002, null, { timeout: 15000 });
+      t.equal(await t.game('solidPoints', [440, 465, 107], [476, 510, 260]), 0, 'nothing of the tower is taller');
+      t.expect(await t.game('solidPoints', [470.5, 480, 70], [473, 494, 98]) > 0 && await t.game('solidPoints', [473, 465, 70], [478, 510, 106]) === 0, 'its deck reaches 14 mm out, and no further');
+      for (const y of [620, 690, 760]) t.expect(await t.game('solidPoints', [439, y - 2, 25], [443, y + 2, 66]) > 8, 'a post under the ramp at ' + y);
+      await shot(t, 'w2-p-n04-tower-3');
+      await t.game('act', 'camera', { x: 455, y: 700, z: 30, dist: 620, pitch: 0.95, yaw: -0.5 }); await t.waitFrames(3); await shot(t, 'w2-p-n04-close-ramp');
+      await t.game('act', 'camera', { x: 460, y: 500, z: 40, dist: 420, pitch: 0.6, yaw: -0.3 }); await t.waitFrames(3); await shot(t, 'w2-p-n04-close-tower');
     },
   },
 ];

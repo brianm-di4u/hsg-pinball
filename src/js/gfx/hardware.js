@@ -71,3 +71,24 @@ export function gateOpen(balls) {
     return along > -6 && along < L + 6 && Math.abs(off) < reach && (q.vx || 0) * n[0] + (q.vy || 0) * n[1] > 0;
   });
 }
+
+// W2-P-N04: the ramp stands on posts: along the wall it climbs beside, along the lane wall, at the turnaround's foot and on the cabinet rail. None
+// stands under the turnaround itself, over the mouth of the shooter lane. Each has a saddle that the ramp's edge lies on.
+const RAMP_POSTS = [[441, 620], [441, 690], [441, 760], [441, 832], [LANE_WALL, 635], [LANE_WALL, 725], [LANE_WALL, 845], [RAIL_X, 782], [RAIL_X, 822]];
+export function rampPosts(T) {
+  const ramp = pathOf(T, LAYER.RAMP), rods = [];
+  if (!ramp) return rods;
+  for (const [x, y] of RAMP_POSTS) {
+    const top = pathZ(ramp, x, y) - 2.1, from = x === RAIL_X ? RAIL : x === LANE_WALL ? BLADE : 20, side = x === 441 ? 1 : -1;
+    rods.push({ a: [x, y, from], b: [x, y, from + 2.5], r: 2.6 }, { a: [x, y, from], b: [x, y, top], r: 1.6 }, { a: [x, y, top - 0.6], b: [x + side * 4, y, top - 0.6], r: 1.4 });   // a foot, the post, the saddle
+  }
+  return rods;
+}
+
+// Where the tall toys stand (table mm) and the scale of each model (thousandths: the models are in metres). The Mountain Tower is capped at 105 mm
+// so it is seen clear of the wire behind it, with its lit deck a third wider, which is what shows its height from above (it was 189 mm).
+export const TOYS = {
+  tower: { x: 458, y: 487, scale: [1350, 1500, 1350], deck: 1.35, deckParts: ['deck_white', 'glass_lit', 'deck_floor', 'roof_dark'] },
+  vapors: { x: 138, y: 585, back: 8, scale: [1250, 1250, 1250] },
+  spinner: { x: 36, y: 700, scale: [1000, 1000, 1000], swing: 14, axle: 18 },
+};
