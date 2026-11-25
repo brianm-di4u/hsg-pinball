@@ -10,7 +10,8 @@
 // Writes <name>.webp and manifest.json to games/<slug>/assets (or the --out folder) and a review contact
 // sheet to games/<slug>/art-src/sheet.png (open it with the Read tool).
 // An item whose raw source is not here (they are git-ignored) is taken from art-src/packed/<name>.webp, the
-// tracked archive of the packed pictures: already cropped and keyed, so as it is, or resized if w and h differ.
+// tracked archive of the packed pictures: already cropped and keyed, so as it is, or resized if w and h differ. A picture that
+// ships smaller than its archive is archived at that size too, as <name>-<w>x<h>.webp, and that one is taken as it is.
 // keyWhite turns near-white background connected to the image edge into transparency (for motifs
 // generated on flat white); the value is the per-channel tolerance below 255.
 
@@ -43,7 +44,7 @@ const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
 let failed = 0;
 for (const it of spec.items) {
   if (only && !only.includes(it.name)) continue;
-  const raw = path.join(srcDir, it.src), archived = path.join(srcDir, 'packed', it.name + '.webp'), packed = !fs.existsSync(raw), file = packed ? archived : raw;
+  const raw = path.join(srcDir, it.src), archived = [`${it.name}-${it.w}x${it.h}`, it.name].map((n) => path.join(srcDir, 'packed', n + '.webp')).find((f, i) => i || fs.existsSync(f)), packed = !fs.existsSync(raw), file = packed ? archived : raw;
   if (!fs.existsSync(file)) { console.log(`  missing  ${it.name} (${it.src}, and packed/${it.name}.webp)`); failed++; continue; }
   const url = `data:${MIME[path.extname(file).toLowerCase()] || 'image/png'};base64,` + fs.readFileSync(file).toString('base64');
   const b64 = await page.evaluate(async ({ url, it, q, packed }) => {

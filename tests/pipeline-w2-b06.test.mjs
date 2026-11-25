@@ -1,0 +1,80 @@
+// Pipeline wave 2, batch W2-B06: what the table weighs. W3-S4-02: the art pack holds only pictures the game has a use for, at the size it needs, and the
+// 3D table decodes only those it draws. W3-S4-01: Bathhouse Row is a low-poly kit and the model pack is quantized. W3-S4-03: the 3D table's canvases,
+// materials and reflection cost what they show.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { MODE_ART } from '../src/js/gfx/view3d.js';
+
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (...p) => fs.readFileSync(path.join(GAME, ...p), 'utf8');
+const shot = async (t, name) => { const d = path.resolve(GAME, 'screenshots', 'w2-b06', t.viewport); fs.mkdirSync(d, { recursive: true }); await t.page.screenshot({ path: path.join(d, name + '.png') }); };
+
+// the sizes of a WebP from its own bytes
+function webpSize(b) {
+  const kind = b.toString('latin1', 12, 16);
+  if (kind === 'VP8 ') return [b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff];
+  if (kind === 'VP8L') { const n = b.readUInt32LE(21); return [(n & 0x3fff) + 1, ((n >> 14) & 0x3fff) + 1]; }
+  return [1 + b.readUIntLE(24, 3), 1 + b.readUIntLE(27, 3)];
+}
+const art = () => JSON.parse(/window\.__PB_ART = (\{.*\});/.exec(read('assets', 'art.js'))[1]);
+const USED = ['pf-full', ...Object.values(MODE_ART.map)];   // what the 3D table draws
+
+/** Which of art.js's pictures the page has decoded as an image, and how often. */
+const countImages = () => {
+  const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src'), list = (window.__decoded = []);
+  Object.defineProperty(HTMLImageElement.prototype, 'src', { ...d, set(v) { list.push(String(v)); d.set.call(this, v); } });
+};
+const decoded = (t) => t.page.evaluate(() => Object.fromEntries(Object.entries(window.__PB_ART).map(([k, u]) => [k, window.__decoded.filter((s) => s === u).length])));
+
+export const artTests = [
+  {
+    name: 'W3-S4-02 the art pack is 0.85 MB: no painting without a use, the two spare ones are 512 px squares of about 40 KB or less, and every painting it ever shipped is archived in full',
+    node: true,
+    async run(t) {
+      const pack = art(), items = JSON.parse(read('art-src', 'art.json')).items, kb = fs.statSync(path.join(GAME, 'assets', 'art.js')).size / 1024;
+      t.log(`art.js ${kb.toFixed(0)} KB`);
+      t.expect(kb <= 0.85 * 1024, `assets/art.js is ${kb.toFixed(0)} KB, under 870`);
+      t.equal(Object.keys(pack).sort(), ['backglass', 'pf-mountain', 'pf-row', ...USED].sort(), 'what it holds: what the table draws, the backglass, and the two the modes are to get (OQ-WF1-02)');
+      for (const n of ['pf-mountain', 'pf-row']) {
+        const b = Buffer.from(pack[n].split(',')[1], 'base64');
+        t.equal(webpSize(b), [512, 512], n); t.expect(b.length <= 41 * 1024, `${n}: ${b.length} bytes`);
+        t.expect(b.equals(fs.readFileSync(path.join(GAME, 'art-src', 'packed', n + '-512x512.webp'))), n + ': the archive at this size is what ships, so a build encodes nothing');
+      }
+      const full = { backglass: [768, 1152], 'pf-full': [640, 1349], 'pf-mountain': [1536, 1024], 'pf-promenade': [1280, 853], 'pf-row': [1024, 683] };
+      for (const [n, size] of Object.entries(full)) t.equal(webpSize(fs.readFileSync(path.join(GAME, 'art-src', 'packed', n + '.webp'))), size, n + ': its archive is still the whole painting');
+      for (const i of items) t.expect(i.name !== 'pf-promenade', 'pf-promenade is not packed');
+      t.expect(!/pf-promenade/.test(read('index.html')), 'and nothing in the game asks for it');
+    },
+  },
+  {
+    name: 'W3-S4-02 the 3D table decodes the paintings it draws and no other',
+    initScript: countImages,
+    async run(t) {
+      await t.waitIdle(30000);
+      t.equal((await t.state()).view, '3d', 'the 3D table');
+      const n = await decoded(t);
+      for (const k of USED) t.expect(n[k] >= 1, `${k} is decoded: ${n[k]}`);
+      for (const k of ['pf-mountain', 'pf-row', 'backglass']) t.equal(n[k], 0, k + ' is not');
+      await shot(t, 'w3-s4-02-table');
+    },
+  },
+  {
+    name: 'W3-S4-02 a floor painting that cannot be read still gives the floor painted in zones',
+    viewports: ['desktop'],
+    initScript: () => {
+      let art; Object.defineProperty(window, '__PB_ART', { configurable: true, get: () => art, set(v) { art = { ...v, 'pf-full': 'data:image/webp;base64,AAAA' }; } });
+      const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src'), list = (window.__decoded = []);
+      Object.defineProperty(HTMLImageElement.prototype, 'src', { ...d, set(v) { list.push(String(v)); d.set.call(this, v); } });
+    },
+    async run(t) {
+      await t.waitIdle(30000);
+      t.equal((await t.state()).view, '3d', 'the 3D table is built');
+      const n = await decoded(t);
+      t.expect(n['pf-mountain'] === 1 && n['pf-row'] === 1 && n.backglass === 0, 'from the two zone paintings: ' + JSON.stringify(n));
+      await shot(t, 'w3-s4-02-zones');
+    },
+  },
+];
+
+export const tests = [...artTests];

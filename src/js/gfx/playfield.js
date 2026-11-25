@@ -49,7 +49,6 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
   } else {
     zone(art['pf-mountain'], 10, 740, 518, 1100, 0.9, 0.05);
     zone(art['pf-row'], 60, 560, 430, 770, 0.55, 0.1);
-    zone(art['pf-promenade'], 10, 250, 480, 620, 0.75, 0.12);
   }
   // readability: darken under the ball's busiest paths, keep the edges rich
   const dk = g.createLinearGradient(0, 0, 0, H);

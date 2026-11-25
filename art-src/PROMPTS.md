@@ -4,7 +4,8 @@ All painted art is original, made with OpenAI image generation through the Codex
 starting 2026-11-01. Raw PNGs in this folder are git-ignored. The packed pictures are archived in `packed/` (tracked: the repo's only
 copy of the paintings, do not delete them) and ship as data URLs in `assets/art.js` (`art.json` → `tools/build-art.mjs`, which
 takes a raw PNG from this folder if it is there and the archived picture if it is not; after packing a new PNG, copy
-`tools/out/art/<name>.webp` over the archived one). 3D toys are our own Blender models (`blender/toys.py`). Everything else (playfield base,
+`tools/out/art/<name>.webp` over the archived one). `pf-mountain` and `pf-row` ship as 512 px squares, archived at that size too
+(`<name>-512x512.webp`); `pf-promenade` is archived and no longer ships. 3D toys are our own Blender models (`blender/toys.py`). Everything else (playfield base,
 inserts, lettering, DMD, plastics patterns) is drawn in code.
 
 Every prompt carries the same constraints:

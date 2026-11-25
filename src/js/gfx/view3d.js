@@ -131,9 +131,11 @@ function softwareGL(renderer) {
 async function loadPacks() {
   const art = {};
   const src = window.__PB_ART || {};
-  await Promise.all(Object.entries(src).map(([k, uri]) => new Promise((res) => {
-    const img = new Image(); img.onload = () => { art[k] = img; res(); }; img.onerror = () => res(); img.src = uri;
+  const decode = (keys) => Promise.all(keys.filter((k) => src[k]).map((k) => new Promise((res) => {
+    const img = new Image(); img.onload = () => { art[k] = img; res(); }; img.onerror = () => res(); img.src = src[k];
   })));
+  await decode(['pf-full', ...Object.values(MODE_ART.map)]);   // only the paintings this view draws
+  if (!art['pf-full']) await decode(['pf-mountain', 'pf-row']);   // the floor painted in zones, if the one painting cannot be read
   return { art, models: window.__PB_MODELS || {} };
 }
 function parseGLB(THREE, b64) {
