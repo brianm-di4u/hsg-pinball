@@ -138,12 +138,13 @@ async function loadPacks() {
   if (!art['pf-full']) await decode(['pf-mountain', 'pf-row']);   // the floor painted in zones, if the one painting cannot be read
   return { art, models: window.__PB_MODELS || {} };
 }
+let gltf = null;   // one loader for all of them
 function parseGLB(THREE, b64) {
   return new Promise((res) => {
     try {
       const bin = atob(b64), buf = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-      new THREE.GLTFLoader().parse(buf.buffer, '', (g) => res(g.scene), () => res(null));
+      (gltf ||= new THREE.GLTFLoader()).parse(buf.buffer, '', (g) => res(g.scene), () => res(null));
     } catch { res(null); }
   });
 }

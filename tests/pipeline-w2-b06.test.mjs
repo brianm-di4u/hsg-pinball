@@ -246,4 +246,24 @@ export const arlingtonTests = [
   },
 ];
 
-export const tests = [...artTests, ...modelTests, ...rowTests, ...arlingtonTests];
+export const loaderTests = [
+  {
+    name: 'W3-S4-01 one GLTFLoader reads all fourteen models, and every one of them is on the table',
+    initScript: () => {
+      let three; window.__loaders = 0; window.__parsed = 0;
+      Object.defineProperty(window, 'THREE', { configurable: true, get: () => three, set(v) {
+        class Loader extends v.GLTFLoader { constructor(...a) { super(...a); window.__loaders++; } parse(...a) { window.__parsed++; return super.parse(...a); } }
+        three = new Proxy(v, { get: (o, k) => (k === 'GLTFLoader' ? Loader : o[k]) });
+      } });
+    },
+    async run(t) {
+      await t.waitIdle(30000);
+      t.equal((await t.state()).view, '3d', 'the 3D table');
+      t.equal(await t.page.evaluate(() => [window.__loaders, window.__parsed]), [1, 14], 'loaders made, models read');
+      t.equal(Object.keys((await t.game('landmarkInfo')).houses).length, 8, 'houses');
+      t.equal([(await t.game('hardwareInfo')).flippers.map((f) => f.decal), (await t.game('bumperInfo')).length, !!(await t.game('modeInfo')).tower, (await t.game('modeInfo')).arlington.windows], [['L', 'R'], 3, true, 1], 'flippers, bumpers, tower, the Arlington with its windows');
+    },
+  },
+];
+
+export const tests = [...artTests, ...modelTests, ...rowTests, ...arlingtonTests, ...loaderTests];
