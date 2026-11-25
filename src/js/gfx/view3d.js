@@ -635,6 +635,14 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   steam.renderOrder = 3; scene.add(steam);
   const steamSources = bumpers.map((c) => [c.x, c.y]).concat([[300, 930], [250, 960]]);
   for (let i = 0; i < steamN; i++) { sLife[i] = Math.random(); sSrc[i] = i % steamSources.length; }
+  const steamAt = (i, t) => {
+    const src = steamSources[sSrc[i]], a = sLife[i], seed = i * 12.9898;
+    const x = src[0] + Math.sin(seed + t * 0.7) * 10 * a + (Math.sin(seed) * 8), y = src[1] + a * 30 + Math.cos(seed) * 8;
+    sPos[i * 3] = x - ox; sPos[i * 3 + 1] = 25 + a * 55; sPos[i * 3 + 2] = oz - y;
+  };
+  // reduced motion (W6-S5-01): a still veil, laid out once and not touched again; any run of particles from the first is spread evenly over the springs and their height
+  let veil = false;
+  const layVeil = () => { veil = true; for (let i = 0; i < steamN; i++) { const n = steamSources.length; sSrc[i] = i % n; sLife[i] = (Math.floor(i / n) * 0.618034 + sSrc[i] / n) % 1; steamAt(i, 0); } sGeo.attributes.position.needsUpdate = true; };
 
   // ------------------------------------------------------------------------------------------- lights
   const hemi = new THREE.HemisphereLight('#9fb4ff', '#3a2418', 0.42); scene.add(hemi);
@@ -833,6 +841,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     labelInfo() { return labelList.map((l, i) => ({ text: l.text, size: l.size, scale: lblScales[i] || 1, px: l.size * (lblScales[i] || 1) * cssPerMm(l.x, l.y, canvas.getBoundingClientRect().width) })); },
     /** For tests: how much of each mode painting shows, the tower's height factor and the Arlington's window glow. */
     modeInfo() { return { art: Object.fromEntries(Object.entries(artPlanes).map(([id, e]) => [id, +e.a.toFixed(3)])), tower: tw ? { level: +prog.tower.toFixed(3), scaleY: +tw.scale.y.toFixed(1) } : null, arlington: { glow: +prog.arl.toFixed(3), windows: arlGlass.length, scale: ar ? [ar.scale.x, ar.scale.y, ar.scale.z] : null } }; },
+    /** For tests: where each steam particle is, how often they were sent to the GPU, and the level of every lit window and neon. */
+    glowInfo() { const at = (l) => l.map((m) => m.emissiveIntensity); return { at: Array.from(sPos, Math.round), uploads: sGeo.attributes.position.version, windows: { row: at(glowMats.filter((m) => /glass_lit|neon|sign/.test(m.name || ''))), tower: at(towerGlass), arlington: at(arlGlass) } }; },
     nameInfo() { return { visible: nameSprite.visible, name: nameShown, opacity: nameSprite.material.opacity, height: nameSprite.scale.y }; },
     highlightInfo() { return { rims: ballPool.filter((B) => B.rim.visible).length, ghosts: ballPool.reduce((n, B) => n + B.ghosts.filter((g) => g.visible).length, 0), floorDark: pfDark.value }; },
     /** 'full' (default framing) or a close view {x, y, z, dist, pitch, yaw} in table mm and radians (review captures, attract). */
@@ -926,7 +936,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const ge = big[big.length - 1];
       if (Q.glow && ge && !o.reduced) { const k = 1 - (t - ge.t) / 0.2, pos = flashAt(ge); glowSprite.position.copy(P(pos.x, pos.y, 60)); glowSprite.material.opacity = 0.85 * k; glowSprite.scale.setScalar(150 * (1.1 - 0.3 * k)); glowSprite.visible = true; }
       else glowSprite.visible = false;
-      for (const m of glowMats) if (m.name && /glass_lit|neon|sign/.test(m.name)) m.emissiveIntensity = (/neon/.test(m.name) ? 1.5 : /sign/.test(m.name) ? 0.85 : 0.9) * (0.88 + 0.12 * Math.sin(t * 3 + m.id));
+      const shimmer = (m) => (o.reduced ? 0 : Math.sin(t * 3 + m.id));   // the lit windows and neon: steady, at their middle level, under reduced motion
+      for (const m of glowMats) if (m.name && /glass_lit|neon|sign/.test(m.name)) m.emissiveIntensity = (/neon/.test(m.name) ? 1.5 : /sign/.test(m.name) ? 0.85 : 0.9) * (0.88 + 0.12 * shimmer(m));
       // spinner
       for (const e of fx) if (e.k === 'spin' && !e.used) { e.used = true; spinVel += e.n * 3.5 * (e.dir || 1); }
       spinVel *= Math.pow(0.25, dt); spinAngle += spinVel * dt;
@@ -935,17 +946,18 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const pl = G.w.plunger;
       plungerTip.position.copy(P((pl.x0 + pl.x1) / 2, pl.y - pl.pull - 4, 14));
       plungerRod.position.copy(P((pl.x0 + pl.x1) / 2, pl.y - pl.pull - 28, 14));
-      // steam: rises from the springs, puffs on bumper hits
-      const puffs = fx.filter((e) => e.k === 'steam' && t - e.t < 0.05).map((e) => e.i);
-      for (let i = 0; i < steamN; i++) {
-        sLife[i] += dt * (0.35 + (i % 7) * 0.04);
-        let src = steamSources[sSrc[i]];
-        if (sLife[i] > 1) { sLife[i] = 0; sSrc[i] = (puffs.length && Math.random() < 0.6) ? puffs[0] : (i * 7 + Math.floor(t * 3)) % steamSources.length; src = steamSources[sSrc[i]]; }
-        const a = sLife[i], seed = i * 12.9898;
-        const x = src[0] + Math.sin(seed + t * 0.7) * 10 * a + (Math.sin(seed) * 8), y = src[1] + a * 30 + Math.cos(seed) * 8;
-        sPos[i * 3] = x - ox; sPos[i * 3 + 1] = 25 + a * 55; sPos[i * 3 + 2] = oz - y;
+      // steam: rises from the springs, puffs on bumper hits; a still veil under reduced motion
+      if (o.reduced) { if (!veil) layVeil(); }
+      else {
+        veil = false;
+        const puffs = fx.filter((e) => e.k === 'steam' && t - e.t < 0.05).map((e) => e.i);
+        for (let i = 0; i < steamN; i++) {
+          sLife[i] += dt * (0.35 + (i % 7) * 0.04);
+          if (sLife[i] > 1) { sLife[i] = 0; sSrc[i] = (puffs.length && Math.random() < 0.6) ? puffs[0] : (i * 7 + Math.floor(t * 3)) % steamSources.length; }
+          steamAt(i, t);
+        }
+        sGeo.attributes.position.needsUpdate = true;
       }
-      sGeo.attributes.position.needsUpdate = true;
       // the springs warm from 100 F to 143 F: the steam thickens and more of it rises (a boil is the most)
       const heat = G.f ? Math.max(0, Math.min(1, (G.f.springTemp - 100) / 43)) : 0, boiling = !!(G.f && G.f.boilUntil > G.t), SM = AMBIENT.steam;
       steam.material.opacity = boiling ? SM.boil : SM.cold + (SM.hot - SM.cold) * heat;
@@ -984,10 +996,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const lvl = Math.max(0, Math.min(3, (G.f && G.f.towerLevel) || 0)), f = G.f || {};
         prog.tower += (lvl - prog.tower) * ke;
         if (tw) { const i = Math.floor(prog.tower), j = Math.min(3, i + 1), u = prog.tower - i, mix = (arr) => arr[i] + (arr[j] - arr[i]) * u; tw.scale.set(1350 * mix(MODE_ART.towerXZ), 2700 * mix(MODE_ART.towerY), 1350 * mix(MODE_ART.towerXZ)); prog.towerGlow = mix(MODE_ART.towerGlass); }
-        for (const m of towerGlass) m.emissiveIntensity = (prog.towerGlow || 0.9) * (0.92 + 0.08 * Math.sin(t * 3 + m.id));
+        for (const m of towerGlass) m.emissiveIntensity = (prog.towerGlow || 0.9) * (0.92 + 0.08 * shimmer(m));
         const locks = Math.max(0, Math.min(2, f.locks || 0)), arlGoal = G.mb && G.mb.kind === 'arlington' ? MODE_ART.arlMulti : MODE_ART.arlGlass[locks] + (f.lockLit && !o.reduced ? MODE_ART.arlLockLit * (0.5 + 0.5 * Math.sin(t * 4)) : 0);
         prog.arl += (arlGoal - prog.arl) * ke;
-        for (const m of arlGlass) m.emissiveIntensity = prog.arl * (0.94 + 0.06 * Math.sin(t * 3 + m.id)); }
+        for (const m of arlGlass) m.emissiveIntensity = prog.arl * (0.94 + 0.06 * shimmer(m)); }
       // follow camera: track the lowest ball (the one the player must deal with), eased
       if (follow && camMode === 'full' && interp.balls.length) {
         const low = interp.balls.reduce((a, b) => (b.y < a.y ? b : a));
