@@ -41,6 +41,7 @@ export function createWorld(table) {
     flippers: table.flippers.map((f) => ({ ...f, theta: 0, omega: 0, held: false })),
     plunger: { ...table.plunger, pull: 0, vel: 0, pos: 0, holding: false, auto: 0 },
     drops: new Uint8Array(table.segs.length),      // 1 = drop target is down (segment inactive)
+    cool: new Float64Array(table.circles.length),  // when each pop bumper may count its next hit; on the world, because the table outlives the game (W1-RF-01)
     events: [],
     nudgeX: 0, nudgeY: 0,
     magnets: [],                                     // {x, y, r, strength, on}
@@ -271,7 +272,7 @@ function collideStatic(w, b) {
     } else {
       const c = circs[-id - 1];
       if (!(c.mask & b.layer)) continue;
-      collideCircle(w, b, c);
+      collideCircle(w, b, c, -id - 1);
     }
   }
 }
@@ -312,7 +313,7 @@ function collideSeg(w, b, s, id) {
   }
 }
 
-function collideCircle(w, b, c) {
+function collideCircle(w, b, c, id) {
   let dx = b.x - c.x, dy = b.y - c.y;
   const d = Math.hypot(dx, dy);
   const rr = BALL_R + c.r;
@@ -322,11 +323,11 @@ function collideCircle(w, b, c) {
   const vn = b.vx * dx + b.vy * dy;
   if (c.kind === K.BUMPER && !w.dead) {
     // a pop bumper fires on any real contact and throws the ball out at a set speed
-    if (vn < 0 || (c.cool || 0) <= w.time) {
+    if (vn < 0 || w.cool[id] <= w.time) {
       const out = Math.max(c.kick, -vn * c.e);
       b.vx += dx * (out - vn); b.vy += dy * (out - vn);
-      if ((c.cool || 0) <= w.time) {
-        c.cool = w.time + 0.06;
+      if (w.cool[id] <= w.time) {
+        w.cool[id] = w.time + 0.06;
         w.events.push({ t: 'bumper', sw: c.sw, speed: Math.abs(vn), x: c.x, y: c.y, ball: b.id });
       }
     }
@@ -499,6 +500,7 @@ export function snapshot(w) {
     flippers: w.flippers.map((f) => ({ side: f.side, theta: f.theta, omega: f.omega, held: f.held })),
     plunger: { pull: w.plunger.pull, vel: w.plunger.vel, holding: w.plunger.holding },
     drops: Array.from(w.drops.keys()).filter((i) => w.drops[i]),
+    cool: Array.from(w.cool.keys()).filter((i) => w.cool[i] > w.time).map((i) => [i, w.cool[i] - w.time]),   // the pop bumpers still resting, and for how long
     nextBallId: w.nextBallId,
   };
 }
@@ -510,6 +512,8 @@ export function restore(w, s) {
   Object.assign(w.plunger, s.plunger);
   w.drops.fill(0);
   for (const i of s.drops) w.drops[i] = 1;
+  w.cool.fill(0);   // the clock may have gone back: no bumper keeps a rest of the time before
+  for (const [i, left] of s.cool || []) w.cool[i] = w.time + left;
   w.nextBallId = s.nextBallId;
   stepFlippers(w, 0);
 }

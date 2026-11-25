@@ -217,7 +217,7 @@ export const tests = [
     node: true,
     async run(t) {
       const play = (seed, difficulty) => {
-        const G = createGame(compileTable(spec), { seed }); newGame(G, { balls: 3, seed, difficulty });   // its own table: a bumper's 60 ms rest is kept on the table, on the last game's clock
+        const G = createGame(compileTable(spec), { seed }); newGame(G, { balls: 3, seed, difficulty });   // its own table
         const bot = createBot(G, { skill: 0.8, seed: 99 + seed });
         const r = { bonuses: 0, serves: [], alone: true, fedTilted: false, log: [] };
         let starts = 0, tiltAt = 0, newest = null;   // newest: the newest ball when the table tilted
