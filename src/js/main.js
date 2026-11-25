@@ -3,7 +3,7 @@
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
-import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP } from './sim/rules.js';
+import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP, modeLeft } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
@@ -454,7 +454,7 @@ function mixState() {
   const f = G.f, m = G.mode;
   let x;
   if (G.mb && !G.mb.cooldown) x = G.mb.kind === 'valley' ? 1 : 0.7;
-  else if (m) x = (m.id === 'raid' && m.phase === 2) || m.end - G.t < 10 ? 1 : 0.6;
+  else if (m) x = (m.id === 'raid' && m.phase === 2) || modeLeft(G) < 10 ? 1 : 0.6;
   else x = Math.min(0.9, 0.2 + 0.12 * f.modesPlayed.reduce((a, b) => a + b, 0));
   musicIntensity(x);
   checkGoals();
@@ -563,11 +563,15 @@ function dmdBase(d) {
 }
 // the bottom line of the display between callouts: the ball, the mode and its clock, the multiball or the skill shot, and on the
 // plain ball line every other 3 s the next score to pass (S3-13)
+// W1-S2-02: a mode and a multiball at once take turns on the line, 2 s each, so neither is hidden (a paused mode waits behind the wizard)
+const MB_LINE = { arlington: 'ARLINGTON MULTIBALL', soak: 'GRAND SOAK', valley: 'VALLEY OF THE VAPORS' }, BOTH_SECS = 2;
 function statusLine() {
   const p = G.player;
   let line = 'BALL ' + p.ball + (p.extraBalls ? ' · EB' : '');
-  if (G.mode) line = G.mode.id.toUpperCase() + ' ' + Math.max(0, Math.ceil(G.mode.end - G.t)) + 's · ' + (G.mode.progress | 0) + '/' + G.mode.need;
-  else if (G.mb) line = G.mb.cooldown ? 'THE VAPORS CLEAR' : { arlington: 'ARLINGTON MULTIBALL', soak: 'GRAND SOAK', valley: 'VALLEY OF THE VAPORS' }[G.mb.kind];
+  const modeLine = G.mode ? G.mode.id.toUpperCase() + ' ' + (G.mode.paused != null ? 'PAUSED' : Math.ceil(modeLeft(G)) + 's') + ' · ' + (G.mode.progress | 0) + '/' + G.mode.need : '';
+  const mbLine = G.mb ? (G.mb.cooldown ? 'THE VAPORS CLEAR' : MB_LINE[G.mb.kind]) : '';
+  if (modeLine && mbLine) line = Math.floor(now() / BOTH_SECS) % 2 ? mbLine : modeLine;
+  else if (modeLine || mbLine) line = modeLine || mbLine;
   else if (G.ball.inLane) line = 'SKILL SHOT: LANE ' + 'SPA'[G.ball.skillLane];
   else if (beat.length && Math.floor(now() / 3) % 2) line = beatLine(p.score) || line;
   return line;
@@ -575,8 +579,7 @@ function statusLine() {
 // the status line on a phone in portrait (W5-S3-01): the ball save first, then the mode and its clock and the multiball; with neither, the wins and tower, and what the Vapors serves next
 const MB_SHORT = { arlington: 'Arlington', soak: 'Grand Soak', valley: 'Valley' };
 function statusPill(save, running, ladder) {
-  const f = G.f, on = running ? [running] : [];   // running: the mode, or the multiball when there is no mode
-  if (G.mode && G.mb) on.push(MB_SHORT[G.mb.kind]);
+  const f = G.f, on = running ? [running] : [];   // running: the mode and the multiball (W1-S2-02: both when both run)
   if (!on.length) on.push(ladder + (save ? '' : ' · Next ' + (f.wizardLit ? MB_SHORT.valley : f.grandSoakLit ? MB_SHORT.soak : f.ebLit ? 'Extra Ball' : modeShort(nextModeIndex(f)))));
   return [save, ...on].filter(Boolean).join(' · ');
 }
@@ -653,7 +656,9 @@ function render(alpha, still = false) {
   const wins = G.f.modesWon.reduce((x, y) => x + y, 0), ladder = `Wins ${wins}/${LADDER.wizardWins} · Tower ${G.f.towerLevel}/3`;
   setLine('#score', demo || !(dmd.cur || touchChip()) ? '' : fmt(p.score));   // the display has the score except under a callout; on a phone in portrait the plate always has it
   setText('#ballno', demo ? 'Demo' : G.scene === 'over' ? 'Game over' : 'Ball ' + p.ball + ' of ' + p.ballsPerGame);
-  const modeText = G.mode ? `${G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : (G.mode.progress | 0) + '/' + G.mode.need} · ${Math.max(0, Math.ceil(G.mode.end - G.t))}s` : G.mb ? (G.mb.cooldown ? 'The Vapors Clear' : { arlington: 'Arlington Multiball', soak: 'Grand Soak Multiball', valley: 'Valley of the Vapors' }[G.mb.kind]) : '';   // fact: raid
+  const modeOnly = G.mode ? `${G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : (G.mode.progress | 0) + '/' + G.mode.need} · ${G.mode.paused != null ? 'paused' : Math.ceil(modeLeft(G)) + 's'}` : '';   // fact: raid
+  const mbText = G.mb ? (G.mb.cooldown ? 'The Vapors Clear' : G.mode ? MB_SHORT[G.mb.kind] : { arlington: 'Arlington Multiball', soak: 'Grand Soak Multiball', valley: 'Valley of the Vapors' }[G.mb.kind]) : '';
+  const modeText = [modeOnly, mbText].filter(Boolean).join(' · ');   // W1-S2-02: a multiball under a mode is named beside it, not hidden
   setLine('#modeline', demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), modeText, ladder) : (modeText || ladder) + saveLeft);
   // the callout banner on the table (P-N01): the display's line and the running mode, where the eye already is; not in the demo, not under a first-game tip, and off when the player turns it off
   const showCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden && !!(dmd.cur || modeText);

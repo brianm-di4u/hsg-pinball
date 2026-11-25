@@ -57,6 +57,10 @@ the extra ball at the Vapors once. All six played lights the wizard mode.
   the Vapors scores a super jackpot when all 8 are re-hit.
 - **Valley of the Vapors** (wizard, 3 balls, 60 s): every shot lit, values double each 10 s, a final shot at the
   Vapors collects. The nickname is real; the "neutral ground" story is labelled legend if shown.
+- **A mode and a multiball at once** (W1-S2-02): a mode keeps running under Arlington Multiball or Grand Soak, and a
+  shot counts for both (a bathhouse under Grand Soak is a jackpot and a bath or a Raid target; one Vapors shot pays the
+  super jackpot and the Raid's hurry-up). The inserts light both, and the display and side line name both. The wizard
+  pauses a running mode instead of ending it; the mode runs on with the time it had once the Valley is over.
 
 ### 4.4 Ball and game
 Ball save 10 s per ball; tilt (3 warnings); extra balls (shoot again); end-of-ball bonus = (bathhouses × 2,000 +

@@ -452,6 +452,7 @@ function bathhouse(G, i, e) {
     G.mb.hit[i] = 1; f.jackpots++;
     dmd(G, 'JACKPOT: ' + name.toUpperCase(), fmt(v), 1200, 2); sound(G, 'jackpot');
     if (G.mb.hit.every(Boolean) && !G.mb.superLit) { G.mb.superLit = true; dmd(G, 'SUPER JACKPOT LIT', 'SHOOT THE VAPORS', 1800, 3); }
+    if (G.mode) modeEvent(G, 'bh', i);   // W1-S2-02: a mode running under Grand Soak (Bathhouse Soak, the Raid's lit targets) still counts the house
     return;
   }
   if (G.mode) modeEvent(G, 'bh', i);
@@ -562,7 +563,9 @@ function vapors(G, e) {
   // priorities: super jackpot, raid hurry-up, wizard, grand soak, extra ball, mode start, mystery
   if (G.mb && G.mb.kind === 'soak' && G.mb.superLit) {
     const v = score(G, 250000); G.mb.superLit = false; f.jackpots++; G.mb.hit = new Array(8).fill(0);
-    dmd(G, 'SUPER JACKPOT', fmt(v), 2500, 3, 'jackpot'); sound(G, 'superJackpot'); show(G, 'jackpot', 2000); return kick(1.6);
+    dmd(G, 'SUPER JACKPOT', fmt(v), 2500, 3, 'jackpot'); sound(G, 'superJackpot'); show(G, 'jackpot', 2000);
+    if (G.mode && G.mode.id === 'raid' && G.mode.phase === 2) modeEvent(G, 'vapors');   // W1-S2-02: the same shot collects the Raid's hurry-up too
+    return kick(1.6);
   }
   if (G.mb && G.mb.kind === 'valley') { if (!G.mb.cooldown) valleyShot(G, 'vapors'); return kick(1.0); }
   if (G.mode && G.mode.id === 'raid' && G.mode.phase === 2) { modeEvent(G, 'vapors'); return kick(1.6); }
@@ -685,7 +688,7 @@ function pickN(G, n, k) { const a = [...Array(n).keys()]; const out = []; while 
 
 function modeEvent(G, kind, arg) {
   const m = G.mode;
-  if (!m || G.t < m.t0) return;
+  if (!m || G.t < m.t0 || m.paused != null) return;
   const M = MODES[m.i];
   if (M.id === 'soak' && kind === 'bh' && m.lit.includes(arg)) {
     m.progress++; G.f.bathsTotal++;
@@ -740,7 +743,7 @@ function placeOf(m) { const h = m.data.horses; const ahead = h.slice(1).filter((
 
 function tickMode(G) {
   const m = G.mode;
-  if (G.t < m.t0) return;
+  if (G.t < m.t0 || m.paused != null) return;
   const M = MODES[m.i];
   if (M.id === 'soak' && G.t > m.data.nextMove) { m.lit = [nextLit(G, m.lit[0])]; m.data.nextMove = G.t + 3; }
   if (M.id === 'derby') {
@@ -812,10 +815,24 @@ function startGrandSoak(G) {
   cue(G, { k: 'mb', kind: 'soak', on: true });
 }
 
+// W1-S2-02: the wizard pauses a running mode instead of forfeiting it; the mode's clock stands still until the Valley is over
+function pauseMode(G) { if (G.mode && G.mode.paused == null) G.mode.paused = G.t; }
+function resumeMode(G) {
+  const m = G.mode;
+  if (!m || m.paused == null) return;
+  const d = G.t - m.paused;
+  m.t0 += d; m.end += d;
+  for (const k of ['nextMove', 'nextTick']) if (m.data[k] != null) m.data[k] += d;
+  if (m.data.surge) m.data.surge = m.data.surge.map((s) => s + d);
+  delete m.paused;
+}
+/** Seconds a mode has left: a paused mode's clock is stopped. */
+export const modeLeft = (G, m = G.mode) => (m ? Math.max(0, m.end - (m.paused ?? G.t)) : 0);
+
 function startValley(G) {
   const f = G.f;
   f.wizardLit = false;
-  if (G.mode) endMode(G, false);
+  pauseMode(G);
   G.mb = { kind: 'valley', t0: G.t, end: G.t + WIZARD.secs, mult: 1, total: 0, shots: 0 }; f.mbs[2]++;
   dmd(G, 'VALLEY OF THE VAPORS', 'ALL SHOTS LIT', 3000, 3, 'wizard'); sound(G, 'wizard'); show(G, 'wizard', 3000);
   startBallSave(G, tune(G).saveSecsMulti && tune(G).saveSecsMulti + 5, 1.6);   // the wizard's is 5 s longer
@@ -870,6 +887,7 @@ function endMultiball(G, lastBall = false) {
   if (mb.kind === 'valley') {
     G.f.modesPlayed = [0, 0, 0, 0, 0, 0]; G.f.modesWon = [0, 0, 0, 0, 0, 0]; G.f.nextMode = 0; G.f.wizards++;
     if (roundOf(G) < ROUND.max) { G.f.round = roundOf(G) + 1; after(G, 1.6, () => { dmd(G, 'ROUND ' + (G.f.round + 1), 'GOALS AND VALUES UP', 2000, 3); sound(G, 'lit', 1, null, { n: 2 }); }, { bonus: lastBall }); }   // ended by the last ball draining, it is said during the bonus count
+    resumeMode(G);   // W1-S2-02: a mode the wizard paused runs on with the time it had left
   }
 }
 
@@ -931,7 +949,7 @@ export function gameState(G) {
     player: { ...G.player },
     features: { ...G.f, spa: [...G.f.spa], row: [...G.f.row], modesPlayed: [...G.f.modesPlayed], modesWon: [...G.f.modesWon], mbs: [...G.f.mbs], modeWins: [...G.f.modeWins] },
     ball: { ...G.ball, lastMajor: { ...G.ball.lastMajor } },
-    mode: G.mode ? { id: G.mode.id, progress: G.mode.progress, need: G.mode.need, phase: G.mode.phase, lit: [...G.mode.lit], left: Math.max(0, +(G.mode.end - G.t).toFixed(1)), data: JSON.parse(JSON.stringify(G.mode.data)) } : null,
+    mode: G.mode ? { id: G.mode.id, progress: G.mode.progress, need: G.mode.need, phase: G.mode.phase, lit: [...G.mode.lit], left: +modeLeft(G).toFixed(1), paused: G.mode.paused != null, data: JSON.parse(JSON.stringify(G.mode.data)) } : null,
     mb: G.mb ? { ...G.mb, hit: G.mb.hit ? [...G.mb.hit] : undefined } : null,
     bonus: G.bonus,
     ballsInPlay: ballsInPlay(G),

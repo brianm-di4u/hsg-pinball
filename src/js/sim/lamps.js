@@ -78,6 +78,9 @@ export const ROW_HINT = { houses: 2, level: 0.12, hz: 1.2 };
 // A ramp that lights the lock sends a golden light from the tower's top lamp to the lock arrow (W2-S2-10): `dots` soft lights along the way,
 // the two inserts at its ends. One pass, `secs` long, `tail` of the way bright at once.
 export const CHASE = { from: 'tower2', to: 'arrowLock', dots: 9, secs: 0.7, tail: 0.35 };
+// W1-S2-02: in a mode the Vapors pays a Mystery award; its arrow breathes slowly between `lo` and `hi` (`hz` a second) under the mode's own
+// shots, and is steady at `calm` under reduced motion. An award the Vapors would give instead (extra ball, Grand Soak, the wizard) flashes.
+export const MYSTERY_PULSE = { lo: 0.35, hi: 0.6, hz: 0.5, calm: 0.5 };
 /** How bright the chase is at each of its dots, first to last, or null when there is none (never under reduced motion). */
 export function chaseStates(G, reduced = false) {
   const u = G.lockChase == null ? -1 : (G.t - G.lockChase) / CHASE.secs;
@@ -102,20 +105,26 @@ export function lampStates(G, lamps, t, reduced = false) {
 
 /** What the rules light. With `hold` (a light show is running) what would blink is steady at full instead. */
 function liveStates(G, lamps, t, reduced, hold = false) {
-  const f = G.f, m = G.mode, mb = G.mb, out = {}, steady = reduced || hold;
+  const f = G.f, paused = G.mode && G.mode.paused != null ? G.mode : null, m = paused ? null : G.mode, mb = G.mb, out = {}, steady = reduced || hold;
   const fast = steady || (Math.floor(t * 6) % 2) ? 1 : 0.15, slow = steady || (Math.floor(t * 2.5) % 2) ? 1 : 0.2;  // ≤ 3 Hz
   const set = (n, v) => { out[n] = v; };
+  const lift = (n, v) => { out[n] = Math.max(out[n], v); };   // W1-S2-02: a mode and a multiball at once both light their shots; neither overwrites the other
   for (const l of lamps) out[l.name] = 0;
   // arrows
   const modeShots = m ? { derby: ['arrowRamp', 'arrowOrbit', 'arrowReserve'], tower: ['arrowRamp'], tub: m.data.want === 'L' ? ['arrowOrbit'] : m.data.want === 'R' ? ['arrowRamp', 'arrowReserve'] : ['arrowRamp', 'arrowOrbit', 'arrowReserve'], coaster: ['arrowOrbit'], raid: m.phase === 2 ? ['arrowVapors'] : [], soak: [] }[m.id] : [];
-  for (const n of modeShots) set(n, fast);
-  if (mb && mb.kind === 'arlington') { set('arrowRamp', mb.jackpotLit ? fast : 0.2); if (!mb.jackpotLit) { set('arrowOrbit', slow); set('arrowReserve', slow); } }
-  if (mb && mb.kind === 'valley' && !mb.cooldown) for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock']) set(n, fast);
-  if (mb && mb.kind === 'soak' && mb.superLit) set('arrowVapors', fast);
-  if (f.lockLit && !mb) set('arrowLock', slow);
+  for (const n of modeShots) lift(n, fast);
+  if (mb && mb.kind === 'arlington') { lift('arrowRamp', mb.jackpotLit ? fast : 0.2); if (!mb.jackpotLit) { lift('arrowOrbit', slow); lift('arrowReserve', slow); } }
+  if (mb && mb.kind === 'valley' && !mb.cooldown) for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock']) lift(n, fast);
+  if (mb && mb.kind === 'soak' && mb.superLit) lift('arrowVapors', fast);
+  if (f.lockLit && !mb) lift('arrowLock', slow);
   const vaporsReady = !m && !mb;
   if (vaporsReady && (f.wizardLit || f.grandSoakLit || f.ebLit)) set('arrowVapors', fast);
   else if (vaporsReady) set('arrowVapors', slow);
+  else if (m && !mb && !(m.id === 'raid' && m.phase === 2)) {
+    // in a mode the Vapors gives an award: one lit flashes, otherwise the Mystery breathes
+    const P = MYSTERY_PULSE;
+    lift('arrowVapors', f.wizardLit || f.grandSoakLit || f.ebLit ? fast : reduced ? P.calm : hold ? P.hi : P.lo + (P.hi - P.lo) * (0.5 + 0.5 * Math.sin(t * 2 * Math.PI * P.hz)));
+  }
   if (!m && !mb && !out.arrowRamp) set('arrowRamp', 0.25);
   for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock']) if (out[n] < 0.35) out[n] = reduced ? CALM.idle : 0.35;   // every shot stays readable
   // progress
@@ -125,8 +134,9 @@ function liveStates(G, lamps, t, reduced, hold = false) {
   const unhit = f.row.filter((v) => !v).length, hint = !m && !mb && unhit <= ROW_HINT.houses ? ROW_HINT.level * (reduced ? 1 : 0.5 + 0.5 * Math.sin(t * 2 * Math.PI * ROW_HINT.hz)) : 0;
   BATHHOUSES.forEach((b, i) => {
     let v = f.row[i] ? 1 : hint;
-    if (m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1))) { if (m.lit.includes(i)) v = fast; else if (reduced && v) v = CALM.done; }
-    if (mb && mb.kind === 'soak') v = mb.hit[i] ? 0.25 : fast;
+    const wanted = m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1)) && m.lit.includes(i);
+    if (m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1))) { if (wanted) v = fast; else if (reduced && v) v = CALM.done; }
+    if (mb && mb.kind === 'soak') v = Math.max(mb.hit[i] ? 0.25 : fast, wanted ? fast : 0);   // W1-S2-02: a house the mode wants stays lit under Grand Soak
     set('bh' + b, v);
   });
   // the skill lane flashes at full strength (3 Hz, the strobe ceiling); other lanes sit dim while it is offered
@@ -135,7 +145,7 @@ function liveStates(G, lamps, t, reduced, hold = false) {
   for (let k = 2; k <= 5; k++) set('bonus' + k + 'x', G.player.bonusX >= k ? 1 : 0);
   for (const s of ['L', 'R']) set('kick' + s, !G.player.tilted && kickbacksLeft(G, 'out' + s) > 0 ? KICK : 0);   // a tilted table gives nothing back
   set('shootAgain', G.player.extraBalls > 0 ? 1 : (G.t < G.ball.saveUntil ? slow : 0));
-  MODES.forEach((_, i) => set('mode' + i, mb && mb.kind === 'valley' && !mb.cooldown ? (reduced || Math.floor(t * 2.5 + i * 0.5) % 2 ? 1 : 0.3) : m && m.i === i ? fast : f.modesWon[i] ? (reduced && m ? CALM.won : 1) : f.modesPlayed[i] ? (reduced ? CALM.done : 0.45) : (!m && !mb && i === nextModeIndex(f)) ? slow * 0.5 : 0));
+  MODES.forEach((_, i) => set('mode' + i, mb && mb.kind === 'valley' && !mb.cooldown ? (reduced || Math.floor(t * 2.5 + i * 0.5) % 2 ? 1 : 0.3) : m && m.i === i ? fast : paused && paused.i === i ? CALM.next : f.modesWon[i] ? (reduced && m ? CALM.won : 1) : f.modesPlayed[i] ? (reduced ? CALM.done : 0.45) : (!m && !mb && i === nextModeIndex(f)) ? slow * 0.5 : 0));
   set('wizard', f.wizardLit ? fast : (mb && mb.kind === 'valley' && !mb.cooldown) ? 1 : 0);
   set('extraBall', f.ebLit ? fast : 0);
   set('grandSoak', f.grandSoakLit ? fast : (mb && mb.kind === 'soak') ? 1 : 0);
