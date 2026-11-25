@@ -1,9 +1,14 @@
 // Pipeline wave 2, batch W2-B07: core loop rules (W1-P-N01, W1-S2-01, W1-P-N02, W1-P-N04).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
-import { spec } from '../src/js/sim/table-spa-city.js';
-import { createGame, newGame, tick, api, WIZARD } from '../src/js/sim/rules.js';
-import { buildLamps, lampStates } from '../src/js/sim/lamps.js';
-import { addBall } from '../src/js/sim/physics.js';
+import { spec, CX } from '../src/js/sim/table-spa-city.js';
+import { createGame, newGame, tick, api, mystery, WIZARD, LOCK_RAMPS } from '../src/js/sim/rules.js';
+import { buildLamps, lampStates, CALM } from '../src/js/sim/lamps.js';
+import { addBall, step, createWorld } from '../src/js/sim/physics.js';
+
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const T = compileTable(spec);
 const L = buildLamps();
@@ -129,6 +134,75 @@ export const tests = [
       G.f.grandSoakLit = false;
       sink(G, 'vapors');
       t.expect(G.mode !== null, 'mode starts once ballsInPlay === 1');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W1-S2-01
+  {
+    name: 'W1-S2-01 progressive 1/2/3 ramp lock qualification, stackable locksLit (max 3 - locks), Mystery banking, lamp display, and Tower-scaled Arlington jackpot',
+    node: true,
+    async run(t) {
+      t.equal(LOCK_RAMPS, [1, 2, 3], 'progressive 1/2/3 ramps per lock');
+      const G = inPlay(201);
+      // Ramp 1 -> Lock 1 lit
+      hit(G, 'rampMade', { t: 'roll' });
+      t.equal([G.f.locksLit, G.f.lockLit, G.f.towerLevel], [1, true, 0], '1st ramp lights Lock 1');
+      // Ramp 2 -> 1 of 2 toward Lock 2
+      hit(G, 'rampMade', { t: 'roll' });
+      t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [1, 1, 0], '2nd ramp builds toward Lock 2');
+      // Ramp 3 -> Lock 2 banked + Tower Level 1
+      hit(G, 'rampMade', { t: 'roll' });
+      t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [2, 0, 1], '3rd ramp banks Lock 2 and raises Tower Level 1');
+      // Lamps reflect both banked locks
+      const lamps = lampStates(G, L, 0, true);
+      t.equal([lamps.lockLamp0, lamps.lockLamp1, lamps.lockLamp2], [CALM.next, CALM.next, 0], 'two banked locks show on lockLamp0 and lockLamp1');
+      // Ramps 4 & 5 -> 2 of 3 toward Lock 3; Ramp 6 -> Lock 3 banked + Tower Level 2
+      hit(G, 'rampMade', { t: 'roll' }); hit(G, 'rampMade', { t: 'roll' });
+      t.equal(G.f.locksLit, 2, 'ramps 4-5 build toward Lock 3');
+      hit(G, 'rampMade', { t: 'roll' });
+      t.equal([G.f.locksLit, G.f.towerLevel], [3, 2], '6th ramp banks Lock 3 and raises Tower Level 2');
+      // Excess ramps cap at 3 - locks
+      hit(G, 'rampMade', { t: 'roll' }); hit(G, 'rampMade', { t: 'roll' });
+      t.equal(G.f.locksLit, 3, 'locksLit capped at 3 - locks');
+
+      // Lock all 3 banked balls in succession without needing extra ramps between them
+      sink(G, 'lock');
+      t.equal([G.f.locks, G.f.locksLit], [1, 2], 'Ball 1 locked, 2 banked locks remain');
+      run(G, 1.5);
+      for (const b of G.w.balls) Object.assign(b, { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: G.t } });
+      sink(G, 'lock');
+      t.equal([G.f.locks, G.f.locksLit], [2, 1], 'Ball 2 locked, 1 banked lock remains');
+      run(G, 1.5);
+      for (const b of G.w.balls) Object.assign(b, { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: G.t } });
+      sink(G, 'lock');
+      t.expect(G.mb && G.mb.kind === 'arlington', 'Ball 3 starts Arlington Multiball');
+      t.equal([G.f.locks, G.f.locksLit, G.mb.jackpot], [0, 0, 75000 + 25000 * 2], 'locks reset and base jackpot scales with Tower Level 2 (125,000)');
+
+      // Mystery 'lock' banks cleanly on top of an already-lit lock up to 3 - locks
+      const H = inPlay(202);
+      hit(H, 'rampMade', { t: 'roll' });
+      mystery(H, 'lock');
+      t.equal(H.f.locksLit, 2, 'Mystery lock stacks onto existing lit lock');
+      mystery(H, 'lock'); mystery(H, 'lock');
+      t.equal(H.f.locksLit, 3, 'Mystery lock caps at 3 - locks');
+    },
+  },
+  {
+    name: 'W1-S2-01 Arlington lock saucer captures fast 2000 mm/s shots (maxSpeed 2400) and package.json sim runs balance --check',
+    node: true,
+    async run(t) {
+      const hole = spec.holes.find((h) => h.name === 'lock');
+      t.equal(hole.maxSpeed, 2400, 'Arlington lock saucer maxSpeed raised to 2400 mm/s');
+      // Physically shoot a ball at 2000 mm/s directly into the lock saucer (above old 1600 cap, under 2400; must capture on first pass before hitting lockBack)
+      const w = createWorld(T);
+      const b = addBall(w, CX, 720, 0, 2000);
+      let captured = false;
+      for (let i = 0; i < 3; i++) {
+        step(w);
+        if (b.held && b.held.sw === T.sw.lock) { captured = true; break; }
+      }
+      t.expect(captured, 'a 2000 mm/s center shot is captured on direct entry by the Arlington lock saucer');
+      const pkg = JSON.parse(fs.readFileSync(path.join(GAME, 'package.json'), 'utf8'));
+      t.expect(/tools\/balance\.mjs\s+--check/.test(pkg.scripts.sim), 'package.json sim script wires balance.mjs --check: ' + pkg.scripts.sim);
     },
   },
 ];

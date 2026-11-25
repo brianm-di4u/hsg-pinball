@@ -120,7 +120,7 @@ function liveStates(G, lamps, t, reduced, hold = false) {
   for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock']) if (out[n] < 0.35) out[n] = reduced ? CALM.idle : 0.35;   // every shot stays readable
   // progress
   for (let i = 0; i < 3; i++) set('tower' + i, i < f.towerLevel ? 1 : i === f.towerLevel ? ((f.ramps % 3) ? slow * 0.6 : 0) : 0);
-  for (let i = 0; i < 3; i++) set('lockLamp' + i, i < f.locks ? 1 : (f.lockLit && i === f.locks) ? (reduced ? CALM.next : slow) : 0);
+  for (let i = 0; i < 3; i++) set('lockLamp' + i, i < f.locks ? 1 : (i < f.locks + (f.locksLit ?? (f.lockLit ? 1 : 0))) ? (reduced ? CALM.next : slow) : 0);
   for (let i = 0; i < 3; i++) set('fifth' + i, f.ebLit ? fast : (f.fifth >= (i + 1) * 100 ? 1 : 0));
   const unhit = f.row.filter((v) => !v).length, hint = !m && !mb && unhit <= ROW_HINT.houses ? ROW_HINT.level * (reduced ? 1 : 0.5 + 0.5 * Math.sin(t * 2 * Math.PI * ROW_HINT.hz)) : 0;
   BATHHOUSES.forEach((b, i) => {

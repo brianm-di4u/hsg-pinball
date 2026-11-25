@@ -215,13 +215,13 @@ export const tests = [
     },
   },
   {
-    name: 'W2-S2-10 a ramp that lights the lock runs a light from the tower to the lock arrow, once, in 0.7 s; nothing else does, and not under reduced motion',
+    name: 'W2-S2-10 a ramp that lights a lock runs a light from the tower to the lock arrow, once, in 0.7 s; nothing else does, and not under reduced motion',
     node: true,
     async run(t) {
-      let G = game(); ramp(G, 2);
-      t.equal([G.f.lockLit, chaseStates(G)], [false, null], 'two ramps: no lock, no chase');
+      // W1-S2-01 progressive 1/2/3 stackable locks: ramp 1 lights lock 1, ramp 2 does not light lock 2, ramp 3 lights lock 2, ramps 4-5 do not, ramp 6 lights lock 3
+      let G = game();
       hit(G, 'rampMade'); tick(G);
-      t.expect(G.f.lockLit, 'the third lights the lock');
+      t.equal([G.f.locksLit, G.f.lockLit], [1, true], 'first ramp lights lock 1');
       const best = Array(CHASE.dots).fill(0), when = [], dark = 0.1;   // at 0.1 s of the render clock a slow blink is in its dark half
       let n = 0, tower = 0, lock = 0;
       for (let c; (c = chaseStates(G)) && n < 200; n++) {
@@ -237,14 +237,19 @@ export const tests = [
       t.expect(n >= 80 && n <= 86, 'it lasts 0.7 s: ' + (n / 120).toFixed(2));
       t.expect(best.every((v) => v > 0.9) && when.every((v, i) => !i || v > when[i - 1]), 'each dot lights in turn: ' + when);
       t.expect(tower > 0 && lock > tower + 30, 'from the tower insert (' + tower + ') to the lock arrow (' + lock + ')');
+      hit(G, 'rampMade'); tick(G);
+      t.equal([G.f.locksLit, chaseStates(G)], [1, null], 'second ramp (1 of 2 for lock 2): no lock, no chase');
+      ramp(G, 4);   // ramp 3 lights lock 2, ramp 6 lights lock 3; let chase expire
+      for (let i = 0; i < 120; i++) tick(G);
+      t.equal(G.f.locksLit, 3, 'six ramps bank all three locks');
       ramp(G, 3);
-      t.expect(chaseStates(G) === null && G.f.lockLit, 'three more ramps with the lock already lit: none');
+      t.expect(chaseStates(G) === null && G.f.locksLit === 3, 'three more ramps with all three locks already banked: none');
       const path = chasePath(L), at = (q) => { const l = L.find((w) => w.name === q); return [l.x, l.y]; };
       t.equal([path.length, path[0], path[path.length - 1]], [CHASE.dots, at('tower2'), at('arrowLock')], 'the way lies between the two');
       G = game(); mystery(G, 'lock');
       t.expect(G.f.lockLit && chaseStates(G) === null, 'the Mystery award lights it without a ramp: none');
       G = game(); api.startArlington(G); ramp(G, 3); t.equal(chaseStates(G), null, 'in a multiball a ramp lights no lock: none');
-      G = game(); ramp(G, 3); t.expect(chaseStates(G) && chaseStates(G, true) === null, 'reduced motion: none');
+      G = game(); ramp(G, 1); t.expect(chaseStates(G) && chaseStates(G, true) === null, 'reduced motion: none');
       newGame(G, { balls: 3, seed: 3 }); t.equal(chaseStates(G), null, 'a new game starts without it');
     },
   },

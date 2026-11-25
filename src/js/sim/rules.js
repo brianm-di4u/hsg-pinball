@@ -66,6 +66,8 @@ const BONUS_SECS = 2.6, BONUS_TILTED_SECS = 1.2, BONUS_SKIP_AFTER = 0.8;   // th
 // at 3 the top is 8x. Put 5 back to take the retune out.
 export const WIZARD = { secs: 62, shot: 50000, doubleEvery: 10, maxDoublings: 3 };
 export const EB_CAP = 2;   // extra balls a game can pay out, from the Fifth Season meter, the Vapors reel and the mode count together (S3-06: there was no limit)
+export const LOCK_RAMPS = [1, 2, 3];   // progressive ramps to light Lock 1, 2, 3 (W1-S2-01): 1+2+3 = 6 total instead of 9 non-bankable
+export const rampsForLock = (f) => LOCK_RAMPS[Math.min(LOCK_RAMPS.length - 1, (f.locks || 0) + (f.locksLit || 0))];
 const ebOpen = (G) => G.player.eb < EB_CAP;
 export const SPRINGS = ['DISPLAY SPRING', 'SPRING NO. 46', 'HOT WATER CASCADE'];
 const SHOOTER = { x: 498.5, y: 104 };
@@ -95,9 +97,11 @@ function resetPlayer(G) {
   G.player = { score: 0, ball: 1, ballsPerGame: G.settings.balls, extraBalls: 0, bonusX: 1, tilted: false, warnings: 0,
     bob: 0, match: null, skillShots: 0, eb: 0 };
   G.f = { spa: [0, 0, 0], springTemp: 100, boilUntil: 0, row: new Array(8).fill(0), rowsDone: 0, grandSoakLit: false,
-    ramps: 0, towerLevel: 0, lockLit: false, locks: 0, fifth: 0, spins: 0, ebLit: false, modesPlayed: [0, 0, 0, 0, 0, 0],
+    ramps: 0, towerLevel: 0, locksLit: 0, lockRamps: 0, locks: 0, fifth: 0, spins: 0, ebLit: false, modesPlayed: [0, 0, 0, 0, 0, 0],
     modesWon: [0, 0, 0, 0, 0, 0], nextMode: 0, wizardLit: false, ebLitByModes: false, bathsTotal: 0, orbits: 0, round: 0,
     boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0] };   // this game's tallies, for the records and goals (progress.js)
+  // lockLit mirrors locksLit > 0 as an enumerable boolean so older saves, hooks and tests stay compatible with stackable locksLit (W1-S2-01)
+  Object.defineProperty(G.f, 'lockLit', { enumerable: true, configurable: true, get() { return this.locksLit > 0; }, set(v) { this.locksLit = v ? Math.max(1, this.locksLit) : 0; } });
   G.ball = { saveUntil: 0, saving: false, saveWarned: 0, launched: false, skillLane: -1, skillUntil: 0, inLane: false, fed: false, kicks: [],
     lastMajor: { t: -10, side: '' }, combo: 0, switches: 0, searchAt: 0, kb: { outL: 0, outR: 0 } };
   G.mode = null;
@@ -466,6 +470,25 @@ function spinner(G, e) {
   if (f.fifth >= 300 && !f.ebLit && ebOpen(G)) { f.fifth = 0; f.ebLit = true; dmd(G, 'FIFTH SEASON', 'EXTRA BALL IS LIT', 2000, 3); sound(G, 'lit', 1, null, { n: 1 }); }
 }
 
+function addLockLit(G, fromRamp = false) {
+  const f = G.f;
+  if (f.locks + f.locksLit >= 3) return false;
+  f.locksLit = Math.min(3 - f.locks, f.locksLit + 1);
+  if (fromRamp) G.lockChase = G.t;
+  return true;
+}
+
+function advanceLockRamps(G, fromRamp = true) {
+  const f = G.f;
+  if (!singleBall(G) || f.locks + f.locksLit >= 3) return false;
+  f.lockRamps++;
+  if (f.lockRamps >= rampsForLock(f)) {
+    f.lockRamps = 0;
+    return addLockLit(G, fromRamp);
+  }
+  return false;
+}
+
 function major(G, name) {
   const f = G.f, side = MAJOR[name];
   // combos: another major shot within 3 s
@@ -483,14 +506,21 @@ function major(G, name) {
     if (G.mb && G.mb.kind === 'arlington' && G.mb.jackpotLit) {
       const v = score(G, G.mb.jackpot); G.mb.jackpot += 25000; G.mb.jackpotLit = false; G.f.jackpots++;
       dmd(G, 'JACKPOT', fmt(v), 1800, 3, 'jackpot'); sound(G, 'jackpot'); show(G, 'jackpot', 1000);
-    } else if (f.ramps % 3 === 0) {
-      f.towerLevel = Math.min(3, f.towerLevel + 1);
-      if (singleBall(G)) { if (!f.lockLit) G.lockChase = G.t; f.lockLit = true; }   // the ramp lights the lock: the lamps run from the tower to it (W2-S2-10)
-      const t = ['woolman', 'rix', 'tower'][Math.min(2, f.towerLevel - 1)];
-      dmd(G, 'TOWER LEVEL ' + f.towerLevel, fact(t), 2000, 2, 'tower');
-      if (singleBall(G)) after(G, 2.1, () => { dmd(G, 'LOCK IS LIT', 'SHOOT THE ARLINGTON', 1500, 2); sound(G, 'lit', 1, null, { n: 0 }); });
-      sound(G, 'towerUp');
-    } else if (!G.mode) dmd(G, 'MOUNTAIN TOWER', (3 - (f.ramps % 3)) + ' MORE FOR NEXT LEVEL', 1100, 1);
+    } else {
+      const towerUp = f.ramps % 3 === 0;
+      const litNow = advanceLockRamps(G, true);
+      if (towerUp) {
+        f.towerLevel = Math.min(3, f.towerLevel + 1);
+        const t = ['woolman', 'rix', 'tower'][Math.min(2, f.towerLevel - 1)];
+        dmd(G, 'TOWER LEVEL ' + f.towerLevel, fact(t), 2000, 2, 'tower');
+        sound(G, 'towerUp');
+        if (litNow) after(G, 2.1, () => { dmd(G, 'LOCK IS LIT', 'SHOOT THE ARLINGTON', 1500, 2); sound(G, 'lit', 1, null, { n: 0 }); });
+      } else if (litNow) {
+        dmd(G, 'LOCK IS LIT', 'SHOOT THE ARLINGTON', 1500, 2); sound(G, 'lit', 1, null, { n: 0 });
+      } else if (!G.mode) {
+        dmd(G, 'MOUNTAIN TOWER', (3 - (f.ramps % 3)) + ' MORE FOR NEXT LEVEL', 1100, 1);
+      }
+    }
   } else if (name === 'orbitTop') {
     f.orbits++;
     score(G, 7500); sound(G, 'orbit');
@@ -549,9 +579,9 @@ export function mystery(G, forced) {
   switch (m.id) {
     case 'pts10': score(G, 10000); break;
     case 'pts25': score(G, 25000); break;
-    case 'lock': if (!G.mb) f.lockLit = true; break;
+    case 'lock': if (singleBall(G)) addLockLit(G, false); break;
     case 'heat': f.springTemp = Math.min(143, f.springTemp + 10); break;
-    case 'tower': f.ramps++; if (f.ramps % 3 === 0) { f.towerLevel = Math.min(3, f.towerLevel + 1); if (!G.mb) f.lockLit = true; } break;
+    case 'tower': f.ramps++; if (f.ramps % 3 === 0) f.towerLevel = Math.min(3, f.towerLevel + 1); if (singleBall(G)) advanceLockRamps(G, false); break;
     case 'save': startBallSave(G, 15, null); break;
     case 'bonusx': if (G.player.bonusX < 5) G.player.bonusX++; break;
     case 'eb': f.ebLit = true; break;
@@ -570,10 +600,10 @@ function lockHole(G, e) {
   const f = G.f, h = G.T.holes.find((q) => q.name === 'lock');
   sound(G, 'saucer');
   if (G.mode) modeEvent(G, 'lock');
-  if (f.lockLit && singleBall(G)) {
-    f.locks++; f.lockLit = false;
+  if (f.locksLit > 0 && singleBall(G)) {
+    f.locks++; f.locksLit--;
     const b = G.w.balls.find((q) => q.id === e.ball);
-    if (f.locks >= 3) { f.locks = 0; startArlington(G, e.ball); return; }
+    if (f.locks >= 3) { f.locks = 0; f.locksLit = 0; f.lockRamps = 0; startArlington(G, e.ball); return; }
     score(G, 15000);
     dmd(G, 'BALL ' + f.locks + ' LOCKED', f.locks === 1 ? fact('arlington') : fact('capone'), 2000, 2, 'lock'); sound(G, 'lock');
     if (b) removeBall(G.w, b);
@@ -730,7 +760,7 @@ function addMultiballs(G, n) {
 
 function startArlington(G, heldBallId) {
   const h = G.T.holes.find((q) => q.name === 'lock');
-  G.mb = { kind: 'arlington', jackpot: 75000, jackpotLit: true, t0: G.t }; G.f.mbs[0]++;
+  G.mb = { kind: 'arlington', jackpot: 75000 + 25000 * G.f.towerLevel, jackpotLit: true, t0: G.t }; G.f.mbs[0]++;
   dmd(G, 'ARLINGTON MULTIBALL', 'RAMP JACKPOTS', 2600, 3, 'multiball');
   after(G, 2.8, () => dmd(G, 'THE ARLINGTON', fact(G.f.mbs[0] % 2 ? 'arlington' : 'three'), 1800, 1)); sound(G, 'multiball'); show(G, 'multiball', 2600);
   startBallSave(G, tune(G).saveSecsMulti, 1.4);

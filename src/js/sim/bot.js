@@ -7,7 +7,7 @@
 // AIM is where along the bat (0 pivot, 1 tip) each shot is made from; `node tools/shot-map.mjs --aim` measures it
 // from the physics ("roll" is a ball rolling down a resting bat, "cradle" one let go from a held bat), so regenerate
 // the numbers if the table changes. A shot a flipper cannot make is left to the plain flip.
-import { flipper, nudge } from './rules.js';
+import { flipper, nudge, rampsForLock } from './rules.js';
 import { autoPlunge } from './physics.js';
 import { BATHHOUSES } from './table-spa-city.js';
 
@@ -42,10 +42,10 @@ export function wantedShots(G) {
     }
   }
   if (m) return ['ramp', 'orbit'];
-  if (f.lockLit) return ['lock', 'vapors'];
+  if (f.locksLit > 0) return ['lock', 'vapors'];
   if (f.wizardLit || f.grandSoakLit || f.ebLit) return ['vapors'];
   // between modes: the Vapors starts the next one, the ramp builds toward the lock
-  return f.ramps % 3 === 2 ? ['ramp', 'vapors'] : ['vapors', 'ramp'];
+  return (f.locks + f.locksLit < 3 && rampsForLock(f) - (f.lockRamps || 0) <= 1) ? ['ramp', 'vapors'] : ['vapors', 'ramp'];
 }
 
 /** onFlip({ side, shot, from, speed }) is called when the bot presses a flipper with a shot in mind (tools/balance.mjs counts how often it lands). */

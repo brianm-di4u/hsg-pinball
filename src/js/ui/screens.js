@@ -272,7 +272,7 @@ export function createScreens(root, app) {
               <li><b>S·P·A lanes:</b> light all three for a bonus multiplier (up to 5×).</li>
               <li><b>Thermal springs</b> (pop bumpers) heat up to 143 °F, then boil for double points.</li>
               <li><b>Bathhouse Row:</b> hit all eight, ${BATHHOUSES.join(', ')}, to light <b>Grand Soak</b> multiball.</li>
-              <li><b>Mountain Tower ramp:</b> every 3 ramps raise the tower and light the lock.</li>
+              <li><b>Mountain Tower ramp:</b> ramps light the lock (1, 2, then 3) and every 3 raise the tower.</li>
               <li><b>The Arlington:</b> lock 3 balls for <b>Arlington Multiball</b>. Jackpots on the ramp.</li>
               <li><b>Central Avenue orbit:</b> the spinner fills the Fifth Season meter for an extra ball.</li>
               <li><b>Kickbacks:</b> a ball that rolls down an outlane after the ball save has run out is sent back to the shooter lane, once a side each ball on Standard. Table difficulty in Settings changes how many.</li>

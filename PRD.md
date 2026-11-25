@@ -29,7 +29,7 @@ rules for high scores. Keyboard, touch and gamepad.
 | Skill shot | one lane lit at plunge | 25,000 (+25,000 per skill shot this game, max 100,000) |
 | Thermal Springs | 3 pop bumpers (Display Spring, Spring No. 46, Hot Water Cascade) | 500 + 10 × temperature; each hit +1 °F from 100 °F; at 143 °F the springs "boil": value doubles for 30 s, then the temperature resets to 120 °F |
 | Bathhouse Row | 8 standup targets, Superior → Lamar | 3,000 each lit (unlit 500); completing the Row lights **Grand Soak** at the Vapors and shows each bathhouse's fact once |
-| Mountain Tower ramp | ramp, turnaround, wire to the right inlane | 10,000 + 5,000 per tower level; 3 ramps raise the tower a level (Woolman, Rix, Mountain Tower); each level lights the lock once |
+| Mountain Tower ramp | ramp, turnaround, wire to the right inlane | 10,000 + 5,000 per tower level; progressive ramps (1, 2, 3) light stackable locks (up to 3); every 3 ramps raise the tower a level (Woolman, Rix, Mountain Tower) |
 | Central Avenue orbit | left orbit with spinner | orbit 7,500; spinner 100 per spin; spins fill the **Fifth Season** meter (300 spins → extra ball lit) |
 | Reserve Street lane | the right channel up beside the ramp | 5,000; a combo shot |
 | The Vapors | scoop | starts the next mode (or the lit Grand Soak / wizard); otherwise a mystery award; 5,000 |

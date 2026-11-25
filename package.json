@@ -9,7 +9,7 @@
     "vendor": "node tools/build-vendor.mjs",
     "pack:art": "node tools/build-art.mjs",
     "pack:models": "node tools/pack-models.mjs",
-    "sim": "node tools/flow.mjs && node tools/balance.mjs",
+    "sim": "node tools/flow.mjs && node tools/balance.mjs --check",
     "balance": "node tools/balance.mjs --ladder",
     "balance:check": "node tools/balance.mjs --check",
     "verify": "node tools/check-facts.mjs && node tools/check-layout.mjs && node tools/check-build.mjs && node tools/pack-models.mjs --check && node tools/flow.mjs && node tools/balance.mjs --check",
