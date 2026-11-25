@@ -211,4 +211,17 @@ export const scriptTests = [
   },
 ];
 
-export const tests = [...loadTests, ...packTests, ...buildTests, ...scriptTests];
+export const ciTests = [
+  {
+    name: 'W3-S5-03 a pull request runs verify, and the one required check needs it',
+    node: true,
+    async run(t) {
+      const yml = read('.github', 'workflows', 'test.yml'), jobs = Object.fromEntries(yml.slice(yml.indexOf('\njobs:')).split(/\n(?=  [a-z]+:\n)/).slice(1).map((b) => [b.split(':')[0].trim(), b]));
+      t.expect(/- run: npm run verify\n/.test(jobs.verify) && !/continue-on-error|if:/.test(jobs.verify), 'a job runs it and fails with it: ' + Object.keys(jobs));
+      t.expect(/needs: \[suite, verify\]/.test(jobs.test) && jobs.test.includes('needs.verify.result }}" = success') && jobs.test.includes('needs.suite.result }}" = success'), 'the required check needs both');
+      t.expect(/npm run verify/.test(read('README.md')), 'and the README says so');
+    },
+  },
+];
+
+export const tests = [...loadTests, ...packTests, ...buildTests, ...scriptTests, ...ciTests];

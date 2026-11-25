@@ -1,4 +1,4 @@
-# Runs the game's browser test suite (npm test) on every pull request and on main.
+# Runs the headless checks (npm run verify) and the game's browser test suite (npm test) on every pull request and on main.
 # Windows runner: the games and their layout tests were tuned against Windows system fonts.
 # Tests listed in tests/ci-skip.json are skipped here because they measure the runner more than the game; local runs keep them.
 # The suite needs only this repo: lookups into the shared workspace (HSG_WORKSPACE) skip or fall back when it is absent.
@@ -50,11 +50,21 @@ jobs:
           path: screenshots/ci
           retention-days: 7
           if-no-files-found: ignore
-  # The one required check: it passes only when every shard passed.
+  # Facts, layout, build freshness, model pack, ball containment and balance: plain Node, no browser.
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm run verify
+  # The one required check: it passes only when verify and every shard passed.
   test:
-    needs: suite
+    needs: [suite, verify]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Every shard passed
-        run: test "${{ needs.suite.result }}" = success
+      - name: Verify and every shard passed
+        run: test "${{ needs.verify.result }}" = success && test "${{ needs.suite.result }}" = success

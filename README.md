@@ -18,9 +18,11 @@ half of the table, hold Launch. Gamepads work too.
 ```bash
 npm run setup                 # once: test-harness dependencies + Chromium
 npm run vendor                # vendor/three-r186.min.js (needs tools/dev: npm install there once)
-node tools/build-art.mjs      # Codex paintings (art-src, git-ignored PNGs) → assets/art.js
-node tools/pack-models.mjs    # Blender toys (art-src/blender/toys.py → art-src/models) → assets/models.js
+npm run pack:art              # Codex paintings (art-src/packed, or the git-ignored PNGs) → assets/art.js
+python art-src/blender/toys.py art-src/models   # Blender toys → art-src/models (BLENDER_BIN names Blender)
+npm run pack:models           # art-src/models → assets/models.js
 npm run build                 # src/ → index.html
+npm run verify                # every headless check: facts, layout, build freshness, models, containment, balance
 npm test                      # Playwright tests (add --gpu for real WebGL, --file-url for offline)
 node tools/flow.mjs           # containment fuzz: thousands of seeded balls must all drain
 node tools/shot-map.mjs       # which features each flip timing reaches
