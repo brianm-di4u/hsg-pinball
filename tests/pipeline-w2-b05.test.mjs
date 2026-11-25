@@ -169,4 +169,30 @@ export const packTests = [
   },
 ];
 
-export const tests = [...loadTests, ...packTests];
+const BUILD = ['tools/check-build.mjs', 'shared/tools', 'src', 'data', 'assets', 'index.html', 'art-src/art.json'];
+export const buildTests = [
+  {
+    name: 'W3-S5-03 check-build finds a page, a pack list or a picture pack that is not what its source makes, and touches nothing',
+    node: true,
+    async run(t) {
+      const run = (change) => inCopy([...BUILD, ...(fs.existsSync(path.join(GAME, 'shared', 'package.json')) ? ['shared/package.json'] : [])], 'tools/check-build.mjs', [], change);
+      let before;
+      const ok = run((d) => { before = fs.readFileSync(path.join(d, 'index.html'), 'utf8'); });
+      t.expect(ok.code === 0, 'what is committed is fresh: ' + ok.out);
+      const BREAKS = {
+        'a script edited and not built': [(d) => fs.appendFileSync(path.join(d, 'src', 'js', 'main.js'), '\nconst neverBuilt = 1;\n'), /index\.html is not what src\/ builds/],
+        'a style edited and not built': [(d) => fs.appendFileSync(path.join(d, 'src', 'styles', 'main.css'), '\n.never { color: red; }\n'), /index\.html is not what src\/ builds/],
+        'the built page edited': [(d) => swap(d, 'index.html', 'Warming the springs', 'Warming the spring'), /index\.html is not what src\/ builds/],
+        'a source that does not build': [(d) => fs.appendFileSync(path.join(d, 'src', 'js', 'main.js'), '\nexport * from "./gone.js";\n'), /the build fails/],
+        'a pack that is not listed': [(d) => fs.writeFileSync(path.join(d, 'assets', 'more.js'), ''), /assets\.json does not list/],
+        'a listed pack that is gone': [(d) => fs.rmSync(path.join(d, 'assets', 'models.js')), /assets\.json does not list/],
+        'a picture taken out of art.json': [(d) => { const f = path.join(d, 'art-src', 'art.json'), j = JSON.parse(fs.readFileSync(f, 'utf8')); j.items.pop(); fs.writeFileSync(f, JSON.stringify(j)); }, /art\.js does not hold[\s\S]*manifest\.json does not list/],
+      };
+      for (const [what, [change, says]] of Object.entries(BREAKS)) { const r = run(change); t.expect(r.code === 1 && says.test(r.out), `${what}: exit ${r.code}, ${r.out.trim()}`); }
+      const again = run((d) => { const f = path.join(d, 'index.html'); fs.writeFileSync(f, before.replace(/(inline\.mjs from src\/ – edit src\/, not this file\. )\S+/, '$12001-01-01T00:00:00.000Z')); });
+      t.expect(again.code === 0, 'a page built on another day is still fresh: ' + again.out);
+    },
+  },
+];
+
+export const tests = [...loadTests, ...packTests, ...buildTests];
