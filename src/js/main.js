@@ -67,6 +67,10 @@ const effects = [];   // flashes, steam, shake → the view
 // ------------------------------------------------------------------------------------------------- views
 const canvasGL = $('#gl'), canvas2D = $('#c2d'), tableEl = $('#table');
 function reducedMotion() { return app.settings.motion === 'reduced' || (app.settings.motion === 'auto' && matchMedia('(prefers-reduced-motion: reduce)').matches); }
+// the page's own animations follow the setting, and the system setting when that changes mid-visit. `motion-full`: the player chose Full, so the stylesheet's @media guard stands aside (W5-S4-01)
+function motionClasses() { document.body.classList.toggle('reduced', reducedMotion()); document.body.classList.toggle('motion-full', app.settings.motion === 'full'); }
+const motionWatch = matchMedia('(prefers-reduced-motion: reduce)');   // only listened to: Chromium drops the change event of a list whose `matches` was read since the change
+motionWatch.addEventListener('change', motionClasses);
 
 function loadScript(src) { return new Promise((res) => { const s = document.createElement('script'); s.src = src; s.onload = () => res(true); s.onerror = () => res(false); document.head.appendChild(s); }); }
 
@@ -222,7 +226,7 @@ app.applySettings = (s) => {
   saveSettings(app.settings);
   setVolumes({ sound: app.settings.sound, music: app.settings.music, ambience: app.settings.ambience, volume: app.settings.volume, sfxVol: app.settings.sfxVol, musicVol: app.settings.musicVol });
   document.documentElement.style.setProperty('--text-scale', app.settings.textScale);
-  document.body.classList.toggle('reduced', reducedMotion());
+  motionClasses();
   if ('textScale' in s) resize();   // the phone header grows with the text: the table and the fitted lines follow
   if ('keys' in s) { applyKeys(app.settings.keys); paintKeyText(); }
   if (tierChanged && view && view.kind === '3d') { if (s.tier === '2d') { view.hide(); view = view2d; } else view.setTier(s.tier); }
@@ -486,7 +490,7 @@ function pumpLive() { if (!liveQ.length) { liveTimer = 0; return; } live.textCon
 function dmdBase(d) {
   if (demo) {
     const k = Math.floor(now() / 4) % (ATTRACT_FACTS.length + 2);
-    if (k === 0) { d.center('SPA CITY', 2, 2, 3); d.center('PRESS START', 22, 1, Math.floor(now() * 2) % 2 ? 3 : 1); return; }
+    if (k === 0) { d.center('SPA CITY', 2, 2, 3); d.center('PRESS START', 22, 1, d.still || Math.floor(now() * 2) % 2 ? 3 : 1); return; }
     if (k === 1) { const s = loadScores()[0]; d.center('HIGH SCORE', 3, 1, 2); d.center(s.initials + ' ' + fmt(s.score), 14, 1, 3); return; }
     const lines = DMD.wrap(FACTS[ATTRACT_FACTS[k - 2]].text, 21);
     lines.forEach((l, i) => d.center(l, 16 - lines.length * 4 + i * 9, 1, 3));
@@ -707,7 +711,7 @@ window.__game = {
   try {
     clockBase = performance.now();
     document.documentElement.style.setProperty('--text-scale', app.settings.textScale);
-    document.body.classList.toggle('reduced', reducedMotion());
+    motionClasses();
     setVolumes({ sound: app.settings.sound, music: app.settings.music, ambience: app.settings.ambience, volume: app.settings.volume, sfxVol: app.settings.sfxVol, musicVol: app.settings.musicVol });
     startLoads();   // the downloads start now and run while the title is built (upgradeTo3D joins them)
     try { dmd.art = makeSilhouettes(); } catch { /* optional */ }
