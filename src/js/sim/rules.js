@@ -416,16 +416,26 @@ export function laneChange(G, dir) {
   if (G.ball.inLane) G.ball.skillLane = (G.ball.skillLane + (dir > 0 ? 1 : 2)) % 3;
 }
 
+function addSpringHeat(G, delta) {
+  const f = G.f;
+  const wasBoiling = f.boilUntil > G.t;
+  if (f.springTemp < 143) f.springTemp = Math.min(143, f.springTemp + delta);
+  if (f.springTemp >= 143 && !wasBoiling) {
+    f.boilUntil = G.t + 30; f.boils++;
+    dmd(G, 'THE SPRINGS BOIL', fact(f.boils % 2 ? 'temp' : 'deep'), 2200, 2, 'boil');
+    sound(G, 'boil'); show(G, 'boil', 1500);
+    return true;
+  }
+  return false;
+}
+
 function bumper(G, i, e) {
   const f = G.f;
-  if (f.springTemp < 143) f.springTemp++;
   const boil = f.boilUntil > G.t;
+  const boiled = addSpringHeat(G, 1);
   score(G, (500 + 10 * f.springTemp) * (boil ? 2 : 1));
   sound(G, 'bumper', 1); cue(G, { k: 'flash', name: 'bumper' + (i + 1) }); cue(G, { k: 'steam', i });
-  if (f.springTemp >= 143 && !boil) {
-    f.boilUntil = G.t + 30; f.boils++;
-    dmd(G, 'THE SPRINGS BOIL', fact(f.boils % 2 ? 'temp' : 'deep'), 2200, 2, 'boil'); sound(G, 'boil'); show(G, 'boil', 1500);
-  } else if (f.springTemp % 10 === 0 && f.springTemp < 143) {
+  if (!boiled && f.springTemp % 10 === 0 && f.springTemp < 143) {
     dmd(G, SPRINGS[i], f.springTemp + '°F', 700, 0);
   }
 }
@@ -567,26 +577,49 @@ function vapors(G, e) {
   kick(1.8);
 }
 
+// W1-P-N02 (PRD AC19 & CD-WF1-05): every drawn Mystery award must apply a real effect and respect difficulty rules
+function mysteryEligible(G, id) {
+  const f = G.f;
+  if (id === 'eb') return !f.ebLit && ebOpen(G);
+  if (id === 'save') return tune(G).saveSecs > 0;
+  if (id === 'lock') return singleBall(G) && f.locks + f.locksLit < 3;
+  if (id === 'heat') return !(f.boilUntil > G.t);
+  if (id === 'bonusx') return G.player.bonusX < 5;
+  return true;
+}
+
 export function mystery(G, forced) {
   let m = forced ? MYSTERY.find((q) => q.id === forced) : null;
   if (!m) {
-    // the extra ball is left out of the draw once it is lit or the game has had its limit
-    const pool = G.f.ebLit || !ebOpen(G) ? MYSTERY.filter((q) => q.id !== 'eb') : MYSTERY;
+    const pool = MYSTERY.filter((q) => mysteryEligible(G, q.id));
     let r = G.rng.next() * pool.reduce((a, q) => a + q.w, 0); m = pool.find((q) => (r -= q.w) < 0) || pool[0];
   }
   const reels = [G.rng.pick(REEL), G.rng.pick(REEL), G.rng.pick(REEL)];
   const f = G.f;
+  let label = m.label;
   switch (m.id) {
     case 'pts10': score(G, 10000); break;
     case 'pts25': score(G, 25000); break;
-    case 'lock': if (singleBall(G)) addLockLit(G, false); break;
-    case 'heat': f.springTemp = Math.min(143, f.springTemp + 10); break;
+    case 'lock':
+      if (singleBall(G) && f.locks + f.locksLit < 3) addLockLit(G, false);
+      else { score(G, 25000); label = '25,000 POINTS'; }
+      break;
+    case 'heat':
+      if (!(f.boilUntil > G.t)) addSpringHeat(G, 10);
+      else { score(G, 25000); label = '25,000 POINTS'; }
+      break;
     case 'tower': f.ramps++; if (f.ramps % 3 === 0) f.towerLevel = Math.min(3, f.towerLevel + 1); if (singleBall(G)) advanceLockRamps(G, false); break;
-    case 'save': startBallSave(G, 15, null); break;
-    case 'bonusx': if (G.player.bonusX < 5) G.player.bonusX++; break;
+    case 'save':
+      if (tune(G).saveSecs > 0) startBallSave(G, 15, null);
+      else { score(G, 25000); label = '25,000 POINTS'; }
+      break;
+    case 'bonusx':
+      if (G.player.bonusX < 5) G.player.bonusX++;
+      else { score(G, 25000); label = '25,000 POINTS'; }
+      break;
     case 'eb': f.ebLit = true; break;
   }
-  dmd(G, 'THE VAPORS', m.label, 1700, 2, { kind: 'reels', reels });
+  dmd(G, 'THE VAPORS', label, 1700, 2, { kind: 'reels', reels });
   sound(G, 'reels');
   // each award has its own short payoff once the reels have stopped
   after(G, 1.15, () => {

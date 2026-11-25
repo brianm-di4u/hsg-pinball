@@ -205,4 +205,72 @@ export const tests = [
       t.expect(/tools\/balance\.mjs\s+--check/.test(pkg.scripts.sim), 'package.json sim script wires balance.mjs --check: ' + pkg.scripts.sim);
     },
   },
+  // ---------------------------------------------------------------------------------------------- W1-P-N02
+  {
+    name: 'W1-P-N02 Mystery excludes ball save on Expert, excludes lock during multiball or maxed locks, excludes bonusx at 5x, excludes heat during Boil, and heat reaching 143F triggers Boil',
+    node: true,
+    async run(t) {
+      // 1. Expert difficulty: never draws 'save' across 300 draws, and even forced 'save' never sets saveUntil
+      const E = inPlay(301, 'expert');
+      const expPicks = new Set();
+      for (let i = 0; i < 300; i++) {
+        E.f.locksLit = 0; E.f.springTemp = 100; E.f.boilUntil = 0; E.player.bonusX = 1; E.f.ebLit = false; E.player.eb = 0;
+        expPicks.add(mystery(E));
+      }
+      t.expect(!expPicks.has('save'), 'Expert never draws ball save: ' + [...expPicks].join(','));
+      t.equal(E.ball.saveUntil, 0, 'Expert saveUntil stays 0 across 300 Mystery draws');
+      const s0 = E.player.score;
+      mystery(E, 'save');
+      t.equal(E.ball.saveUntil, 0, 'even forced save on Expert never grants a ball save');
+      t.equal(E.player.score - s0, 25000, 'forced save on Expert falls back to 25,000 points (AC19)');
+
+      // 2. Multiball & maxed locks: never draws 'lock'
+      const M = inPlay(302);
+      api.startArlington(M);
+      const mbPicks = new Set();
+      for (let i = 0; i < 300; i++) mbPicks.add(mystery(M));
+      t.expect(!mbPicks.has('lock'), 'multiball never draws lock: ' + [...mbPicks].join(','));
+      const ms0 = M.player.score;
+      mystery(M, 'lock');
+      t.equal(M.player.score - ms0, 25000, 'forced lock in multiball pays 25,000 instead of no-op');
+
+      const ML = inPlay(303);
+      ML.f.locks = 1; ML.f.locksLit = 2;
+      const maxLockPicks = new Set();
+      for (let i = 0; i < 300; i++) maxLockPicks.add(mystery(ML));
+      t.expect(!maxLockPicks.has('lock'), 'maxed locks (locks + locksLit === 3) never draws lock');
+
+      // 3. Heat reaching 143F via Mystery triggers 143F Boil; while boiling, 'heat' is excluded
+      const H = inPlay(304);
+      H.f.springTemp = 135; H.f.boilUntil = 0; H.f.boils = 0;
+      mystery(H, 'heat');
+      t.equal(H.f.springTemp, 143, 'heat raises springTemp to 143');
+      t.expect(H.f.boilUntil > H.t && H.f.boils === 1, 'Mystery heat reaching 143F triggers Boil');
+      t.expect(H.cues.some((c) => c.k === 'dmd' && c.text === 'THE SPRINGS BOIL'), 'THE SPRINGS BOIL announced');
+      const boilPicks = new Set();
+      for (let i = 0; i < 300; i++) boilPicks.add(mystery(H));
+      t.expect(!boilPicks.has('heat'), 'active Boil excludes heat from Mystery pool');
+
+      // 4. Bonus 5x: excludes 'bonusx' from draw; forced 'bonusx' pays 25,000 overflow
+      const B = inPlay(305);
+      B.player.bonusX = 5;
+      const bxPicks = new Set();
+      for (let i = 0; i < 300; i++) bxPicks.add(mystery(B));
+      t.expect(!bxPicks.has('bonusx'), 'bonusX === 5 excludes bonusx from Mystery pool');
+      const bs0 = B.player.score;
+      mystery(B, 'bonusx');
+      t.equal([B.player.bonusX, B.player.score - bs0], [5, 25000], 'forced bonusx at 5x pays 25,000 overflow');
+
+      // 5. AC19 universal invariant: every random draw in Expert + multiball + 5x + Boil mutates game state
+      const A = inPlay(306, 'expert');
+      api.startGrandSoak(A);
+      A.f.boilUntil = A.t + 30; A.f.springTemp = 143; A.player.bonusX = 5; A.player.eb = 2;
+      for (let i = 0; i < 50; i++) {
+        const before = JSON.stringify({ s: A.player.score, r: A.f.ramps, t: A.f.towerLevel, x: A.player.bonusX, b: A.f.boilUntil, sv: A.ball.saveUntil });
+        mystery(A);
+        const after = JSON.stringify({ s: A.player.score, r: A.f.ramps, t: A.f.towerLevel, x: A.player.bonusX, b: A.f.boilUntil, sv: A.ball.saveUntil });
+        t.expect(before !== after, 'AC19 draw #' + i + ' applies an effect even in Expert+multiball+5x+Boil');
+      }
+    },
+  },
 ];
