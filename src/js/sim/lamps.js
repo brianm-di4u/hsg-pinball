@@ -2,7 +2,7 @@
 // Shape carries meaning as well as colour (colourblind-safe): arrows = shots, circles = progress, stars = awards,
 // rectangles = targets, triangles = multiplier. Pure function of the game state, so tests can read lamp states.
 import { VAP, RAMP, CX, BATHHOUSES } from './table-spa-city.js';
-import { MODES, nextModeIndex } from './rules.js';
+import { MODES, nextModeIndex, kickbacksLeft } from './rules.js';
 
 const C = { gold: '#ffc94a', red: '#ff4a3d', blue: '#4fc3ff', teal: '#3fe0c5', coral: '#ff7a5c', white: '#fff4dc', green: '#7dde7a', violet: '#c48cff' };
 
@@ -49,8 +49,13 @@ export function buildLamps() {
   add('grandSoak', VAP.x + ux * 122 - 16, VAP.y + uy * 122 + 4, 'circle', 'teal', { size: 6 });
   // spring temperature: 5 segments rising beside the bumpers
   for (let i = 0; i < 5; i++) add('temp' + i, 92, 790 + i * 22, 'rect', i < 3 ? 'coral' : 'red', { size: 6, group: 'temp' });
+  // the kickbacks (W2-S3-03): a star in each outlane under its switch, lit while this side still gives the ball back (a star, like Shoot Again)
+  [['kickL', 31], ['kickR', 2 * CX - 31]].forEach(([n, x]) => add(n, x, 260, 'star', 'green', { size: 8, group: 'kick' }));
   return L;
 }
+
+// An armed kickback's lamp (W2-S3-03): a state to know, under the shots and awards it must not outshine.
+export const KICK = 0.6;
 
 // Reduced motion: nothing blinks or sweeps. A lamp that would blink is steady at full, one with nothing to say sits at `idle`. Where a
 // blink was all that set "the one now" apart from "already done", the done one steps back (`won`, `done`) or the next one waits at `next`.
@@ -128,6 +133,7 @@ function liveStates(G, lamps, t, reduced, hold = false) {
   const offering = offeringSkill(G);
   ['S', 'P', 'A'].forEach((k, i) => set('lane' + k, offering && G.ball.skillLane === i ? 0.55 + 0.45 * fast : f.spa[i] ? (offering ? 0.12 : 1) : 0));
   for (let k = 2; k <= 5; k++) set('bonus' + k + 'x', G.player.bonusX >= k ? 1 : 0);
+  for (const s of ['L', 'R']) set('kick' + s, !G.player.tilted && kickbacksLeft(G, 'out' + s) > 0 ? KICK : 0);   // a tilted table gives nothing back
   set('shootAgain', G.player.extraBalls > 0 ? 1 : (G.t < G.ball.saveUntil ? slow : 0));
   MODES.forEach((_, i) => set('mode' + i, mb && mb.kind === 'valley' ? (reduced || Math.floor(t * 2.5 + i * 0.5) % 2 ? 1 : 0.3) : m && m.i === i ? fast : f.modesWon[i] ? (reduced && m ? CALM.won : 1) : f.modesPlayed[i] ? (reduced ? CALM.done : 0.45) : (!m && !mb && i === nextModeIndex(f)) ? slow * 0.5 : 0));
   set('wizard', f.wizardLit ? fast : (mb && mb.kind === 'valley') ? 1 : 0);

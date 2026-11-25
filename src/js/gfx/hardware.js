@@ -36,3 +36,38 @@ export function wireBrackets(T) {
   rods.push({ a: [LANE_WALL, 412.5, BLADE], b: [LANE_WALL, 412.5, 31], r: 1.4 }, { a: [465, 422.1, 31], b: [493, 402.9, 31], r: 1.3 });   // a T under the crossing
   return rods;
 }
+
+// W2-S3-03: what a feature does, shown by what it is made of.
+// The rollover switches: a dark slot in the floor (painted, playfield.js) and the wire in it, along the lane the ball rolls.
+// [trigger, x, y, length]; Reserve Street's lane is wide, so it has two; a top lane's is short, between its letter and its insert.
+export function rollovers(T) {
+  const at = (name) => { const t = T.triggers.find((q) => q.name === name); return [(t.ax + t.bx) / 2, (t.ay + t.by) / 2]; };
+  return [...['outL', 'inL', 'outR', 'inR'].map((n) => [n, ...at(n), 24]), ...['laneS', 'laneP', 'laneA'].map((n) => [n, at(n)[0], at(n)[1] + 1.5, 7]), ['reserve', 388, at('reserve')[1], 24], ['reserve', 405, at('reserve')[1], 24]];
+}
+export const rolloverWires = (T) => rollovers(T).map(([, x, y, len]) => ({ a: [x, y - len / 2 + 1, 0.9], b: [x, y + len / 2 - 1, 0.9], r: 0.8 }));
+/** Reserve Street's stone lane inlay (painted), and the chevrons down each outlane, pointing the way the ball is lost. */
+export const RESERVE_INLAY = { x0: 372, x1: 437, y0: 735, y1: 785 };
+export const CHEVRONS = { y: [238, 222, 206], w: 22, h: 9, colors: ['#ffc24a', '#ff9a3d', '#ff5a3c'] };
+export const chevronX = (T) => ['outL', 'outR'].map((n) => { const t = T.triggers.find((q) => q.name === n); return (t.ax + t.bx) / 2; });
+
+// The scoop's hood: an arch of brushed steel over the Vapors hole, its legs inside the walls of the lane, high enough for a ball to roll under.
+// `s` is where it starts, from the hole toward the flipper.
+export const HOOD = { half: 17.8, wall: 2, leg: 18, s: 1, depth: 8 };
+
+// The one-way gate at the top of the shooter lane: a bar from the lane wall to the cabinet rail, over a ball's height, and a wire flap hung from it.
+export const GATE = { a: [480, 846.2], b: [514.6, 869.3], bar: 32, foot: 5, from: 0.16, to: 0.84, open: 1.25, reach: 22, closeRate: 9 };
+const gateAxes = () => { const { a, b } = GATE, L = Math.hypot(b[0] - a[0], b[1] - a[1]), u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L]; return { L, u, n: [-u[1], u[0]] }; };
+export function gateMount() {
+  const { a, b, bar } = GATE, { u } = gateAxes();
+  const collar = (p, s) => ({ a: [...p, bar], b: [p[0] + u[0] * s, p[1] + u[1] * s, bar], r: 2.4 });
+  return [{ a: [...a, BLADE], b: [...a, bar + 3], r: 1.8 }, { a: [...a, bar], b: [...b, bar], r: 1.3 }, collar(a, 5), collar(b, -5), { a: [...b, bar - 4], b: [...b, RAIL + 4], r: 1.8 }];
+}
+/** The gate swings out of the way of a ball going out through it, and of no other: whether one of these balls ({x, y, vx, vy, layer}) holds it open. */
+export function gateOpen(balls) {
+  const { a, reach } = GATE, { L, u, n } = gateAxes();
+  return balls.some((q) => {
+    if (q.layer !== LAYER.FIELD) return false;
+    const dx = q.x - a[0], dy = q.y - a[1], along = dx * u[0] + dy * u[1], off = dx * n[0] + dy * n[1];
+    return along > -6 && along < L + 6 && Math.abs(off) < reach && (q.vx || 0) * n[0] + (q.vy || 0) * n[1] > 0;
+  });
+}

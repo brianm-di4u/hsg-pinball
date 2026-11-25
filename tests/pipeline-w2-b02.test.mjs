@@ -7,12 +7,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
-import { LAYER, BALL_R, K } from '../src/js/sim/physics.js';
-import { wireBrackets, pathZ, pathOf, LANE_WALL, RAIL_X } from '../src/js/gfx/hardware.js';
+import { LAYER, BALL_R, K, createWorld, addBall, step as simStep, autoPlunge } from '../src/js/sim/physics.js';
+import { createGame, newGame, tick, kickbacksLeft } from '../src/js/sim/rules.js';
+import { buildLamps, lampStates, KICK } from '../src/js/sim/lamps.js';
+import { allLabels, labelBox, labelScale } from '../src/js/sim/labels.js';
+import { paintPlayfield } from '../src/js/gfx/playfield.js';
+import { wireBrackets, gateMount, gateOpen, rollovers, rolloverWires, HOOD, GATE, RESERVE_INLAY, CHEVRONS, chevronX, pathZ, pathOf, LANE_WALL, RAIL_X } from '../src/js/gfx/hardware.js';
 import { cameraFor, seenOnFloor, pitchFor, PITCH_MAX } from '../src/js/gfx/camera.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const T = compileTable(spec);
+const T = compileTable(spec), L = buildLamps();
 const shot = async (t, name) => { const d = path.resolve(GAME, 'screenshots', 'w2-b02', t.viewport); fs.mkdirSync(d, { recursive: true }); await t.page.screenshot({ path: path.join(d, name + '.png') }); };
 const still = async (t, seed = 5, o = {}) => { await t.waitIdle(30000); await t.game('applySettings', { motion: 'full', tipsSeen: true }); await t.game('newGame', { seed, ...o }); await t.game('pause'); await t.game('step', 241); };
 
@@ -36,6 +40,17 @@ function inPath(rods, path) {
   return worst;
 }
 
+// a stand-in for the page's canvas in a node test: it keeps every call, with the colours in force
+function fakeCanvas() {
+  const calls = [];
+  const ctx = () => {
+    const st = {};
+    const get = (o, k) => (k in o ? o[k] : /^create.*Gradient$/.test(String(k)) ? () => ({ addColorStop() {} }) : k === 'measureText' ? (q) => ({ width: q.length * 5 }) : (...a) => { calls.push({ k, a, fill: st.fillStyle, stroke: st.strokeStyle }); });
+    return new Proxy(st, { get, set: (o, k, v) => { o[k] = v; return true; } });
+  };
+  globalThis.document = { createElement: () => { const c = ctx(); return { width: 0, height: 0, getContext: () => c }; } };
+  return { calls, done() { delete globalThis.document; } };
+}
 
 // synthetic fingers: one touchstart/touchend event for one finger, on any element
 const finger = (page, sel, type, id, x, y, others = []) => page.evaluate(([sel, type, id, x, y, others]) => {
@@ -197,6 +212,127 @@ export const tests = [
         await shot(t, `w2-s3-04-${w}`);
       }
       await t.page.setViewportSize({ width: 1280, height: 800 });
+    },
+  },
+  // ------------------------------------------------------------------------------------------------------ W2-S3-03
+  {
+    name: 'W2-S3-03 a kickback lamp is lit while its side still gives the ball back: one on Standard, five on Easy, none on Expert, none on a tilted table',
+    node: true,
+    async run(t) {
+      const start = (difficulty) => { const G = createGame(T, { seed: 3 }); newGame(G, { balls: 3, seed: 3, difficulty }); for (let i = 0; i < 60; i++) tick(G); G.ball.inLane = false; G.ball.saveUntil = 0; return G; };
+      const lit = (G, reduced = false) => { const s = lampStates(G, L, 0.4, reduced); return [s.kickL, s.kickR].map((v) => (v === KICK ? 1 : v)); };
+      const out = (G, sw) => { const b = G.w.balls[0] || addBall(G.w, 31, 300); G.w.events.push({ t: 'hit', sw: G.T.sw[sw], speed: 500, dir: 1, ball: b.id, x: 31 }); tick(G); G.ball.saveUntil = 0; };
+      let G = start('standard');
+      t.equal([lit(G), lit(G, true)], [[1, 1], [1, 1]], 'a new ball, in both motions');
+      G.ball.saveUntil = G.t + 5; t.equal(lit(G), [1, 1], 'under the ball save'); G.ball.saveUntil = 0;
+      out(G, 'outL');
+      t.equal([lit(G), kickbacksLeft(G, 'outL'), kickbacksLeft(G, 'outR')], [[0, 1], 0, 1], 'Standard: the left one is used up by one (decision 7)');
+      for (let i = 0; i < 60; i++) tick(G);
+      out(G, 'outR'); t.equal(lit(G), [0, 0], 'and the right one');
+      G = start('easy'); for (let i = 0; i < 4; i++) { out(G, 'outR'); for (let k = 0; k < 130; k++) tick(G); G.ball.saveUntil = 0; } t.equal(lit(G), [1, 1], 'Easy: still lit after four'); out(G, 'outR'); t.equal(lit(G), [1, 0], 'dark after five');
+      G = start('expert'); t.equal(lit(G), [0, 0], 'Expert has none');
+      G = start('standard'); G.player.tilted = true; t.equal(lit(G), [0, 0], 'a tilted table gives nothing back');
+      for (const n of ['kickL', 'kickR']) { const l = L.find((q) => q.name === n); t.equal(l.shape, 'star', n + ' has a shape of its own in the lane'); const free = Math.min(...T.segs.filter((s) => s.mask & LAYER.FIELD).map((s) => toSeg(s, l.x, l.y) - s.r)); t.expect(free > l.size && free < 20, n + ' lies in its lane, ' + free.toFixed(1) + ' mm from a wall'); }
+    },
+  },
+  {
+    name: 'W2-S3-03 the floor: a switch slot with its wire at every rollover, three chevrons down each outlane, and stone in Reserve Street, none of them over a wall or under a label it would hide',
+    node: true,
+    async run(t) {
+      const roll = rollovers(T);
+      t.equal([...new Set(roll.map((q) => q[0]))], ['outL', 'inL', 'outR', 'inR', 'laneS', 'laneP', 'laneA', 'reserve'], 'which switches');
+      for (const [n, x, y, len] of roll) {
+        const tr = T.triggers.find((q) => q.name === n);
+        t.expect(toSeg(tr, x, y) < 2, n + ' lies on its switch');
+        for (const yy of [y - len / 2 - 1, y, y + len / 2 + 1]) t.expect(T.segs.every((s) => !(s.mask & LAYER.FIELD) || toSeg(s, x, yy) > s.r + 2.6), n + ' is clear of the walls');
+        for (const l of L) t.expect(Math.abs(l.x - x) > l.size * 0.6 + 2.6 || Math.abs(l.y - y) > l.size * 0.5 + len / 2 + 1, n + ' is clear of insert ' + l.name);
+      }
+      for (const r of rolloverWires(T)) t.expect(r.a[2] + r.r <= 2 && r.r <= 1, 'a wire lies on the floor');
+      const lanes = chevronX(T);
+      t.equal(lanes, [31, 454], 'the outlanes');
+      for (const x of lanes) for (const y of CHEVRONS.y) { for (const dx of [-CHEVRONS.w / 2, 0, CHEVRONS.w / 2]) t.expect(T.segs.every((s) => !(s.mask & LAYER.FIELD) || toSeg(s, x + dx, y) > s.r), 'a chevron at ' + x + ',' + y + ' is inside its lane'); for (const l of L) t.expect(Math.hypot(l.x - x, l.y - y) > l.size + CHEVRONS.w / 2 || Math.abs(l.y - y) > l.size + CHEVRONS.h / 2, 'and clear of ' + l.name); }
+      const R = RESERVE_INLAY, tr = T.triggers.find((q) => q.name === 'reserve');
+      t.expect(R.x0 <= tr.ax && R.x1 >= tr.bx && R.y0 < tr.ay && R.y1 > tr.ay, 'the stone is under Reserve Street\'s switch');
+      const f = fakeCanvas();
+      try {
+        paintPlayfield(T, L, {}, 2);
+        const X = (x) => x * 2, Y = (y) => (T.height - y) * 2;
+        const apexes = CHEVRONS.colors.map((c) => f.calls.filter((q) => q.stroke === c && (q.k === 'moveTo' || q.k === 'lineTo')));
+        apexes.forEach((cs, i) => { t.equal(cs.length, 6, 'two chevrons of ' + CHEVRONS.colors[i]); for (const j of [0, 3]) t.expect(cs[j + 1] && cs[j + 1].a[1] > cs[j].a[1] + 8 && cs[j + 1].a[1] > cs[j + 2].a[1] + 8 && lanes.some((x) => X(x) === cs[j + 1].a[0]), 'it points down its outlane'); });
+        const slots = f.calls.filter((q) => q.k === 'roundRect' && q.fill === '#07060b');
+        t.equal(slots.length, roll.length, 'the slots');
+        for (const [n, x, y] of roll) t.expect(slots.some((q) => Math.abs(q.a[0] + q.a[2] / 2 - X(x)) < 0.01 && Math.abs(q.a[1] + q.a[3] / 2 - Y(y)) < 0.01), n + ' is painted at its switch');
+        const stones = f.calls.filter((q) => q.k === 'roundRect' && /^#(8a8176|7a7268|978d80|6f685f|85796a)$/.test(q.fill));
+        t.expect(stones.length >= 18 && stones.every((q) => q.a[1] >= Y(R.y1) - 1 && q.a[1] + q.a[3] <= Y(R.y0) + 1), stones.length + ' stones, inside the lane');
+      } finally { f.done(); }
+      // Reserve Street's own name, as large as it gets, is clear of the wires
+      const lab = allLabels(L).find((l) => l.text === 'RESERVE ST'), b = labelBox(lab, labelScale(0.55, lab.size, lab.cap));
+      t.expect(roll.filter((q) => q[0] === 'reserve').every(([, x]) => x + 2.6 < b.x - b.hh), 'RESERVE ST does not lie over the wires');
+    },
+  },
+  {
+    name: 'W2-S3-03 the scoop\'s hood stands in the walls of the Vapors lane and a ball rolls under it',
+    node: true,
+    async run(t) {
+      const w = spec.walls.find((q) => q.name === 'vaporsLane'), half = Math.hypot(w.pts[0][0] - w.pts[4][0], w.pts[0][1] - w.pts[4][1]) / 2;
+      t.expect(HOOD.half >= half - w.r && HOOD.half + HOOD.wall <= half + w.r, `its legs, ${HOOD.half} to ${HOOD.half + HOOD.wall} mm out, are inside the walls (${half - w.r} to ${half + w.r})`);
+      let room = Infinity;
+      const side = half - w.r - BALL_R;   // how far off the middle a ball can be
+      for (const off of [-side, 0, side]) for (let a = 0; a < 360; a += 3) { const x = off + BALL_R * Math.cos((a * Math.PI) / 180), z = BALL_R + BALL_R * Math.sin((a * Math.PI) / 180); room = Math.min(room, z <= HOOD.leg ? HOOD.half - Math.abs(x) : HOOD.half - Math.hypot(x, z - HOOD.leg)); }
+      t.expect(room > 0.5, 'a ball has ' + room.toFixed(2) + ' mm to spare all round');
+    },
+  },
+  {
+    name: 'W2-S3-03 the lane gate hangs over a ball\'s height from the lane wall to the rail, opens for a ball going out, whatever the pull, and for no other',
+    node: true,
+    async run(t) {
+      const low = inLane(gateMount());
+      t.expect(low.worst <= 0.001, 'the mount is out of a wall by ' + low.worst.toFixed(2) + ' mm at ' + low.at);
+      t.expect(GATE.bar - 1.3 > 2 * BALL_R, 'the bar is over a ball');
+      const wall = T.segs.find((s) => s.kind === K.GATE), mid = [(wall.ax + wall.bx) / 2, (wall.ay + wall.by) / 2], n = [wall.nx, wall.ny];
+      t.expect(toSeg({ ax: GATE.a[0], ay: GATE.a[1], bx: GATE.b[0], by: GATE.b[1] }, ...mid) < 2, 'it is the physics gate');
+      const ball = (off, v, layer = LAYER.FIELD) => ({ x: mid[0] + n[0] * off, y: mid[1] + n[1] * off, vx: n[0] * v, vy: n[1] * v, layer });
+      t.equal([gateOpen([ball(-10, 900)]), gateOpen([ball(10, 900)]), gateOpen([ball(-40, 900)]), gateOpen([ball(40, 900)])], [true, true, false, false], 'going out: at the gate, past it, before, beyond');
+      t.equal([gateOpen([ball(14, -600)]), gateOpen([ball(0, 900, LAYER.RAMP)]), gateOpen([]), gateOpen([{ x: 242, y: 500, vx: 0, vy: 900, layer: LAYER.FIELD }])], [false, false, false, false], 'a ball coming back, one on the ramp over it, none, one elsewhere');
+      for (const pull of [0.72, 0.85, 1]) {
+        const W = createWorld(T), b = addBall(W, 498, 110); let through = 0, met = 0, after = null;
+        for (let i = 0; i < 200; i++) simStep(W);
+        autoPlunge(W, pull);
+        for (let i = 0; i < 500; i++) {
+          simStep(W);
+          const off = (b.x - GATE.a[0]) * n[0] + (b.y - GATE.a[1]) * n[1];
+          if (b.layer === LAYER.FIELD && Math.abs(off) < BALL_R && b.x > 480 && b.vx * n[0] + b.vy * n[1] > 0) { met++; if (gateOpen([b])) through++; }
+          if (off > 60) { after = gateOpen([b]); break; }
+        }
+        t.expect(met > 0 && through === met, `pull ${pull}: open for all ${met} ticks the ball is in it`);
+        t.equal(after, false, `pull ${pull}: shut behind it`);
+      }
+    },
+  },
+  {
+    name: 'W2-S3-03 in the game: the scoop has its hood and glow, the saucer its cup; the gate opens for the launch and shuts; a used kickback goes dark, in 3D and in 2D',
+    async run(t) {
+      await still(t);
+      const hw = await t.game('hardwareInfo');
+      t.equal([hw.parts, hw.cups, hw.gate], [['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'], [false, true], 0], 'the parts, which hole is a cup, and the gate at rest');
+      await shot(t, 'w2-s3-03-rest');
+      const lvl = async () => [await t.game('act', 'lampLevel', 'kickL'), await t.game('act', 'lampLevel', 'kickR')];
+      let k = await lvl(); t.expect(k.every((v) => v > 0.9 && v < 2), 'both kickback lamps are drawn lit: ' + k);
+      await t.game('act', 'plunge', 0.8);
+      const gate = await t.page.evaluate(() => { const g = window.__game, out = []; for (let i = 0; i < 400; i++) { g.step(1); out.push(g.hardwareInfo().gate); } return out; });
+      const first = gate.findIndex((v) => v > 1.2), last = gate.length - 1 - [...gate].reverse().findIndex((v) => v > 1.2);
+      t.expect(first > 5 && last - first < 40, 'the gate is open from step ' + first + ' to ' + last);
+      await t.page.waitForFunction(() => { window.__game.step(0); return window.__game.hardwareInfo().gate === 0; }, null, { timeout: 15000 });
+      // a ball down the left outlane with the save over: its kickback is spent
+      await still(t, 6);
+      await t.game('act', 'plunge', 0.8); await t.game('step', 300);
+      await t.game('act', 'placeBall', 31, 320, 0, -400); await t.game('setState', { ball: { saveUntil: 0, skillUntil: 0 } }); await t.game('step', 40);
+      k = await lvl(); t.expect(k[0] < 0.4 && k[1] > 0.9, 'the left one is dark, the right one lit: ' + k);
+      const s = await t.state(); t.equal([s.lamps.kickL, s.lamps.kickR], [0, KICK], 'as the rules have it');
+      await shot(t, 'w2-s3-03-kicked');
+      for (const [name, cam] of [['reserve', { x: 405, y: 750, dist: 330, pitch: 0.6, yaw: 0 }], ['scoop', { x: 150, y: 560, dist: 300, pitch: 0.7, yaw: -0.2 }], ['lock', { x: 242, y: 725, dist: 260, pitch: 0.6, yaw: 0 }], ['gate', { x: 490, y: 850, dist: 300, pitch: 0.8, yaw: -0.2 }], ['outlane', { x: 60, y: 260, dist: 360, pitch: 0.5, yaw: 0 }], ['spa', { x: 396, y: 925, dist: 320, pitch: 0.5, yaw: 0 }]]) { await t.game('act', 'camera', cam); await t.waitFrames(3); await shot(t, 'w2-s3-03-close-' + name); }
+      await t.game('act', 'camera', 'full'); await t.game('act', 'tier', '2d'); await t.waitFrames(4); await t.game('step', 1);
+      t.equal((await t.state()).view, '2d', 'the 2D table'); await shot(t, 'w2-s3-03-2d');
     },
   },
 ];

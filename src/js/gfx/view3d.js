@@ -7,7 +7,7 @@ import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE } from './playf
 import { allLabels, labelScale } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
-import { pathZ, wireBrackets } from './hardware.js';
+import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 
 // flashers: point lights that flare on big hits (they cost every lit pixel). glow (S4-22): one additive sprite that flares in the same
@@ -304,7 +304,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const g = new THREE.BoxGeometry(L * 0.86, 8, 3); const mesh = new THREE.Mesh(g, M.target.clone());
         const m = P((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 4); mesh.position.copy(m); mesh.rotation.y = Math.atan2(b[1] - a[1], b[0] - a[0]);
         mesh.castShadow = true; scene.add(mesh); targets.push({ seg: i, mesh, name: s.name });
-      } else if (s.kind === K.GATE) box(a, b, 1.6, 1.6, 12, 'gate', 0);
+      }   // the one-way gate (K.GATE) is built below, from its own parts
     } else if (s.mask === (LAYER.FIELD | LAYER.RAMP)) {
       box(a, b, 2.2, 20, 0, 'blade', 0); roundCap(a, b, 1.5, 20, 'bladeTop');
     }
@@ -374,11 +374,28 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const ring = new THREE.TorusGeometry(c.r * 0.86, c.r * 0.4, 10, 24); ring.rotateX(Math.PI / 2);
     const m = P(c.x, c.y, 7); ring.translate(m.x, m.y, m.z); geo.rubber.push(ring);
   }
-  // holes
+  // holes: the Vapors is a scoop, a dark mouth under an arch of brushed steel with a warm light in it; the Arlington's is a saucer, a chrome cup
   for (const h of T.holes) {
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(h.r + 1, 24), M.hole); disc.rotation.x = -Math.PI / 2; disc.position.copy(P(h.x, h.y, 0.3)); scene.add(disc);
+    const scoop = h.vis === 'scoop', named = (o, name) => { o.name = name; scene.add(o); return o; };
+    const disc = named(new THREE.Mesh(new THREE.CircleGeometry(h.r + 1, 32), scoop ? M.hole : new THREE.MeshBasicMaterial({ map: cupTexture(THREE) })), 'hole-' + h.vis); disc.rotation.x = -Math.PI / 2; disc.position.copy(P(h.x, h.y, 0.3));
     const rim = new THREE.TorusGeometry(h.r + 2, 1.6, 8, 28); rim.rotateX(Math.PI / 2); const m = P(h.x, h.y, 0.8); rim.translate(m.x, m.y, m.z); geo.chrome.push(rim);
+    if (!scoop) continue;
+    const glow = named(new THREE.Mesh(new THREE.PlaneGeometry(h.r * 2.6, h.r * 2.6), new THREE.MeshBasicMaterial({ map: softTexture(THREE), color: '#ff7a5c', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })), 'scoop-glow');
+    glow.rotation.x = -Math.PI / 2; glow.position.copy(P(h.x, h.y, 0.5)); glow.renderOrder = 1;
+    const fx = 2 * CX - 177.5 - h.x, fy = 110 - h.y, L = Math.hypot(fx, fy), ux = fx / L, uy = fy / L, a = HOOD.half, b = a + HOOD.wall;
+    const arch = new THREE.Shape(); arch.moveTo(b, 0); arch.lineTo(b, HOOD.leg); arch.absarc(0, HOOD.leg, b, 0, Math.PI, false); arch.lineTo(-b, 0); arch.lineTo(-a, 0); arch.lineTo(-a, HOOD.leg); arch.absarc(0, HOOD.leg, a, Math.PI, 0, true); arch.lineTo(a, 0); arch.closePath();
+    const hood = named(new THREE.Mesh(new THREE.ExtrudeGeometry(arch, { depth: HOOD.depth, bevelEnabled: false, curveSegments: 14 }), new THREE.MeshStandardMaterial({ color: '#b4bac2', roughness: 0.42, metalness: 0.55, envMapIntensity: 0.7 })), 'scoop-hood');
+    hood.position.copy(P(h.x + ux * HOOD.s, h.y + uy * HOOD.s, 0)); hood.rotation.y = Math.atan2(ux, -uy); hood.castShadow = hood.receiveShadow = true;
   }
+  // the wires in the rollover slots, and the gate at the top of the shooter lane: its mount, and the flap that swings from it
+  for (const q of rolloverWires(T)) rod(q, 'wire');
+  for (const q of gateMount()) rod(q, 'gate');
+  const flap = new THREE.Group();
+  { const { a, b, bar, foot, from, to } = GATE, L = Math.hypot(b[0] - a[0], b[1] - a[1]), h = bar - foot, x0 = (from - 0.5) * L, x1 = (to - 0.5) * L;
+    const bit = (p, q) => { const A = new THREE.Vector3(...p), D = new THREE.Vector3(...q).sub(A), m = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, D.length(), 8), M.gate); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), D.clone().normalize()); m.position.copy(A.addScaledVector(D, 0.5)); m.castShadow = true; flap.add(m); };
+    bit([x0, 0, 0], [x0, -h, 0]); bit([x1, 0, 0], [x1, -h, 0]); bit([x0, -h, 0], [x1, -h, 0]);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 12, 0.8), M.steelFlap); plate.position.set(0, 7 - h, 0); plate.castShadow = true; flap.add(plate);
+    flap.position.copy(P((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, bar)); flap.rotation.order = 'YXZ'; flap.rotation.y = Math.atan2(b[1] - a[1], b[0] - a[0]); scene.add(flap); }
   // slingshot plastics
   for (const side of ['L', 'R']) {
     const sl = T.segs.find((q) => q.name === 'slingBody' + side);
@@ -880,6 +897,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       });
       return n;
     },
+    /** For tests: how far the lane gate's flap is open (radians), and which parts of the scoop and the saucer there are, and which hole wears a picture. */
+    hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)) }; },
     nameInfo() { return { visible: nameSprite.visible, name: nameShown, opacity: nameSprite.material.opacity, height: nameSprite.scale.y }; },
     highlightInfo() { return { rims: ballPool.filter((B) => B.rim.visible).length, ghosts: ballPool.reduce((n, B) => n + B.ghosts.filter((g) => g.visible).length, 0), floorDark: pfDark.value }; },
     /** 'full' (default framing) or a close view {x, y, z, dist, pitch, yaw} in table mm and radians (review captures, attract). */
@@ -982,6 +1001,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (const e of fx) if (e.k === 'spin' && !e.used) { e.used = true; spinVel += e.n * 3.5 * (e.dir || 1); }
       spinVel *= Math.pow(0.25, dt); spinAngle += spinVel * dt;
       if (spinPlate) spinPlate.rotation.x = spinAngle;
+      // the lane gate: a ball going out holds it open, then it swings shut
+      flap.rotation.x = gateOpen(interp.balls) ? GATE.open : o.reduced || flap.rotation.x < 0.01 ? 0 : flap.rotation.x * Math.exp(-GATE.closeRate * dt);
       // plunger
       const pl = G.w.plunger;
       plungerTip.position.copy(P((pl.x0 + pl.x1) / 2, pl.y - pl.pull - 4, 14));
@@ -1109,6 +1130,17 @@ function softTexture(THREE) {
   gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   const t = new THREE.CanvasTexture(c); return t;
+}
+
+// the saucer's cup: chrome seen from above, bright at the far wall and dark in the middle, with a warm lamp's light on the near one
+function cupTexture(THREE) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(64, 70, 6, 64, 64, 64);
+  gr.addColorStop(0, '#0a0a0e'); gr.addColorStop(0.3, '#1d1e24'); gr.addColorStop(0.62, '#6d737d'); gr.addColorStop(0.84, '#c9ced6'); gr.addColorStop(1, '#565b64');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  g.lineCap = 'round'; g.lineWidth = 7; g.strokeStyle = 'rgba(255,255,255,0.75)'; g.beginPath(); g.arc(64, 64, 49, -2.3, -0.85); g.stroke();
+  g.lineWidth = 9; g.strokeStyle = 'rgba(255,176,74,0.6)'; g.beginPath(); g.arc(64, 64, 45, 0.6, 2.5); g.stroke();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
 
 // code-drawn decals: bumper caps (spring motif), the Vapors sign panel, the spinner plate

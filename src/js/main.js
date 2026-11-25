@@ -657,6 +657,7 @@ window.__game = {
   glowInfo() { return view && view.glowInfo ? view.glowInfo() : null; },
   landmarkInfo() { return view && view.landmarkInfo ? view.landmarkInfo() : null; },
   solidPoints(lo, hi) { return view && view.solidPoints ? view.solidPoints(lo, hi) : null; },   // tests: corner points of the 3D table's solid parts inside a box (table mm)
+  hardwareInfo() { return view && view.hardwareInfo ? view.hardwareInfo() : null; },
   nameInfo() { return view && view.nameInfo ? view.nameInfo() : null; },
   labelInfo() { return view && view.labelInfo ? view.labelInfo() : null; },
   labelLayer() { return !!(view && view.labelInfo && view.labelInfo().length); },

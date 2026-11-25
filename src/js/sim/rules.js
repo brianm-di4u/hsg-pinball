@@ -32,6 +32,8 @@ export const DIFFICULTY = {
 };
 export const DIFFICULTIES = Object.keys(DIFFICULTY);
 const tune = (G) => DIFFICULTY[G.difficulty] || STANDARD;
+/** How many kickbacks an outlane ('outL' or 'outR') has left on this ball. */
+export const kickbacksLeft = (G, name) => tune(G).kickbacks - G.ball.kb[name];
 // Escalation (S3-04): each time the wizard mode ends the round goes up by one, and the modes ask a little more and pay
 // a little more. Round 0 (the first time through) is exactly the game as it was. Every number is here: set `value`, `goal`,
 // `time` and `rivals` to 0 to take the escalation out.
@@ -361,7 +363,7 @@ function sw(G, name, e) {
   if (name === 'outL' || name === 'outR') {
     score(G, 5000);
     // the kickback: the ball is returned to the shooter lane instead of draining, until this side has used its share
-    const left = G.t < G.ball.saveUntil ? 0 : tune(G).kickbacks - G.ball.kb[name];   // the ball save covers the first seconds
+    const left = G.t < G.ball.saveUntil ? 0 : kickbacksLeft(G, name);   // the ball save covers the first seconds
     const b = left > 0 ? G.w.balls.find((q) => q.id === e.ball) : null;
     if (!b) { sound(G, 'outlane'); dmd(G, 'OUTLANE', '5,000', 900); return; }
     G.ball.kb[name]++;

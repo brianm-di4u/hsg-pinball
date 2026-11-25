@@ -6,6 +6,7 @@ import { shape } from './view2d.js';
 import { CX } from '../sim/table-spa-city.js';
 import { SKILL_LANES } from '../sim/physics.js';
 import { allLabels, grownCentre } from '../sim/labels.js';
+import { rollovers, RESERVE_INLAY, CHEVRONS, chevronX } from './hardware.js';
 
 const FONT = '"Futura", "Century Gothic", "Avenir Next", "Trebuchet MS", system-ui, sans-serif';
 const SERIF = '"Rockwell", "Bookman Old Style", Georgia, "Times New Roman", serif';
@@ -79,6 +80,9 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
   }
   g.save(); outline(); g.strokeStyle = 'rgba(79,195,255,0.35)'; g.lineWidth = 3 * k; g.stroke(); g.restore();
 
+  paintReserve(g, X, Y, k);
+  paintChevrons(g, T, X, Y, k);
+  for (const [, x, y, len] of rollovers(T)) paintSlot(g, X(x), Y(y), len * k, k);
   paintThermometer(g, lamps.filter((l) => l.group === 'temp'), X, Y, k);
 
   // 5. (the lettering is its own layer: paintLabels, below, so it can be sized for the screen and sit over the mode art)
@@ -95,6 +99,44 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
     }
   }
   return { canvas: cv, mask, W, H, k };
+}
+
+// Reserve Street's lane (W2-S3-03): flagstones set in the floor inside a brass line, over the painted garden. Flat: a ball rolls over it.
+function paintReserve(g, X, Y, k) {
+  const { x0, x1, y0, y1 } = RESERVE_INLAY, rows = 5, rh = (y1 - y0) / rows, tones = ['#8a8176', '#7a7268', '#978d80', '#6f685f', '#85796a'];
+  const slab = (x, y, w, h, r) => { g.beginPath(); if (g.roundRect) g.roundRect(X(x), Y(y + h), w * k, h * k, r * k); else g.rect(X(x), Y(y + h), w * k, h * k); };
+  g.save();
+  slab(x0, y0, x1 - x0, y1 - y0, 3); g.clip(); g.globalAlpha = 0.9; g.fillStyle = '#2b2622'; g.fillRect(X(x0), Y(y1), (x1 - x0) * k, (y1 - y0) * k);
+  for (let r = 0; r < rows; r++) {
+    for (let i = 0, x = x0 - (r % 2 ? 9 : 0); x < x1; i++) {
+      const w = 13 + ((r * 7 + i * 5) % 4) * 2.5;
+      g.fillStyle = tones[(r * 3 + i * 2) % tones.length]; slab(x + 0.7, y0 + r * rh + 0.7, w - 1.4, rh - 1.4, 1.8); g.fill();
+      x += w;
+    }
+  }
+  g.restore();
+  g.save(); g.strokeStyle = 'rgba(212,175,55,0.6)'; g.lineWidth = 1.4 * k; slab(x0 + 0.7, y0 + 0.7, x1 - x0 - 1.4, y1 - y0 - 1.4, 2.6); g.stroke(); g.restore();
+}
+
+// The outlanes' warning (W2-S3-03): three chevrons down the lane, pointing the way the ball is lost, amber to red.
+function paintChevrons(g, T, X, Y, k) {
+  const { y: ys, w, h, colors } = CHEVRONS;
+  g.save(); g.lineCap = 'butt'; g.lineJoin = 'miter';
+  for (const x of chevronX(T)) ys.forEach((y, i) => {
+    for (const [lw, c, al] of [[7, '#0a0812', 0.55], [4.4, colors[i], 0.62]]) {
+      g.lineWidth = lw * k; g.globalAlpha = al; g.strokeStyle = c;
+      g.beginPath(); g.moveTo(X(x - w / 2), Y(y + h / 2)); g.lineTo(X(x), Y(y - h / 2)); g.lineTo(X(x + w / 2), Y(y + h / 2)); g.stroke();
+    }
+  });
+  g.restore();
+}
+
+// A rollover's slot (W2-S3-03): a dark cut in the floor with a worn steel edge; its wire is a part of the 3D table (hardware.js).
+function paintSlot(g, x, y, len, k) {
+  const w = 5.2 * k, h = len + 2 * k;
+  g.save(); g.fillStyle = '#07060b'; g.strokeStyle = '#8b8f98'; g.lineWidth = 1.1 * k;
+  g.beginPath(); if (g.roundRect) g.roundRect(x - w / 2, y - h / 2, w, h, w / 2); else g.rect(x - w / 2, y - h / 2, w, h); g.fill(); g.stroke();
+  g.restore();
 }
 
 // The springs' thermometer (W2-S2-10): a brass tube round the heat inserts, a red bulb at its foot and a tick at each insert. Its cap is the 143°F BOIL label.
