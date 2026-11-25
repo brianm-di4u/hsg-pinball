@@ -115,7 +115,8 @@ function sound(G, name, v = 1, x, o) {
   cue(G, { k: 'sound', name, v, x, ...o });
 }
 const ballX = (G, id) => { const b = G.w.balls.find((q) => q.id === id); return b ? b.x : null; };
-function show(G, name, ms = 1500) { G.lampShow = { name, until: G.t + ms / 1000 }; cue(G, { k: 'show', name, ms }); }
+export const SHOW_SECS = 0.7;   // the longest a light show runs (W2-P-N05): the inserts' own news comes first. The calls below ask for 0.9 to 3 s, which is what they ran
+function show(G, name, ms = 1500) { ms = Math.min(ms, SHOW_SECS * 1000); G.lampShow = { name, until: G.t + ms / 1000 }; cue(G, { k: 'show', name, ms }); }
 function score(G, n, where) {
   if (G.player.tilted || G.scene !== 'game') return 0;
   G.player.score += n;
@@ -279,6 +280,7 @@ export function tick(G) {
     const due = G.timers.filter((q) => q.at <= G.t);
     if (due.length) { G.timers = G.timers.filter((q) => q.at > G.t); for (const q of due) q.fn(); }
   }
+  if (G.lampShow && G.t > G.lampShow.until) G.lampShow = null;   // in the bonus count too: a show that was running when the ball ended stayed up for all of it
   if (G.scene === 'game') perTick(G);
 }
 
@@ -290,7 +292,6 @@ function perTick(G) {
   if (sv.launched && !p.tilted && sv.saveUntil > G.t && sv.saveUntil - G.t <= 2 && sv.saveWarned !== sv.saveUntil) { sv.saveWarned = sv.saveUntil; sound(G, 'saveEnd'); }
   if (G.mode) tickMode(G);
   if (G.mb) tickMultiball(G);
-  if (G.lampShow && G.t > G.lampShow.until) G.lampShow = null;
   // a tilted table plunges any ball left resting in the shooter lane, so every ball can drain; and the table plunges again a ball it fed
   // that came back to rest there, which the player has no plunger for (a launched ball can meet another on its way out and fall back)
   const restFor = p.tilted ? 0.5 : sv.fed && !sv.inLane ? FED_REST : Infinity;

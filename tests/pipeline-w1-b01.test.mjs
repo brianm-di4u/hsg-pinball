@@ -50,8 +50,8 @@ function moving(G, reduced) {
 // the display's dots as the player sees them: the #dmd canvas, drawn synchronously at a frozen render clock
 const dotsAt = (t, ms) => t.page.evaluate((at) => { window.__game.act('clock', at); window.__game.step(0); return document.querySelector('#dmd').toDataURL(); }, ms);
 const lampsAt = async (t, ms) => { await t.game('act', 'clock', ms); return JSON.stringify((await t.state()).lamps); };
-// how bright the 3D view draws one insert (read back from the instance colours it uploads)
-const drawnAt = (t, ms) => t.page.evaluate((at) => { window.__game.act('clock', at); window.__game.step(0); return String(window.__game.act('lampLevel', 'arrowRamp')); }, ms);
+// how bright the 3D view draws one insert, one a light show sweeps over (read back from the instance colours it uploads)
+const drawnAt = (t, ms) => t.page.evaluate((at) => { window.__game.act('clock', at); window.__game.step(0); return String(window.__game.act('lampLevel', 'temp4')); }, ms);
 const SAMPLES = [0, 70, 140, 260, 400, 530, 660, 900, 1200, 1500];
 const distinct = async (read, t, from) => { const s = new Set(); for (const ms of SAMPLES) s.add(await read(t, from + ms)); return s.size; };
 async function fresh(t) {

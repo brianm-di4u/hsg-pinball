@@ -56,15 +56,33 @@ export function buildLamps() {
 // blink was all that set "the one now" apart from "already done", the done one steps back (`won`, `done`) or the next one waits at `next`.
 export const CALM = { idle: 0.12, next: 0.5, won: 0.5, done: 0.25 };
 
+// A light show in play (W2-P-N05) is a flourish under the live inserts: for SHOW_SECS (rules.js) the pattern sweeps, at `max` at most, over
+// the groups that name neither a shot to make nor an award. Every insert the rules light is never dimmer than without the show, and a lit
+// shot or target is steady at full while it runs. (It used to take over every insert for 1.5 to 3 s.)
+export const SHOW = { max: 0.45, groups: ['tower', 'fifth', 'spa', 'row', 'temp'] };
+/** Whether a show may sweep over this insert now: the Row and the S, P, A lanes are left alone while they are what to aim at. */
+function swept(G, l) {
+  if (!SHOW.groups.includes(l.group)) return false;
+  if (l.group === 'row') return !(G.mb && G.mb.kind === 'soak') && !(G.mode && (G.mode.id === 'soak' || (G.mode.id === 'raid' && G.mode.phase === 1)));
+  return l.group !== 'spa' || !offeringSkill(G);
+}
+const offeringSkill = (G) => G.ball.inLane || G.ball.skillUntil > G.t;
+
 /** 0..1 brightness for every lamp. t is the render time (s) for blinking; with `reduced` (reduced motion) no lamp depends on t. */
 export function lampStates(G, lamps, t, reduced = false) {
-  const f = G.f, m = G.mode, mb = G.mb, out = {};
-  const fast = reduced || (Math.floor(t * 6) % 2) ? 1 : 0.15, slow = reduced || (Math.floor(t * 2.5) % 2) ? 1 : 0.2;  // ≤ 3 Hz
+  if (G.scene === 'attract' || G.scene === 'over') return reduced ? Object.fromEntries(lamps.map((l) => [l.name, CALM.idle])) : showStates(G.lampShow ? G : { lampShow: { name: 'attract' } }, lamps, t);
+  if (!G.lampShow || reduced) return liveStates(G, lamps, t, reduced);   // under reduced motion nothing sweeps
+  const out = liveStates(G, lamps, t, false, true), show = showStates(G, lamps, t);
+  for (const l of lamps) if (swept(G, l)) out[l.name] = Math.max(out[l.name], SHOW.max * show[l.name]);
+  return out;
+}
+
+/** What the rules light. With `hold` (a light show is running) what would blink is steady at full instead. */
+function liveStates(G, lamps, t, reduced, hold = false) {
+  const f = G.f, m = G.mode, mb = G.mb, out = {}, steady = reduced || hold;
+  const fast = steady || (Math.floor(t * 6) % 2) ? 1 : 0.15, slow = steady || (Math.floor(t * 2.5) % 2) ? 1 : 0.2;  // ≤ 3 Hz
   const set = (n, v) => { out[n] = v; };
   for (const l of lamps) out[l.name] = 0;
-  if (reduced && (G.scene === 'attract' || G.scene === 'over')) { for (const l of lamps) out[l.name] = CALM.idle; return out; }
-  if (G.lampShow && !reduced) return showStates(G, lamps, t);   // under reduced motion the live objectives stay up instead
-  if (G.scene === 'attract' || G.scene === 'over') return showStates({ lampShow: { name: 'attract' } }, lamps, t);
   // arrows
   const modeShots = m ? { derby: ['arrowRamp', 'arrowOrbit', 'arrowReserve'], tower: ['arrowRamp'], tub: m.data.want === 'L' ? ['arrowOrbit'] : m.data.want === 'R' ? ['arrowRamp', 'arrowReserve'] : ['arrowRamp', 'arrowOrbit', 'arrowReserve'], coaster: ['arrowOrbit'], raid: m.phase === 2 ? ['arrowVapors'] : [], soak: [] }[m.id] : [];
   for (const n of modeShots) set(n, fast);
@@ -88,7 +106,7 @@ export function lampStates(G, lamps, t, reduced = false) {
     set('bh' + b, v);
   });
   // the skill lane flashes at full strength (3 Hz, the strobe ceiling); other lanes sit dim while it is offered
-  const offering = G.ball.inLane || G.ball.skillUntil > G.t;
+  const offering = offeringSkill(G);
   ['S', 'P', 'A'].forEach((k, i) => set('lane' + k, offering && G.ball.skillLane === i ? 0.55 + 0.45 * fast : f.spa[i] ? (offering ? 0.12 : 1) : 0));
   for (let k = 2; k <= 5; k++) set('bonus' + k + 'x', G.player.bonusX >= k ? 1 : 0);
   set('shootAgain', G.player.extraBalls > 0 ? 1 : (G.t < G.ball.saveUntil ? slow : 0));
@@ -102,7 +120,7 @@ export function lampStates(G, lamps, t, reduced = false) {
 }
 
 
-/** Light shows: patterns over all lamps by position (sweeps, chases), none faster than 3 Hz per lamp. */
+/** Light show patterns over all lamps by position (sweeps, chases), none faster than 3 Hz per lamp: as they are on the title and after a game; in play see SHOW. */
 export function showStates(G, lamps, t) {
   const out = {}, name = G.lampShow.name;
   for (const l of lamps) {
