@@ -178,7 +178,7 @@ export const lifeTests = [
   },
 ];
 
-const SIZES = { high: { pf: 1931, label: 1566, cube: 256, shadow: 2048 }, medium: { pf: 1148, label: 940, cube: 128, shadow: 1024 }, low: { pf: 835, label: 679, cube: 128, shadow: 0 } };
+const SIZES = { high: { pf: 1044, label: 1044, cube: 256, shadow: 2048 }, medium: { pf: 1044, label: 940, cube: 128, shadow: 1024 }, low: { pf: 835, label: 679, cube: 128, shadow: 0 } };
 const STEAM = { high: 220, medium: 120, low: 24 };
 
 export const tierTests = [
@@ -234,12 +234,12 @@ export const tierTests = [
       t.expect(!/Math\.random/.test(src) && /steamRnd = mulberry32\(/.test(src), 'nothing in the 3D view draws from Math.random');
       t.equal(await t.page.evaluate(() => Object.keys(window).filter((k) => /^__pb/.test(k))), [], 'and it keeps nothing on the page: window.__pb*');
       // a loose ball: the old painting stays, and goes at the next quiet moment
-      await t.game('act', 'placeBall', 254, 600, 0, 0); await t.game('act', 'tier', 'medium'); await t.waitFrames(6);
+      await t.game('act', 'placeBall', 254, 600, 0, 0); await t.game('act', 'tier', 'low'); await t.waitFrames(6);   // high and medium have the same painting since W3-S4-03
       let b = (await gfx(t)).buffers;
-      t.equal([b.pf, b.shadow], [SIZES.high.pf, SIZES.medium.shadow], 'with a ball loose the painting is still the sharper one, and the rest is the new tier\'s');
+      t.equal([b.pf, b.shadow], [SIZES.high.pf, SIZES.low.shadow], 'with a ball loose the painting is still the sharper one, and the rest is the new tier\'s');
       await t.game('act', 'clearBalls'); await t.waitFrames(4);
       b = (await gfx(t)).buffers;
-      t.equal(b.pf, SIZES.medium.pf, 'and it changes when no ball is');
+      t.equal(b.pf, SIZES.low.pf, 'and it changes when no ball is');
     },
   },
   {

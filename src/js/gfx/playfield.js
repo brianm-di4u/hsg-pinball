@@ -1,6 +1,6 @@
 // The playfield artwork, composed in code on a canvas aligned 1:1 with the physics table (mm → px): a deco-neon
 // base, the painted Codex vignettes masked into their zones, gold pinstripes along the walls and unlit insert plastics.
-// Returns the canvas (colour) plus a matching insert mask used for the lit glow. The lettering is a layer of its own
+// Returns the canvas. The lettering is a layer of its own
 // (paintLabels), sized for the screen it is shown on.
 import { shape } from './view2d.js';
 import { CX } from '../sim/table-spa-city.js';
@@ -86,18 +86,14 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
 
   // 5. (the lettering is its own layer: paintLabels, below, so it can be sized for the screen and sit over the mode art)
 
-  // 6. inserts: unlit plastic look (dark tinted with a light rim). The lit glow is a separate emissive layer.
-  const mask = document.createElement('canvas'); mask.width = W; mask.height = H;
-  const mg = mask.getContext('2d');
+  // 6. inserts: unlit plastic look (dark tinted with a light rim). The lit glow is drawn over them (view3d's lamps).
   for (const l of lamps) {
-    for (const [ctx, fill, rim] of [[g, shade(l.color, 0.28), 'rgba(255,240,210,0.55)'], [mg, l.color, null]]) {
-      ctx.save(); ctx.translate(X(l.x), Y(l.y)); ctx.rotate(-l.angle);
-      ctx.fillStyle = fill; shape(ctx, l.shape, l.size * k);
-      if (rim) { ctx.lineWidth = 0.9 * k; ctx.strokeStyle = rim; ctx.stroke(); }
-      ctx.restore();
-    }
+    g.save(); g.translate(X(l.x), Y(l.y)); g.rotate(-l.angle);
+    g.fillStyle = shade(l.color, 0.28); shape(g, l.shape, l.size * k);
+    g.lineWidth = 0.9 * k; g.strokeStyle = 'rgba(255,240,210,0.55)'; g.stroke();
+    g.restore();
   }
-  return { canvas: cv, mask, W, H, k };
+  return { canvas: cv, W, H, k };
 }
 
 // Reserve Street's lane (W2-S3-03): flagstones set in the floor inside a brass line, over the painted garden. Flat: a ball rolls over it.

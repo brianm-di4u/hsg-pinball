@@ -14,10 +14,12 @@ import { mulberry32 } from '../sim/rng.js';
 // flashers: point lights that flare on big hits (they cost every lit pixel). glow (S4-22): one additive sprite that flares in the same
 // place instead, which costs a few pixels and no lighting; the medium tier, the phone tier, has it where it had no flash at all.
 // The governor steps medium down to low, and low has neither.
+// pf, lbl: the pixels a mm of the painting and of the lettering over it (W3-S4-03: the painting was 3.7 on high, three times the picture it is made of,
+// and 2.2 on medium; the lettering was 3). cube: how many frames the ball's reflection stands when the lights do not change (20 on high and for ever on medium before).
 const TIERS = {
-  high: { ratio: 2, msaa: 4, shadow: 2048, bloom: 1, pf: 3.7, steam: 220, gi: 4, flashers: 2, glow: 0, cube: 20 },
-  medium: { ratio: 1.5, msaa: 0, shadow: 1024, bloom: 0.5, pf: 2.2, steam: 120, gi: 2, flashers: 0, glow: 1, cube: 0 },   // glow was 0
-  low: { ratio: 0.75, msaa: 0, shadow: 0, bloom: 0, pf: 1.6, steam: 24, gi: 0, flashers: 0, glow: 0, cube: 0 },
+  high: { ratio: 2, msaa: 4, shadow: 2048, bloom: 1, pf: 2, lbl: 2, steam: 220, gi: 4, flashers: 2, glow: 0, cube: 120 },
+  medium: { ratio: 1.5, msaa: 0, shadow: 1024, bloom: 0.5, pf: 2, lbl: 1.8, steam: 120, gi: 2, flashers: 0, glow: 1, cube: 120 },   // glow was 0
+  low: { ratio: 0.75, msaa: 0, shadow: 0, bloom: 0, pf: 1.6, lbl: 1.3, steam: 24, gi: 0, flashers: 0, glow: 0, cube: 0 },
 };
 
 // The quality governor (S6-08): it watches the frame time and steps the tier down when the median of the last 60 frames is slow
@@ -222,7 +224,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     steelFlap: new THREE.MeshStandardMaterial({ color: '#9aa2ad', roughness: 0.35, metalness: 1, envMapIntensity: 0.6 }),
   };
 
-  const decals = makeDecals(THREE);
+  const decals = makeDecals(THREE), soft = softTexture(THREE);   // one soft disc for every glow, halo and shadow
 
   // ------------------------------------------------------------------------------------------- playfield
   let pf = paintPlayfield(T, lamps, packs.art, Q.pf), pfFor = Q.pf;
@@ -242,8 +244,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   applyMaterials();
   pfMesh.rotation.x = -Math.PI / 2; pfMesh.receiveShadow = true;
   scene.add(pfMesh);
-  // A texture keeps the storage of the first picture it was given: a picture of another size needs a new one, or it lands in a corner of the old (ruling 20)
-  function setPicture(tex, canvas) { if (tex.image.width !== canvas.width || tex.image.height !== canvas.height) tex.dispose(); tex.image = canvas; tex.needsUpdate = true; }
+  // A texture keeps the storage of the first picture it was given: a picture of another size needs a new one, or it lands in a corner of the old (ruling 20).
+  // The old canvas gives its memory back at once rather than when it is collected.
+  function setPicture(tex, canvas) { const old = tex.image; if (old.width !== canvas.width || old.height !== canvas.height) tex.dispose(); tex.image = canvas; tex.needsUpdate = true; if (old !== canvas) old.width = old.height = 0; }
   // the painting at this tier's sharpness. It takes a moment, so in play it waits for a table with no ball loose on it (view.quiet); the old one shows until then
   function repaintPf() { pf = paintPlayfield(T, lamps, packs.art, pfFor = Q.pf); setPicture(pfTex, pf.canvas); }
   // the lettering is a transparent layer laid over the painting (and over the mode art), repainted when the screen's scale changes (S4-11)
@@ -409,7 +412,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const disc = named(new THREE.Mesh(new THREE.CircleGeometry(h.r + 1, 32), scoop ? M.hole : new THREE.MeshBasicMaterial({ map: cupTexture(THREE) })), 'hole-' + h.vis); disc.rotation.x = -Math.PI / 2; disc.position.copy(P(h.x, h.y, 0.3));
     const rim = new THREE.TorusGeometry(h.r + 2, 1.6, 8, 28); rim.rotateX(Math.PI / 2); const m = P(h.x, h.y, 0.8); rim.translate(m.x, m.y, m.z); geo.chrome.push(rim);
     if (!scoop) continue;
-    const glow = named(new THREE.Mesh(new THREE.PlaneGeometry(h.r * 2.6, h.r * 2.6), new THREE.MeshBasicMaterial({ map: softTexture(THREE), color: '#ff7a5c', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })), 'scoop-glow');
+    const glow = named(new THREE.Mesh(new THREE.PlaneGeometry(h.r * 2.6, h.r * 2.6), new THREE.MeshBasicMaterial({ map: soft, color: '#ff7a5c', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })), 'scoop-glow');
     glow.rotation.x = -Math.PI / 2; glow.position.copy(P(h.x, h.y, 0.5)); glow.renderOrder = 1;
     const fx = 2 * CX - 177.5 - h.x, fy = 110 - h.y, L = Math.hypot(fx, fy), ux = fx / L, uy = fy / L, a = HOOD.half, b = a + HOOD.wall;
     const arch = new THREE.Shape(); arch.moveTo(b, 0); arch.lineTo(b, HOOD.leg); arch.absarc(0, HOOD.leg, b, 0, Math.PI, false); arch.lineTo(-b, 0); arch.lineTo(-a, 0); arch.lineTo(-a, HOOD.leg); arch.absarc(0, HOOD.leg, a, Math.PI, 0, true); arch.lineTo(a, 0); arch.closePath();
@@ -465,8 +468,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
   })();
   M.apron.map = apronTex; M.apron.color.set('#ffffff'); M.apron.metalness = 0.35; M.apron.roughness = 0.42;
-  const apron = new THREE.Mesh(new THREE.BoxGeometry(462, 4, 64), [M.apron, M.apron, M.apron, M.apron, M.apron, M.apron]);
-  apron.geometry.groups.forEach((gr, i) => { if (i !== 2) gr.materialIndex = 0; });
+  const apron = new THREE.Mesh(new THREE.BoxGeometry(462, 4, 64), M.apron);
   apron.position.copy(P(244.5, 31, 2)); apron.receiveShadow = true; scene.add(apron);
   const merge = THREE.mergeGeometries;
   const addMerged = (list, mat, cast = true) => { if (!list.length) return null; const m = new THREE.Mesh(merge(list.map((g) => g.index ? g.toNonIndexed() : g)), mat); m.castShadow = cast; m.receiveShadow = true; scene.add(m); return m; };
@@ -481,6 +483,24 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const modelPacks = Object.entries(packs.models);
   for (const [i, [k, b64]] of modelPacks.entries()) { models[k] = await parseGLB(THREE, b64); await step(0.4 + 0.45 * (i + 1) / modelPacks.length); }
   const glowMats = [];
+  // the toys' materials: one of each for the whole table, except those the game lights or paints part by part. Chrome is a finish of its own on each toy.
+  const DYNAMIC = /glass_lit|neon|^(bumper_body|sign_panel|flipper_body|beacon)$/, sharedMats = new Map(), toys = { parts: 0, mats: new Set() };
+  const matFor = (model, m) => {
+    const own = DYNAMIC.test(m.name), key = `${m.name === 'chrome' ? model : ''} ${m.name} ${m.vertexColors}`;
+    if (own || !sharedMats.has(key)) { const c = own ? m.clone() : m; finish(c); toys.mats.add(c); if (own) return c; sharedMats.set(key, c); }
+    return sharedMats.get(key);
+  };
+  const finish = (m) => {
+    if (/glass_lit/.test(m.name)) { m.emissive = new THREE.Color('#ffc46a'); m.emissiveIntensity = 0.9; glowMats.push(m); }
+    if (/neon/.test(m.name)) { m.emissive = m.color.clone(); m.emissiveIntensity = 2.2; glowMats.push(m); }
+    if (m.name === 'bumper_body') { m.emissive = new THREE.Color('#3fe0c5'); m.emissiveIntensity = 0.35; m.color.set('#1f7f78'); m.opacity = 0.72; m.roughness = 0.15; }   // translucent spring-water teal, lit from inside
+    if (m.name === 'bumper_cap') { m.map = decals.cap; m.color.set('#ffffff'); m.roughness = 0.6; m.envMapIntensity = 0.3; }
+    if (m.name === 'sign_panel') { m.map = decals.sign; m.emissiveMap = decals.sign; m.emissive = new THREE.Color('#ffffff'); m.emissiveIntensity = 0.85; m.color.set('#ffffff'); glowMats.push(m); }
+    if (m.name === 'spinner_plate') { m.map = decals.spinner; m.color.set('#f0ece2'); m.metalness = 0; m.roughness = 0.75; m.envMapIntensity = 0.2; }
+    if (m.name === 'flipper_body') { m.color.set('#ffffff'); m.map = decals.flipper; m.roughness = 0.36; }
+    if (m.name === 'bumper_base' || m.name === 'chrome') m.envMapIntensity = 0.45;
+    if (m.name === 'chrome') { m.metalness = 1; m.roughness = 0.12; }
+  };
   const place = (name, x, y, h, rotY, scale = 1000) => {
     const src = models[name];
     if (!src) return null;
@@ -490,20 +510,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     o.traverse((n) => {
       if (!n.isMesh) return;
       n.castShadow = true; n.receiveShadow = true;
-      const mats = Array.isArray(n.material) ? n.material : [n.material];
-      for (let i = 0; i < mats.length; i++) {
-        const m = mats[i] = mats[i].clone();
-        if (/glass_lit/.test(m.name)) { m.emissive = new THREE.Color('#ffc46a'); m.emissiveIntensity = 0.9; glowMats.push(m); }
-        if (/neon/.test(m.name)) { m.emissive = m.color.clone(); m.emissiveIntensity = 2.2; glowMats.push(m); }
-        if (m.name === 'bumper_body') { m.emissive = new THREE.Color('#3fe0c5'); m.emissiveIntensity = 0.35; m.color.set('#1f7f78'); m.opacity = 0.72; m.roughness = 0.15; }   // translucent spring-water teal, lit from inside
-        if (m.name === 'bumper_cap') { m.map = decals.cap; m.color.set('#ffffff'); m.roughness = 0.6; m.envMapIntensity = 0.3; }
-        if (m.name === 'sign_panel') { m.map = decals.sign; m.emissiveMap = decals.sign; m.emissive = new THREE.Color('#ffffff'); m.emissiveIntensity = 0.85; m.color.set('#ffffff'); glowMats.push(m); }
-        if (m.name === 'spinner_plate') { m.map = decals.spinner; m.color.set('#f0ece2'); m.metalness = 0; m.roughness = 0.75; m.envMapIntensity = 0.2; }
-        if (m.name === 'flipper_body') { m.color.set('#ffffff'); m.map = decals.flipper; m.roughness = 0.36; }
-        if (m.name === 'bumper_base' || m.name === 'chrome') m.envMapIntensity = 0.45;
-        if (m.name === 'chrome') { m.metalness = 1; m.roughness = 0.12; }
-      }
-      n.material = Array.isArray(n.material) ? mats : mats[0];
+      n.material = matFor(name, n.material); toys.parts++;
     });
     scene.add(o);
     return o;
@@ -543,9 +550,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   for (const b of bumperObjs) b.o.traverse((n) => { if (n.isMesh) for (const m of (Array.isArray(n.material) ? n.material : [n.material])) if (m.name === 'chrome' || m.name === 'bumper_base') { m.roughness = 0.45; m.envMapIntensity = 0.2; } });
   for (const b of bumperObjs) {
     b.mats = []; b.skirt = b.o.getObjectByName('bumper_skirt');
-    const ring = new THREE.Mesh(new THREE.PlaneGeometry(b.c.r * 3.4, b.c.r * 3.4), new THREE.MeshBasicMaterial({ map: softTexture(THREE), color: new THREE.Color('#ffd090').multiplyScalar(1.4), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    const ring = new THREE.Mesh(new THREE.PlaneGeometry(b.c.r * 3.4, b.c.r * 3.4), new THREE.MeshBasicMaterial({ map: soft, color: new THREE.Color('#ffd090').multiplyScalar(1.4), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
     ring.rotation.x = -Math.PI / 2; ring.position.copy(P(b.c.x, b.c.y, 0.6)); scene.add(ring); b.ring = ring;
-  } bumperObjs.forEach((b) => b.o.traverse((n) => { if (n.isMesh) (Array.isArray(n.material) ? n.material : [n.material]).forEach((m) => { if (m.emissive && m.emissiveIntensity > 0) b.mats.push(m); }); }));
+  } bumperObjs.forEach((b) => b.o.traverse((n) => { if (n.isMesh) (Array.isArray(n.material) ? n.material : [n.material]).forEach((m) => { if (m.emissive && m.emissive.getHex() && m.emissiveIntensity > 0) b.mats.push(m); }); }));   // its lit body, and not what it shares with the others
   // flippers
   const flipperObjs = T.flippers.map((f) => {
     let o = place('flipper', f.x, f.y, 0, f.rest, 1000);
@@ -579,7 +586,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     for (const n of ['slingBodyL', 'slingBodyR']) { const pts = T.spec.walls.find((w) => w.name === n).pts; const cx = pts.reduce((a, q) => a + q[0], 0) / pts.length, cy = pts.reduce((a, q) => a + q[1], 0) / pts.length; spots.push([cx + 3, cy - 4, 70, 140, 0.3 * (n.endsWith('L') ? -1 : 1), 0.45]); }
     spots.push([CX, 772, 64, 34, 0, 0.6], [458, 487, 44, 44, 0, 0.6], [VAP.x, VAP.y + 6, 60, 46, 0.25, 0.5]);
     const sg = new THREE.PlaneGeometry(1, 1); sg.rotateX(-Math.PI / 2);
-    const sm = new THREE.InstancedMesh(sg, new THREE.MeshBasicMaterial({ map: softTexture(THREE), color: '#000000', transparent: true, opacity: 0.85, depthWrite: false }), spots.length);
+    const sm = new THREE.InstancedMesh(sg, new THREE.MeshBasicMaterial({ map: soft, color: '#000000', transparent: true, opacity: 0.85, depthWrite: false }), spots.length);
     spots.forEach(([x, y, w, h, r, d], i) => { sm.setMatrixAt(i, new THREE.Matrix4().compose(P(x, y, 0.25), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, r, 0)), new THREE.Vector3(w, 1, h))); });
     sm.renderOrder = 0; sm.frustumCulled = false; scene.add(sm);
   }
@@ -588,7 +595,6 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // ------------------------------------------------------------------------------------------- lamps (glowing inserts)
   // one instanced mesh per insert shape (unit size, scaled per lamp) and one for every halo: a handful of draw calls
   // instead of two per lamp. Brightness rides in the instance colour (HDR above 1 blooms).
-  const soft = softTexture(THREE);
   const lampInst = [];   // {mesh, index} per lamp
   const lampBase = lamps.map((l) => new THREE.Color(l.color));
   const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler(), tmpS = new THREE.Vector3(), tmpC = new THREE.Color();
@@ -691,7 +697,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   for (const [x, y, w, h, z] of [[W / 2, 1250, 520, 160, 420], [-120, 520, 60, 900, 420], [W + 120, 520, 60, 900, 420], [W / 2, -250, 400, 90, 420], [W / 2, 560, 360, 520, 900]]) {
     const pnl = new THREE.Mesh(new THREE.PlaneGeometry(w, h), panelMat); pnl.position.copy(P(x, y, z)); pnl.lookAt(P(W / 2, 520, 0)); pnl.layers.set(1); scene.add(pnl);
   }
-  let cubeAge = 1e9, cubeDone = false;
+  let cubeAge = 1e9, cubes = 0;   // cubes: how often it was drawn, for tests
   // three filters the reflection into a target of its own for the ball's material and never lets that go: it is reached through the material
   function freeCube() { const env = renderer.properties.get(M.ball).envMap; if (env && env.renderTarget) env.renderTarget.dispose(); cubeRT.dispose(); }
   // another tier's reflection: a target of its size, filled at the next frame
@@ -699,9 +705,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     if (cubeRT.width === cubeSize()) return;
     freeCube();
     cubeRT = new THREE.WebGLCubeRenderTarget(cubeSize(), { type: THREE.HalfFloatType });
-    cubeCam.renderTarget = cubeRT; M.ball.envMap = cubeRT.texture; cubeAge = 1e9; cubeDone = false;
+    cubeCam.renderTarget = cubeRT; M.ball.envMap = cubeRT.texture; cubeAge = 1e9;
   }
-  const moodState = { key: 'none', t0: 0, fromC: new THREE.Color('#9fb4ff'), fromK: 1.35, fromH: 0.42 };
+  const moodState = { key: 'none', t0: 0, fromC: new THREE.Color('#9fb4ff'), fromK: 1.35, fromH: 0.42, settled: true };
 
   // ------------------------------------------------------------------------------------------- balls
   const ballGeo = new THREE.SphereGeometry(BALL_R, 40, 28);
@@ -821,7 +827,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   function cssPerMm(x, y, w) { camera.updateMatrixWorld(); const a = P(x, y, 0, tmpA).project(camera), b = P(x + 20, y, 0, tmpB).project(camera); return Math.hypot((b.x - a.x) * w / 2, (b.y - a.y) * (w / camera.aspect) / 2) / 20; }
   // paint the lettering at the size this screen needs; nothing is repainted when no label's size changed
   function layoutLabels(w) {
-    const px = Math.max(1, Math.round(Q.pf * 0.8 * 10) / 10);
+    const px = Q.lbl;
     const scales = labelList.map((l) => Math.round(labelScale(cssPerMm(l.x, l.y, w), l.size, l.cap) * 20) / 20);
     const key = px + ':' + scales.join();
     if (key === lblKey) return;
@@ -896,7 +902,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     kind: '3d',
     get tier() { return tierName; },
     /** What a test can read of the picture's cost and the flash: point lights in the scene, and the glow sprite that stands in for a flasher. */
-    info: () => ({ tier: tierName, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, memory: { ...renderer.info.memory } }),
+    info: () => ({ tier: tierName, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size }, memory: { ...renderer.info.memory } }),
     maxRatio: () => Q.ratio,
     busy: () => false,
     resize(w, h, ratio) {
@@ -979,8 +985,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     },
     /** For tests: how far the lane gate's flap is open (radians), and which parts of the scoop and the saucer there are, which hole wears a picture, how bright the lock's lamps and their light are, and the colours of the wire and the ramp's mouth. */
     hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])) }; },
-    /** For tests: how far the parts of each pop bumper stand from their places (mm, up), and the lowest point of it. */
-    bumperInfo() { scene.updateMatrixWorld(); return bumperObjs.map((b) => ({ toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y })); },
+    /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, and the lowest point of it. */
+    bumperInfo() { scene.updateMatrixWorld(); return bumperObjs.map((b) => ({ toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y })); },
     nameInfo() { return { visible: nameSprite.visible, name: nameShown, opacity: nameSprite.material.opacity, height: nameSprite.scale.y }; },
     highlightInfo() { return { rims: ballPool.filter((B) => B.rim.visible).length, ghosts: ballPool.reduce((n, B) => n + B.ghosts.filter((g) => g.visible).length, 0), floorDark: pfDark.value }; },
     /** 'full' (default framing) or a close view {x, y, z, dist, pitch, yaw} in table mm and radians (review captures, attract). */
@@ -1122,8 +1128,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const mood = G.mb ? { valley: ['#b48cff', 0.35], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] }[G.mb.kind]
         : G.mode ? { soak: ['#8fe6d6', 0.75], derby: ['#ffc070', 0.75], raid: ['#ff8a8a', 0.65], tower: ['#9cc8ff', 0.75], tub: ['#7fe0e8', 0.75], coaster: ['#ff9ad6', 0.75] }[G.mode.id] : null;
       const moodKey = mood ? mood.join() : 'none';
-      if (moodKey !== moodState.key) { moodState.key = moodKey; moodState.t0 = G.mb ? G.mb.t0 : G.mode ? G.mode.t0 - 2.2 : G.t; moodState.fromC.copy(hemi.color); moodState.fromK = key.intensity; moodState.fromH = hemi.intensity; }
+      if (moodKey !== moodState.key) { moodState.key = moodKey; moodState.t0 = G.mb ? G.mb.t0 : G.mode ? G.mode.t0 - 2.2 : G.t; moodState.fromC.copy(hemi.color); moodState.fromK = key.intensity; moodState.fromH = hemi.intensity; moodState.settled = false; if (Q.cube) cubeAge = 1e9; }
       const mk = Math.min(1, Math.max(0, (G.t - moodState.t0) / 0.6));
+      if (mk === 1 && !moodState.settled) { moodState.settled = true; if (Q.cube) cubeAge = 1e9; }   // the reflection follows the lights: as they begin to change, and as they have
       hemi.color.copy(moodState.fromC).lerp(tmpC.set(mood ? mood[0] : '#9fb4ff'), mk);
       key.intensity = moodState.fromK + (1.35 * (mood ? mood[1] : 1) - moodState.fromK) * mk;
       hemi.intensity = moodState.fromH + ((tierName === 'low' ? 0.85 : 0.42) * (mood ? mood[1] : 1) - moodState.fromH) * mk;
@@ -1174,8 +1181,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       }
       // refresh the ball's reflection map (hide balls first so they don't reflect themselves)
       cubeAge++;
-      if (cubeAge > (Q.cube || (cubeDone ? 1e9 : 0))) {
-        cubeDone = true;
+      if (cubeAge > (Q.cube || 1e8)) {   // a tier with no count of its own (low): once
+        cubes++;
         cubeAge = 0;
         for (const B of ballPool) B.m.visible = false;
         steam.visible = false;

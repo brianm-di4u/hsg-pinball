@@ -266,4 +266,77 @@ export const loaderTests = [
   },
 ];
 
-export const tests = [...artTests, ...modelTests, ...rowTests, ...arlingtonTests, ...loaderTests];
+const still = async (t, seed = 5) => { await t.waitIdle(30000); await t.game('applySettings', { motion: 'full', tipsSeen: true }); await t.game('newGame', { seed }); await t.game('pause'); await t.game('step', 241); };
+const tier = async (t, name) => { await t.game('act', 'tier', name); await t.waitFrames(8); };
+const gfx = async (t) => (await t.state()).gfx;
+
+export const gpuTests = [
+  {
+    name: 'W3-S4-03 (CD-WF3-03) the painting and the lettering are 20 MB or less at every tier, no second canvas of the inserts is painted, and a change of tier gives the old ones back at once; one soft disc serves every glow and shadow',
+    initScript: () => { if (!localStorage.getItem('hsg-pinball:settings')) localStorage.setItem('hsg-pinball:settings', JSON.stringify({ v: 1, tier: '2d', motion: 'reduced' })); const make = document.createElement.bind(document), list = (window.__canvases = []); document.createElement = (n, ...a) => { const e = make(n, ...a); if (/^canvas$/i.test(n)) list.push(e); return e; }; },
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.waitForFunction(() => window.__game.art2d(), null, { timeout: 15000 });
+      await t.page.evaluate(() => { window.__canvases.length = 0; });   // the flat table has its own by now: what comes is the 3D table's
+      await t.game('act', 'tier', 'high'); await t.page.waitForFunction(() => document.body.dataset.view === '3d', null, { timeout: 30000 });
+      await still(t);
+      const big = () => t.page.evaluate(() => window.__canvases.filter((c) => c.width * c.height > 400000).map((c) => [c.width, c.height]).sort((a, b) => a[0] - b[0]));
+      const first = {};
+      for (const name of ['high', 'medium', 'low', 'high', 'low', 'medium', 'high']) {
+        await tier(t, name);
+        const list = await big(), mb = list.reduce((s, [w, h]) => s + w * h * 4, 0) / 1e6, b = (await gfx(t)).buffers;
+        t.equal(list.map((q) => q[0]), [b.pf, b.label].sort((p, q) => p - q), name + ': the two canvases there are, and no other');
+        t.expect(mb <= 20, `${name}: ${mb.toFixed(1)} MB (it was 83.6 on high)`); first[name] ||= mb;
+        t.expect(b.pf <= 2 * 522 && b.label <= 2 * 522, name + ': at most 2 px a mm');
+      }
+      t.log(JSON.stringify(first));
+      t.expect(!/\bmask\b(?!ed)/.test(read('src', 'js', 'gfx', 'playfield.js').replace(/s\.mask/g, '')), 'playfield.js paints no mask');
+      t.equal(await t.page.evaluate(() => window.__canvases.filter((c) => c.width === 64 && c.height === 64).length), 2, '64 px canvases: the soft disc, and the glow that stands in for a flasher');
+      await shot(t, 'w3-s4-03-high');
+    },
+  },
+  {
+    name: 'W3-S4-03 the toys share their materials, and what the game lights or paints by itself is its own: a hit lights one bumper, each flipper has its lettering',
+    async run(t) {
+      await still(t);
+      const { parts, mats } = (await gfx(t)).toys;
+      t.log(`${parts} parts, ${mats} materials`);
+      t.expect(parts <= 80 && mats <= 50, `${parts} parts in ${mats} materials (before: 136 parts with a material each)`);
+      const lit = await t.page.evaluate(() => { const g = window.__game; g.act('clock', 600000); g.step(0); const rest = g.bumperInfo().map((b) => b.lit); g.act('switch', 'bumper2'); g.step(2); g.step(0); return { rest, hit: g.bumperInfo().map((b) => b.lit) }; });
+      t.expect(lit.rest.every((l) => l.length === 1 && l[0] === lit.rest[0][0]), 'one lit part each, alike at rest: ' + JSON.stringify(lit.rest));
+      t.expect(lit.hit[1][0] > 3 && lit.hit[0][0] === lit.rest[0][0] && lit.hit[2][0] === lit.rest[2][0], 'only the one that is hit flares: ' + JSON.stringify(lit.hit));
+      t.equal((await t.game('hardwareInfo')).flippers.map((f) => f.decal), ['L', 'R'], 'each flipper its own lettering');
+      t.expect(/new THREE\.BoxGeometry\(462, 4, 64\), M\.apron\)/.test(read('src', 'js', 'gfx', 'view3d.js')), 'the apron is one draw, not six');
+    },
+  },
+  {
+    name: 'W3-S4-03 (CD-WF3-07) the reflection on the ball is drawn when the lights change, as they begin and when they have, and every 121 frames besides, on High and on Medium; on Low once',
+    viewports: ['desktop'],
+    async run(t) {
+      await still(t);
+      const frames = (n, ticks = 0) => t.page.evaluate(([k, s]) => { const g = window.__game, a = g.getState(); for (let i = 0; i < k; i++) g.step(s); const b = g.getState(); return { drawn: b.drawn - a.drawn, cubes: b.gfx.cubes - a.gfx.cubes, t: b.t }; }, [n, ticks]);
+      const start = async (name) => { await tier(t, name); await t.game('newGame', { seed: 5 }); await t.game('pause'); await t.game('step', 241); await frames(20, 8); };   // the lights are as they are at rest
+      for (const name of ['high', 'medium']) {
+        await start(name);
+        t.expect((await gfx(t)).cubes > 0, name + ': it is there from the start');
+        const rest = await frames(363); t.expect(rest.drawn >= 363 && Math.abs(rest.cubes - rest.drawn / 121) <= 1, `${name}: at rest ${rest.cubes} times in ${rest.drawn} frames`);
+        const got = await t.page.evaluate(() => {
+          const g = window.__game, n = () => g.getState().gfx.cubes, out = [n()];
+          g.act('multiball', 'soak'); g.step(0); out.push(n());           // the first frame of the change
+          g.step(30); g.step(0); out.push(n());                           // a quarter of a second: still changing
+          g.step(60); g.step(0); out.push(n());                           // 0.75 s: it has changed
+          g.step(0); g.step(0); out.push(n()); return out.map((v) => v - out[0]);
+        });
+        t.equal(got.slice(0, 2), [0, 1], name + ': at once when the lights begin to change');
+        t.equal(got, [0, 1, 1, 2, 2], name + ': not while they change, and once more when they have');
+      }
+      await start('low'); const c = (await gfx(t)).cubes, l = await frames(300);
+      t.equal(l.cubes, 0, 'Low: not again at rest');
+      await t.page.evaluate(() => { const g = window.__game; g.act('multiball', 'soak'); g.step(0); g.step(100); g.step(0); });
+      t.equal((await gfx(t)).cubes, c, 'nor when the lights change');
+      t.equal((await gfx(t)).buffers.cube, 128, 'and it still has one');
+    },
+  },
+];
+
+export const tests = [...artTests, ...modelTests, ...rowTests, ...arlingtonTests, ...loaderTests, ...gpuTests];
