@@ -128,14 +128,14 @@ export const tests = [
         t.equal(G.scene, 'bonus', `${what}: and it drains`);
         playOut(t, G, what);
       }
-      // and with no tilt a fed ball is launched, and plunged again after 4 s if it falls back, as W5-S3-01 left it
+      // and with no tilt a fed ball is launched, and plunged again after 1.5 s if it falls back (W5-S3-01)
       const G = inPlay(32);
       api.autoLaunch(G, 0.9); run(G, 2);
       t.expect(!G.w.balls.some((b) => b.x > 480 && b.y < 150), 'a fed ball still leaves the lane');
       G.w.balls.length = 1;
       const b = addBall(G.w, 498.5, 104);
-      run(G, 3); t.expect(b.y < 150, 'one that fell back waits');
-      run(G, 4); t.expect(!(b.x > 480 && b.y < 150), 'and is plunged again');
+      run(G, 1.3); t.expect(b.y < 150, 'one that fell back waits');
+      run(G, 0.7); t.expect(!(b.x > 480 && b.y < 150), 'and is plunged again, within 2 s');
     },
   },
   {

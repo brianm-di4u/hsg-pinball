@@ -104,10 +104,10 @@ export const tests = [
       t.expect(!inLane(G), 'a fed ball leaves the lane');
       G.w.balls.length = 1; G.ball.saveUntil = 0;
       const b = addBall(G.w, 498.5, 104);   // and here is one that fell back
-      run(G, 3);
+      run(G, 1.3);   // longer than the longest wait of a feed for its own launch
       t.expect(b.y < 150 && !launchReady(G), 'it waits, and is not the player\'s');
-      run(G, 4);
-      t.expect(!inLane(G), 'and then it is on the table');
+      run(G, 0.7);
+      t.expect(!inLane(G), 'and then it is on the table, within 2 s');
       const two = fresh(4);   // a served ball with another still on the table is not the player's yet
       const other = addBall(two.w, 250, 500); other.held = { sw: -2, since: 0 };
       run(two, 1);

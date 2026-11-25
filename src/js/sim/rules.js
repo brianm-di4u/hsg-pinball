@@ -167,6 +167,7 @@ function startBallSave(G, secs, delay = 0.2) {
 }
 
 const inShooter = (b) => !b.held && b.x > 480 && b.y < 160;
+const FED_REST = 1.5;   // a ball the table fed that rests in the lane this long fell back, and is plunged again: longer than the longest wait for a feed's own launch (1.2 s, after a lock)
 function autoLaunch(G, delay = 0.7, strength = 0.82) {
   // a new ball into the shooter lane, plunged for the player (saves, locks, multiball); waits while the lane is busy
   if (G.scene !== 'game' || G.player.tilted) return null;   // never into the bonus count, a finished game or a tilted table
@@ -291,8 +292,8 @@ function perTick(G) {
   if (G.mb) tickMultiball(G);
   if (G.lampShow && G.t > G.lampShow.until) G.lampShow = null;
   // a tilted table plunges any ball left resting in the shooter lane, so every ball can drain; and the table plunges again a ball it fed
-  // that came back to rest there, which the player has no plunger for (a safety net: an automatic launch clears the lane)
-  const restFor = p.tilted ? 0.5 : sv.fed && !sv.inLane ? 4 : Infinity;
+  // that came back to rest there, which the player has no plunger for (a launched ball can meet another on its way out and fall back)
+  const restFor = p.tilted ? 0.5 : sv.fed && !sv.inLane ? FED_REST : Infinity;
   if (G.w.plunger.vel === 0 && !G.w.plunger.holding && G.w.balls.some((b) => inShooter(b) && b.still > restFor)) autoPlunge(G.w, 0.85);
   // ball search: everything still for 5 s outside a saucer or the shooter lane
   const free = G.w.balls.filter((b) => !b.held);

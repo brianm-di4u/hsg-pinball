@@ -1,10 +1,12 @@
 // Pipeline wave 1, batch W1-B06-hotfix (the follow-up of the two verifier reports). W1-RF-01: a pop bumper's 60 ms rest belongs to the world of
 // its game. It was kept on the table, which every game of a visit shares, as a time on the clock of the game that hit it: that bumper gave no
 // hits in a later game, and in the first game after the title demo, until the new clock passed that time.
+// W5-S3-01: a ball the table fed that falls back in the shooter lane is plunged again after 1.5 s (it was 4 s), so nobody waits for it with the
+// press refused and Launch hidden.
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
-import { createGame, newGame, tick, gameState, setGameState } from '../src/js/sim/rules.js';
-import { createWorld, addBall, step, snapshot, restore, K, BALL_R } from '../src/js/sim/physics.js';
+import { createGame, newGame, tick, plunger, launchReady, gameState, setGameState, api } from '../src/js/sim/rules.js';
+import { createWorld, addBall, autoPlunge, step, snapshot, restore, K, BALL_R } from '../src/js/sim/physics.js';
 import { createBot } from '../src/js/sim/bot.js';
 
 const BUMPERS = compileTable(spec).circles.filter((c) => c.kind === K.BUMPER);
@@ -25,6 +27,15 @@ function against(w, c) { w.balls.length = 0; return addBall(w, c.x, c.y + c.r + 
 // n ticks; the bumpers that counted a hit
 function bumps(w, n) { const out = []; for (let i = 0; i < n; i++) { step(w); for (const e of w.events.splice(0)) if (e.t === 'bumper') out.push(e.sw); } return out; }
 const copy = (o) => JSON.parse(JSON.stringify(o));
+
+const inLane = (b) => !b.held && b.x > 480 && b.y < 150;
+// a game with its first ball launched and held still in the middle of the table, where nothing happens to it
+function launched(seed) {
+  const G = createGame(compileTable(spec), { seed }); newGame(G, { balls: 3, seed });
+  autoPlunge(G.w, 0.9); for (let i = 0; i < 120; i++) tick(G);
+  Object.assign(G.w.balls[0], { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: G.t } }); G.ball.saveUntil = 0; G.cues.length = 0;
+  return G;
+}
 
 export const tests = [
   // ---------------------------------------------------------------------------------------------- W1-RF-01: the bumpers
@@ -142,6 +153,58 @@ export const tests = [
       t.equal((await pay({ secs: 1 })).out, first.out, 'the game after that one pays the same');
       await t.reload(); await t.waitIdle(30000);
       t.equal((await pay({ secs: 1 })).out, first.out, 'and so does the first game after a load');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W5-S3-01: the lane
+  {
+    name: 'W5-S3-01 a fed ball that meets another on its way out and falls back waits under 2 s at rest, with Launch never ready and every press refused',
+    node: true,
+    async run(t) {
+      let fell = 0;
+      for (const delay of [0.4, 0.9]) for (const k of [6, 18, 30, 42, 54]) {   // k: how many ticks after its launch the other ball comes down the lane
+        const G = launched(4), what = `feed delay ${delay}, met ${k} ticks on`;
+        api.autoLaunch(G, delay);
+        for (let i = 0; i < delay * 120 + k; i++) tick(G);
+        addBall(G.w, 498.5, 700, 0, -600);
+        let rest = 0, most = 0, ready = 0, held = 0;
+        for (let i = 0; i < 8 * 120; i++) {
+          tick(G);
+          rest = G.w.balls.some((b) => inLane(b) && b.still > 0) ? rest + 1 / 120 : 0;
+          most = Math.max(most, rest);
+          if (launchReady(G)) ready++;
+          plunger(G, true); if (G.w.plunger.holding) held++; plunger(G, false);
+        }
+        if (most > 0.3) fell++;
+        t.expect(most < 2, `${what}: the longest rest in the lane is ${most.toFixed(2)} s`);
+        t.equal([ready, held], [0, 0], `${what}: ticks Launch was ready, presses the plunger took`);
+        t.expect(!G.w.balls.some(inLane), `${what}: the lane is clear in the end`);
+      }
+      t.expect(fell >= 8, 'a ball did fall back and rest in the lane: ' + fell);
+    },
+  },
+  {
+    name: 'W5-S3-01 every feed is launched by its own launch, the longest wait (a locked ball replaced) too, and not before it',
+    node: true,
+    async run(t) {
+      const feeds = { multiball: 0.4, usual: 0.7, 'save and kickback': 0.9, lock: 1.2 };
+      for (const [name, delay] of Object.entries(feeds)) {
+        const G = launched(7), t0 = G.t;
+        api.autoLaunch(G, delay);
+        let fired = [], hits = 0;
+        for (let i = 0; i < 2.6 * 120; i++) {
+          tick(G);
+          for (const c of G.cues) { if (c.k === 'sound' && c.name === 'plunger') fired.push(+(c.t - t0).toFixed(3)); if (c.k === 'sound' && c.name === 'plungerHit') hits++; }
+          G.cues.length = 0;
+        }
+        t.expect(fired.length === 1 && Math.abs(fired[0] - delay) < 0.02 && hits === 1, `${name}: one launch, its own, at ${delay} s: ${fired.join()} (${hits} strokes of the plunger)`);
+        t.expect(!G.w.balls.some(inLane), `${name}: and the lane is clear`);
+      }
+      const G = launched(7); G.f.lockLit = true;   // the same through the lock itself
+      const b = G.w.balls[0]; b.held = null; G.w.events.push({ t: 'hole', sw: G.T.sw.lock, ball: b.id, speed: 100 });
+      tick(G); const t0 = G.t;
+      let at = 0;
+      for (let i = 0; i < 3 * 120 && !at; i++) { tick(G); if (G.w.balls.length && !G.w.balls.some(inLane)) at = G.t - t0; }
+      t.expect(at > 1.15 && at < 1.5, `a locked ball's replacement leaves the lane at ${at.toFixed(2)} s`);
     },
   },
 ];
