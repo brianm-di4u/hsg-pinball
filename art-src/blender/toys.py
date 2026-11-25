@@ -838,17 +838,18 @@ def vapors():
         a = PI / 2 + 2 * PI * k / 4
         sphere((cx + 0.0026 * math.cos(a), cy, cz + 0.0026 * math.sin(a)), 0.00016, gd, 8, 4)
 
-# ---------- 5. pop bumper (origin base centre) ----------
+# ---------- 5. pop bumper (origin base centre; two nodes: what is bolted down, and the skirt the game pulls down on a hit) ----------
 def bumper():
     S = 40
-    lathe([(0.0, 0.0), (0.0255, 0.0), (0.0260, 0.0005), (0.0260, 0.0035), (0.0255, 0.0040), (0.0, 0.0040)], mt('bumper_base'), S, name='base')
-    lathe([(0.0185, 0.0040), (0.0230, 0.0040), (0.0230, 0.0050), (0.0193, 0.0088), (0.0185, 0.0088)], mt('chrome'), S, caps=False, closed=True, name='skirt')
-    lathe([(0.0180, 0.0040), (0.0180, 0.0254), (0.0176, 0.0260)], mt('bumper_body'), S, name='body')
+    base = lathe([(0.0, 0.0), (0.0255, 0.0), (0.0260, 0.0005), (0.0260, 0.0035), (0.0255, 0.0040), (0.0, 0.0040)], mt('bumper_base'), S, name='base')
+    skirt = lathe([(0.0185, 0.0040), (0.0230, 0.0040), (0.0230, 0.0050), (0.0193, 0.0088), (0.0185, 0.0088)], mt('chrome'), S, caps=False, closed=True, name='skirt')
+    body = lathe([(0.0180, 0.0040), (0.0180, 0.0254), (0.0176, 0.0260)], mt('bumper_body'), S, name='body')
     RT = 0.0238  # radius of the flat top face: it maps to the 0..1 UV disc; the rounded rim clamps to the disc edge
     def uv(co):
         r = math.hypot(co.x, co.y); k = 1.0 / max(r, RT)
         return (0.5 + 0.5 * co.x * k, 0.5 + 0.5 * co.y * k)
-    lathe([(0.0200, 0.0260), (0.0245, 0.0261), (0.0250, 0.0266), (0.0250, 0.0308), (0.0246, 0.0316), (RT, 0.0320)], mt('bumper_cap'), S, uv=uv, name='cap')
+    cap = lathe([(0.0200, 0.0260), (0.0245, 0.0261), (0.0250, 0.0266), (0.0250, 0.0308), (0.0246, 0.0316), (RT, 0.0320)], mt('bumper_cap'), S, uv=uv, name='cap')
+    return [finalize('bumper_static', [base, body, cap]), finalize('bumper_skirt', [skirt])]
 
 # ---------- 6. flipper (origin pivot centre, base on z=0, bat along +X) ----------
 FLIP_L, FLIP_R, FLIP_TIP = 0.087, 0.013, 0.0065   # the bat the ball meets: FLIP.len, r0 and r1 in src/js/sim/table-spa-city.js (the rubber's edge is its outline)
@@ -978,10 +979,13 @@ def glb_info(path):
 
 def verify():
     rep = {}
+    names = {'bumper': ['bumper_static', 'bumper_skirt'], 'spinner': ['spinner_bracket', 'spinner_plate']}   # the nodes the game moves
     for name, _, budget in MODELS:
         p = os.path.join(OUT, name + '.glb')
         if not os.path.exists(p): continue
         i = glb_info(p); i['budget'] = budget; rep[name] = i
+        gone = [n for n in names.get(name, []) if n not in [q.split(' ')[0] for q in i['nodes']]]
+        if gone: i['fail'].append('no node ' + ', '.join(gone))
         part = UV_PARTS.get(name)
         if part and part not in i['uv']: i['fail'].append('%s has no UVs' % part)
         elif part and any(abs(a - b) > 0.02 for a, b in zip(i['uv'][part], (0, 1, 0, 1))): i['fail'].append('%s: its UVs do not fill 0..1: %s' % (part, i['uv'][part]))

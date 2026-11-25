@@ -8,6 +8,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
+import { K } from '../src/js/sim/physics.js';
+import { BUMPER_SKIRT } from '../src/js/gfx/view3d.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const T = compileTable(spec);
@@ -368,5 +370,30 @@ export const rigTests = [
     },
   },
 ];
+const bumperTests = [
+  {
+    name: 'W3-S5-01 a pop bumper is two parts, and a hit pulls only its skirt down: the base and cap stay where they are bolted and nothing goes under the floor',
+    async run(t) {
+      const m = model('bumper'), still0 = m.span('bumper_static'), sk = m.span('bumper_skirt');
+      t.equal(Object.keys(m.nodes).sort(), ['bumper_skirt', 'bumper_static'], 'nodes');
+      t.equal(m.nodes.bumper_skirt.parts.map((p) => p.mat), ['chrome'], 'the skirt');
+      t.equal(m.nodes.bumper_static.parts.map((p) => p.mat).sort(), ['bumper_base', 'bumper_body', 'bumper_cap'], 'and the rest');
+      t.expect(near(still0[2][0], 0, 0.001) && near(still0[2][1], 32, 0.01) && near(still0[0][1], 26, 0.01) && sk[2][0] - BUMPER_SKIRT.drop >= 0.4, 'the same toy as it was, and the skirt has room over the floor: ' + JSON.stringify([still0, sk]));
+      await still(t);
+      const all = await t.page.evaluate(() => { const g = window.__game; g.act('clock', 600000); g.step(0); const rest = g.bumperInfo(); g.act('switch', 'bumper2'); g.step(2); g.step(0); const hit = g.bumperInfo(); g.act('clock', 600130); g.step(0); const mid = g.bumperInfo(); g.act('clock', 600400); g.step(0); return { rest, hit, mid, then: g.bumperInfo() }; });
+      for (const [k, list] of Object.entries(all)) list.forEach((b, i) => {
+        t.expect(b.toy === 0 && b.still.every((v) => v === 0), `${k}, bumper ${i + 1}: the toy stands where it is bolted`);
+        t.expect(b.low >= -0.01, `${k}, bumper ${i + 1}: nothing under the floor: ${b.low.toFixed(2)}`);
+      });
+      t.expect(all.rest.every((b) => b.skirt === 0) && all.then.every((b) => b.skirt === 0), 'the skirts are up before and after');
+      const scale = T.circles.find((c) => c.kind === K.BUMPER).r / 25;
+      t.expect(near(all.hit[1].skirt, -BUMPER_SKIRT.drop * scale, 0.01) && all.hit[0].skirt === 0 && all.hit[2].skirt === 0, 'the skirt of the one that was hit is down ' + all.hit.map((b) => b.skirt.toFixed(2)));
+      t.expect(all.mid[1].skirt < 0 && all.mid[1].skirt > all.hit[1].skirt, 'and comes back up: ' + all.mid[1].skirt.toFixed(2));
+      await t.page.evaluate(() => { const g = window.__game; g.act('clock', 700000); g.act('switch', 'bumper2'); g.step(2); g.act('camera', { x: 150, y: 890, dist: 330, pitch: 0.9, yaw: 0 }); g.step(0); });
+      await shot(t, 'w3-s5-01-bumper-hit');
+    },
+  },
+];
+rigTests.push(...bumperTests);
 
 export const tests = [...lifeTests, ...tierTests, ...artTests, ...rigTests];

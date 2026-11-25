@@ -110,6 +110,9 @@ export const LANDMARKS = {
   wash: { size: [92, 52], at: [778, 60], locks: [0, 0.22, 0.42], lit: 0.1, multi: 0.75, hz: 1.4 },   // its size and place (mm), its strength by locks held, what a lit lock adds, and in multiball
 };
 
+// A hit on a pop bumper pulls its skirt down, in its own mm: from 4 above the floor, so it stops short of it (W3-S5-01: the whole toy sank 6 mm, base and all).
+export const BUMPER_SKIRT = { drop: 3.5 };
+
 export function probeGL() {
   if (!window.THREE) return false;
   try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
@@ -538,7 +541,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   });
   for (const b of bumperObjs) b.o.traverse((n) => { if (n.isMesh) for (const m of (Array.isArray(n.material) ? n.material : [n.material])) if (m.name === 'chrome' || m.name === 'bumper_base') { m.roughness = 0.45; m.envMapIntensity = 0.2; } });
   for (const b of bumperObjs) {
-    b.mats = [];
+    b.mats = []; b.skirt = b.o.getObjectByName('bumper_skirt');
     const ring = new THREE.Mesh(new THREE.PlaneGeometry(b.c.r * 3.4, b.c.r * 3.4), new THREE.MeshBasicMaterial({ map: softTexture(THREE), color: new THREE.Color('#ffd090').multiplyScalar(1.4), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
     ring.rotation.x = -Math.PI / 2; ring.position.copy(P(b.c.x, b.c.y, 0.6)); scene.add(ring); b.ring = ring;
   } bumperObjs.forEach((b) => b.o.traverse((n) => { if (n.isMesh) (Array.isArray(n.material) ? n.material : [n.material]).forEach((m) => { if (m.emissive && m.emissiveIntensity > 0) b.mats.push(m); }); }));
@@ -973,6 +976,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     },
     /** For tests: how far the lane gate's flap is open (radians), and which parts of the scoop and the saucer there are, which hole wears a picture, how bright the lock's lamps and their light are, and the colours of the wire and the ramp's mouth. */
     hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])) }; },
+    /** For tests: how far the parts of each pop bumper stand from their places (mm, up), and the lowest point of it. */
+    bumperInfo() { scene.updateMatrixWorld(); return bumperObjs.map((b) => ({ toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y })); },
     nameInfo() { return { visible: nameSprite.visible, name: nameShown, opacity: nameSprite.material.opacity, height: nameSprite.scale.y }; },
     highlightInfo() { return { rims: ballPool.filter((B) => B.rim.visible).length, ghosts: ballPool.reduce((n, B) => n + B.ghosts.filter((g) => g.visible).length, 0), floorDark: pfDark.value }; },
     /** 'full' (default framing) or a close view {x, y, z, dist, pitch, yaw} in table mm and radians (review captures, attract). */
@@ -1054,7 +1059,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const hit = fx.find((e) => e.k === 'flash' && e.name === 'bumper' + (i + 1) && t - e.t < 0.18);
         const k = hit ? Math.min(1, 2 * (1 - (t - hit.t) / 0.18)) : 0;   // hold, then recover
         for (const m of b.mats) m.emissiveIntensity = 0.3 + k * 3.2;
-        b.o.position.y = -k * 6;
+        if (b.skirt) b.skirt.position.y = -k * BUMPER_SKIRT.drop / 1000;   // only the skirt goes down; the base is bolted to the floor and stays
         if (b.ring) { b.ring.material.opacity = k * 0.75; b.ring.scale.setScalar(1 + (1 - k) * 0.6); }
       });
       // flashers follow recent big events
