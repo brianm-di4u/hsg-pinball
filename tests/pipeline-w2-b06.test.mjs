@@ -227,4 +227,23 @@ export const rowTests = [
   },
 ];
 
-export const tests = [...artTests, ...modelTests, ...rowTests];
+export const arlingtonTests = [
+  {
+    name: 'W3-S4-01 the Arlington is the size and roofline it was, with its windows on its front, in 1,300 triangles; the whole pack is 14,000 triangles and 1.1 MB at most',
+    node: true,
+    async run(t) {
+      const m = model('arlington'), line = roofline(m, -28, 28, 28);
+      t.expect(m.tris <= 1300, m.tris + ' triangles');
+      const was = [[-28, 28], [0, 18], [0, 33.8]]; m.span.forEach((s, k) => s.forEach((v, i) => t.expect(Math.abs(v - was[k][i]) < 0.1, `its box: ${JSON.stringify(m.span)}`)));
+      [...line.slice(0, 14)].forEach((v, i) => t.expect(Math.abs(v - line[27 - i]) < 0.6, `strip ${i}: the same on both sides`));
+      t.expect(Math.max(...line.slice(6, 12)) > 33.7 && Math.max(...line.slice(13, 15)) < 26 && Math.max(...line.slice(0, 5)) < 23.5, 'two towers over a central block and two wings: ' + line.map((v) => v.toFixed(0)));
+      const front = (mat) => m.parts.filter((p) => p.mat === mat).flatMap(trisOf).filter((q) => q.out > 0.5).length / 2;
+      t.expect(front('glass_lit') >= 45 && front('glass_lit') + front('glass_dark') >= 84, `windows on its front: ${front('glass_lit')} lit, ${front('glass_dark')} dark`);
+      const pack = MODELS.map((n) => model(n)), tris = pack.reduce((s, q) => s + q.tris, 0), prims = pack.reduce((s, q) => s + q.parts.length, 0), kb = fs.statSync(path.join(GAME, 'assets', 'models.js')).size / 1024;
+      t.log(`the pack: ${tris} triangles, ${prims} draw parts, ${kb.toFixed(0)} KB`);
+      t.expect(tris <= 14000 && prims <= 68 && kb <= 1.1 * 1024, `${tris} triangles in ${prims} parts, ${kb.toFixed(0)} KB`);
+    },
+  },
+];
+
+export const tests = [...artTests, ...modelTests, ...rowTests, ...arlingtonTests];

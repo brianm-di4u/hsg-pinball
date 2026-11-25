@@ -210,14 +210,6 @@ def tb(x0, x1, y0, y1, z0, z1, m, bv=SB, name='trim'):
     return blk(x0, x1, y0, y1, z0, z1, m, bv, 1, name) if bv else blk(x0, x1, y0, y1, z0, z1, m, 0, name=name)
 
 # moulding profiles: (outward offset from the wall, height above the base line)
-CORN_S = [(0, 0), (0.00012, 0.00008), (0.00012, 0.00018), (0.0004, 0.00034), (0.0004, 0.00056), (0, 0.00062)]
-BELT = [(0, 0), (0.0002, 0.00006), (0.0002, 0.00028), (0, 0.00034)]
-PLINTH = [(0.00028, 0), (0.00028, 0.0007), (0.0001, 0.0009), (0, 0.00095)]
-
-def mould(x0, x1, y0, y1, z, prof, m, name='mould'):
-    """A moulding run round a rectangular wall footprint (cornice, belt course, plinth)."""
-    return loft([[(x0 - d, y0 - d, z + h), (x1 + d, y0 - d, z + h), (x1 + d, y1 + d, z + h), (x0 - d, y1 + d, z + h)] for d, h in prof], m, name)
-
 def arch_pts(x, z0, w, h, n=8):
     zc = z0 + h - w / 2
     return [(x - w / 2, z0), (x + w / 2, z0)] + [(x + w / 2 * math.cos(PI * i / n), zc + w / 2 * math.sin(PI * i / n)) for i in range(n + 1)]
@@ -243,20 +235,6 @@ def opening(x, z0, w, h, yf, glass, reveal, depth=0.00045, arch=False, sill=None
                  yf - 0.00018, yf + 0.0001, key, 'key')
     return cut
 
-def archivolt(x, z0, w, h, y, m, off=0.00018, r=0.00012, n=10):
-    """Moulded ring round an arched opening (a square-section tube following jambs and arch)."""
-    R = w / 2 + off; zc = z0 + h - w / 2
-    path = [(x + R, y, z0)] + [(x + R * math.cos(PI * i / n), y, zc + R * math.sin(PI * i / n)) for i in range(n + 1)] + [(x - R, y, z0)]
-    return tube(path, r, m, sides=4, normal=(0, 1, 0), name='archivolt')
-
-def quoins(x, y, z0, z1, s, m, n=6):
-    """Alternating long/short stone blocks up a front corner at (x, y); s = +1 right corner, -1 left."""
-    hgt = (z1 - z0) / n
-    for k in range(n):
-        L = 0.0011 if k % 2 == 0 else 0.0007
-        xa, xb = sorted((x, x - s * L))
-        tb(xa - (0.0001 if s < 0 else 0), xb + (0.0001 if s > 0 else 0), y - 0.0001, y + 0.0008, z0 + k * hgt + 0.00003, z0 + (k + 1) * hgt - 0.00003, m, 0)
-
 def carve(body, cuts):
     """Boolean-subtract the opening cutters from a wall body (exact solver; cutter materials transfer to the cut faces)."""
     cuts = [c for c in cuts if c]
@@ -275,11 +253,6 @@ def carve(body, cuts):
     only([body], body); bpy.ops.object.modifier_apply(modifier=md.name)
     bpy.data.objects.remove(cut, do_unlink=True)
     return body
-
-def glazing(seed, p_dark=0.2):
-    """Upper-floor glass: mostly glass_lit (glows at night), a few dark rooms."""
-    rnd = random.Random(seed)
-    return lambda: mt('glass_dark') if rnd.random() < p_dark else mt('glass_lit')
 
 def clear():
     for o in list(bpy.data.objects): bpy.data.objects.remove(o, do_unlink=True)
@@ -688,51 +661,50 @@ def tower():
 # ---------- 3. Arlington Hotel (origin bottom-centre-front) ----------
 def arlington():
     """1924: twin towers with arcaded belvederes and red tile pyramid caps, central block, wings, arched portal with an
-    iron-and-glass canopy. Cornices at every roof line, recessed windows with sills, quoined towers."""
-    br, tr, rt, rs = mt('arlington_brick'), mt('stone_trim'), mt('red_tile'), mt('red_tile_shadow')
-    lit = glazing(5, 0.18)
-    tb(-0.0280, 0.0280, 0.0002, 0.0180, 0.0, 0.0012, tr, 0.0002)
+    iron-and-glass canopy. Cornices at every roof line, windows with sills, quoined towers."""
+    K = []; br, tr, rt, rs = 'arlington_brick', 'stone_trim', 'red_tile', 'red_tile_shadow'
+    lit = glaze(5, 0.18)
+    def window(x, z, w, h, y, m): pane(K, x, z, w, h, y, m); band(K, x - w / 2 - 0.0002, x + w / 2 + 0.0002, z - 0.00025, z, y - 2 * PROUD, tr)
+    def walls(x0, x1, y0, y1, z0, belt, zc, top, cap=None):   # a plinth, the wall with the ground's shade at its foot, a belt course and a cornice
+        R = around(x0, x1, y0, y1)
+        stack(K, [R(0.00025, z0), R(0.00025, z0 + 0.0008), R(0, z0 + 0.0008), R(0, GROUND), R(0, zc), R(0.0004, zc + 0.0003), R(0.0004, top)], [tr, tr, br, br, tr, tr], cap)
+        if belt: band(K, x0, x1, belt, belt + 0.0003, y0 - PROUD, tr)
+    def cornerstones(x, y, z0, z1, s, n=10):
+        for k in range(n):
+            L = 0.0011 if k % 2 == 0 else 0.0007; xa, xb = sorted((x, x - s * L)); h = (z1 - z0) / n
+            band(K, xa, xb, z0 + k * h + 0.00005, z0 + (k + 1) * h - 0.00005, y - PROUD, tr)
+    def tiles(x0, x1, y0, y1, z, h, ridge): hip(x0, x1, y0, y1, z, h, mt(rt), ridge=ridge, courses=5, fascia=mt(rs))
+    stack(K, [(-0.0280, 0.0280, 0.0002, 0.0180, 0.0), (-0.0280, 0.0280, 0.0002, 0.0180, 0.0012)], tr, tr)
     for s in (-1, 1):                                                              # wings
         x0, x1 = sorted((s * 0.0155, s * 0.0275))
-        mould(x0, x1, 0.0025, 0.0175, 0.0012, PLINTH, tr)
-        wing = blk(x0, x1, 0.0025, 0.0175, 0.0012, 0.0186, br, 0.00025)
-        carve(wing, [opening(s * (0.0175 + c * 0.0027), 0.0030 + r * 0.0038, 0.0015, 0.0020, 0.0025, lit() if r else mt('glass_dark'), br, 0.0004,
-                             sill=tr, sill_bv=0) for c in range(4) for r in range(4)])
-        mould(x0, x1, 0.0025, 0.0175, 0.0060, BELT, tr)
-        mould(x0, x1, 0.0025, 0.0175, 0.0182, CORN_S, tr)
+        walls(x0, x1, 0.0025, 0.0175, 0.0012, 0.0060, 0.0182, 0.0188)
+        for c in range(4):
+            for r in range(4): window(s * (0.0175 + c * 0.0027), 0.0030 + r * 0.0038, 0.0015, 0.0020, 0.0025, lit() if r else 'glass_dark')
         h0, h1 = sorted((s * 0.0151, s * 0.0279))
-        hip(h0, h1, 0.0021, 0.0179, 0.01882, 0.0040, rt, ridge=0.4, courses=5, caps=rt, fascia=rs)
-    # central block
-    mould(-0.0155, 0.0155, 0.0008, 0.0170, 0.0012, PLINTH, tr)
-    ctr = blk(-0.0155, 0.0155, 0.0008, 0.0170, 0.0012, 0.0212, br, 0.00025)
-    cuts = [opening(0, 0.0012, 0.0044, 0.0064, 0.0008, mt('glass_lit'), tr, 0.0006, arch=True, mull=mt('sash'), key=tr)]
-    cuts += [opening(x, 0.0102 + r * 0.0036, 0.0016, 0.0020, 0.0008, lit(), br, 0.0004, sill=tr, sill_bv=0) for x in (-0.0030, 0.0, 0.0030) for r in range(3)]
-    cuts += [opening(s * 0.0143, 0.0030 + r * 0.0037, 0.0012, 0.0020, 0.0008, lit(), br, 0.0004, sill=tr, sill_bv=0) for s in (-1, 1) for r in range(5)]
-    carve(ctr, cuts)
-    archivolt(0, 0.0012, 0.0044, 0.0064, 0.0007, tr, 0.00022, 0.00016)
-    mould(-0.0155, 0.0155, 0.0008, 0.0170, 0.0094, BELT, tr)
-    mould(-0.0155, 0.0155, 0.0008, 0.0170, 0.0208, CORN_S, tr)
-    hip(-0.0159, 0.0159, 0.0006, 0.0172, 0.02142, 0.0040, rt, ridge=0.45, courses=5, caps=rt, fascia=rs)
-    # entrance canopy (iron frame, glass top), tie rods, step
-    tb(-0.0034, 0.0034, 0.0000, 0.0003, 0.0052, 0.0057, mt('iron'), 0.00005)
-    for s in (-1, 1): tb(s * 0.0034 - (0.0003 if s > 0 else 0), s * 0.0034 + (0.0003 if s < 0 else 0), 0.0003, 0.0008, 0.0052, 0.0057, mt('iron'), 0.00005)
-    prism_yz([(0.0002, 0.0056), (0.0008, 0.0058), (0.0008, 0.0059), (0.0002, 0.0057)], -0.0032, 0.0032, mt('glass_lit'), 'canopy_glass')
-    for s in (-1, 1): strut((s * 0.0030, 0.0008, 0.0084), (s * 0.0032, 0.0002, 0.0057), 0.00006, mt('iron'), 4)
-    tb(-0.0040, 0.0040, 0.0000, 0.0008, 0.0012, 0.0016, tr, 0.00005)
+        tiles(h0, h1, 0.0021, 0.0179, 0.01882, 0.0040, 0.4)
+    walls(-0.0155, 0.0155, 0.0008, 0.0170, 0.0012, 0.0094, 0.0208, 0.0214)         # central block
+    pane(K, 0, 0.0012, 0.0044, 0.0064, 0.0008, 'glass_lit', tr, arch=True, f=0.0004)
+    for x in (-0.0030, 0.0, 0.0030):
+        for r in range(3): window(x, 0.0102 + r * 0.0036, 0.0016, 0.0020, 0.0008, lit())
+    for s in (-1, 1):
+        for r in range(5): window(s * 0.0143, 0.0030 + r * 0.0037, 0.0012, 0.0020, 0.0008, lit())
+    tiles(-0.0159, 0.0159, 0.0006, 0.0172, 0.02142, 0.0040, 0.45)
+    box(K, -0.0034, 0.0034, 0.0000, 0.0003, 0.0052, 0.0057, 'iron')                # entrance canopy (iron frame, glass top), tie rods, step
+    for s in (-1, 1): box(K, s * 0.0034 - (0.0003 if s > 0 else 0), s * 0.0034 + (0.0003 if s < 0 else 0), 0.0003, 0.0008, 0.0052, 0.0057, 'iron')
+    K.append((((-0.0032, 0.0002, 0.0057), (0.0032, 0.0002, 0.0057), (0.0032, 0.0008, 0.0059), (-0.0032, 0.0008, 0.0059)), 'glass_lit'))
+    box(K, -0.0040, 0.0040, 0.0000, 0.0008, 0.0012, 0.0016, tr)
     for s in (-1, 1):                                                              # twin towers
-        cx = s * 0.0095
-        TX0, TX1, TY0, TY1 = cx - 0.0037, cx + 0.0037, 0.0004, 0.0078
-        mould(TX0, TX1, TY0, TY1, 0.0012, PLINTH, tr)
-        tw = blk(TX0, TX1, TY0, TY1, 0.0012, 0.0268, br, 0.00025)
-        carve(tw, [opening(cx + dx, 0.0032 + r * 0.0037, 0.0014, 0.0020, TY0, lit() if r else mt('glass_dark'), br, 0.0004, sill=tr, sill_bv=0)
-                   for dx in (-0.0013, 0.0013) for r in range(6)])
-        quoins(TX0, TY0, 0.0022, 0.0258, -1, tr, 10); quoins(TX1, TY0, 0.0022, 0.0258, 1, tr, 10)
-        mould(TX0, TX1, TY0, TY1, 0.0058, BELT, tr)
-        mould(TX0, TX1, TY0, TY1, 0.0262, CORN_S, tr)
-        bel = blk(cx - 0.0033, cx + 0.0033, 0.0008, 0.0074, 0.0268, 0.0290, br, 0.00015)
-        carve(bel, [opening(cx + dx, 0.02705, 0.0014, 0.0016, 0.0008, mt('glass_dark'), tr, 0.0005, arch=True) for dx in (-0.0013, 0.0013)])
-        mould(cx - 0.0033, cx + 0.0033, 0.0008, 0.0074, 0.0287, CORN_S, tr)
-        hip(cx - 0.0038, cx + 0.0038, 0.0003, 0.0079, 0.02932, 0.0045, rt, courses=5, caps=rt, fascia=rs)
+        cx = s * 0.0095; TX0, TX1, TY0, TY1 = cx - 0.0037, cx + 0.0037, 0.0004, 0.0078
+        walls(TX0, TX1, TY0, TY1, 0.0012, 0.0058, 0.0262, 0.0268, tr)
+        for dx in (-0.0013, 0.0013):
+            for r in range(6): window(cx + dx, 0.0032 + r * 0.0037, 0.0014, 0.0020, TY0, lit() if r else 'glass_dark')
+        cornerstones(TX0, TY0, 0.0022, 0.0258, -1); cornerstones(TX1, TY0, 0.0022, 0.0258, 1)
+        B = around(cx - 0.0033, cx + 0.0033, 0.0008, 0.0074)
+        stack(K, [B(0, 0.0268), B(0, 0.0287), B(0.0004, 0.0290), B(0.0004, 0.0293)], [br, tr, tr])
+        for dx in (-0.0013, 0.0013): pane(K, cx + dx, 0.02705, 0.0014, 0.0016, 0.0008, 'glass_dark', tr, arch=True, f=0.0002)
+        tiles(cx - 0.0038, cx + 0.0038, 0.0003, 0.0079, 0.02932, 0.0045, 0.0)
+    house(K)
+    for s in (-1, 1): strut((s * 0.0030, 0.0008, 0.0084), (s * 0.0032, 0.0002, 0.0057), 0.00006, mt('iron'), 4, caps=False)
 
 # ---------- 4. The Vapors (origin bottom-centre-front) ----------
 def vapors():
@@ -876,7 +848,7 @@ def spinner():
 MODELS = [('bh_superior', bh_superior, 800, 24), ('bh_hale', bh_hale, 800, 20), ('bh_maurice', bh_maurice, 800, 22),
           ('bh_fordyce', bh_fordyce, 800, 26), ('bh_quapaw', bh_quapaw, 800, 40), ('bh_ozark', bh_ozark, 800, 32),
           ('bh_buckstaff', bh_buckstaff, 800, 30), ('bh_lamar', bh_lamar, 800, 22), ('tower', tower, 4000, 110),
-          ('arlington', arlington, 6000, 220), ('vapors', vapors, 6000, 160), ('bumper', bumper, 2000, 48),
+          ('arlington', arlington, 1300, 60), ('vapors', vapors, 6000, 160), ('bumper', bumper, 2000, 48),
           ('flipper', flipper, 2000, 52), ('spinner', spinner, 1000, 14)]
 AO_MODELS = {'bh_superior', 'bh_hale', 'bh_maurice', 'bh_fordyce', 'bh_quapaw', 'bh_ozark', 'bh_buckstaff', 'bh_lamar', 'arlington', 'vapors'}
 ROW = {m[0] for m in MODELS if m[0].startswith('bh_')}   # these get bake() in place of add_ao()

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = path.join(GAME, 'art-src', 'models'), PACK = path.join(GAME, 'assets', 'models.js');
-const MOST = { tris: 17900, prims: 68, kb: 950 };   // the whole pack: triangles, draw parts, KB of models.js. They only come down
+const MOST = { tris: 14000, prims: 68, kb: 760 };   // the whole pack: triangles, draw parts, KB of models.js. They only come down
 const UV = { bumper: 'bumper_cap', spinner: 'spinner_plate', vapors: 'sign_panel', flipper: 'flipper_body' };
 const MOVES = { bumper: ['bumper_skirt'], spinner: ['spinner_plate'], tower: ['tower_mast1', 'tower_mast2', 'tower_mast3', 'tower_deck', 'tower_beacon'] };
 const problems = [], out = {}, sum = { tris: 0, prims: 0 };
