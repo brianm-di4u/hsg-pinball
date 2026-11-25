@@ -8,6 +8,7 @@ import { allLabels, labelScale } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets } from './hardware.js';
+import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 
 // flashers: point lights that flare on big hits (they cost every lit pixel). glow (S4-22): one additive sprite that flares in the same
 // place instead, which costs a few pixels and no lighting; the medium tier, the phone tier, has it where it had no flash at all.
@@ -706,16 +707,14 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   applyLights();
 
   // ------------------------------------------------------------------------------------------- camera
-  const camera = new THREE.PerspectiveCamera(28, 1, 10, 6000);
-  // pitch off vertical: near-overhead on tall canvases; a wide (phone landscape) canvas tilts back toward a player's
-  // eye view so the table fills the width
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 10, 6000);
+  // pitch off vertical: near-overhead, a little more on a canvas wider than it needs (camera.js)
   let PITCH = 0.32;
   let camMode = 'full', shake = 0, shakeDir = 0;
-  // wide canvases (phone landscape) fit the table's WIDTH and follow the ball up and down the table
   let follow = null;   // {d, yMin, yMax, y} when following
   function fitCamera(aspect) {
     camera.aspect = aspect; camera.updateProjectionMatrix();
-    PITCH = aspect < 0.75 ? 0.32 : Math.min(0.75, 0.32 + (aspect - 0.75) * 0.6);
+    PITCH = pitchFor(aspect);
     follow = null;
     if (aspect > 1.2 && false) {   // (follow camera kept for reference; full fit reads better)
       PITCH = 0.62;
@@ -731,18 +730,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       placeFollow(follow.y);
       return;
     }
-    const target = P(W / 2, H * 0.47, 0);
-    const corners = [P(0, 0, 0), P(W, 0, 0), P(0, H, 0), P(W, H, 0), P(W * 0.85, 870, 80)];
-    let lo = 500, hi = 12000;
-    for (let it = 0; it < 30; it++) {
-      const d = (lo + hi) / 2;
-      camera.position.set(target.x, target.y + Math.cos(PITCH) * d, target.z + Math.sin(PITCH) * d);
-      camera.lookAt(target); camera.updateMatrixWorld();
-      const ok = corners.every((c) => { const v = c.clone().project(camera); return Math.abs(v.x) < 0.98 && Math.abs(v.y) < 0.97; });
-      if (ok) hi = d; else lo = d;
-    }
-    const d = hi;
-    camera.position.set(target.x, target.y + Math.cos(PITCH) * d, target.z + Math.sin(PITCH) * d);
+    const target = P(W / 2, H * AIM, 0), c = cameraFor(aspect, W, H);   // the whole table, always
+    camera.position.copy(P(c.x, c.y, c.z));
     camera.lookAt(target);
     camera.userData.base = camera.position.clone();
     placePullScale();

@@ -138,6 +138,7 @@ function resize() {
   view2d.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2));
   sizeDMD();
   FIT.forEach(fitLine);
+  dockCoach();
 }
 window.addEventListener('resize', resize);
 
@@ -284,6 +285,7 @@ const input = createInput(tableEl, {
   menu(cmd) { if (cmd === 'back') this.action('pause', true, performance.now(), 'pad'); else screens.navigate(cmd); },
   wantsKeys(a) { return a === 'mute' ? !screens.current || screens.current === 'pause' : !screens.current || screens.current === 'entry' || a === 'pause'; },
   touchActive() { return !screens.current && !paused; },
+  wingsActive() { return !touchChip(); },   // the cabinet panels stand beside the table, not over it
   action(a, down, ts, src) {
     unlock();
     if (src === 'key' || src === 'touch' || src === 'pad') coach.setKind(src);
@@ -312,7 +314,7 @@ const input = createInput(tableEl, {
     else if (a === 'plunge') { if (!down && src === 'blur') plungerCancel(G); else plunger(G, down); }
     else if (down && a.startsWith('nudge')) { nudge(G, { nudgeL: 'left', nudgeR: 'right', nudgeU: 'up' }[a]); if (!reducedMotion()) effects.push({ k: 'shake', dir: a, t: now() }); }
   },
-});
+}, [$('#glass'), $('#side')]);
 // on-screen buttons
 // The Launch button holds the pull while the finger is on it. Sliding off it (or the touch being taken away) lets the pull go
 // without firing the ball (S6-14); lifting the finger on the button fires. The pointer is captured, so a thumb that drifts a little
@@ -346,7 +348,7 @@ const screens = createScreens($('#screens'), app);
 const coachEl = $('#coach'), coachSkip = $('#coach-skip');
 const coach = createCoach({
   show(text, id) { $('#coach-text').textContent = text; coachEl.dataset.step = id; coachSkip.textContent = coach.kind === 'key' ? 'Skip tips (T)' : 'Skip tips'; $('#b-launch').classList.toggle('coached', id === 'plunge'); },
-  hide() { coachEl.hidden = true; uiCache.coach = false; $('#b-launch').classList.remove('coached'); },
+  hide() { coachEl.hidden = true; uiCache.coach = false; document.body.classList.remove('coaching'); $('#b-launch').classList.remove('coached'); },
   say(text) { announce(text); },
   done() { app.applySettings({ tipsSeen: true }); },
 });
@@ -359,7 +361,12 @@ function coachFrame() {
   if (demo) { coach.stop(); return; }
   coach.poll({ t: G.t, lane: G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150), balls: G.w.balls.length });
   const show = coach.active && !paused && !screens.current;
-  if (show !== uiCache.coach) { uiCache.coach = show; coachEl.hidden = !show; }
+  if (show !== uiCache.coach) { uiCache.coach = show; coachEl.hidden = !show; document.body.classList.toggle('coaching', show); }
+}
+// on a phone in landscape the tip is part of the side column, under the buttons, so it never covers the arch (W2-S3-04)
+function dockCoach() {
+  const home = matchMedia('(max-height: 520px) and (min-aspect-ratio: 4 / 5)').matches ? $('#side') : document.body;
+  if (coachEl.parentNode !== home) home.insertBefore(coachEl, home === document.body ? live : null);
 }
 
 // the key names the cabinet hint, the table's screen-reader line and the first-game tips show: the usual ones, or the player's own

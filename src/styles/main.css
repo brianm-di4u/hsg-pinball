@@ -27,7 +27,7 @@ body {
 
 /* ---------------------------------------------------------------- layout: desktop landscape */
 .stage { position: fixed; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; }
-.table { position: relative; height: 100vh; height: 100dvh; width: min(calc(100dvh * 0.72), calc(100vw - 2 * var(--side-w))); outline: none; touch-action: none; }
+.table { position: relative; height: 100vh; height: 100dvh; width: min(calc(100dvh * 0.62), calc(100vw - 2 * var(--side-w))); outline: none; touch-action: none; }
 .table canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 body[data-view="3d"] #c2d { visibility: hidden; }
 body[data-view="2d"] #gl { visibility: hidden; }
@@ -218,14 +218,15 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
 /* phone landscape */
 /* phone landscape: backglass art | the whole table | DMD and controls, the same cabinet layout as desktop */
 @media (max-height: 520px) and (min-aspect-ratio: 4 / 5) {
-  .glass { display: flex; padding: 8px 6px 8px calc(8px + var(--sal)); }
+  :root { --table-w: calc(100dvh * 0.72); }   /* the table's own shape: nothing but the cabinet beside it (it was 1.3, half of it black) */
+  .glass { display: flex; padding: 8px 6px 8px calc(8px + var(--sal)); touch-action: none; }
   .glass-art { max-width: none; height: calc(100dvh - 16px); width: 100%; aspect-ratio: auto; border-radius: 6px; box-shadow: 0 0 0 2px #3b2a12, 0 0 0 4px var(--gold); }
   .glass-title { top: 6%; left: 8px; right: 6px; }
-  .glass-title .t-small { font-size: 0.7rem; }
-  .glass-title .t-big { font-size: clamp(0.6rem, calc((100vw - 100dvh * 1.3) * 0.07), 1.5rem); }   /* the whole word inside the panel beside the table */
+  .glass-title .t-small { font-size: 0.7rem; white-space: nowrap; }
+  .glass-title .t-big { font-size: clamp(0.6rem, calc((100vw - var(--table-w)) * 0.07), 2rem); white-space: nowrap; }   /* the whole word inside the panel beside the table */
   .stage { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
-  .table { width: calc(100dvh * 1.3); height: 100dvh; }
-  .side { width: auto; min-width: 0; padding: 6px calc(8px + var(--sar)) 6px 6px; gap: 6px; justify-content: flex-start; }
+  .table { width: var(--table-w); height: 100dvh; }
+  .side { width: auto; min-width: 0; padding: 6px calc(8px + var(--sar)) 6px 6px; gap: 6px; justify-content: flex-start; touch-action: none; }
   .dmd-frame { padding: 4px; }
   .controls-hint { display: none; }
   .score-line { flex-direction: column; align-items: flex-start; gap: 2px; }
@@ -233,8 +234,9 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .mode-line { display: block; }
   .btn { padding: 8px 10px; }
   .side { font-size: 0.8em; }
-  /* Menu and Launch share the narrow side column: stacked in flow (not the fixed portrait positions), icon-only Menu */
-  .buttons { flex-direction: column; gap: 6px; }
+  /* Menu and the speaker share a row over Launch in the side column (not the fixed portrait positions), icons only, which leaves the room under them for a tip */
+  .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .buttons .launch { grid-column: 1 / -1; }
   #b-menu, #b-mute, .btn.launch { position: relative; inset: auto; left: auto; right: auto; bottom: auto; width: auto; flex: none; min-width: 44px; height: auto; padding: 8px 4px; justify-content: center; background: linear-gradient(#2c2645, #1e1a30); }
   #b-menu .lbl, #b-mute .lbl { display: none; }
 }
@@ -307,7 +309,16 @@ body:not(.reduced) .coach { animation: toast-in 0.35s ease-out; }
 body:not(.reduced) .btn.launch.coached { animation: coach-ring 1.1s ease-in-out infinite; }
 @keyframes coach-ring { 50% { box-shadow: 0 0 0 7px rgba(79, 195, 255, 0.2), 0 0 26px rgba(79, 195, 255, 0.7); } }
 @media (max-aspect-ratio: 4 / 5) { .coach { top: calc(148px + 40px * (var(--text-scale) - 1) + var(--sat)); } }   /* phone portrait: under the display and its score plate, over the empty top of the arch, clear of the bumpers */
-@media (max-height: 520px) and (min-aspect-ratio: 4 / 5) { .coach { top: calc(6px + var(--sat)); } }
+@media (max-height: 520px) and (min-aspect-ratio: 4 / 5) {   /* phone landscape: in the side column, under the buttons (main.js puts it there), so the arch and its lanes stay in view */
+  .coach { position: static; transform: none; width: auto; max-width: none; padding: 6px 6px 6px 10px; gap: 8px; }
+  .coaching .side .mode-grid { display: none; }   /* the tip takes the room of the six modes, none of them played yet */
+  body:not(.reduced) .coach { animation: none; }
+}
+@media (max-height: 360px) and (min-aspect-ratio: 4 / 5) {   /* the shortest phones: the button goes under the words, and the wins line (none yet) makes way too */
+  .coach { flex-direction: column; align-items: stretch; gap: 3px; padding: 4px 8px; }
+  .coach-text { font-size: 0.9em; line-height: 1.2; }
+  .coaching .side .mode-line { display: none; }
+}
 
 /* the callout banner on the table (P-N01): the display's line and the running mode, over the dark band above the arch; a phone in portrait has the display right above the table, so it keeps that */
 .callout { position: absolute; z-index: 3; top: 2.2%; left: 50%; transform: translateX(-50%); max-width: 92%; width: max-content; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 5px 14px; text-align: center; pointer-events: none;

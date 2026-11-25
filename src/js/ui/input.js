@@ -30,7 +30,8 @@ export const keyList = (a) => KEYS[a].filter((c) => c !== 'NumpadEnter').map(key
 // which action a key code already belongs to, for the rebinding screen: null when it is free
 export const keyOwner = (code) => Object.keys(KEYS).find((a) => KEYS[a].includes(code)) || null;
 
-export function createInput(target, handlers) {
+// `wings`: the parts of the cabinet beside the table. A finger on one flips its side too, so a table drawn narrower is no smaller to the thumbs (W2-S3-04).
+export function createInput(target, handlers, wings = []) {
   const down = new Set();
   const which = (code) => Object.keys(KEYS).find((k) => KEYS[k].includes(code));
   // an action is held while any of its keys is down: it presses on the first key and releases on the last
@@ -68,6 +69,7 @@ export function createInput(target, handlers) {
   const NUDGE_MS = 60;        // two fingers landing together on one side nudge; a thumb landing on the other flipper does not
   const ts = (e) => {
     if (!handlers.touchActive || !handlers.touchActive()) return;
+    if (e.currentTarget !== target && (!handlers.wingsActive || !handlers.wingsActive() || (e.target.closest && e.target.closest('button')))) return;
     for (const t of e.changedTouches) {
       const r = target.getBoundingClientRect();
       const a = t.clientX < r.left + r.width / 2 ? 'flipL' : 'flipR';
@@ -79,6 +81,7 @@ export function createInput(target, handlers) {
     e.preventDefault();
   };
   const te = (e) => {
+    if (e.currentTarget !== target && ![...e.changedTouches].some((t) => touches.has(t.identifier))) return;   // a button's own touch
     for (const t of e.changedTouches) {
       const a = (touches.get(t.identifier) || {}).a;
       if (!a) continue;
@@ -87,9 +90,11 @@ export function createInput(target, handlers) {
     }
     e.preventDefault();
   };
-  target.addEventListener('touchstart', ts, { passive: false });
-  target.addEventListener('touchend', te, { passive: false });
-  target.addEventListener('touchcancel', te, { passive: false });
+  for (const el of [target, ...wings]) {
+    el.addEventListener('touchstart', ts, { passive: false });
+    el.addEventListener('touchend', te, { passive: false });
+    el.addEventListener('touchcancel', te, { passive: false });
+  }
 
   // mouse on the table area: the left or right half flips that side, as a finger does (a trackpad has no second button to spare)
   const mice = new Map();   // pointer id -> action
