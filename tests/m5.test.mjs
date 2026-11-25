@@ -22,7 +22,7 @@ export const tests = [
       const vendor = kb('vendor/three-r186.min.js');
       t.log(`index.html ${html.toFixed(0)} KB, asset packs ${assets.toFixed(0)} KB, vendor ${vendor.toFixed(0)} KB`);
       t.expect(html <= 2048, 'index.html ≤ 2 MB');
-      t.expect(assets + vendor <= 6144, 'lazy packs ≤ 6 MB');
+      t.expect(assets + vendor <= 3900, 'lazy packs ≤ 3.8 MB (6 MB before W3-S4-02 and W3-S4-01)');
       t.expect(html + kb('assets/art.js') <= 1536, 'all the flat table downloads ≤ 1.5 MB (2.5 MB before W3-S4-02)');
       t.equal(fs.readdirSync(path.join(GAME, 'assets')).sort(), ['art.js', 'manifest.json', 'models.js'], 'and nothing else ships in assets/');
     },

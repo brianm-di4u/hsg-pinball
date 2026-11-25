@@ -3,14 +3,14 @@
 //   node tools/pack-models.mjs            check the GLBs, then write the pack
 //   node tools/pack-models.mjs --check    check them, and that the pack that ships is made of them (npm run verify)
 // Exit 1, and nothing written, when a model the game places is missing or one it never places is there, a part it paints on has no UVs that fill
-// 0..1, a node it moves is gone, a model brings images, or the pack is over its ceilings.
+// 0..1, a node it moves is gone, a model brings images or is not quantized, or the pack is over its ceilings.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = path.join(GAME, 'art-src', 'models'), PACK = path.join(GAME, 'assets', 'models.js');
-const MOST = { tris: 44000, prims: 128, kb: 3400 };   // the whole pack: triangles, draw parts, KB of models.js. They only come down
+const MOST = { tris: 44000, prims: 128, kb: 2300 };   // the whole pack: triangles, draw parts, KB of models.js. They only come down
 const UV = { bumper: 'bumper_cap', spinner: 'spinner_plate', vapors: 'sign_panel', flipper: 'flipper_body' };
 const MOVES = { bumper: ['bumper_skirt'], spinner: ['spinner_plate'], tower: ['tower_mast1', 'tower_mast2', 'tower_mast3', 'tower_deck', 'tower_beacon'] };
 const problems = [], out = {}, sum = { tris: 0, prims: 0 };
@@ -20,6 +20,7 @@ for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.glb')).sort()) {
   const n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n)), bin = b.subarray(28 + n), prims = j.meshes.flatMap((m) => m.primitives);
   sum.prims += prims.length;
   for (const p of prims) sum.tris += j.accessors[p.indices ?? p.attributes.POSITION].count / 3;
+  if (!(j.extensionsRequired || []).includes('KHR_mesh_quantization') || prims.some((p) => j.accessors[p.attributes.NORMAL].componentType === 5126)) bad('it is not quantized (toys.py does it)');
   if ((j.images || []).length) bad('it brings images: materials are plain colours');
   for (const k of MOVES[name] || []) if (!j.nodes.some((q) => q.name === k)) bad(`no node ${k}, which the game moves`);
   if (!UV[name]) continue;

@@ -2,7 +2,9 @@
 // 3D table decodes only those it draws. W3-S4-01: Bathhouse Row is a low-poly kit and the model pack is quantized. W3-S4-03: the 3D table's canvases,
 // materials and reflection cost what they show.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { MODE_ART } from '../src/js/gfx/view3d.js';
 
@@ -77,4 +79,54 @@ export const artTests = [
   },
 ];
 
-export const tests = [...artTests];
+const MODELS = fs.readdirSync(path.join(GAME, 'art-src', 'models')).filter((f) => f.endsWith('.glb')).map((f) => f.replace('.glb', ''));
+/** A model in art-src/models: its JSON, its parts (material, triangles, points [x, y, z] in mm with z up, colours 0..1 or null), and a reader of its numbers. */
+function model(name, file = path.join(GAME, 'art-src', 'models', name + '.glb')) {
+  const b = fs.readFileSync(file), n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n)), bin = b.subarray(28 + n);
+  const num = (i) => {
+    const a = j.accessors[i], v = j.bufferViews[a.bufferView], k = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type], [size, get, one] = { 5120: [1, 'readInt8', 127], 5121: [1, 'readUInt8', 255], 5122: [2, 'readInt16LE', 32767], 5123: [2, 'readUInt16LE', 65535], 5126: [4, 'readFloatLE', 1] }[a.componentType];
+    return Array.from({ length: a.count }, (_, q) => Array.from({ length: k }, (_, c) => bin[get]((v.byteOffset || 0) + (a.byteOffset || 0) + q * (v.byteStride || k * size) + c * size) / (a.normalized ? one : 1)));
+  };
+  const parts = j.nodes.filter((q) => q.mesh != null).flatMap((q) => j.meshes[q.mesh].primitives.map((p) => ({ node: q.name, mat: j.materials[p.material].name, tris: j.accessors[p.indices].count / 3, prim: p, normals: num(p.attributes.NORMAL), colors: p.attributes.COLOR_0 == null ? null : num(p.attributes.COLOR_0), pts: num(p.attributes.POSITION).map(([x, y, z]) => { const t = q.translation || [0, 0, 0]; return [(x + t[0]) * 1000, -(z + t[2]) * 1000, (y + t[1]) * 1000]; }) })));
+  const pts = parts.flatMap((p) => p.pts);
+  return { j, parts, bytes: b.length, tris: parts.reduce((s, p) => s + p.tris, 0), span: [0, 1, 2].map((k) => [Math.min(...pts.map((p) => p[k])), Math.max(...pts.map((p) => p[k]))]) };
+}
+
+export const modelTests = [
+  {
+    name: 'W3-S4-01 every model is quantized: whole-number normals of length 1 and colours, points still to the hair, and no node needs a scale',
+    node: true,
+    async run(t) {
+      t.equal(MODELS.length, 14, 'models');
+      for (const name of MODELS) {
+        const m = model(name);
+        t.expect(m.j.extensionsRequired.includes('KHR_mesh_quantization') && m.j.extensionsUsed.includes('KHR_mesh_quantization'), name + ' says so');
+        t.expect(m.j.nodes.every((q) => !q.scale && !q.rotation), name + ': no node is scaled or turned');
+        for (const p of m.parts) {
+          const type = (k) => m.j.accessors[p.prim.attributes[k]];
+          t.equal([type('POSITION').componentType, type('NORMAL').componentType, type('NORMAL').normalized], [5126, ['bumper', 'flipper', 'spinner'].includes(name) ? 5122 : 5120, true], `${name} ${p.mat}: points float, normals 8 bits (16 on the big smooth parts)`);
+          t.expect(p.normals.every((q) => Math.abs(Math.hypot(...q) - 1) < 0.02), `${name} ${p.mat}: the normals are of length 1`);
+          if (p.colors) t.expect(type('COLOR_0').componentType === 5121 && type('COLOR_0').normalized && p.colors.some((c) => c.some((v) => v < 1)), `${name} ${p.mat}: 8-bit colours, and not all white`);
+        }
+        for (const v of m.j.bufferViews) t.equal(v.byteOffset % 4, 0, name + ': its data is aligned');
+      }
+    },
+  },
+  {
+    name: 'W3-S4-01 the model pack is refused when a model in it is not quantized',
+    node: true,
+    async run(t) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsg-pinball-w2-b06-'));
+      try {
+        for (const p of ['package.json', 'tools/pack-models.mjs', 'art-src/models', 'src/js', 'assets/models.js']) fs.cpSync(path.join(GAME, p), path.join(dir, p), { recursive: true });
+        const f = path.join(dir, 'art-src', 'models', 'bh_hale.glb'), run = () => { const r = spawnSync(process.execPath, [path.join(dir, 'tools', 'pack-models.mjs')], { cwd: dir, encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
+        t.equal(run().code, 0, 'as committed it packs');
+        fs.writeFileSync(f, Buffer.from(fs.readFileSync(f).toString('latin1').replaceAll('KHR_mesh_quantization', 'KHR_mesh_quantizatioX'), 'latin1'));
+        const r = run();
+        t.expect(r.code === 1 && /bh_hale: it is not quantized/.test(r.out), r.out);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+];
+
+export const tests = [...artTests, ...modelTests];

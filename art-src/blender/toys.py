@@ -6,6 +6,7 @@
 #   - real scale in metres, Blender Z up (the glTF exporter converts to +Y up), front of every toy faces -Y
 #   - one GLB per model: <out>/<name>.glb, transforms applied; origin as noted per model
 #   - materials are solid Principled BSDF colours (sRGB hex from research/town-content.md), no image textures
+#   - every GLB is quantized after Blender wrote it (KHR_mesh_quantization): normals and vertex colours; points and UVs stay floats, to the hair
 #   - names the code drives: glass_lit, glass_dark, neon_turquoise, neon_coral, sign_panel, bumper_body,
 #     bumper_cap (top face UV disc 0..1), flipper_body (planar UV 0..1 from above), flipper_rubber, spinner_plate (UV 0..1 both faces),
 #     beacon
@@ -937,11 +938,11 @@ def spinner():
     return [bracket, plate]
 
 # (name, builder, most triangles, most KB of GLB): over either, the export fails
-MODELS = [('bh_superior', bh_superior, 5000, 220), ('bh_hale', bh_hale, 5000, 190), ('bh_maurice', bh_maurice, 5000, 220),
-          ('bh_fordyce', bh_fordyce, 5000, 320), ('bh_quapaw', bh_quapaw, 5000, 240), ('bh_ozark', bh_ozark, 5000, 270),
-          ('bh_buckstaff', bh_buckstaff, 5000, 350), ('bh_lamar', bh_lamar, 5000, 170), ('tower', tower, 4000, 145),
-          ('arlington', arlington, 6000, 340), ('vapors', vapors, 6000, 230), ('bumper', bumper, 2000, 60),
-          ('flipper', flipper, 2000, 60), ('spinner', spinner, 1000, 20)]
+MODELS = [('bh_superior', bh_superior, 5000, 140), ('bh_hale', bh_hale, 5000, 120), ('bh_maurice', bh_maurice, 5000, 140),
+          ('bh_fordyce', bh_fordyce, 5000, 210), ('bh_quapaw', bh_quapaw, 5000, 160), ('bh_ozark', bh_ozark, 5000, 180),
+          ('bh_buckstaff', bh_buckstaff, 5000, 230), ('bh_lamar', bh_lamar, 5000, 110), ('tower', tower, 4000, 110),
+          ('arlington', arlington, 6000, 220), ('vapors', vapors, 6000, 160), ('bumper', bumper, 2000, 48),
+          ('flipper', flipper, 2000, 52), ('spinner', spinner, 1000, 14)]
 AO_MODELS = {'bh_superior', 'bh_hale', 'bh_maurice', 'bh_fordyce', 'bh_quapaw', 'bh_ozark', 'bh_buckstaff', 'bh_lamar', 'arlington', 'vapors'}
 UV_PARTS = {'bumper': 'bumper_cap', 'spinner': 'spinner_plate', 'vapors': 'sign_panel', 'flipper': 'flipper_body'}   # the game's code puts a picture on these: they must carry UVs that fill 0..1
 NO_AO = {'glass_lit', 'glass_dark', 'neon_turquoise', 'neon_coral', 'sign_panel', 'skylight_cobalt', 'skylight_amber'}
@@ -968,6 +969,59 @@ def export(name, objs):
     if name in AO_MODELS: kw['export_vertex_color'] = 'ACTIVE'
     else: kw['export_vertex_color'] = 'NONE'
     bpy.ops.export_scene.gltf(**kw)
+    quantize(kw['filepath'], name in SMOOTH)
+
+SMOOTH = {'bumper', 'flipper', 'spinner'}   # big, smooth and shiny: 16-bit normals; 8 bits are enough for the buildings
+def quantize(path, fine):
+    """KHR_mesh_quantization: normals to 8 (fine: 16) bits, vertex colours to 8, and an all-white colour (the glass, the neon) left out. Points stay
+    floats, so a model is where it was to the bit, and no node needs a scale to bring them back."""
+    js, binc = read_glb(path)
+    acc, bvs = js['accessors'], js['bufferViews']
+    prims = [p for m in js['meshes'] for p in m['primitives']]
+    normals = {p['attributes']['NORMAL'] for p in prims if 'NORMAL' in p['attributes']}; colors = {p['attributes']['COLOR_0'] for p in prims if 'COLOR_0' in p['attributes']}
+    size = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}; many = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
+    out, data, white = {}, {}, set()
+    for i, a in enumerate(acc):
+        n, bv = many[a['type']], bvs[a['bufferView']]; w = n * size[a['componentType']]; st = bv.get('byteStride', w); at = bv.get('byteOffset', 0) + a.get('byteOffset', 0)
+        raw = b''.join(binc[at + k * st:at + k * st + w] for k in range(a['count']))
+        if i in normals:
+            v = struct.unpack('<%df' % (3 * a['count']), raw); one, f, pad = (32767, 'hhhxx', 8) if fine else (127, 'bbbx', 4)
+            raw = b''.join(struct.pack('<' + f, *(max(-one, min(one, round(c * one))) for c in v[3 * k:3 * k + 3])) for k in range(a['count']))
+            a.update(componentType=5122 if fine else 5120, normalized=True); a.pop('min', None); a.pop('max', None); bv['byteStride'] = pad
+        elif i in colors:
+            assert a['componentType'] == 5123 and n == 4
+            v = struct.unpack('<%dH' % (4 * a['count']), raw); raw = bytes(round(c / 257) for c in v)
+            a.update(componentType=5121, normalized=True); a.pop('min', None); a.pop('max', None); bv.pop('byteStride', None)
+            if raw == b'\xff' * len(raw): white.add(i)
+        data[i] = raw
+    for p in prims:
+        if p['attributes'].get('COLOR_0') in white: del p['attributes']['COLOR_0']
+    keep = [i for i in range(len(acc)) if i not in white]; new = {i: k for k, i in enumerate(keep)}
+    blob, views = b'', []
+    for i in keep:
+        blob += b'\0' * (-len(blob) % 4); bv = bvs[acc[i]['bufferView']]
+        v = {'buffer': 0, 'byteLength': len(data[i]), 'byteOffset': len(blob)}
+        if acc[i]['componentType'] in (5120, 5122): v['byteStride'] = bv['byteStride']
+        if 'target' in bv: v['target'] = bv['target']
+        acc[i]['bufferView'] = len(views); acc[i].pop('byteOffset', None); views.append(v); blob += data[i]
+    blob += b'\0' * (-len(blob) % 4)
+    for p in prims:
+        p['attributes'] = {k: new[i] for k, i in p['attributes'].items()}
+        if 'indices' in p: p['indices'] = new[p['indices']]
+    js['accessors'] = [acc[i] for i in keep]; js['bufferViews'] = views; js['buffers'] = [{'byteLength': len(blob)}]
+    for k in ('extensionsUsed', 'extensionsRequired'): js[k] = sorted(set(js.get(k, [])) | {'KHR_mesh_quantization'})
+    head = json.dumps(js, separators=(',', ':')).encode(); head += b' ' * (-len(head) % 4)
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(head) + 8 + len(blob)) + struct.pack('<II', len(head), 0x4E4F534A) + head + struct.pack('<II', len(blob), 0x004E4942) + blob)
+
+def read_glb(path):
+    data = open(path, 'rb').read(); js = None; binc = b''; off = 12
+    while off < len(data):
+        clen, ctype = struct.unpack_from('<II', data, off); off += 8
+        if ctype == 0x4E4F534A: js = json.loads(data[off:off + clen].decode('utf-8'))
+        elif ctype == 0x004E4942: binc = data[off:off + clen]
+        off += clen
+    return js, binc
 
 def build():
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -984,19 +1038,15 @@ def build():
 
 # ---------- verification: read every GLB back ----------
 def glb_info(path):
-    data = open(path, 'rb').read(); js = None; binc = b''; off = 12
-    while off < len(data):
-        clen, ctype = struct.unpack_from('<II', data, off); off += 8
-        if ctype == 0x4E4F534A: js = json.loads(data[off:off + clen].decode('utf-8'))
-        elif ctype == 0x004E4942: binc = data[off:off + clen]
-        off += clen
+    js, binc = read_glb(path)
     acc, bvs = js['accessors'], js['bufferViews']
     def vec(ai):
         a = acc[ai]; bv = bvs[a['bufferView']]; n = {'VEC2': 2, 'VEC3': 3}[a['type']]
         st = bv.get('byteStride', 4 * n); base = bv.get('byteOffset', 0) + a.get('byteOffset', 0)
         return [struct.unpack_from('<%df' % n, binc, base + i * st) for i in range(a['count'])]
     mats = [m.get('name') for m in js.get('materials', [])]
-    info = {'nodes': [], 'materials': mats, 'images': len(js.get('images', [])), 'tris': 0, 'uv': {}, 'fail': [], 'color0': False, 'kb': round(len(data) / 1024, 1)}
+    info = {'nodes': [], 'materials': mats, 'images': len(js.get('images', [])), 'tris': 0, 'uv': {}, 'fail': [], 'color0': False, 'kb': round(os.path.getsize(path) / 1024, 1)}
+    if 'KHR_mesh_quantization' not in js.get('extensionsRequired', []) or any(acc[p['attributes']['NORMAL']]['componentType'] == 5126 for m in js['meshes'] for p in m['primitives']): info['fail'].append('it is not quantized')
     lo, hi = [1e9] * 3, [-1e9] * 3
     for n in js['nodes']:
         t = n.get('translation', [0, 0, 0])
