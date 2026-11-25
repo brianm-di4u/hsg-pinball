@@ -384,7 +384,8 @@ export const tests = [
       await t.page.click('#b-continue');
       await t.waitFrames(3);
       t.equal((await t.state()).features.round, 2, 'Continue brings the round back');
-      await t.page.evaluate(() => { const q = JSON.parse(localStorage.getItem('hsg-pinball:resume')); delete q.features.round; localStorage.setItem('hsg-pinball:resume', JSON.stringify(q)); });
+      // W1-P-N04 consumes resume on Continue, so re-seed from the captured record without `round` to test legacy compatibility
+      await t.page.evaluate((q) => { delete q.features.round; localStorage.setItem('hsg-pinball:resume', JSON.stringify(q)); }, r);
       await t.reload();
       await t.page.click('#b-continue');
       await t.waitFrames(3);

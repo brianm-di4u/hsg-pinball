@@ -4,6 +4,7 @@ import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
 import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP } from './sim/rules.js';
+import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
 import { FACTS, ATTRACT_FACTS } from './sim/facts.js';
@@ -221,8 +222,21 @@ app.start = (resume = null, o = {}) => {
   }
   newGame(G, { firstMode: first, balls: fixed ? fixed.balls : resume ? resume.player.ballsPerGame : app.settings.balls, practice: fixed ? fixed.practice : resume ? resume.practice : app.settings.practice, difficulty: fixed ? fixed.difficulty : resume ? resume.difficulty : app.settings.difficulty });
   if (resume) {
+    clearResume();   // W1-P-N04: single-use crash recovery; consume the saved token on load
     mergeKnown(G.player, resume.player); mergeKnown(G.f, resume.features);
+    G.f.locks = Math.max(0, Math.min(2, Math.floor(G.f.locks || 0)));
+    G.f.locksLit = Math.max(0, Math.min(3 - G.f.locks, Math.floor(G.f.locksLit || 0)));
     G.f.boilUntil = 0;   // a sim-clock time from the saved game: the clock starts again at 0
+    // W1-P-N04: restore PRNG state + skillLane (or mix ball index for legacy resumes) so resumed balls never repeat Ball 1 RNG
+    if (resume.rng != null) {
+      G.rng = makeRng(resume.rng);
+      G.ball.skillLane = resume.skillLane != null ? resume.skillLane : G.rng.int(3);
+    } else {
+      G.rng = makeRng(((G.seedValue >>> 0) ^ Math.imul(G.player.ball, 0x9e3779b1)) >>> 0);
+      G.ball.skillLane = G.rng.int(3);
+    }
+    // CD-WF6-02: suppress saveResume() on the initial resumed serve cue so routeCues() does not re-write storage 16 ms later
+    for (const c of G.cues) if (c.k === 'serve') c.resumed = true;
     G.cues = G.cues.filter((c) => c.k !== 'dmd');
     G.cues.push({ t: G.t, k: 'dmd', text: 'BALL ' + G.player.ball, sub: fmt(G.player.score), ms: 1600, prio: 2, anim: null });
   }
@@ -422,7 +436,7 @@ function routeCues() {
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowUntil = performance.now() + 500; if (!demo) slowmoDip(c.ms || 500); } break;
       case 'mode': if (!demo) { startMusic(G.mb ? mbScene(G.mb.kind) : c.on ? 'mode' : 'main', c.on ? c.id : null); mixState(); } break;
       case 'mb': if (!demo) { startMusic(c.on ? mbScene(c.kind) : (G.mode ? 'mode' : 'main'), !c.on && G.mode ? G.mode.id : null); mixState(); } break;
-      case 'serve': if (!demo) { announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.'); if (G.player.ball === 1 && !G.player.score) clearResume(); else saveResume(G.player, G.f, G.settings.practice, G.difficulty, G.daily); } break;
+      case 'serve': if (!demo) { announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.'); if (!c.resumed) { if (G.player.ball === 1 && !G.player.score) clearResume(); else saveResume(G.player, G.f, G.settings.practice, G.difficulty, G.daily, G.rng.state(), G.ball.skillLane); } } break;
       case 'bonus': if (!demo) announce('Ball ' + G.player.ball + ' over. Bonus ' + fmt(c.total) + '. Score ' + fmt(G.player.score)); break;
       case 'over': if (!demo) { announce('Game over. Final score ' + fmt(c.score)); gameOverFlow(c); } else setTimeout(() => demo && startDemo(), 1500); break;
       case 'tilt': effects.push({ k: 'tilt', t: now() }); break;
@@ -698,7 +712,7 @@ window.__game = {
   viewScreen(x, y, h = 0) { return view.toScreen(x, y, h); },
   viewScale(x, y) { const a = view.toScreen(x, y), b = view.toScreen(x + 100, y); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 100; },
   coach() { return { active: coach.active, step: coach.step, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen }; },
-  setToday(d) { setToday(d); return todayKey(); },
+  setToday(d) { setToday(d); if (screens.current === 'title') screens.title(); return todayKey(); },
   startDaily() { app.startDaily(); return G.daily; },
   audioList() { return audioList(); },
   audioRender(name, seconds, wantWav, intensity, vol) { return audioRender(name, seconds, wantWav, intensity, vol); },

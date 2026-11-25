@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, CX } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, mystery, WIZARD, LOCK_RAMPS } from '../src/js/sim/rules.js';
+import { makeRng } from '../src/js/sim/rng.js';
 import { buildLamps, lampStates, CALM } from '../src/js/sim/lamps.js';
 import { addBall, step, createWorld } from '../src/js/sim/physics.js';
 
@@ -271,6 +272,82 @@ export const tests = [
         const after = JSON.stringify({ s: A.player.score, r: A.f.ramps, t: A.f.towerLevel, x: A.player.bonusX, b: A.f.boilUntil, sv: A.ball.saveUntil });
         t.expect(before !== after, 'AC19 draw #' + i + ' applies an effect even in Expert+multiball+5x+Boil');
       }
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W1-P-N04 & CD-WF6-02
+  {
+    name: 'W1-P-N04 mulberry32 state() continues the exact PRNG sequence across save/restore',
+    node: true,
+    async run(t) {
+      const a = makeRng(424242);
+      const first = Array.from({ length: 12 }, () => a.next());
+      const savedState = a.state();
+      t.expect(Number.isInteger(savedState) && savedState >= 0 && savedState <= 0xffffffff, 'state() returns uint32: ' + savedState);
+      const b = makeRng(savedState);
+      const contA = Array.from({ length: 20 }, () => a.next());
+      const contB = Array.from({ length: 20 }, () => b.next());
+      t.equal(contB, contA, 'restored PRNG matches bit-for-bit continuation');
+      t.expect(contB[0] !== first[0] || contB[1] !== first[1], 'continuation differs from Ball 1 prefix');
+    },
+  },
+  {
+    name: 'W1-P-N04 single-use Continue consumes resume past serve cue (CD-WF6-02), restores PRNG continuation, saves next ball, and expires stale daily resumes',
+    viewports: ['desktop'],
+    async run(t) {
+      const readRes = () => t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-pinball:resume')));
+      await t.page.evaluate(() => localStorage.clear());
+      await t.reload();
+      await t.game('setToday', '2026-11-14');
+      // Capture Ball 1's initial mystery sequence for this daily seed
+      await t.game('startDaily');
+      await t.game('pause');
+      const b1Seq = await t.page.evaluate(() => [0, 1, 2, 3, 4].map(() => window.__game.act('award')));
+      // Start fresh on the same daily date, advance RNG, then drain Ball 1 to save Ball 2 resume
+      await t.game('startDaily');
+      await t.game('pause');
+      for (let i = 0; i < 7; i++) await t.game('act', 'award');
+      await t.game('setState', { player: { score: 25000 }, ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      const s2 = await t.state();
+      t.equal([s2.scene, s2.player.ball], ['game', 2], 'Ball 2 served');
+      const saved2 = await readRes();
+      t.expect(saved2 && saved2.daily === '2026-11-14' && Number.isInteger(saved2.rng) && [0, 1, 2].includes(saved2.skillLane), 'Ball 2 resume stores daily, uint32 rng state, and skillLane: ' + JSON.stringify({ daily: saved2 && saved2.daily, rng: saved2 && saved2.rng, skillLane: saved2 && saved2.skillLane }));
+      // Record expected uninterrupted Ball 2 mystery draws before reloading
+      const expectedB2Seq = await t.page.evaluate(() => [0, 1, 2, 3, 4].map(() => window.__game.act('award')));
+
+      // Reload on same date -> Continue is offered -> click Continue
+      await t.reload();
+      await t.game('setToday', '2026-11-14');
+      t.expect(await t.page.$('#b-continue') != null, 'Continue offered on same daily date');
+      await t.page.click('#b-continue');
+      await t.waitFrames(6);
+      await t.game('pause');
+      await t.game('step', 10);
+      // CD-WF6-02: resume must stay null even after routeCues() processes the resumed serve cue
+      t.equal(await readRes(), null, 'resume stays cleared after Continue and serve cue processing (CD-WF6-02)');
+      const resumedState = await t.state();
+      t.equal([resumedState.player.ball, resumedState.ball.skillLane], [2, saved2.skillLane], 'resumed Ball 2 preserves exact ball & skillLane');
+      const resumedB2Seq = await t.page.evaluate(() => [0, 1, 2, 3, 4].map(() => window.__game.act('award')));
+      t.equal(resumedB2Seq, expectedB2Seq, 'resumed Ball 2 replays exact PRNG continuation');
+      t.expect(resumedB2Seq.join() !== b1Seq.join(), 'resumed Ball 2 does not reset to Ball 1 RNG sequence');
+
+      // Reload mid-Ball 2 -> Continue must NOT be offered again (no infinite save-scumming)
+      await t.reload();
+      await t.game('setToday', '2026-11-14');
+      t.equal(await t.page.$('#b-continue'), null, 'no second Continue after reloading mid-Ball 2');
+
+      // Start fresh, drain Ball 1 -> Ball 2 saved -> advance date to 2026-11-15 -> stale daily resume must expire
+      await t.game('startDaily');
+      await t.game('pause');
+      await t.game('setState', { player: { score: 12000 }, ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      t.expect((await readRes()).daily === '2026-11-14', 'fresh daily Ball 2 saved for 2026-11-14');
+      await t.reload();
+      await t.game('setToday', '2026-11-15');
+      t.equal(await t.page.$('#b-continue'), null, 'stale daily resume (2026-11-14 on 2026-11-15) is expired and not offered (CD-WF6-02)');
+      await t.page.evaluate(() => localStorage.clear());
     },
   },
 ];

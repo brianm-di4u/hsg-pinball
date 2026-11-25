@@ -122,15 +122,24 @@ export function addScore(initials, score, difficulty = 'standard', balls = 3) {
 
 // the game in progress, written at each ball start so a reload or crash can offer Continue
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
-export function loadResume() {
+export function loadResume(today = todayKey()) {
   const r = store.get('resume', null);
   if (!isObj(r) || r.v !== 1 || !isObj(r.player) || !isObj(r.features)) return null;
   const p = r.player;
   if (![3, 5].includes(p.ballsPerGame) || !Number.isInteger(p.ball) || p.ball < 1 || p.ball > p.ballsPerGame) return null;
   if (typeof p.score !== 'number' || !Number.isFinite(p.score) || p.score < 0) return null;
-  return { v: 1, practice: r.practice === true, difficulty: pick(r.difficulty, DIFFICULTIES, 'standard'), daily: typeof r.daily === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.daily) ? r.daily : null, player: p, features: r.features };
+  const daily = typeof r.daily === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.daily) ? r.daily : null;
+  if (daily && daily !== today) return null;   // CD-WF6-02: expire stale daily resume from an earlier date
+  const rng = Number.isInteger(r.rng) && r.rng >= 0 && r.rng <= 0xffffffff ? r.rng : null;
+  const skillLane = [0, 1, 2].includes(r.skillLane) ? r.skillLane : null;
+  return { v: 1, practice: r.practice === true, difficulty: pick(r.difficulty, DIFFICULTIES, 'standard'), daily, rng, skillLane, player: p, features: r.features };
 }
-export function saveResume(player, features, practice, difficulty = 'standard', daily = null) { return store.set('resume', { v: 1, practice: !!practice, difficulty, daily, player, features }); }
+export function saveResume(player, features, practice, difficulty = 'standard', daily = null, rng = null, skillLane = null) {
+  const rec = { v: 1, practice: !!practice, difficulty, daily, player, features };
+  if (Number.isInteger(rng) && rng >= 0 && rng <= 0xffffffff) rec.rng = rng;
+  if ([0, 1, 2].includes(skillLane)) rec.skillLane = skillLane;
+  return store.set('resume', rec);
+}
 export function clearResume() { return store.set('resume', null); }
 
 // ------------------------------------------------------------------------------------------------- records (S3-01)
