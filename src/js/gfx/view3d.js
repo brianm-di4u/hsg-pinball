@@ -545,7 +545,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // flippers
   const flipperObjs = T.flippers.map((f) => {
     let o = place('flipper', f.x, f.y, 0, f.rest, 1000);
-    if (o) o.scale.set(1000 * (f.len + f.r1) / 82, 1000, 1000);  // the model's tip edge is at 82 mm; the bat's tip centre is f.len
+    if (o && f.side === 'R') o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') n.material.map = decals.flipperR; });   // it lies the other way round: its lettering is turned to read
     if (!o) {
       o = new THREE.Group();
       const shp = new THREE.Shape(); const n = 16;
@@ -972,7 +972,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       return n;
     },
     /** For tests: how far the lane gate's flap is open (radians), and which parts of the scoop and the saucer there are, which hole wears a picture, how bright the lock's lamps and their light are, and the colours of the wire and the ramp's mouth. */
-    hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])) }; },
+    hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])) }; },
     nameInfo() { return { visible: nameSprite.visible, name: nameShown, opacity: nameSprite.material.opacity, height: nameSprite.scale.y }; },
     highlightInfo() { return { rims: ballPool.filter((B) => B.rim.visible).length, ghosts: ballPool.reduce((n, B) => n + B.ghosts.filter((g) => g.visible).length, 0), floorDark: pfDark.value }; },
     /** 'full' (default framing) or a close view {x, y, z, dist, pitch, yaw} in table mm and radians (review captures, attract). */
@@ -1242,11 +1242,19 @@ function makeDecals(THREE) {
     g.fillStyle = '#ffd877'; for (let i = 0; i < 7; i++) { const x = 18 + i * 37; g.beginPath(); g.moveTo(x, h / 2); g.lineTo(x + 16, 10); g.lineTo(x + 32, h / 2); g.lineTo(x + 16, h - 10); g.closePath(); g.fill(); }
     g.fillStyle = '#d4af37'; g.fillRect(0, 0, w, 6); g.fillRect(0, h - 6, w, 6);
   });
-  const flipper = tex(256, 64, (g, w, h) => {
-    g.fillStyle = '#ece6da'; g.fillRect(0, 0, w, h);
-    g.strokeStyle = '#c9a050'; g.lineWidth = 4; g.strokeRect(10, 8, w - 20, h - 16);
-    g.fillStyle = '#a9432c'; g.font = '900 26px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('SPA CITY', w / 2, h / 2 + 1);
-  });
+  // the bat from above, pivot to the left, as its UVs lie: a gold line inside its own tapered edge, and the name between the pivot and the tip
+  const bat = (turn) => {
+    const t = tex(512, 128, (g, w, h) => {
+      const k = w / 106.5, at = (mm) => (mm + 13) * k;   // table mm along the bat, from its pivot
+      g.fillStyle = '#ece6da'; g.fillRect(0, 0, w, h);
+      const lean = Math.acos((13 - 6.5) / 87), edge = 3.4;
+      g.strokeStyle = '#c9a050'; g.lineWidth = 6; g.beginPath(); g.arc(at(0), h / 2, (13 - edge) * k, lean, -lean); g.arc(at(87), h / 2, (6.5 - edge) * k, -lean, lean); g.closePath(); g.stroke();
+      g.save(); g.translate(at(44), h / 2); if (turn) g.rotate(Math.PI);
+      g.fillStyle = '#a9432c'; g.font = '900 46px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('SPA CITY', 0, 3, 64 * k); g.restore();
+    });
+    t.flipY = false; return t;
+  };
+  const flipper = bat(false), flipperR = bat(true);
   const slingArt = (base, accent) => tex(256, 256, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, w, h); gr.addColorStop(0, base); gr.addColorStop(1, accent); g.fillStyle = gr; g.fillRect(0, 0, w, h);
     g.strokeStyle = 'rgba(255,236,190,0.85)'; g.lineWidth = 3;
@@ -1256,5 +1264,5 @@ function makeDecals(THREE) {
     g.strokeStyle = '#d4af37'; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10);
   });
   const sling = { L: slingArt('#ff7a5c', '#a02a1a'), R: slingArt('#3fbfb5', '#1a5f66') };
-  return { cap, sign, spinner, flipper, sling };
+  return { cap, sign, spinner, flipper, flipperR, sling };
 }

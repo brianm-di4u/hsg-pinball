@@ -5,7 +5,7 @@
 #   - one GLB per model: <out>/<name>.glb, transforms applied; origin as noted per model
 #   - materials are solid Principled BSDF colours (sRGB hex from research/town-content.md), no image textures
 #   - names the code drives: glass_lit, glass_dark, neon_turquoise, neon_coral, sign_panel, bumper_body,
-#     bumper_cap (top face UV disc 0..1), flipper_body, flipper_rubber, spinner_plate (UV 0..1 both faces)
+#     bumper_cap (top face UV disc 0..1), flipper_body (planar UV 0..1 from above), flipper_rubber, spinner_plate (UV 0..1 both faces)
 # After building, every GLB is re-read (JSON + binary) and checked: node names, material names, triangles, bounds.
 # Then the GLBs are re-imported into a clean scene and rendered as a contact sheet: <out>/preview.png.
 import bpy, bmesh, math, os, sys, json, struct, random
@@ -851,7 +851,8 @@ def bumper():
     lathe([(0.0200, 0.0260), (0.0245, 0.0261), (0.0250, 0.0266), (0.0250, 0.0308), (0.0246, 0.0316), (RT, 0.0320)], mt('bumper_cap'), S, uv=uv, name='cap')
 
 # ---------- 6. flipper (origin pivot centre, base on z=0, bat along +X) ----------
-def flip_outline(off, R=0.013, r=0.0065, L=0.0755, nb=28, nt=12):
+FLIP_L, FLIP_R, FLIP_TIP = 0.087, 0.013, 0.0065   # the bat the ball meets: FLIP.len, r0 and r1 in src/js/sim/table-spa-city.js (the rubber's edge is its outline)
+def flip_outline(off, R=FLIP_R, r=FLIP_TIP, L=FLIP_L, nb=28, nt=12):
     beta = PI / 2 - math.asin((R - r) / L)
     pts = [(L + (r + off) * math.cos(a), (r + off) * math.sin(a)) for a in [-beta + 2 * beta * i / nt for i in range(nt + 1)]]
     pts += [((R + off) * math.cos(a), (R + off) * math.sin(a)) for a in [beta + (2 * PI - 2 * beta) * i / nb for i in range(nb + 1)]]
@@ -859,7 +860,9 @@ def flip_outline(off, R=0.013, r=0.0065, L=0.0755, nb=28, nt=12):
 
 def flipper():
     prof = [(-0.0011, 0.0), (-0.0005, 0.0006), (-0.0005, 0.0024), (-0.0013, 0.0028), (-0.0013, 0.0072), (-0.0005, 0.0076), (-0.0005, 0.0094), (-0.0011, 0.0100)]
-    loft([[(x, y, z) for x, y in flip_outline(d)] for d, z in prof], mt('flipper_body'), 'body')
+    d0 = max(d for d, _ in prof)                                                   # the body at its widest fills the UV square, seen from above
+    uv = lambda co: ((co.x + FLIP_R + d0) / (FLIP_L + FLIP_R + FLIP_TIP + 2 * d0), (co.y + FLIP_R + d0) / (2 * (FLIP_R + d0)))
+    loft([[(x, y, z) for x, y in flip_outline(d)] for d, z in prof], mt('flipper_body'), 'body', uv=uv)
     rub = [(-0.0014, 0.0029), (-0.0004, 0.0029), (-0.00012, 0.0035), (0.0, 0.0050), (-0.00012, 0.0065), (-0.0004, 0.0071), (-0.0014, 0.0071)]
     loft([[(x, y, z) for x, y in flip_outline(d)] for d, z in rub], mt('flipper_rubber'), 'rubber', caps=(False, False), closed=True)
     lathe([(0.0043, 0.0098), (0.0043, 0.0104), (0.0037, 0.0110)], mt('chrome'), 32, name='pivot_cap')
@@ -898,6 +901,7 @@ MODELS = [('bh_superior', bh_superior, 5000), ('bh_hale', bh_hale, 5000), ('bh_m
           ('arlington', arlington, 6000), ('vapors', vapors, 6000), ('bumper', bumper, 2000),
           ('flipper', flipper, 2000), ('spinner', spinner, 1000)]
 AO_MODELS = {'bh_superior', 'bh_hale', 'bh_maurice', 'bh_fordyce', 'bh_quapaw', 'bh_ozark', 'bh_buckstaff', 'bh_lamar', 'arlington', 'vapors'}
+UV_PARTS = {'bumper': 'bumper_cap', 'spinner': 'spinner_plate', 'vapors': 'sign_panel', 'flipper': 'flipper_body'}   # the game's code puts a picture on these: they must carry UVs that fill 0..1
 NO_AO = {'glass_lit', 'glass_dark', 'neon_turquoise', 'neon_coral', 'sign_panel', 'skylight_cobalt', 'skylight_amber'}
 
 def add_ao(ob, h=0.0032, floor=0.5):
@@ -950,7 +954,7 @@ def glb_info(path):
         st = bv.get('byteStride', 4 * n); base = bv.get('byteOffset', 0) + a.get('byteOffset', 0)
         return [struct.unpack_from('<%df' % n, binc, base + i * st) for i in range(a['count'])]
     mats = [m.get('name') for m in js.get('materials', [])]
-    info = {'nodes': [], 'materials': mats, 'images': len(js.get('images', [])), 'tris': 0, 'uv': {}, 'warn': [], 'color0': False}
+    info = {'nodes': [], 'materials': mats, 'images': len(js.get('images', [])), 'tris': 0, 'uv': {}, 'warn': [], 'fail': [], 'color0': False}
     lo, hi = [1e9] * 3, [-1e9] * 3
     for n in js['nodes']:
         t = n.get('translation', [0, 0, 0])
@@ -963,7 +967,7 @@ def glb_info(path):
             for k in range(3): lo[k] = min(lo[k], pa['min'][k] + t[k]); hi[k] = max(hi[k], pa['max'][k] + t[k])
             mn = mats[p['material']] if 'material' in p else None
             if 'COLOR_0' in p['attributes']: info['color0'] = True
-            if 'TEXCOORD_0' in p['attributes'] and mn in ('bumper_cap', 'spinner_plate', 'sign_panel'):
+            if 'TEXCOORD_0' in p['attributes'] and mn in UV_PARTS.values():
                 uv = vec(p['attributes']['TEXCOORD_0'])
                 info['uv'][mn] = [round(min(u for u, _ in uv), 3), round(max(u for u, _ in uv), 3), round(min(w for _, w in uv), 3), round(max(w for _, w in uv), 3)]
     # glTF is +Y up: Blender X = x, Y = -z, Z = y
@@ -978,6 +982,9 @@ def verify():
         p = os.path.join(OUT, name + '.glb')
         if not os.path.exists(p): continue
         i = glb_info(p); i['budget'] = budget; rep[name] = i
+        part = UV_PARTS.get(name)
+        if part and part not in i['uv']: i['fail'].append('%s has no UVs' % part)
+        elif part and any(abs(a - b) > 0.02 for a, b in zip(i['uv'][part], (0, 1, 0, 1))): i['fail'].append('%s: its UVs do not fill 0..1: %s' % (part, i['uv'][part]))
         print('VERIFY', name, json.dumps(i))
     return rep
 
@@ -1043,7 +1050,8 @@ def shoot(path, target, w, h, persp=None, ortho=None):
 
 if __name__ == '__main__':
     build()
-    verify()
+    bad = ['%s: %s' % (name, f) for name, i in verify().items() for f in i['fail']]
+    if bad: print('\n'.join('FAILED ' + b for b in bad)); sys.exit(1)
     if not NO_PREVIEW:
         stage()
         shoot(os.path.join(OUT, 'preview.png'), (0.0, 0.014, 0.006), 2000, 1250, persp=(0.70, 52, -12, 80))

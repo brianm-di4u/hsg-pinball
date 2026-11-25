@@ -6,8 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { compileTable } from '../src/js/sim/table.js';
+import { spec } from '../src/js/sim/table-spa-city.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const T = compileTable(spec);
 const read = (...p) => fs.readFileSync(path.join(GAME, ...p), 'utf8');
 const shot = async (t, name) => { const d = path.resolve(GAME, 'screenshots', 'w2-b04', t.viewport); fs.mkdirSync(d, { recursive: true }); await t.page.screenshot({ path: path.join(d, name + '.png') }); };
 const still = async (t, seed = 5, o = {}) => { await t.waitIdle(30000); await t.game('applySettings', { motion: 'full', tipsSeen: true }); await t.game('newGame', { seed, ...o }); await t.game('pause'); await t.game('step', 241); };
@@ -317,4 +320,53 @@ export const artTests = [
   },
 ];
 
-export const tests = [...lifeTests, ...tierTests, ...artTests];
+/** A model in art-src/models: its nodes, each with its parts (material, uv or not, points [x, y, z] in mm, z up, and uvs). */
+function model(name) {
+  const b = fs.readFileSync(path.join(GAME, 'art-src', 'models', name + '.glb')), n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n)), bin = b.subarray(28 + n);
+  const vec = (i) => { const a = j.accessors[i], v = j.bufferViews[a.bufferView], k = { VEC2: 2, VEC3: 3 }[a.type]; return Array.from({ length: a.count }, (_, q) => Array.from({ length: k }, (_, c) => bin.readFloatLE((v.byteOffset || 0) + (a.byteOffset || 0) + q * (v.byteStride || 4 * k) + 4 * c))); };
+  const nodes = Object.fromEntries(j.nodes.filter((q) => q.mesh != null).map((q) => [q.name, { at: q.translation || [0, 0, 0], parts: j.meshes[q.mesh].primitives.map((p) => ({ mat: j.materials[p.material].name, pts: vec(p.attributes.POSITION).map(([x, y, z]) => { const t = q.translation || [0, 0, 0]; return [(x + t[0]) * 1000, -(z + t[2]) * 1000, (y + t[1]) * 1000]; }), uv: p.attributes.TEXCOORD_0 == null ? null : vec(p.attributes.TEXCOORD_0) })) }]));
+  const span = (pts) => [0, 1, 2].map((k) => [Math.min(...pts.map((p) => p[k])), Math.max(...pts.map((p) => p[k]))]);
+  return { nodes, span: (...names) => span((names.length ? names : Object.keys(nodes)).flatMap((q) => nodes[q].parts.flatMap((p) => p.pts))) };
+}
+const near = (a, b, e) => Math.abs(a - b) <= e;
+
+export const rigTests = [
+  // ------------------------------------------------------------------------------------------------------ W3-S5-01
+  {
+    name: 'W3-S5-01 the flipper model is the bat the ball meets, to its tip and its heel, and its body carries a flat picture from above; every part that wears a picture has its UVs',
+    node: true,
+    async run(t) {
+      const f = T.flippers[0], m = model('flipper'), [x, y, z] = m.span();
+      t.expect(near(x[0], -f.r0, 0.02) && near(x[1], f.len + f.r1, 0.02) && near(y[0], -f.r0, 0.03) && near(y[1], f.r0, 0.03) && near(z[0], 0, 0.001), `the model ${[x, y, z].map((q) => q.map((v) => v.toFixed(2)).join(' to '))}; the bat -${f.r0} to ${f.len + f.r1}, ${f.r0} either side`);
+      const body = m.nodes.flipper.parts.find((p) => p.mat === 'flipper_body'), rubber = m.nodes.flipper.parts.find((p) => p.mat === 'flipper_rubber');
+      // its outline is the physics outline: every point of the rubber inside the capsule of the two circles, and its edge on it
+      const inside = (px, py) => { const b = (f.r0 - f.r1) / f.len, a = Math.sqrt(1 - b * b), yy = Math.abs(py), k = a * px - b * yy; return k < 0 ? Math.hypot(px, yy) - f.r0 : k > a * f.len ? Math.hypot(px - f.len, yy) - f.r1 : a * yy + b * px - f.r0; };
+      const out = Math.max(...rubber.pts.map((p) => inside(p[0], p[1])));
+      t.expect(out < 0.02 && out > -0.1, 'the rubber\'s edge is the bat\'s: ' + out.toFixed(3) + ' mm');
+      t.expect(!!body.uv, 'the body has UVs');
+      const sx = [Math.min(...body.pts.map((p) => p[0])), Math.max(...body.pts.map((p) => p[0]))], sy = [Math.min(...body.pts.map((p) => p[1])), Math.max(...body.pts.map((p) => p[1]))];
+      t.expect(body.pts.every((p, i) => near(body.uv[i][0], (p[0] - sx[0]) / (sx[1] - sx[0]), 0.002) && near(1 - body.uv[i][1], (p[1] - sy[0]) / (sy[1] - sy[0]), 0.005)), 'a flat projection from above that fills 0 to 1');
+      for (const [name, part] of [['bumper', 'bumper_cap'], ['spinner', 'spinner_plate'], ['vapors', 'sign_panel']]) t.expect(Object.values(model(name).nodes).some((q) => q.parts.some((p) => p.mat === part && p.uv)), part + ' has UVs');
+      const toys = read('art-src', 'blender', 'toys.py');
+      t.expect(/'flipper': 'flipper_body'/.test(toys) && /sys\.exit\(1\)/.test(toys), 'toys.py checks it and fails without it');
+    },
+  },
+  {
+    name: 'W3-S5-01 in the game the flippers are drawn at one scale, reach as far as they play and no further, and each has the lettering that reads its way up',
+    async run(t) {
+      await still(t);
+      const f = (await t.game('hardwareInfo')).flippers;
+      t.equal(f.map((q) => q.scale.map((v) => +v.toFixed(3))), [[1000, 1000, 1000], [1000, 1000, 1000]], 'scale');
+      t.equal(f.map((q) => q.decal), ['L', 'R'], 'lettering');
+      for (const F of T.flippers) {
+        const at = (d, e = 0.7) => { const px = F.x + Math.cos(F.rest) * d, py = F.y + Math.sin(F.rest) * d; return t.game('solidPoints', [px - e, py - e, 2], [px + e, py + e, 9]); };
+        t.expect(await at(F.len + F.r1 - 0.4) > 0 && await at(F.len + F.r1 + 1.6) === 0, F.side + ': the tip\'s edge');
+        t.expect(await at(-F.r0 + 0.4) > 0 && await at(-F.r0 - 1.6) === 0, F.side + ': the heel');
+      }
+      await shot(t, 'w3-s5-01-flippers');
+      for (const [side, x] of [['l', 185], ['r', 300]]) { await t.game('act', 'camera', { x, y: 105, dist: 190, pitch: 0.32, yaw: 0 }); await t.waitFrames(3); await shot(t, 'w3-s5-01-flipper-' + side); }
+    },
+  },
+];
+
+export const tests = [...lifeTests, ...tierTests, ...artTests, ...rigTests];
