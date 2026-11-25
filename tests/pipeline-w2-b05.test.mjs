@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...p) => fs.readFileSync(path.join(GAME, ...p), 'utf8');
 
-/** How many times the page has asked for each of its packs. */
-const asked = (t) => t.page.evaluate(() => Object.fromEntries(['art.js', 'models.js', 'three-r186.min.js'].map((f) => [f, performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/' + f)).length])));
+/** How many times the page has asked for each of its packs, as scripts on the page or as downloads (a second script of a file it holds need not be one). */
+const asked = (t) => t.page.evaluate(() => Object.fromEntries(['art.js', 'models.js', 'three-r186.min.js'].map((f) => [f, Math.max(document.querySelectorAll(`script[src$="/${f}"]`).length, performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/' + f)).length)])));
 const FLAT = { 'art.js': 1, 'models.js': 0, 'three-r186.min.js': 0 }, ALL = { 'art.js': 1, 'models.js': 1, 'three-r186.min.js': 1 };
 const seen = (t, v) => t.page.waitForFunction((q) => document.body.dataset.view === q && document.getElementById('boot-strip').hidden, v, { timeout: 30000 });
 const flatPlayer = () => { if (!localStorage.getItem('hsg-pinball:settings')) localStorage.setItem('hsg-pinball:settings', JSON.stringify({ v: 1, tier: '2d', motion: 'reduced' })); };   // a visitor whose saved Quality is Flat 2D
@@ -54,7 +54,12 @@ export const loadTests = [
       await t.waitIdle(8000);
       t.equal(await asked(t), FLAT, 'a saved Flat 2D boots without them');
       const settle = async () => { await t.game('newGame', { balls: 3, seed: 5 }); await t.game('pause'); await t.game('step', 1); await t.waitFrames(12); return (await t.state()).gfx.memory.geometries; };
+      let give; const held = new Promise((res) => { give = res; });
+      await t.page.route(/\/assets\/models\.js$/, async (route) => { await held; await route.continue(); });
       await t.game('applySettings', { tier: 'high' });
+      await t.page.waitForFunction(() => !!window.THREE, null, { timeout: 20000 }); await t.waitFrames(60);
+      t.equal(await t.page.evaluate(() => [document.body.dataset.view, document.getElementById('boot-strip').hidden, document.getElementById('boot-strip').style.getPropertyValue('--p')]), ['2d', false, '17%'], 'three.js is here and the models are not: the flat table, the line at one of three, and nothing being built');
+      give();
       await seen(t, '3d');
       t.equal(await asked(t), ALL, 'picked: each is downloaded once');
       t.equal(await t.page.evaluate(() => Object.keys(window.__PB_MODELS).length), 14, 'every model');
