@@ -52,13 +52,18 @@ export function buildLamps() {
   return L;
 }
 
-/** 0..1 brightness for every lamp, plus `blink` flags. t is the render time (s) for blinking. */
-export function lampStates(G, lamps, t) {
+// Reduced motion: nothing blinks or sweeps. A lamp that would blink is steady at full, one with nothing to say sits at `idle`. Where a
+// blink was all that set "the one now" apart from "already done", the done one steps back (`won`, `done`) or the next one waits at `next`.
+export const CALM = { idle: 0.12, next: 0.5, won: 0.5, done: 0.25 };
+
+/** 0..1 brightness for every lamp. t is the render time (s) for blinking; with `reduced` (reduced motion) no lamp depends on t. */
+export function lampStates(G, lamps, t, reduced = false) {
   const f = G.f, m = G.mode, mb = G.mb, out = {};
-  const fast = (Math.floor(t * 6) % 2) ? 1 : 0.15, slow = (Math.floor(t * 2.5) % 2) ? 1 : 0.2;  // ≤ 3 Hz
+  const fast = reduced || (Math.floor(t * 6) % 2) ? 1 : 0.15, slow = reduced || (Math.floor(t * 2.5) % 2) ? 1 : 0.2;  // ≤ 3 Hz
   const set = (n, v) => { out[n] = v; };
   for (const l of lamps) out[l.name] = 0;
-  if (G.lampShow) return showStates(G, lamps, t);
+  if (reduced && (G.scene === 'attract' || G.scene === 'over')) { for (const l of lamps) out[l.name] = CALM.idle; return out; }
+  if (G.lampShow && !reduced) return showStates(G, lamps, t);   // under reduced motion the live objectives stay up instead
   if (G.scene === 'attract' || G.scene === 'over') return showStates({ lampShow: { name: 'attract' } }, lamps, t);
   // arrows
   const modeShots = m ? { derby: ['arrowRamp', 'arrowOrbit', 'arrowReserve'], tower: ['arrowRamp'], tub: m.data.want === 'L' ? ['arrowOrbit'] : m.data.want === 'R' ? ['arrowRamp', 'arrowReserve'] : ['arrowRamp', 'arrowOrbit', 'arrowReserve'], coaster: ['arrowOrbit'], raid: m.phase === 2 ? ['arrowVapors'] : [], soak: [] }[m.id] : [];
@@ -71,14 +76,14 @@ export function lampStates(G, lamps, t) {
   if (vaporsReady && (f.wizardLit || f.grandSoakLit || f.ebLit)) set('arrowVapors', fast);
   else if (vaporsReady) set('arrowVapors', slow);
   if (!m && !mb && !out.arrowRamp) set('arrowRamp', 0.25);
-  for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock']) if (out[n] < 0.35) out[n] = 0.35;   // every shot stays readable
+  for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock']) if (out[n] < 0.35) out[n] = reduced ? CALM.idle : 0.35;   // every shot stays readable
   // progress
   for (let i = 0; i < 3; i++) set('tower' + i, i < f.towerLevel ? 1 : i === f.towerLevel ? ((f.ramps % 3) ? slow * 0.6 : 0) : 0);
-  for (let i = 0; i < 3; i++) set('lockLamp' + i, i < f.locks ? 1 : (f.lockLit && i === f.locks) ? slow : 0);
+  for (let i = 0; i < 3; i++) set('lockLamp' + i, i < f.locks ? 1 : (f.lockLit && i === f.locks) ? (reduced ? CALM.next : slow) : 0);
   for (let i = 0; i < 3; i++) set('fifth' + i, f.ebLit ? fast : (f.fifth >= (i + 1) * 100 ? 1 : 0));
   BATHHOUSES.forEach((b, i) => {
     let v = f.row[i] ? 1 : 0;
-    if (m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1)) && m.lit.includes(i)) v = fast;
+    if (m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1))) { if (m.lit.includes(i)) v = fast; else if (reduced && v) v = CALM.done; }
     if (mb && mb.kind === 'soak') v = mb.hit[i] ? 0.25 : fast;
     set('bh' + b, v);
   });
@@ -87,7 +92,7 @@ export function lampStates(G, lamps, t) {
   ['S', 'P', 'A'].forEach((k, i) => set('lane' + k, offering && G.ball.skillLane === i ? 0.55 + 0.45 * fast : f.spa[i] ? (offering ? 0.12 : 1) : 0));
   for (let k = 2; k <= 5; k++) set('bonus' + k + 'x', G.player.bonusX >= k ? 1 : 0);
   set('shootAgain', G.player.extraBalls > 0 ? 1 : (G.t < G.ball.saveUntil ? slow : 0));
-  MODES.forEach((_, i) => set('mode' + i, mb && mb.kind === 'valley' ? (Math.floor(t * 2.5 + i * 0.5) % 2 ? 1 : 0.3) : m && m.i === i ? fast : f.modesWon[i] ? 1 : f.modesPlayed[i] ? 0.45 : (!m && !mb && i === nextModeIndex(f)) ? slow * 0.5 : 0));
+  MODES.forEach((_, i) => set('mode' + i, mb && mb.kind === 'valley' ? (reduced || Math.floor(t * 2.5 + i * 0.5) % 2 ? 1 : 0.3) : m && m.i === i ? fast : f.modesWon[i] ? (reduced && m ? CALM.won : 1) : f.modesPlayed[i] ? (reduced ? CALM.done : 0.45) : (!m && !mb && i === nextModeIndex(f)) ? slow * 0.5 : 0));
   set('wizard', f.wizardLit ? fast : (mb && mb.kind === 'valley') ? 1 : 0);
   set('extraBall', f.ebLit ? fast : 0);
   set('grandSoak', f.grandSoakLit ? fast : (mb && mb.kind === 'soak') ? 1 : 0);

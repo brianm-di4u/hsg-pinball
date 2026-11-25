@@ -135,6 +135,7 @@ const dmdCanvas = $('#dmd'), dmdCtx = dmdCanvas.getContext('2d');
 function sizeDMD() {
   const r = dmdCanvas.getBoundingClientRect(), d = Math.min(window.devicePixelRatio || 1, 2);
   dmdCanvas.width = Math.max(128, Math.round(r.width * d)); dmdCanvas.height = Math.max(32, Math.round(r.height * d));
+  lastDots = null;   // sizing a canvas clears it: paint the dots again even if none of them changes (a still display would stay blank)
 }
 
 // ------------------------------------------------------------------------------------------------- game control
@@ -559,12 +560,12 @@ function frame(ts) {
 
 function render(alpha, still = false) {
   const t = now();
-  const lampOn = lampStates(G, LAMPS, t);
+  const reduced = reducedMotion(), lampOn = lampStates(G, LAMPS, t, reduced);
   const interp = interpolated(alpha);
   if (view && !still) drawn++;
-  if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced: reducedMotion(), highlight: app.settings.ballGlow, rim: app.settings.litRim, debug: qs.get('debug') === 'physics' });
+  if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, highlight: app.settings.ballGlow, rim: app.settings.litRim, debug: qs.get('debug') === 'physics' });
   while (effects.length && t - effects[0].t > 2) effects.shift();
-  dmd.frame(t * 1000, dmdBase);
+  dmd.frame(t * 1000, dmdBase, reduced);
   // repaint the dot canvas only when a dot changed (4,096 dots is real work on a phone)
   if (!lastDots || lastDots.length !== dmd.buf.length || dmd.buf.some((v, i) => v !== lastDots[i]) || dmdCanvas.width !== lastDmdW) {
     paintDMD(dmdCtx, dmd, dmdCanvas.width, dmdCanvas.height);
@@ -605,7 +606,7 @@ window.__game = {
   getState() {
     const s = gameState(G);
     s.paused = paused || this.paused; s.demo = demo; s.view = view ? view.kind : null; s.tier = view && view.tier ? view.tier : null; s.gfx = view && view.info ? view.info() : null;
-    s.lamps = lampStates(G, LAMPS, now()); s.lampShow = G.lampShow ? G.lampShow.name : null; s.dmd = { text: dmd.cur ? dmd.cur.text : null, sub: dmd.cur ? dmd.cur.sub : null, queue: dmd.queue.map((q) => q.text), line: demo ? null : statusLine() };
+    s.lamps = lampStates(G, LAMPS, now(), reducedMotion()); s.lampShow = G.lampShow ? G.lampShow.name : null; s.dmd = { text: dmd.cur ? dmd.cur.text : null, sub: dmd.cur ? dmd.cur.sub : null, queue: dmd.queue.map((q) => q.text), line: demo ? null : statusLine() };
     s.newerSave = newerSave(); s.screen = screens.current; s.settings = { ...app.settings }; s.reduced = reducedMotion(); s.timeScale = timeScale; s.scores = loadScores(app.scoresBalls()); s.frame = frameNo; s.drawn = drawn; s.resting = demoResting(performance.now());
     s.audio = { dips: audio.dips, ctx: !!audio.ctx, state: audio.ctx ? audio.ctx.state : null, hold: audio.hold, played: [...audio.played], audible: [...audio.audible], demoPlayed: [...audio.demoPlayed], pans: { ...audio.pans }, roll: { ...audio.roll }, charge: { ...audio.charge }, ...audioNow() };
     return s;

@@ -30,6 +30,7 @@ export class DMD {
     this.queue = [];      // pending callouts
     this.cur = null;      // the callout on screen
     this.t = 0;
+    this.still = false;   // reduced motion: callouts are static frames (set by frame)
     this.art = {};        // id → Uint8Array(40×32) of 0–3 dot levels (dithered paintings for mode intros)
   }
   clear() { this.buf.fill(0); }
@@ -76,9 +77,9 @@ export class DMD {
     return w ? 400 + 28 * (w + 40) : 0;
   }
 
-  /** Compose one frame. base(dmd) draws the idle screen (score, ball, mode). */
-  frame(now, base) {
-    this.t = now;
+  /** Compose one frame. base(dmd) draws the idle screen (score, ball, mode). `reduced` (reduced motion) holds every callout still. */
+  frame(now, base, reduced = false) {
+    this.t = now; this.still = reduced;
     this.clear();
     if (this.cur) {
       if (this.cur.start == null) this.cur.start = now;
@@ -95,23 +96,25 @@ export class DMD {
     if (kind === 'reels') return this.reels(c, age);
     if (kind === 'derby') return this.derby(c, age);
     const blink = ['jackpot', 'multiball', 'wizard', 'eb', 'skill', 'row'].includes(kind);
-    if (blink && Math.floor(age / 120) % 2 === 0 && age < 700) this.rect(0, 0, DW, DH, 2);
-    if (kind === 'boil') for (let i = 0; i < 18; i++) { const x = (i * 37 + 11) % DW, y = DH - 1 - ((age / 30 + i * 13) % DH); this.px(x, y, 1); this.px(x + 1, y, 1); }
-    if (kind === 'tower') { const h = Math.min(30, age / 25); for (let y = 0; y < h; y++) { this.px(4, DH - 1 - y, 1); this.px(8, DH - 1 - y, 1); if (y % 4 === 0) for (let x = 4; x <= 8; x++) this.px(x, DH - 1 - y, 1); } }
+    if (blink && (this.still || (Math.floor(age / 200) % 2 === 0 && age < 700))) this.rect(0, 0, DW, DH, 2);   // 2.5 Hz at most (the limit is 3); steady under reduced motion
+    const at = this.still ? 0 : age;
+    if (kind === 'boil') for (let i = 0; i < 18; i++) { const x = (i * 37 + 11) % DW, y = DH - 1 - ((at / 30 + i * 13) % DH); this.px(x, y, 1); this.px(x + 1, y, 1); }
+    if (kind === 'tower') { const h = this.still ? 30 : Math.min(30, age / 25); for (let y = 0; y < h; y++) { this.px(4, DH - 1 - y, 1); this.px(8, DH - 1 - y, 1); if (y % 4 === 0) for (let x = 4; x <= 8; x++) this.px(x, DH - 1 - y, 1); } }
     const art = (kind === 'mode' || kind === 'multiball' || kind === 'wizard') && this.art[a.id || kind];
     if (art) {
       // painting on the left (slides in), title and goal wrapped on the right
       // title (one or two lines) on the right, the objective as one scrolling line under it, the art on the left
       const lines = DMD.wrap(c.text || '', 14).slice(0, 2);
+      const w = textWidth(c.sub || ''), room = DW - 44, rows = this.still && w > room;
       let y = lines.length > 1 ? 2 : 6;
-      for (const l of lines) { this.text(l, 44, y, 1, 3); y += 9; }
-      if (c.sub) {
-        const w = textWidth(c.sub), room = DW - 44;
+      if (rows) this.rows(lines, DMD.wrap(c.sub, 14), c, age, blink, (s, yy, v) => this.text(s, 44, yy, 1, v));
+      else for (const l of lines) { this.text(l, 44, y, 1, 3); y += 9; }
+      if (c.sub && !rows) {
         const off2 = w <= room ? 0 : Math.max(0, (age - 500) / 30) % (w + 30);
         this.text(c.sub, 44 - Math.round(off2), y + 3, 1, 2);
       }
       for (let yy = 0; yy < DH; yy++) for (let x = 0; x < 43; x++) this.buf[yy * DW + x] = 0;   // keep scrolled text out of the art
-      const off = Math.max(0, 40 - Math.floor(age / 8));
+      const off = this.still ? 0 : Math.max(0, 40 - Math.floor(age / 8));
       for (let yy = 0; yy < 32; yy++) for (let x = 0; x < 40; x++) { const v = art[yy * 40 + x]; if (v) this.px(x - off, yy, v); }
       return;
     }
@@ -119,6 +122,13 @@ export class DMD {
     const title = c.text || '';
     const big = textWidth(title, 2) <= DW - 4;
     const subLines = c.sub ? DMD.wrap(c.sub, 21) : [];
+    if (this.still && this.scrollMs(c)) {   // the text would scroll: set it out in rows
+      const framed = blink || kind === 'mode';
+      if (!big) return this.rows(DMD.wrap(title, 21).slice(0, 2), subLines, c, age, framed, (s, y, v) => this.center(s, y, 1, v));
+      this.center(title, framed ? 2 : 1, 2, 3);
+      this.page(subLines, framed ? 1 : 2, c, age).forEach((l, i) => this.center(l, (framed ? 21 : 17) + i * 8, 1, 2));
+      return;
+    }
     if (big) {
       const y = subLines.length ? 2 : 9;
       this.center(title, y, 2, 3);
@@ -130,6 +140,17 @@ export class DMD {
       for (const l of tl) { if (textWidth(l) > DW - 2) this.scrollLine(l, y, age); else this.center(l, y, 1, 3); y += 10; }
       if (subLines.length) this.scrollLine(subLines.join(' '), y + 2, age);
     }
+  }
+  /** Reduced motion: title and sub lines in whole rows, four to the display (three inside a frame); what is left over waits for its own page. */
+  rows(title, sub, c, age, framed, put) {
+    const per = framed ? 3 : 4, y0 = framed ? 3 : 1, pitch = framed ? 9 : 8;
+    title.forEach((l, i) => put(l, y0 + i * pitch, 3));
+    this.page(sub, per - title.length, c, age).forEach((l, i) => put(l, y0 + (title.length + i) * pitch, 2));
+  }
+  /** The lines of the page that is up: the callout's time is shared evenly between its pages. */
+  page(lines, per, c, age) {
+    const n = Math.ceil(lines.length / per), p = Math.max(0, Math.min(n - 1, Math.floor((age / (c.ms || 1500)) * n)));
+    return lines.slice(p * per, (p + 1) * per);
   }
   scrollLine(s, y, age) {
     const w = textWidth(s);
@@ -148,10 +169,10 @@ export class DMD {
     for (let r = 0; r < 3; r++) {
       const x = 4 + r * 18, stopAt = 500 + r * 250;
       this.rect(x - 1, 1, 16, 16, 1);
-      const s = age < stopAt ? names[Math.floor(age / 60 + r * 2) % names.length] : reels[r];
+      const s = !this.still && age < stopAt ? names[Math.floor(age / 60 + r * 2) % names.length] : reels[r];
       sym[s](x, 2);
     }
-    if (age > 1000) { const lines = DMD.wrap(c.sub || '', 11); lines.slice(0, 2).forEach((l, i) => this.text(l, 60, 3 + i * 9, 1, 3)); }
+    if (this.still || age > 1000) { const lines = DMD.wrap(c.sub || '', 11); lines.slice(0, 2).forEach((l, i) => this.text(l, 60, 3 + i * 9, 1, 3)); }
     else this.text('THE VAPORS', 60, 7, 1, 2);
     this.text(c.text === 'THE VAPORS' ? 'MYSTERY' : '', 60, 23, 1, 1);
   }

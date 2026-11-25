@@ -228,7 +228,7 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
 }
 /* the shortest phones in landscape (568 x 320): Menu, the speaker and Launch stack in the narrow column, so the gaps close up to keep them on screen */
 @media (max-height: 340px) and (min-aspect-ratio: 4 / 5) { .side { gap: 2px; } .buttons { gap: 3px; } }
-body.reduced *, body.reduced *::before { animation: none !important; transition: none !important; }
+body.reduced *, body.reduced *::before, body.reduced *::after { animation: none !important; transition: none !important; }
 
 /* review close-ups: the table canvas takes the whole window */
 body.closeup .glass, body.closeup .side { display: none; }
