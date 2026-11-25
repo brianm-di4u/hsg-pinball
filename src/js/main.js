@@ -40,7 +40,7 @@ const app = {
 let G = createGame(T, { seed: TEST ? 1 : (Date.now() & 0xffff) });
 let beat = [];   // the high-score table of the game being played, best first: the display shows the next score to pass (S3-13)
 let demo = true, bot = null, paused = false, acc = 0, lastNow = performance.now(), timeScale = 1, slowUntil = 0;
-let renderClock = null, clockBase = 0, view = null, view2d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0;
+let renderClock = null, clockBase = 0, view = null, view2d = null, view3d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0;
 // The attract demo is a live game: it rests (no sim, no redraw, the last picture stays up) while the player reads a menu, under
 // reduced motion, and once nobody has touched the page for DEMO_REST_MS. Any key, tap or pointer movement wakes it. (S6-09)
 const DEMO_REST_MS = 30000;
@@ -105,26 +105,52 @@ async function whenQuiet(maxMs = 30000) { const t0 = performance.now(); while (!
 async function upgradeTo3D() {
   const want = qs.get('tier') || app.settings.tier;
   if (want === '2d') return;
+  if (gl.lost) { gl.back = true; return; }   // it is built when the context comes back
+  if (view3d) { show3D(); return; }
+  const losses = gl.losses;
   upgrading = true; bootLoaded = 0; boot3d = 0; $('#boot-strip').hidden = false;
   try { await buildAndSwap(want, startLoads()); } finally { upgrading = false; $('#boot-strip').hidden = true; }
+  if (gl.losses !== losses && !view3d) await backTo3D();   // the context went while this was building
 }
+// The 3D table is built once (one renderer on its canvas) and kept while the flat one shows; a change of Quality back to a 3D tier takes it again (W3-P-N01).
+function show3D() {
+  view = view3d;
+  if (!view3d.setTier(app.settings.tier)) resize();   // a change of tier sizes it; if there is none, the table may have been resized behind the flat one
+  render(Math.min(1, acc / TICK));   // drawn once before it is shown, at its own size
+  document.body.dataset.view = '3d';
+}
+// The system can take the WebGL context away (a phone short of memory, a driver restart). The flat table takes over at once and the game goes on. When the
+// context comes back the 3D table is built again behind it, if it was the one showing; a page that keeps losing it stays flat until the player picks a tier.
+const gl = { lost: false, losses: 0, back: false, most: 3 };
+const backTo3D = () => (gl.back && !gl.lost && gl.losses <= gl.most && !upgrading ? upgradeTo3D() : null);
+canvasGL.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();   // without this the browser never gives it back
+  gl.lost = true; gl.losses++; gl.back = upgrading || (!!view3d && view === view3d);
+  if (!view3d) return;
+  if (view === view3d) { view3d.hide(); view = view2d; document.body.dataset.view = '2d'; }
+  view3d.dispose(); view3d = null;
+});
+canvasGL.addEventListener('webglcontextrestored', () => { gl.lost = false; backTo3D(); });
 async function buildAndSwap(want, loads) {
   await loads;
   if (!probeGL()) return;
-  let v3 = null;
+  let v3 = null; const losses = gl.losses;
   try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, reducedMotion, gate: whenQuiet, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) { console.error('3D view failed, using 2D', e); return; }   // an error, so tests catch it
-  const r = tableEl.getBoundingClientRect(); v3.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, v3.maxRatio())); await v3.warm();
+  const size = () => { const r = tableEl.getBoundingClientRect(); return [r.width, r.height, Math.min(window.devicePixelRatio || 1, v3.maxRatio())]; }, at = size();
+  v3.resize(...at); await v3.warm();
   await whenQuiet();
-  // a player who chose the flat table while this was building keeps it
-  if (!qs.get('tier') && app.settings.tier === '2d') { v3.hide(); return; }
-  if (app.settings.tier !== 'auto' && v3.tier !== app.settings.tier && !qs.get('tier')) v3.setTier(app.settings.tier);
-  view = v3;
+  if (gl.losses !== losses) { v3.dispose(); return; }
+  view3d = v3;
   // the governor's last step: software GL still too slow at Low → the flat 2D table
   // the governor stepped a tier: with Automatic quality, remember where it landed so the next visit starts there
   v3.onTier = (name) => { if (app.settings.tier === 'auto' && app.settings.tierLearned !== name) { app.settings.tierLearned = name; saveSettings(app.settings); } };
   v3.canStepUp = () => app.settings.tier === 'auto';   // a tier the player picked is theirs: the governor does not raise it
   v3.onTooSlow = () => { if (app.settings.tier === 'auto') { v3.hide(); view = view2d; document.body.dataset.view = '2d'; } };
-  resize();
+  // a player who chose the flat table while this was building keeps it
+  if (!qs.get('tier') && app.settings.tier === '2d') { v3.hide(); return; }
+  view = v3;
+  const retiered = app.settings.tier !== 'auto' && !qs.get('tier') && v3.setTier(app.settings.tier);   // a tier picked while it was building (this sizes it)
+  if (!retiered && size().some((q, i) => q !== at[i])) resize();   // sized once already: again only if the table's size changed meanwhile
   render(Math.min(1, acc / TICK));   // draw the 3D table once before it is shown: no empty frame
   document.body.dataset.view = '3d';
 }

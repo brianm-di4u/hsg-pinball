@@ -179,7 +179,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#07060c');
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envRT = pmrem.fromScene(new THREE.RoomEnvironment(), 0.04);
+  const room = new THREE.RoomEnvironment(), envRT = pmrem.fromScene(room, 0.04);
+  room.dispose(); pmrem.dispose();   // baked once: only the picture it made is kept (W3-S5-02)
   scene.environment = envRT.texture;
   scene.environmentIntensity = 0.32;
 
@@ -678,6 +679,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const pnl = new THREE.Mesh(new THREE.PlaneGeometry(w, h), panelMat); pnl.position.copy(P(x, y, z)); pnl.lookAt(P(W / 2, 520, 0)); pnl.layers.set(1); scene.add(pnl);
   }
   let cubeAge = 1e9, cubeDone = false;
+  // three filters the reflection into a target of its own for the ball's material and never lets that go: it is reached through the material
+  function freeCube() { const env = renderer.properties.get(M.ball).envMap; if (env && env.renderTarget) env.renderTarget.dispose(); cubeRT.dispose(); }
   const moodState = { key: 'none', t0: 0, fromC: new THREE.Color('#9fb4ff'), fromK: 1.35, fromH: 0.42 };
 
   // ------------------------------------------------------------------------------------------- balls
@@ -837,15 +840,22 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   }
 
   // ------------------------------------------------------------------------------------------- post
-  let composer = null, bloom = null, rtW = 1, rtH = 1;
+  let composer = null, bloom = null, rtW = 1, rtH = 1, postTier = '', posts = 0;   // posts: how often the chain was built, for tests
+  // the composer frees its own two targets and nothing of its passes: the bloom pass alone holds eleven more and seven materials (W3-P-N01, W3-S5-02)
+  function freePost() {
+    if (!composer) return;
+    for (const p of composer.passes) p.dispose();
+    composer.dispose(); composer = bloom = null;
+  }
   function buildPost() {
-    if (composer) { composer.dispose?.(); composer = null; }
     renderer.shadowMap.enabled = Q.shadow > 0;
     key.castShadow = Q.shadow > 0;
     if (Q.shadow) {
       key.shadow.mapSize.set(Q.shadow, Q.shadow); key.shadow.bias = -0.0005; key.shadow.normalBias = 0.8; key.shadow.radius = 3;
       const sc = key.shadow.camera; sc.left = -420; sc.right = 420; sc.top = 720; sc.bottom = -720; sc.near = 600; sc.far = 3400; sc.updateProjectionMatrix();
     }
+    if (postTier === tierName) { if (composer) composer.setSize(rtW, rtH); return; }   // a new size only: its targets are resized, its shaders stay
+    freePost(); posts++; postTier = tierName;
     if (!Q.bloom) return;
     const rt = new THREE.WebGLRenderTarget(rtW, rtH, { type: THREE.HalfFloatType, samples: Q.msaa });
     composer = new THREE.EffectComposer(renderer, rt);
@@ -862,7 +872,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     kind: '3d',
     get tier() { return tierName; },
     /** What a test can read of the picture's cost and the flash: point lights in the scene, and the glow sprite that stands in for a flasher. */
-    info: () => ({ tier: tierName, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count } }),
+    info: () => ({ tier: tierName, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, posts, memory: { ...renderer.info.memory } }),
     maxRatio: () => Q.ratio,
     busy: () => false,
     resize(w, h, ratio) {
@@ -875,15 +885,32 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       layoutLabels(w);
       buildPost();
     },
+    /** Change the quality tier; true if it changed (and the view was sized again, with its buffers). */
     setTier(name) {
       if (name === 'auto') name = autoTier();
-      if (!TIERS[name] || name === tierName) return;
+      if (!TIERS[name] || name === tierName) return false;
       tierName = name; Q = TIERS[name]; gov.settle();
       applyLights(); applyMaterials();
-      buildPost();
       window.dispatchEvent(new Event('resize'));
+      return true;
     },
     hide() { canvas.style.visibility = 'hidden'; },
+    /** Free everything this view holds on the GPU (W3-P-N01). The canvas keeps its context, so a new view can be made on it; this one is not drawn again. */
+    dispose() {
+      freeCube();   // while the ball's material still knows its reflection
+      const geos = new Set(), mats = new Set([...Object.values(M), pfMat, pfLow]), texs = new Set([...Object.values(nameTex), ...Object.values(decals).flatMap((d) => (d.isTexture ? d : Object.values(d)))]);
+      for (const root of [scene, ...Object.values(models)]) if (root) root.traverse((o) => {
+        if (o.geometry) geos.add(o.geometry);
+        for (const m of [].concat(o.material || [])) mats.add(m);
+        if (o.isInstancedMesh) o.dispose();
+      });
+      for (const m of mats) { for (const v of Object.values(m)) if (v && v.isTexture) texs.add(v); m.dispose(); }
+      for (const g of geos) g.dispose();
+      for (const x of texs) x.dispose();
+      freePost();
+      key.shadow.dispose(); envRT.dispose();
+      renderer.dispose();
+    },
     /** Compile the shaders before the first frame, off the main thread where the browser can, so the swap from the first view does not stall. */
     async warm() {
       // Draw the table once into the hidden canvas, a few parts at a time with the page getting a turn in between: the first draw of each
