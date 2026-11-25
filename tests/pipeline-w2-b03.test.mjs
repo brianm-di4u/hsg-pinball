@@ -1,14 +1,18 @@
 // Pipeline wave 2, batch W2-B03: what stands on the table is where the ball meets it. W2-S3-02: the inner guides stand on flanges near the width a
 // ball stops at, the Arlington's hidden wall is the hotel's own footprint, and no keyline is painted for a wall nobody sees.
+// W2-S5-09: the Mountain Tower's crown is clear of the wire's ties, and the ramp's mouth and the Arlington's lane are framed in gold, amber and light.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, CX } from '../src/js/sim/table-spa-city.js';
 import { LAYER, BALL_R, K, createWorld, addBall, step as simStep } from '../src/js/sim/physics.js';
 import { buildLamps } from '../src/js/sim/lamps.js';
 import { paintPlayfield } from '../src/js/gfx/playfield.js';
-import { flanges, FLANGE } from '../src/js/gfx/hardware.js';
+import { flanges, FLANGE, wireTies, TOWER_WINDOW, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP, wireBrackets, pathOf, pathZ, TOYS } from '../src/js/gfx/hardware.js';
+import { cameraFor, seenOnFloor } from '../src/js/gfx/camera.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const T = compileTable(spec), L = buildLamps();
@@ -124,6 +128,120 @@ export const tests = [
       t.equal(await count([228, 706, -1], [257, 723, 26]), 0, 'nothing in the lock lane');
       await shot(t, 'w2-s3-02-play');
       for (const [name, cam] of [['lock', { x: 242, y: 735, dist: 260, pitch: 0.6, yaw: 0 }], ['spa', { x: 396, y: 960, dist: 340, pitch: 0.5, yaw: 0 }], ['vapors', { x: 150, y: 570, dist: 300, pitch: 0.6, yaw: 0.2 }], ['pond', { x: 242, y: 800, dist: 300, pitch: 0.2, yaw: 0 }]]) { await t.game('act', 'camera', cam); await t.waitFrames(3); await shot(t, 'w2-s3-02-close-' + name); }
+    },
+  },
+  // ------------------------------------------------------------------------------------------------------ W2-S5-09
+  {
+    name: 'W2-S5-09 no tie or bracket of the wire is seen within 12 mm of the Mountain Tower, at any level and in any canvas; elsewhere the rails are tied as before',
+    node: true,
+    async run(t) {
+      const ties = wireTies(T), wire = pathOf(T, LAYER.WIRE), D = TOYS.tower, seenAt = seenOnFloor;
+      const line = ({ a, b }, n = 24) => Array.from({ length: n + 1 }, (_, i) => a.map((v, k) => v + ((b[k] - v) * i) / n));
+      t.expect(ties.length >= 8, ties.length + ' ties');
+      for (const q of ties) { const [x, y, z] = q.a.map((v, k) => (v + q.b[k]) / 2); t.expect(Math.abs(pathZ(wire, x, y) + 2 - z) < 0.5 && Math.abs(Math.hypot(q.b[0] - q.a[0], q.b[1] - q.a[1]) - 40) < 0.01, 'a tie lies across the wire at ' + [x, y].map(Math.round)); }
+      // the long run over the shooter lane: none beside the tower, and no other gap over 45 mm
+      const ys = ties.filter((q) => q.a[0] + q.b[0] > 2 * 490).map((q) => (q.a[1] + q.b[1]) / 2).sort((a, b) => a - b);
+      t.expect(ys.every((y) => y <= TOWER_WINDOW[0] || y >= TOWER_WINDOW[1]) && TOWER_WINDOW[0] < D.y && TOWER_WINDOW[1] > D.y + 60, 'at ' + ys);
+      t.equal(ys.filter((y, i) => i && y - ys[i - 1] > 45).length, 1, 'gaps');
+      // the tower at its tallest as a fat line from its foot to its top, seen from the play camera
+      let tie = Infinity, any = Infinity, was = Infinity;
+      for (const aspect of [0.48, 0.56, 0.62, 0.72]) {
+        const cam = cameraFor(aspect, T.width, T.height), mast = line({ a: [D.x, D.y, 0], b: [D.x, D.y, 105] }, 40).map((p) => [seenAt(p, cam), p[2] > 80 ? 14.2 : 8]);
+        const gap = (rods) => Math.min(...rods.flatMap((q) => line(q).map((p) => { const s = seenAt(p, cam); return Math.min(...mast.map(([m, r]) => Math.hypot(m[0] - s[0], m[1] - s[1]) - r - q.r)); })));
+        tie = Math.min(tie, gap(ties)); any = Math.min(any, gap([...ties, ...wireBrackets(T).filter((q) => q.b[2] > 35)]));
+        was = Math.min(was, gap([[478, 520, 52], [478, 480, 48]].map(([x, y, z]) => ({ a: [x, y, z], b: [x + 40, y, z], r: 1.1 }))));
+      }
+      t.expect(tie >= 12, 'the nearest tie is seen ' + tie.toFixed(1) + ' mm from it (the old ones: ' + was.toFixed(1) + ')');
+      t.expect(any >= 12, 'the nearest tie or bracket ' + any.toFixed(1) + ' mm');
+      t.expect(was < 8, 'the ties that were there would be found: ' + was.toFixed(1));
+    },
+  },
+  {
+    name: 'W2-S5-09 the gold posts stand on the table\'s own posts at the two mouths, inside them, and the amber lip lies across the ramp\'s mouth between its walls; move the mouth and they go with it',
+    node: true,
+    async run(t) {
+      const check = (tab, at) => {
+        const posts = entryPosts(tab);
+        t.equal(posts.map((p) => p.name), ['rampPostL', 'rampPostR', 'lockPostL', 'lockPostR'], at + 'which posts');
+        t.equal(posts.map((p) => p.lamp), [false, false, true, true], at + 'the lock\'s carry lamps');
+        for (const p of posts) {
+          const c = tab.circles.find((q) => q.name === p.name);
+          for (const q of p.rods) t.expect(q.a[0] === c.x && q.a[1] === c.y && q.b[0] === c.x && q.b[1] === c.y && q.r <= c.r, at + p.name + ' stands in its own post');
+          t.expect(p.ball[0] === c.x && p.ball[1] === c.y && ENTRY.ball <= c.r && p.ball[2] + ENTRY.ball > 2 * BALL_R, at + p.name + ' has a ball on top, over a pinball\'s height');
+          t.expect(p.rods[0].b[2] >= 20 && p.rods[1].a[2] > 9.5, at + p.name + ': its collar is over the rubber');
+        }
+        const m = rampMouth(tab), L0 = tab.circles.find((q) => q.name === 'rampPostL'), R0 = tab.circles.find((q) => q.name === 'rampPostR');
+        t.expect(Math.abs(Math.hypot(R0.x - L0.x, R0.y - L0.y) - m.width) < 0.01 && Math.hypot((L0.x + R0.x) / 2 - m.at[0], (L0.y + R0.y) / 2 - m.at[1]) < 0.01, at + 'the mouth lies between its posts: ' + m.width.toFixed(1));
+        // the lip's corners: between the walls, at least a blade off each one's line, and just over the ramp's floor
+        const px = m.dir[1], py = -m.dir[0], ramp = pathOf(tab, LAYER.RAMP), mouthWalls = ['rampBlockL', 'rampMouthR'].map((n) => tab.segs.find((s) => s.name === n));
+        for (const s of [LIP.from, LIP.to]) for (const side of [-1, 1]) {
+          const p = [m.at[0] + m.dir[0] * s + (px * side * m.lipWidth) / 2, m.at[1] + m.dir[1] * s + (py * side * m.lipWidth) / 2], d = Math.min(...mouthWalls.map((w) => toSeg(w, ...p)));
+          const within = mouthWalls.every((w) => { const u = [w.bx - w.ax, w.by - w.ay], cr = (q) => Math.sign(u[0] * (q[1] - w.ay) - u[1] * (q[0] - w.ax)); return cr(p) === cr([m.at[0] + m.dir[0] * s, m.at[1] + m.dir[1] * s]); });
+          t.expect(within && d > 1.5 && d < 8, at + 'a corner of the lip is ' + d.toFixed(1) + ' mm from a wall\'s line');
+        }
+        const z = (s) => s * Math.tan(m.slope) + LIP.lift;
+        for (const s of [LIP.from, LIP.to]) { const over = z(s) - pathZ(ramp, m.at[0] + m.dir[0] * s, m.at[1] + m.dir[1] * s); t.expect(over > 0.5 && over < 2, at + 'it lies ' + over.toFixed(2) + ' mm over the ramp, under the ball\'s curve'); }
+        return m;
+      };
+      const now = check(T, '');
+      // W1-S2-03 is to flare both mouths: the same table with the ramp 58 mm wide there and the lock's posts 4 mm out
+      const wide = { ...spec, walls: spec.walls.map((w) => (w.name === 'rampBlockL' ? { ...w, pts: [[w.pts[0][0] - 2.68, w.pts[0][1] + 1.35], ...w.pts.slice(1)] } : w.name === 'rampMouthR' ? { ...w, pts: [[w.pts[0][0] + 2.68, w.pts[0][1] - 1.35], w.pts[1]] } : w)), circles: spec.circles.map((c) => ({ rampPostL: { ...c, x: c.x - 2.68, y: c.y + 1.35 }, rampPostR: { ...c, x: c.x + 2.68, y: c.y - 1.35 }, lockPostL: { ...c, x: c.x - 4 }, lockPostR: { ...c, x: c.x + 4 } })[c.name] || c) };
+      const flared = check(compileTable(wide), 'flared: ');
+      t.expect(flared.width - now.width > 5.5 && flared.lipWidth > now.lipWidth + 3, 'and the lip is wider with it: ' + [now.lipWidth, flared.lipWidth].map((v) => v.toFixed(1)));
+    },
+  },
+  {
+    name: 'W2-S5-09 the layout check holds the posts off every label and insert and the ties off the tower, and finds one that is not',
+    node: true,
+    async run(t) {
+      const run = (dir) => { try { return { ok: true, out: execFileSync(process.execPath, ['tools/check-layout.mjs'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) }; } catch (e) { return { ok: false, out: (e.stdout || '') + (e.stderr || '') }; } };
+      const now = run(GAME); t.expect(now.ok, now.out);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'w2-b03-layout-'));
+      try {
+        fs.cpSync(path.join(GAME, 'src', 'js'), path.join(dir, 'src', 'js'), { recursive: true });
+        fs.mkdirSync(path.join(dir, 'tools')); fs.copyFileSync(path.join(GAME, 'tools', 'check-layout.mjs'), path.join(dir, 'tools', 'check-layout.mjs'));
+        fs.mkdirSync(path.join(dir, 'art-src', 'models'), { recursive: true }); for (const m of ['spinner', 'tower', 'vapors']) fs.copyFileSync(path.join(GAME, 'art-src', 'models', m + '.glb'), path.join(dir, 'art-src', 'models', m + '.glb'));
+        fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
+        for (const [file, from, to, says] of [
+          ['src/js/gfx/hardware.js', 'TOWER_WINDOW = [452, 584]', 'TOWER_WINDOW = [0, 0]', /a tie of the wire crowds the tower/],
+          ['src/js/sim/labels.js', "['THE ARLINGTON', CX, 678", "['THE ARLINGTON', CX - 14, 705", /THE ARLINGTON.* ↔ the posts at the mouths/],
+        ]) {
+          const p = path.join(dir, file), was = fs.readFileSync(p, 'utf8');
+          t.expect(was.includes(from), file + ' holds ' + from);
+          fs.writeFileSync(p, was.replace(from, to)); const r = run(dir); fs.writeFileSync(p, was);
+          t.expect(!r.ok && says.test(r.out), to + ' is found: ' + r.out.slice(0, 200));
+        }
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'W2-S5-09 in the game: the wire is darker and cooler than the gold and amber at the ramp\'s mouth; the lock\'s lamps stand warm, brighten while a lock is lit, do not blink, and go back; in both motions',
+    async run(t) {
+      await still(t);
+      const hw = () => t.game('hardwareInfo'), c = (await hw()).colors;
+      t.expect(c.wire.h > 0.55 && c.wire.h < 0.65 && c.wire.l < 0.45, 'the wire: ' + JSON.stringify(c.wire));
+      for (const n of ['gold', 'amber']) t.expect(c[n].h > 0.03 && c[n].h < 0.15 && c[n].s > 0.4, n + ': ' + JSON.stringify(c[n]));
+      const count = (lo, hi) => t.game('solidPoints', lo, hi);
+      t.expect(await count([363, 476, 24], [375, 488, 30]) > 20 && await count([409, 452, 24], [422, 465, 30]) > 20, 'a gold ball on each post at the ramp\'s mouth');
+      for (const x of [218, 267]) t.expect(await count([x - 5, 695, 16], [x + 5, 705, 24]) > 20, 'a post at the mouth of the lock, x ' + x);
+      for (const y of [480, 520, 560]) t.equal(await count([477, y - 3, 44], [479, y + 3, 60]), 0, 'no tie at ' + y);   // a tie's points are at its ends
+      for (const y of [640, 720]) t.expect(await count([516.5, y - 2, 60], [519, y + 2, 70]) > 4, 'one at ' + y);
+      const settle = async (lit) => { await t.game('setState', { features: { lockLit: lit } }); await t.page.waitForFunction((want) => { window.__game.step(1); return Math.abs(window.__game.hardwareInfo().lockLamps[0] - want) < 0.003; }, lit ? LOCK_LAMP.lit : LOCK_LAMP.standby, { timeout: 15000 }); };
+      for (const motion of ['full', 'reduced']) {
+        await t.game('applySettings', { motion });
+        await settle(false);
+        const off = (await hw()).lockLamps;
+        t.expect(off[0] > 0.5 && off[0] < 0.75 && off[1] > 0.2, motion + ': standing by ' + off);
+        await settle(true);
+        const on = await t.page.evaluate(() => { const g = window.__game, out = []; for (let i = 0; i < 150; i++) { g.step(1); out.push(g.hardwareInfo().lockLamps); } return out; });
+        const lamp = on.map((v) => v[0]);
+        t.expect(Math.min(...lamp) > 1.1 && Math.max(...lamp) - Math.min(...lamp) < 0.01, motion + ': lit and steady: ' + Math.min(...lamp) + ' to ' + Math.max(...lamp));
+        t.expect(Math.max(...on.map((v) => v[1])) > off[1] * 1.7, motion + ': and its light on the floor');
+        if (motion === 'full') await shot(t, 'w2-s5-09-lit');
+      }
+      await t.game('applySettings', { motion: 'full' }); await settle(false);
+      await shot(t, 'w2-s5-09-play');
+      for (const [name, cam] of [['mouth', { x: 400, y: 490, dist: 330, pitch: 0.6, yaw: -0.2 }], ['lock', { x: 242, y: 715, dist: 260, pitch: 0.6, yaw: 0 }], ['tower', { x: 460, y: 500, z: 40, dist: 420, pitch: 0.32, yaw: 0 }]]) { await t.game('act', 'camera', cam); await t.waitFrames(3); await shot(t, 'w2-s5-09-close-' + name); }
     },
   },
 ];

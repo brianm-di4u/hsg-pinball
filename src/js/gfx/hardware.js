@@ -103,3 +103,46 @@ export function flanges(T) {
     return { seg: s, half, a: [s.ax - ux * end, s.ay - uy * end], b: [s.bx + ux * end, s.by + uy * end], side: [[half, 0], [half, FLANGE.lip], [FLANGE.blade / 2, FLANGE.top]] };
   });
 }
+
+/** A path's points with no more than `step` mm between them. */
+export function densify(pts, step) {
+  const out = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / step));
+    for (let k = 0; k < n; k++) { const t = k / n; out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); }
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+
+// W2-S5-09: the wire's two rails are tied every ~45 mm, except beside the Mountain Tower, where its brackets leave the crown room as well.
+export const TOWER_WINDOW = [452, 584];
+export function wireTies(T) {
+  const wire = pathOf(T, LAYER.WIRE), pts = wire ? densify(wire.pts, 45) : [], rods = [];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i + 1], L = Math.hypot(x1 - x0, y1 - y0) || 1, nx = -(y1 - y0) / L, ny = (x1 - x0) / L, [x, y, z] = pts[i];
+    if (x > LANE_WALL && y > TOWER_WINDOW[0] && y < TOWER_WINDOW[1]) continue;
+    rods.push({ a: [x - nx * 20, y - ny * 20, z + 2], b: [x + nx * 20, y + ny * 20, z + 2], r: 1.1 });
+  }
+  return rods;
+}
+
+// The two posts at the mouth of the ramp and at the mouth of the Arlington's lane: a gold shaft up out of the rubber, a collar over it, and on top a
+// gold ball (the ramp) or a warm lamp (the lock). They stand on the table's own posts, by name, so they go where those go.
+export const ENTRY = { ramp: ['rampPostL', 'rampPostR'], lock: ['lockPostL', 'lockPostR'], shaft: 2.4, top: 23, collar: [16.5, 19], inset: 0.4, ball: 3.8 };
+export function entryPosts(T) {
+  return [...ENTRY.ramp, ...ENTRY.lock].map((name) => {
+    const c = T.circles.find((q) => q.name === name), r = Math.min(5, c.r - ENTRY.inset);
+    return { name, lamp: ENTRY.lock.includes(name), rods: [{ a: [c.x, c.y, 0], b: [c.x, c.y, ENTRY.top], r: ENTRY.shaft }, { a: [c.x, c.y, ENTRY.collar[0]], b: [c.x, c.y, ENTRY.collar[1]], r }], ball: [c.x, c.y, ENTRY.top + 1.5] };
+  });
+}
+// The ramp's mouth as the table has it: the middle of the line across it, the way in, how wide it is there and how steep. Its smoked-amber lip lies
+// across it just past the flap, `from` to `to` mm in, and runs up the top edges of both its walls as far as they narrow.
+export const LIP = { from: 4, to: 21, t: 1.3, lift: 1.1 };
+export function rampMouth(T) {
+  const wall = (n) => T.spec.walls.find((w) => w.name === n).pts, ramp = pathOf(T, LAYER.RAMP).pts, span = (p, q) => Math.hypot(q[0] - p[0], q[1] - p[1]), mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+  const [L0, L1] = wall('rampBlockL'), [R0, R1] = wall('rampMouthR'), a = mid(L0, R0), b = mid(L1, R1), len = span(a, b), width = span(L0, R0);
+  return { at: a, dir: [(b[0] - a[0]) / len, (b[1] - a[1]) / len], width, slope: Math.atan2(ramp[1][2] - ramp[0][2], span(ramp[0], ramp[1])), lipWidth: width + ((span(L1, R1) - width) * LIP.to) / len - 8 };
+}
+// How bright the lock's two lamps are: standing by, and while a lock is lit. Steady: they do not blink with the arrow.
+export const LOCK_LAMP = { standby: 0.62, lit: 1.2, halo: 0.5, size: 44 };

@@ -1,5 +1,6 @@
 // Layout check: every playfield label's box must stay clear of inserts (lamps), playfield walls, posts and holes, and nothing tall may be seen
-// over it: the spinner, the Mountain Tower, the Vapors and the ramp's turnaround are projected from the play camera onto the floor (W2-P-N04).
+// over it: the spinner, the Mountain Tower, the Vapors, the ramp's turnaround and the posts at the two mouths are projected from the play camera onto
+// the floor, and the tower is held clear of the wire's rails and ties (W2-P-N04, W2-S5-09).
 //   node tools/check-layout.mjs        (exit 1 on any overlap)
 import fs from 'node:fs';
 import { compileTable } from '../src/js/sim/table.js';
@@ -8,7 +9,7 @@ import { buildLamps } from '../src/js/sim/lamps.js';
 import { allLabels, labelBox, labelScale } from '../src/js/sim/labels.js';
 import { LAYER } from '../src/js/sim/physics.js';
 import { cameraFor, seenOnFloor } from '../src/js/gfx/camera.js';
-import { TOYS, pathZ, pathOf } from '../src/js/gfx/hardware.js';
+import { TOYS, pathZ, pathOf, entryPosts, wireTies, ENTRY } from '../src/js/gfx/hardware.js';
 const T = compileTable(spec), L = buildLamps();
 const local = (b, x, y) => { const dx = x - b.x, dy = y - b.y, c = Math.cos(b.angle), s = Math.sin(b.angle); return [dx * c + dy * s, -dx * s + dy * c]; };
 const hitCircle = (b, x, y, r) => { const [u, v] = local(b, x, y); const cu = Math.max(-b.hw, Math.min(b.hw, u)), cv = Math.max(-b.hh, Math.min(b.hh, v)); return Math.hypot(u - cu, v - cv) < r; };
@@ -58,6 +59,7 @@ const TALL = {
   tower: placed('tower', tower, 0, (part) => (tower.deckParts.includes(part) ? tower.deck : 1)),
   Vapors: placed('vapors', { ...vapors, x: vapors.x - (vx / vl) * vapors.back, y: vapors.y - (vy / vl) * vapors.back }, Math.atan2(vy, vx) + Math.PI / 2),
   turnaround: ribbon(bend, 0, 17.4),
+  'posts at the mouths': entryPosts(T).flatMap(({ ball: [x, y, z], rods: [, c] }) => [[c.r, c.b[2]], [ENTRY.ball, z + ENTRY.ball]].flatMap(([r, h]) => [...quad([x - r, y - r, h], [x + r, y - r, h], [x + r, y + r, h], [x - r, y + r, h]), ...quad([x - r, y, 0], [x + r, y, 0], [x + r, y, h], [x - r, y, h])])),
 };
 const bounds = (t) => [Math.min(...t.map((p) => p[0])), Math.min(...t.map((p) => p[1])), Math.max(...t.map((p) => p[0])), Math.max(...t.map((p) => p[1]))];
 const meets = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
@@ -73,10 +75,11 @@ for (const aspect of [0.48, 0.56, 0.62, 0.72]) {
     for (const lab of LABELS) for (const grown of [false, true]) { const box = corners(labelBox(lab, grown ? labelScale(0.55, lab.size, lab.cap) : 1)); if (over(flat, box)) problems.push(`${lab.text}${grown ? ' (grown)' : ''} ↔ the ${name}, from the play camera`); }
     for (const l of L) if (over(flat, ringOf(l.x, l.y, l.size * 0.85))) problems.push(`the ${name} covers insert ${l.name}, from the play camera`);
   }
-  // the tower beside the wire's rails: a gap at least as wide as a rail
-  const rails = T.segs.filter((s) => s.mask === LAYER.WIRE).flatMap((s) => [3, 15].map((dz) => seen([[s.ax, s.ay, pathZ(wire, s.ax, s.ay) + dz], [s.bx, s.by, pathZ(wire, s.bx, s.by) + dz]])));
-  const hit = rails.some(([a, b]) => { const n = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3)); for (let i = 0; i <= n; i++) { const x = a[0] + ((b[0] - a[0]) * i) / n, y = a[1] + ((b[1] - a[1]) * i) / n; if (over(shown.tower, ringOf(x, y, 1.7 + 2))) return true; } return false; });
-  if (hit) problems.push('the tower is seen over the wire');
+  // the tower beside the wire: a gap at least as wide as a rail from its rails, and 10 mm from the ties between them
+  const rails = T.segs.filter((s) => s.mask === LAYER.WIRE).flatMap((s) => [3, 15].map((dz) => seen([[s.ax, s.ay, pathZ(wire, s.ax, s.ay) + dz], [s.bx, s.by, pathZ(wire, s.bx, s.by) + dz]]))), ties = wireTies(T).map((q) => seen([q.a, q.b]));
+  const near = (lines, r) => lines.some(([a, b]) => { const n = Math.max(2, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3)); for (let i = 0; i <= n; i++) { const x = a[0] + ((b[0] - a[0]) * i) / n, y = a[1] + ((b[1] - a[1]) * i) / n; if (over(shown.tower, ringOf(x, y, r))) return true; } return false; });
+  if (near(rails, 1.7 + 2)) problems.push('the tower is seen over the wire');
+  if (near(ties, 1.1 + 10)) problems.push('a tie of the wire crowds the tower');
 }
 const uniq = [...new Set(problems)];
 if (uniq.length) { console.log(uniq.join('\n')); process.exitCode = 1; } else console.log(`check-layout: ${LABELS.length} labels, at printed size and fully grown, clear of inserts, walls, posts and holes, and of the spinner, the tower, the Vapors and the ramp from the play camera`);
