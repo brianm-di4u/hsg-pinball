@@ -3,7 +3,7 @@
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
-import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, LADDER, MODES, nextModeIndex, BONUS_STEP } from './sim/rules.js';
+import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP } from './sim/rules.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
 import { FACTS, ATTRACT_FACTS } from './sim/facts.js';
@@ -51,7 +51,16 @@ const prev = new Map();
 let lastDots = null, lastDmdW = 0;
 const uiCache = {};
 const touchChip = () => matchMedia('(max-aspect-ratio: 4 / 5)').matches;   // the phone-portrait score plate
-const setText = (sel, v) => { if (uiCache[sel] !== v) { uiCache[sel] = v; $(sel).textContent = v; } };
+const setText = (sel, v) => { if (uiCache[sel] === v) return false; uiCache[sel] = v; $(sel).textContent = v; return true; };
+// The phone-portrait score and status line are never cut off (W5-S3-01): a line too long for its place is set smaller, measured when its text or the layout changes.
+const FIT = ['#score', '#modeline'];
+function fitLine(sel) {
+  const el = $(sel);
+  el.style.fontSize = '';
+  if (!touchChip()) return;
+  for (let k = 0; k < 6 && el.scrollWidth > el.clientWidth; k++) el.style.fontSize = (parseFloat(getComputedStyle(el).fontSize) * Math.min(0.97, el.clientWidth / el.scrollWidth)).toFixed(2) + 'px';
+}
+const setLine = (sel, v) => { if (setText(sel, v)) fitLine(sel); };
 const dmd = new DMD();
 const effects = [];   // flashes, steam, shake → the view
 
@@ -124,6 +133,7 @@ function resize() {
   if (view && view.kind === '3d') view.resize(r.width, r.height, ratio);
   view2d.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2));
   sizeDMD();
+  FIT.forEach(fitLine);
 }
 window.addEventListener('resize', resize);
 
@@ -213,6 +223,7 @@ app.applySettings = (s) => {
   setVolumes({ sound: app.settings.sound, music: app.settings.music, ambience: app.settings.ambience, volume: app.settings.volume, sfxVol: app.settings.sfxVol, musicVol: app.settings.musicVol });
   document.documentElement.style.setProperty('--text-scale', app.settings.textScale);
   document.body.classList.toggle('reduced', reducedMotion());
+  if ('textScale' in s) resize();   // the phone header grows with the text: the table and the fitted lines follow
   if ('keys' in s) { applyKeys(app.settings.keys); paintKeyText(); }
   if (tierChanged && view && view.kind === '3d') { if (s.tier === '2d') { view.hide(); view = view2d; } else view.setTier(s.tier); }
   else if (tierChanged && view === view2d && s.tier !== '2d' && !upgrading) upgradeTo3D();
@@ -504,6 +515,14 @@ function statusLine() {
   else if (beat.length && Math.floor(now() / 3) % 2) line = beatLine(p.score) || line;
   return line;
 }
+// the status line on a phone in portrait (W5-S3-01): the ball save first, then the mode and its clock and the multiball; with neither, the wins and tower, and what the Vapors serves next
+const MB_SHORT = { arlington: 'Arlington', soak: 'Grand Soak', valley: 'Valley' };
+function statusPill(save, running, ladder) {
+  const f = G.f, on = running ? [running] : [];   // running: the mode, or the multiball when there is no mode
+  if (G.mode && G.mb) on.push(MB_SHORT[G.mb.kind]);
+  if (!on.length) on.push(ladder + (save ? '' : ' · Next ' + (f.wizardLit ? MB_SHORT.valley : f.grandSoakLit ? MB_SHORT.soak : f.ebLit ? 'Extra Ball' : modeShort(nextModeIndex(f)))));
+  return [save, ...on].filter(Boolean).join(' · ');
+}
 // the next score on the table above this one, or NEW BEST once the top is passed (S3-13)
 function beatLine(score) {
   if (score > beat[0].score) return 'NEW BEST';
@@ -574,19 +593,27 @@ function render(alpha, still = false) {
   // side panel: touch the DOM only when a value changes
   const p = G.player;
   const saveLeft = !demo && G.scene === 'game' && !p.tilted && G.ball.saveUntil > G.t ? ' · SAVE ' + Math.ceil(G.ball.saveUntil - G.t) + 's' : '';   // the ball save running: how long is left
-  const saveSecs = saveLeft.slice(3);   // "SAVE 7s" with no separator: on the phone plate it comes first, so the cut-off end of a long line is never the save
-  const chip = dmd.cur ? fmt(p.score) : !touchChip() ? '' : saveSecs && !G.mode ? saveSecs : G.mode ? `${G.mode.id.toUpperCase()} ${G.mode.progress | 0}/${G.mode.need} · ${Math.max(0, Math.ceil(G.mode.end - G.t))}s` : `Wins ${G.f.modesWon.reduce((a, b) => a + b, 0)}/${LADDER.wizardWins} · Tower ${G.f.towerLevel}/3`;
-  setText('#score', demo ? '' : dmd.cur || !touchChip() || !saveSecs || !G.mode ? chip : saveSecs + ' · ' + chip);
+  const wins = G.f.modesWon.reduce((x, y) => x + y, 0), ladder = `Wins ${wins}/${LADDER.wizardWins} · Tower ${G.f.towerLevel}/3`;
+  setLine('#score', demo || !(dmd.cur || touchChip()) ? '' : fmt(p.score));   // the display has the score except under a callout; on a phone in portrait the plate always has it
   setText('#ballno', demo ? 'Demo' : G.scene === 'over' ? 'Game over' : 'Ball ' + p.ball + ' of ' + p.ballsPerGame);
   const modeText = G.mode ? `${G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : (G.mode.progress | 0) + '/' + G.mode.need} · ${Math.max(0, Math.ceil(G.mode.end - G.t))}s` : G.mb ? { arlington: 'Arlington Multiball', soak: 'Grand Soak Multiball', valley: 'Valley of the Vapors' }[G.mb.kind] : '';   // fact: raid
-  setText('#modeline', demo ? '' : (modeText || `Wins ${G.f.modesWon.reduce((a, b) => a + b, 0)}/${LADDER.wizardWins} · Tower ${G.f.towerLevel}/3`) + saveLeft);
+  setLine('#modeline', demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), modeText, ladder) : (modeText || ladder) + saveLeft);
   // the callout banner on the table (P-N01): the display's line and the running mode, where the eye already is; not in the demo, not under a first-game tip, and off when the player turns it off
   const showCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden && !!(dmd.cur || modeText);
   setText('#co-t', showCo && dmd.cur ? dmd.cur.text || '' : ''); setText('#co-s', showCo && dmd.cur ? String(dmd.cur.sub || '') : ''); setText('#co-m', showCo ? modeText : '');
   if (showCo !== uiCache.callout) { uiCache.callout = showCo; $('#callout').hidden = !showCo; }
-  const showLaunch = !demo && !paused && G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150);
+  const showLaunch = !demo && !paused && launchReady(G);   // only for a served ball: never over the right flipper's thumb while the table plunges a saved, kicked back or multiball ball (W5-S3-01)
   const mg = demo ? '' : G.f.modesPlayed.map((p, i) => ((G.mode && G.mode.i === i) || (G.mb && G.mb.kind === 'valley') ? 'on' : G.f.modesWon[i] ? 'won' : p ? 'played' : !G.mode && !G.mb && i === nextModeIndex(G.f) ? 'next' : '')).join(',');
   if (mg !== uiCache.mg) { uiCache.mg = mg; const cls = mg.split(','); document.querySelectorAll('#modegrid li').forEach((li, i) => { li.className = cls[i] || ''; }); }
+  // the wins bar under the modes, with a notch at the win that lights the extra ball: filled once that has been given, or the game's extra balls are used up (W5-S3-01)
+  const eb = !demo && (G.f.ebLitByModes || p.eb >= EB_CAP), won = demo ? 0 : Math.min(wins, LADDER.wizardWins), wb = demo ? '' : won + (eb ? 'e' : '');
+  if (wb !== uiCache.wb) {
+    uiCache.wb = wb;
+    const grid = $('#modegrid');
+    grid.style.setProperty('--wins', won / LADDER.wizardWins); grid.style.setProperty('--eb', LADDER.ebWins / LADDER.wizardWins);
+    grid.classList.toggle('eb-done', eb);
+    grid.setAttribute('aria-label', demo ? 'Modes' : `Modes: ${won} of ${LADDER.wizardWins} wins` + (eb ? '' : `, extra ball at ${LADDER.ebWins}`));
+  }
   if (showLaunch !== uiCache.launch) { $('#b-launch').classList.toggle('ready', showLaunch); uiCache.launch = showLaunch; }
   const pw = (G.w.plunger.pull / G.w.plunger.maxPull).toFixed(2);
   const lit = showLaunch && G.ball.inLane ? G.ball.skillLane : -1;   // the lane the skill shot is lit on: its mark on the Launch bar turns gold

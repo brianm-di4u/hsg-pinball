@@ -96,7 +96,7 @@ function resetPlayer(G) {
     ramps: 0, towerLevel: 0, lockLit: false, locks: 0, fifth: 0, spins: 0, ebLit: false, modesPlayed: [0, 0, 0, 0, 0, 0],
     modesWon: [0, 0, 0, 0, 0, 0], nextMode: 0, wizardLit: false, ebLitByModes: false, bathsTotal: 0, orbits: 0, round: 0,
     boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0] };   // this game's tallies, for the records and goals (progress.js)
-  G.ball = { saveUntil: 0, saving: false, saveWarned: 0, launched: false, skillLane: -1, skillUntil: 0, inLane: false, kicks: [],
+  G.ball = { saveUntil: 0, saving: false, saveWarned: 0, launched: false, skillLane: -1, skillUntil: 0, inLane: false, fed: false, kicks: [],
     lastMajor: { t: -10, side: '' }, combo: 0, switches: 0, searchAt: 0, kb: { outL: 0, outR: 0 } };
   G.mode = null;
   G.mb = null;
@@ -146,7 +146,7 @@ function serve(G) {
   G.w.dead = false;
   G.player.tilted = false; G.player.warnings = 0; G.player.bob = 0;
   const b = addBall(G.w, SHOOTER.x, SHOOTER.y);
-  G.ball.inLane = true; G.ball.launched = false; G.ball.switches = 0;
+  G.ball.inLane = true; G.ball.launched = false; G.ball.fed = false; G.ball.switches = 0;   // fed: the table has put a ball in the lane since this serve
   G.ball.skillLane = G.rng.int(3);
   G.ball.lastMajor = { t: -10, side: '' }; G.ball.combo = 0;   // S3-10: a new ball starts with no combo window open
   G.ball.saveUntil = 0; G.ball.saving = false; G.ball.saveWarned = 0; G.ball.kb = { outL: 0, outR: 0 };
@@ -173,6 +173,7 @@ function autoLaunch(G, delay = 0.7, strength = 0.82) {
     return null;
   }
   const b = addBall(G.w, SHOOTER.x, SHOOTER.y);
+  G.ball.fed = true;
   after(G, delay, () => { autoPlunge(G.w, strength); sound(G, 'plunger', 1, SHOOTER.x); });
   return b;
 }
@@ -282,8 +283,10 @@ function perTick(G) {
   if (G.mode) tickMode(G);
   if (G.mb) tickMultiball(G);
   if (G.lampShow && G.t > G.lampShow.until) G.lampShow = null;
-  // a tilted table plunges any ball left resting in the shooter lane, so every ball can drain
-  if (p.tilted && G.w.plunger.vel === 0 && !G.w.plunger.holding && G.w.balls.some((b) => inShooter(b) && b.still > 0.5)) autoPlunge(G.w, 0.85);
+  // a tilted table plunges any ball left resting in the shooter lane, so every ball can drain; and the table plunges again a ball it fed
+  // that came back to rest there, which the player has no plunger for (a safety net: an automatic launch clears the lane)
+  const restFor = p.tilted ? 0.5 : sv.fed && !sv.inLane ? 4 : Infinity;
+  if (G.w.plunger.vel === 0 && !G.w.plunger.holding && G.w.balls.some((b) => inShooter(b) && b.still > restFor)) autoPlunge(G.w, 0.85);
   // ball search: everything still for 5 s outside a saucer or the shooter lane
   const free = G.w.balls.filter((b) => !b.held);
   // (a held flipper means the player is cradling: never search then)
@@ -783,8 +786,12 @@ export function flipper(G, side, down, at) {
   if (!down && G.scene === 'game') sound(G, 'flipDown', 1, flipX(G, side));
 }
 
+// The plunger is the player's only while a served ball, the only one on the table, waits in the shooter lane: a saved, kicked back or
+// multiball ball in the lane is plunged by the table (W5-S3-01). The Launch button shows on the same rule.
+export const launchReady = (G) => G.ball.inLane && G.w.balls.length === 1 && G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150);
+
 export function plunger(G, holding) {
-  if (G.scene !== 'game') return;
+  if (G.scene !== 'game' || (holding && !launchReady(G))) return;
   const was = G.w.plunger.holding;
   setPlunger(G.w, holding);
   if (!holding && was) sound(G, 'plunger', 1, SHOOTER.x);

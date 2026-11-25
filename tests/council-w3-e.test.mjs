@@ -238,7 +238,8 @@ export const tests = [
       }
       await t.game('act', 'endMode', false);
       await t.game('act', 'multiball', 'soak'); await t.waitFrames(3);
-      t.expect((await line()).startsWith('Grand Soak Multiball'), 'Grand Soak says what it is: ' + await line());
+      const gs = await line();   // on a phone in portrait the ball save leads the line (W5-S3-01)
+      t.expect((t.viewport === 'mobile' ? gs.replace(/^SAVE [0-9]+s · /, '') : gs).startsWith('Grand Soak Multiball'), 'Grand Soak says what it is: ' + gs);
       await t.checkLayout();
     },
   },

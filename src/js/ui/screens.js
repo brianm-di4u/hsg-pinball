@@ -284,7 +284,7 @@ export function createScreens(root, app) {
             <div class="hp hp-b" id="hp-b" role="tabpanel" aria-labelledby="ht-b">
             <h3>Modes at the Vapors</h3>
             <ol class="modes">${MODES.map((m) => `<li><b>${esc(m.name)}</b>: ${esc(m.goal.toLowerCase())}</li>`).join('')}</ol>
-            <p>Win two to light an extra ball and win four to light the wizard mode, <b>Valley of the Vapors</b>. A mode you lose pays a smaller bonus. Finish it and the round goes up: the modes ask a little more and pay a little more.</p>
+            <p>Win two to light an extra ball and win four to light the wizard mode, <b>Valley of the Vapors</b>. A mode you lose pays a smaller bonus. Finish it and the round goes up: the modes ask a little more and pay a little more. The bar under the modes counts your wins, and its notch is the extra ball.</p>
             <h3>Scoring</h3>
             <ul id="help-scoring">
               <li><b>Combo:</b> a second big shot (the ramp or an orbit) within 3 seconds pays 20,000 times the chain, up to ${fmt(20000 * COMBO_MAX)}.</li>

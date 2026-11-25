@@ -42,7 +42,7 @@ export const tests = [
         const r = (s) => { const e = document.querySelector(s), b = e.getBoundingClientRect(), c = getComputedStyle(e); return { w: b.width, h: b.height, l: b.left, r: b.right, t: b.top, b: b.bottom, display: c.display, text: e.textContent }; };
         const pips = [...document.querySelectorAll('#modegrid li')].map((li) => { const b = li.getBoundingClientRect(), c = getComputedStyle(li); return { cls: li.className, w: b.width, h: b.height, bg: c.backgroundImage, border: c.borderStyle, shadow: c.boxShadow }; });
         const side = document.querySelector('#side');
-        return { ball: r('#ballno'), grid: r('#modegrid'), score: r('#score'), dmd: r('.dmd-frame'), pips, overflow: side.scrollWidth - side.clientWidth, docOverflow: document.documentElement.scrollWidth - innerWidth };
+        return { ball: r('#ballno'), grid: r('#modegrid'), score: r('#score'), line: r('#modeline'), dmd: r('.dmd-frame'), pips, overflow: side.scrollWidth - side.clientWidth, docOverflow: document.documentElement.scrollWidth - innerWidth };
       });
       let v = await read();
       t.equal(v.ball.text, 'Ball 1 of 3', 'the ball number is on screen: ' + v.ball.text);
@@ -62,10 +62,11 @@ export const tests = [
       t.equal(v.pips.map((p) => p.cls).join('|'), 'won|played|on|||', 'won, played, lit, then not yet: ' + v.pips.map((p) => p.cls).join('|'));
       t.expect(v.pips[0].bg !== 'none' && v.pips[1].bg === 'none', 'a won pip is gold and a played one is only outlined');
       t.expect(v.pips[2].shadow !== 'none', 'the lit mode glows');
-      await t.page.waitForFunction(() => !window.__game.getState().dmd.text, null, { timeout: 20000 });   // the mode's callout has gone: the chip names the mode and its time
+      await t.page.waitForFunction(() => !window.__game.getState().dmd.text, null, { timeout: 20000 });   // the mode's callout has gone
       await t.waitFrames(4);
       v = await read();
-      t.expect(/RAID/.test(v.score.text) && /[0-9]s/.test(v.score.text), 'with no callout up the plate names the mode and its clock: ' + v.score.text);
+      t.expect(/Raid/.test(v.line.text) && /[0-9]s/.test(v.line.text) && v.line.display !== 'none', 'the status line names the mode and its clock (the score plate did until W5-S3-01): ' + v.line.text);
+      t.expect(/^[0-9,]+$/.test(v.score.text), 'and the plate keeps the score: ' + v.score.text);
       t.expect(v.overflow <= 0, 'and still fits: ' + v.overflow);
       await t.checkLayout();
       await shot(t, 'S2-02-status-strip');
