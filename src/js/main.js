@@ -144,6 +144,7 @@ async function buildAndSwap(want, loads) {
   // the governor's last step: software GL still too slow at Low → the flat 2D table
   // the governor stepped a tier: with Automatic quality, remember where it landed so the next visit starts there
   v3.onTier = (name) => { if (app.settings.tier === 'auto' && app.settings.tierLearned !== name) { app.settings.tierLearned = name; saveSettings(app.settings); } };
+  v3.quiet = quietTable;   // the painting is done again at another tier's sharpness between balls, not in a rally
   v3.canStepUp = () => app.settings.tier === 'auto';   // a tier the player picked is theirs: the governor does not raise it
   v3.onTooSlow = () => { if (app.settings.tier === 'auto') { v3.hide(); view = view2d; document.body.dataset.view = '2d'; } };
   // a player who chose the flat table while this was building keeps it

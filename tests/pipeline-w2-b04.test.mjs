@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (...p) => fs.readFileSync(path.join(GAME, ...p), 'utf8');
 const shot = async (t, name) => { const d = path.resolve(GAME, 'screenshots', 'w2-b04', t.viewport); fs.mkdirSync(d, { recursive: true }); await t.page.screenshot({ path: path.join(d, name + '.png') }); };
 const still = async (t, seed = 5, o = {}) => { await t.waitIdle(30000); await t.game('applySettings', { motion: 'full', tipsSeen: true }); await t.game('newGame', { seed, ...o }); await t.game('pause'); await t.game('step', 241); };
 
@@ -169,4 +170,86 @@ export const lifeTests = [
   },
 ];
 
-export const tests = [...lifeTests];
+const SIZES = { high: { pf: 1931, label: 1566, cube: 256, shadow: 2048 }, medium: { pf: 1148, label: 940, cube: 128, shadow: 1024 }, low: { pf: 835, label: 679, cube: 128, shadow: 0 } };
+const STEAM = { high: 220, medium: 120, low: 24 };
+
+export const tierTests = [
+  // ------------------------------------------------------------------------------------------------------ W3-S5-02
+  {
+    name: 'W3-S5-02 (ruling 20) after a change of tier the table, its lettering included, is the picture a page opened at that tier has',
+    async run(t) {
+      await held(t);
+      const now = {};
+      for (const name of ['high', 'medium', 'low', 'high']) { await tier(t, name); now[name] = await picture(t); if (name === 'medium') await shot(t, 'w3-s5-02-high-to-medium'); }
+      for (const name of ['medium', 'low', 'high']) {
+        await t.game('act', 'tier', name);
+        await t.reload(); await held(t);
+        t.equal((await t.state()).tier, name, 'opened at');
+        const fresh = await picture(t), d = await differ(t, now[name], fresh);
+        if (name === 'medium') await shot(t, 'w3-s5-02-medium-fresh');
+        t.expect(d < 0.002, `${name}: ${(100 * d).toFixed(3)}% of the picture differs from a fresh page's`);
+      }
+    },
+  },
+  {
+    name: 'W3-S5-02 each tier has its own painting, lettering, reflection, shadow map and steam, whatever tier the page opened at, and going round the tiers leaves nothing behind on the GPU',
+    initScript: countGL,
+    async run(t) {
+      await still(t);
+      const counts = {};
+      for (const name of ['low', 'high', 'medium', 'high', 'low', 'medium', 'high', 'low', 'high', 'medium', 'low']) {
+        await tier(t, name);
+        const g = await gfx(t), { steam, ...buffers } = g.buffers;
+        t.equal(buffers, SIZES[name], name + ': widths (px) of the painting, the lettering, the reflection and the shadow map');
+        t.equal(steam, 220, name + ': room for the most steam any tier shows');
+        t.expect(g.steam.shown === Math.ceil(STEAM[name] * 0.55), `${name}: ${g.steam.shown} particles at 100 F`);
+        const l = await settled(t);
+        if (!counts[name]) counts[name] = l;
+        else for (const k of ['Framebuffer', 'Renderbuffer', 'Texture', 'Buffer']) t.expect(l[k] <= counts[name][k] + (k === 'Texture' ? 1 : 0), `${name}: ${k} ${l[k]} alive, ${counts[name][k]} the first time`);
+      }
+      t.log(JSON.stringify(counts));
+      // one change of tier is one post chain
+      const p0 = (await gfx(t)).posts; await tier(t, 'medium');
+      t.equal((await gfx(t)).posts - p0, 1, 'post chains built for one change of tier');
+    },
+  },
+  {
+    name: 'W3-S5-02 the steam has its own seeded randomness: the same page is the same steam; in play the painting waits for a quiet table before it changes with the tier',
+    viewports: ['desktop'],
+    async run(t) {
+      const run = async () => {
+        await t.waitIdle(30000); await t.game('applySettings', { motion: 'full', tipsSeen: true });
+        return t.page.evaluate(() => { const g = window.__game; g.newGame({ seed: 5 }); g.pause(); g.act('tier', 'high'); return g.glowInfo().at.length; });
+      };
+      t.equal(await run(), 660, 'numbers for 220 particles');
+      const src = read('src', 'js', 'gfx', 'view3d.js');
+      t.expect(!/Math\.random/.test(src) && /steamRnd = mulberry32\(/.test(src), 'nothing in the 3D view draws from Math.random');
+      t.equal(await t.page.evaluate(() => Object.keys(window).filter((k) => /^__pb/.test(k))), [], 'and it keeps nothing on the page: window.__pb*');
+      // a loose ball: the old painting stays, and goes at the next quiet moment
+      await t.game('act', 'placeBall', 254, 600, 0, 0); await t.game('act', 'tier', 'medium'); await t.waitFrames(6);
+      let b = (await gfx(t)).buffers;
+      t.equal([b.pf, b.shadow], [SIZES.high.pf, SIZES.medium.shadow], 'with a ball loose the painting is still the sharper one, and the rest is the new tier\'s');
+      await t.game('act', 'clearBalls'); await t.waitFrames(4);
+      b = (await gfx(t)).buffers;
+      t.equal(b.pf, SIZES.medium.pf, 'and it changes when no ball is');
+    },
+  },
+  {
+    name: 'W3-S5-02 the baked room light keeps one target, the dark floor has its own shader key, and drawing a frame makes no vector, quaternion or colour of its own',
+    node: true,
+    async run(t) {
+      const src = read('src', 'js', 'gfx', 'view3d.js');
+      const bake = src.indexOf('pmrem.fromScene('), free = src.indexOf('pmrem.dispose()');
+      t.expect(bake > 0 && free > bake && src.slice(bake, free).split('\n').length <= 3, 'the PMREM generator is let go as soon as it has baked');
+      t.expect(/pfMat\.customProgramCacheKey = pfLow\.customProgramCacheKey = \(\) => 'pf-dark';/.test(src), 'the key');
+      const at = src.indexOf('    draw(G, alpha, lampOn, interp, o) {'), body = src.slice(at, src.indexOf('\n  return view;\n', at));
+      t.expect(at > 0 && body.length > 8000, 'the draw function');
+      t.equal(body.match(/new THREE\.\w+|\.clone\(\)/g), null, 'things made in a frame');
+      const calls = [...body.matchAll(/(?<![\w.])P\(/g)].map((m) => { let d = 0, args = 1, i = m.index + 1; do { const c = body[i]; if ('([{'.includes(c)) d++; else if (')]}'.includes(c)) d--; else if (c === ',' && d === 1) args++; i++; } while (d); return args; });
+      t.expect(calls.length >= 5 && calls.every((n) => n === 4), 'every point is written to a vector that is there: arguments of P in draw ' + calls);
+      for (const fn of ['function cssPerMm(', 'function nameFlash(']) { const i = src.indexOf(fn), s = src.slice(i, src.indexOf('\n  }', i) < 0 ? i + 400 : Math.max(src.indexOf('\n', i), src.indexOf('\n  }', i))); t.expect(!/new THREE/.test(fn === 'function cssPerMm(' ? src.slice(i, src.indexOf('\n', i)) : s), fn + ' makes none either'); }
+    },
+  },
+];
+
+export const tests = [...lifeTests, ...tierTests];

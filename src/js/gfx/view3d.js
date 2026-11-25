@@ -9,6 +9,7 @@ import { chaseStates, chasePath, CHASE } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
+import { mulberry32 } from '../sim/rng.js';
 
 // flashers: point lights that flare on big hits (they cost every lit pixel). glow (S4-22): one additive sprite that flares in the same
 // place instead, which costs a few pixels and no lighting; the medium tier, the phone tier, has it where it had no flash at all.
@@ -186,7 +187,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
 
   // sim (x, y, h) → three (x - W/2, h, H/2 - y)
   const W = T.width, H = T.height, ox = W / 2, oz = H / 2;
-  const P = (x, y, h = 0) => new THREE.Vector3(x - ox, h, oz - y);
+  const P = (x, y, h = 0, out = new THREE.Vector3()) => out.set(x - ox, h, oz - y);   // draw() gives it a vector to write to: a frame makes none of its own
 
   // ------------------------------------------------------------------------------------------- materials
   const M = {
@@ -221,7 +222,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const decals = makeDecals(THREE);
 
   // ------------------------------------------------------------------------------------------- playfield
-  let pf = paintPlayfield(T, lamps, packs.art, Q.pf);
+  let pf = paintPlayfield(T, lamps, packs.art, Q.pf), pfFor = Q.pf;
   const pfTex = new THREE.CanvasTexture(pf.canvas);
   pfTex.colorSpace = THREE.SRGBColorSpace; pfTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const pfMat = new THREE.MeshPhysicalMaterial({ map: pfTex, roughness: 0.5, metalness: 0, clearcoat: 0.35, clearcoatRoughness: 0.3, envMapIntensity: 0.55 });
@@ -232,11 +233,16 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     sh.uniforms.uPfDark = pfDark;
     sh.fragmentShader = 'uniform float uPfDark;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.rgb *= 1.0 - uPfDark * (1.0 - smoothstep(0.03, ' + HIGHLIGHT.floorTo.toFixed(3) + ', vMapUv.y));');
   };
+  pfMat.customProgramCacheKey = pfLow.customProgramCacheKey = () => 'pf-dark';
   const pfMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), pfMat);
   function applyMaterials() { pfMesh.material = tierName === 'low' ? pfLow : pfMat; }
   applyMaterials();
   pfMesh.rotation.x = -Math.PI / 2; pfMesh.receiveShadow = true;
   scene.add(pfMesh);
+  // A texture keeps the storage of the first picture it was given: a picture of another size needs a new one, or it lands in a corner of the old (ruling 20)
+  function setPicture(tex, canvas) { if (tex.image.width !== canvas.width || tex.image.height !== canvas.height) tex.dispose(); tex.image = canvas; tex.needsUpdate = true; }
+  // the painting at this tier's sharpness. It takes a moment, so in play it waits for a table with no ball loose on it (view.quiet); the old one shows until then
+  function repaintPf() { pf = paintPlayfield(T, lamps, packs.art, pfFor = Q.pf); setPicture(pfTex, pf.canvas); }
   // the lettering is a transparent layer laid over the painting (and over the mode art), repainted when the screen's scale changes (S4-11)
   const lblTex = new THREE.CanvasTexture(document.createElement('canvas'));
   lblTex.colorSpace = THREE.SRGBColorSpace; lblTex.anisotropy = 4;
@@ -417,6 +423,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const plate = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 12, 0.8), M.steelFlap); plate.position.set(0, 7 - h, 0); plate.castShadow = true; flap.add(plate);
     flap.position.copy(P((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, bar)); flap.rotation.order = 'YXZ'; flap.rotation.y = Math.atan2(b[1] - a[1], b[0] - a[0]); scene.add(flap); }
   // slingshot plastics
+  const slings = {};
   for (const side of ['L', 'R']) {
     const sl = T.segs.find((q) => q.name === 'slingBody' + side);
     const pts = T.spec.walls.find((wl) => wl.name === 'slingBody' + side).pts;
@@ -429,7 +436,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     // a chrome post with a black rubber ring at each corner
     for (const p of pts) { cyl(p[0], p[1], 2.4, 23, 0, 'chrome', 12); const ring = new THREE.TorusGeometry(5.2, 2.2, 8, 20); ring.rotateX(Math.PI / 2); const m = P(p[0], p[1], 8); ring.translate(m.x, m.y, m.z); geo.blackRubber.push(ring); }
     plastic.castShadow = true; scene.add(plastic);
-    (window.__pbSlings ||= {})[side] = plastic;
+    slings[side] = plastic;
   }
   // shooter lane floor and apron
   // apron: enamelled steel with gold deco trim, two instruction cards and a dark drain notch between the flippers
@@ -580,7 +587,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const soft = softTexture(THREE);
   const lampInst = [];   // {mesh, index} per lamp
   const lampBase = lamps.map((l) => new THREE.Color(l.color));
-  const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler(), tmpS = new THREE.Vector3(), tmpC = new THREE.Color();
+  const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler(), tmpS = new THREE.Vector3(), tmpC = new THREE.Color();
   const byShape = {};
   lamps.forEach((l, i) => (byShape[l.shape] ||= []).push(i));
   for (const [shp, idx] of Object.entries(byShape)) {
@@ -595,6 +602,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     });
     mesh.renderOrder = 1; mesh.frustumCulled = false; scene.add(mesh);
   }
+  const lampMeshes = [...new Set(lampInst.map((l) => l.mesh))];
   // S2-10: the high-contrast option gives every lit insert a white rim (a thin outline of its own shape just outside it), so lit and unlit differ by a pattern and not only by brightness.
   // Drawn only while the option is on; the rims sit at zero brightness the rest of the time.
   const RIM_LIT = 0.55, rimInst = [], rimMeshes = [];
@@ -666,7 +674,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   wash.scale.set(LM.wash.size[0], 1, LM.wash.size[1]); wash.position.copy(P(CX, LM.wash.at[0], LM.wash.at[1])); wash.renderOrder = 2; wash.visible = false; scene.add(wash);
 
   // ball reflections: the real table seen from mid-playfield (cube camera), not the studio environment
-  const cubeRT = new THREE.WebGLCubeRenderTarget(Q.msaa ? 256 : 128, { type: THREE.HalfFloatType });
+  const cubeSize = () => (Q.msaa ? 256 : 128);
+  let cubeRT = new THREE.WebGLCubeRenderTarget(cubeSize(), { type: THREE.HalfFloatType });
   const cubeCam = new THREE.CubeCamera(5, 3000, cubeRT); cubeCam.position.copy(P(W / 2, 520, 45)); scene.add(cubeCam);
   M.ball.envMap = cubeRT.texture;
   for (const c of cubeCam.children) c.layers.enable(1);
@@ -681,6 +690,13 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   let cubeAge = 1e9, cubeDone = false;
   // three filters the reflection into a target of its own for the ball's material and never lets that go: it is reached through the material
   function freeCube() { const env = renderer.properties.get(M.ball).envMap; if (env && env.renderTarget) env.renderTarget.dispose(); cubeRT.dispose(); }
+  // another tier's reflection: a target of its size, filled at the next frame
+  function resizeCube() {
+    if (cubeRT.width === cubeSize()) return;
+    freeCube();
+    cubeRT = new THREE.WebGLCubeRenderTarget(cubeSize(), { type: THREE.HalfFloatType });
+    cubeCam.renderTarget = cubeRT; M.ball.envMap = cubeRT.texture; cubeAge = 1e9; cubeDone = false;
+  }
   const moodState = { key: 'none', t0: 0, fromC: new THREE.Color('#9fb4ff'), fromK: 1.35, fromH: 0.42 };
 
   // ------------------------------------------------------------------------------------------- balls
@@ -706,14 +722,14 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   };
 
   // ------------------------------------------------------------------------------------------- steam
-  const steamN = Q.steam;
+  const steamMax = Math.max(...Object.values(TIERS).map((q) => q.steam)), steamRnd = mulberry32(0x143);   // room for the most any tier shows; how many it does show is the tier's own (Q.steam)
   const sGeo = new THREE.BufferGeometry();
-  const sPos = new Float32Array(steamN * 3), sLife = new Float32Array(steamN), sSrc = new Uint8Array(steamN);
+  const sPos = new Float32Array(steamMax * 3), sLife = new Float32Array(steamMax), sSrc = new Uint8Array(steamMax);
   sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
   const steam = new THREE.Points(sGeo, new THREE.PointsMaterial({ map: soft, size: 95, transparent: true, opacity: 0.06, depthWrite: false, blending: THREE.AdditiveBlending, color: '#dff6ff', sizeAttenuation: true }));
   steam.renderOrder = 3; scene.add(steam);
   const steamSources = bumpers.map((c) => [c.x, c.y]).concat([[300, 930], [250, 960]]);
-  for (let i = 0; i < steamN; i++) { sLife[i] = Math.random(); sSrc[i] = i % steamSources.length; }
+  for (let i = 0; i < steamMax; i++) { sLife[i] = steamRnd(); sSrc[i] = i % steamSources.length; }
   const steamAt = (i, t) => {
     const src = steamSources[sSrc[i]], a = sLife[i], seed = i * 12.9898;
     const x = src[0] + Math.sin(seed + t * 0.7) * 10 * a + (Math.sin(seed) * 8), y = src[1] + a * 30 + Math.cos(seed) * 8;
@@ -721,7 +737,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   };
   // reduced motion (W6-S5-01): a still veil, laid out once and not touched again; any run of particles from the first is spread evenly over the springs and their height
   let veil = false;
-  const layVeil = () => { veil = true; for (let i = 0; i < steamN; i++) { const n = steamSources.length; sSrc[i] = i % n; sLife[i] = (Math.floor(i / n) * 0.618034 + sSrc[i] / n) % 1; steamAt(i, 0); } sGeo.attributes.position.needsUpdate = true; };
+  const layVeil = () => { veil = true; for (let i = 0; i < steamMax; i++) { const n = steamSources.length; sSrc[i] = i % n; sLife[i] = (Math.floor(i / n) * 0.618034 + sSrc[i] / n) % 1; steamAt(i, 0); } sGeo.attributes.position.needsUpdate = true; };
 
   // ------------------------------------------------------------------------------------------- lights
   const hemi = new THREE.HemisphereLight('#9fb4ff', '#3a2418', 0.42); scene.add(hemi);
@@ -798,7 +814,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   }
 
   // CSS pixels per table mm at a point, for a canvas w CSS pixels wide (the camera must be placed)
-  function cssPerMm(x, y, w) { camera.updateMatrixWorld(); const a = P(x, y, 0).project(camera), b = P(x + 20, y, 0).project(camera); return Math.hypot((b.x - a.x) * w / 2, (b.y - a.y) * (w / camera.aspect) / 2) / 20; }
+  function cssPerMm(x, y, w) { camera.updateMatrixWorld(); const a = P(x, y, 0, tmpA).project(camera), b = P(x + 20, y, 0, tmpB).project(camera); return Math.hypot((b.x - a.x) * w / 2, (b.y - a.y) * (w / camera.aspect) / 2) / 20; }
   // paint the lettering at the size this screen needs; nothing is repainted when no label's size changed
   function layoutLabels(w) {
     const px = Math.max(1, Math.round(Q.pf * 0.8 * 10) / 10);
@@ -807,7 +823,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     if (key === lblKey) return;
     lblKey = key; lblScales = scales;
     const byLabel = new Map(labelList.map((l, i) => [l, scales[i]]));
-    lblTex.image = paintLabels(T, lamps, px, (l) => byLabel.get(l) || 1, labelList); lblTex.needsUpdate = true; lblMesh.visible = true;
+    setPicture(lblTex, paintLabels(T, lamps, px, (l) => byLabel.get(l) || 1, labelList)); lblMesh.visible = true;
   }
 
   // the bathhouse name flash: one sprite, its picture swapped for the house that was hit
@@ -835,7 +851,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     if (house !== nameShown) { nameShown = house; nameSprite.material.map = nameTexture(house); nameSprite.material.needsUpdate = true; }
     const hmm = Math.max(34, N.px / Math.max(0.2, cssPerMm(mx, my, w)) / 0.55);   // tall enough that the type is N.px CSS pixels high
     nameSprite.scale.set(hmm * 4, hmm, 1);
-    nameSprite.position.copy(P(mx, my + 20, N.lift + (reduced ? 0 : N.rise * Math.min(1, age / 0.5))));
+    P(mx, my + 20, N.lift + (reduced ? 0 : N.rise * Math.min(1, age / 0.5)), nameSprite.position);
     nameSprite.material.opacity = Math.max(0, Math.min(1, a)); nameSprite.visible = true;
   }
 
@@ -847,7 +863,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     for (const p of composer.passes) p.dispose();
     composer.dispose(); composer = bloom = null;
   }
+  function freeShadow() { const m = key.shadow.map; if (!m) return; if (m.depthTexture) { m.depthTexture.dispose(); m.depthTexture = null; } m.dispose(); key.shadow.map = null; }
   function buildPost() {
+    if (key.shadow.map && key.shadow.map.width !== Q.shadow) freeShadow();   // the map keeps its first size until it is let go; Low has none
     renderer.shadowMap.enabled = Q.shadow > 0;
     key.castShadow = Q.shadow > 0;
     if (Q.shadow) {
@@ -872,12 +890,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     kind: '3d',
     get tier() { return tierName; },
     /** What a test can read of the picture's cost and the flash: point lights in the scene, and the glow sprite that stands in for a flasher. */
-    info: () => ({ tier: tierName, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, posts, memory: { ...renderer.info.memory } }),
+    info: () => ({ tier: tierName, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, memory: { ...renderer.info.memory } }),
     maxRatio: () => Q.ratio,
     busy: () => false,
     resize(w, h, ratio) {
       renderer.setPixelRatio(Math.min(ratio, Q.ratio));
-      renderer.setSize(w, h, false);
+      renderer.setSize(w, h, false); renderer.setRenderTarget(null);   // three rounds a fractional size up for its viewport until a target is set, and down after: a pixel's difference
       canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
       rtW = Math.round(w * Math.min(ratio, Q.ratio)); rtH = Math.round(h * Math.min(ratio, Q.ratio));
       fitCamera(w / Math.max(1, h));
@@ -890,7 +908,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (name === 'auto') name = autoTier();
       if (!TIERS[name] || name === tierName) return false;
       tierName = name; Q = TIERS[name]; gov.settle();
-      applyLights(); applyMaterials();
+      applyLights(); applyMaterials(); resizeCube();
       window.dispatchEvent(new Event('resize'));
       return true;
     },
@@ -908,7 +926,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (const g of geos) g.dispose();
       for (const x of texs) x.dispose();
       freePost();
-      key.shadow.dispose(); envRT.dispose();
+      freeShadow(); envRT.dispose();
       renderer.dispose();
     },
     /** Compile the shaders before the first frame, off the main thread where the browser can, so the swap from the first view does not stall. */
@@ -977,16 +995,17 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         if (act === 'down' || act === 'up') { view.setTier(TIER_ORDER[TIER_ORDER.indexOf(tierName) + (act === 'up' ? 1 : -1)]); if (view.onTier) view.onTier(tierName); }
         else if (act === 'toolow' && view.onTooSlow) view.onTooSlow();
       }
+      if (pfFor !== Q.pf && (!view.quiet || view.quiet())) repaintPf();
       // flippers
       interp.flippers.forEach((f, i) => { flipperObjs[i].rotation.y = f.angle; });
       // balls
       interp.balls.forEach((b, i) => {
         const B = getBall(i);
         B.m.visible = B.sh.visible = true;
-        const p = P(b.x, b.y, BALL_R + b.z);
+        const p = P(b.x, b.y, BALL_R + b.z, tmpA);
         if (B.last && B.last.id === b.id) {
           const dx = p.x - B.m.position.x, dz = p.z - B.m.position.z, d = Math.hypot(dx, dz);
-          if (d > 0.01 && d < 60) { const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(dz / d, 0, -dx / d), d / BALL_R); B.m.quaternion.premultiply(q); }
+          if (d > 0.01 && d < 60) B.m.quaternion.premultiply(tmpQ.setFromAxisAngle(tmpB.set(dz / d, 0, -dx / d), d / BALL_R));
         }
         B.m.position.copy(p); B.last = { id: b.id };
         B.sh.position.set(p.x + 4 + b.z * 0.3, (b.z > 2 ? b.z : 0) + 0.6, p.z + 3 + b.z * 0.2);
@@ -1008,13 +1027,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (o.demo) { nameSprite.visible = false; } else nameFlash(o.effects, o.t, o.reduced, canvas.getBoundingClientRect().width);
       for (let i = interp.balls.length; i < ballPool.length; i++) { const B = ballPool[i]; B.m.visible = B.sh.visible = B.rim.visible = false; B.ghosts.forEach((g) => { g.visible = false; }); B.last = null; }
       // lamps
-      const touched = new Set();
       lamps.forEach((l, i) => {
         const v = lampOn[l.name] || 0, li = lampInst[i];
-        li.mesh.setColorAt(li.k, tmpC.copy(lampBase[i]).multiplyScalar(0.1 + v * (l.group === 'row' || l.name === 'wizard' ? 1.5 : 2.9))); touched.add(li.mesh);   // target inserts sit under their name plates: kept below bloom clip
+        li.mesh.setColorAt(li.k, tmpC.copy(lampBase[i]).multiplyScalar(0.1 + v * (l.group === 'row' || l.name === 'wizard' ? 1.5 : 2.9)));   // target inserts sit under their name plates: kept below bloom clip
         halos.setColorAt(i, tmpC.copy(lampBase[i]).multiplyScalar(v * (l.group === 'spa' ? 0.75 : 0.2)));
       });
-      for (const m of touched) m.instanceColor.needsUpdate = true;
+      for (const m of lampMeshes) m.instanceColor.needsUpdate = true;
       for (const m of rimMeshes) m.visible = !!o.rim;
       if (o.rim) {
         lamps.forEach((l, i) => { const ri = rimInst[i]; ri.mesh.setColorAt(ri.k, tmpC.setRGB(1, 1, 1).multiplyScalar((lampOn[l.name] || 0) > RIM_LIT ? 1 : 0)); });
@@ -1046,10 +1064,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const e = big[i];
         if (!e || o.reduced) { l.intensity = 0; return; }
         const k = 1 - (t - e.t) / 0.2, pos = flashAt(e);
-        l.position.copy(P(pos.x, pos.y, 70)); l.intensity = 9000 * k;
+        P(pos.x, pos.y, 70, l.position); l.intensity = 9000 * k;
       });
       const ge = big[big.length - 1];
-      if (Q.glow && ge && !o.reduced) { const k = 1 - (t - ge.t) / 0.2, pos = flashAt(ge); glowSprite.position.copy(P(pos.x, pos.y, 60)); glowSprite.material.opacity = 0.85 * k; glowSprite.scale.setScalar(150 * (1.1 - 0.3 * k)); glowSprite.visible = true; }
+      if (Q.glow && ge && !o.reduced) { const k = 1 - (t - ge.t) / 0.2, pos = flashAt(ge); P(pos.x, pos.y, 60, glowSprite.position); glowSprite.material.opacity = 0.85 * k; glowSprite.scale.setScalar(150 * (1.1 - 0.3 * k)); glowSprite.visible = true; }
       else glowSprite.visible = false;
       const shimmer = (m) => (o.reduced ? 0 : Math.sin(t * 3 + m.id));   // the lit windows and neon: steady, at their middle level, under reduced motion
       for (const m of glowMats) if (m.name && /glass_lit|neon|sign/.test(m.name)) m.emissiveIntensity = (/neon/.test(m.name) ? 1.5 : /sign/.test(m.name) ? 0.85 : 0.9) * (0.88 + 0.12 * shimmer(m));
@@ -1061,16 +1079,16 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       flap.rotation.x = gateOpen(interp.balls) ? GATE.open : o.reduced || flap.rotation.x < 0.01 ? 0 : flap.rotation.x * Math.exp(-GATE.closeRate * dt);
       // plunger
       const pl = G.w.plunger;
-      plungerTip.position.copy(P((pl.x0 + pl.x1) / 2, pl.y - pl.pull - 4, 14));
-      plungerRod.position.copy(P((pl.x0 + pl.x1) / 2, pl.y - pl.pull - 28, 14));
+      P((pl.x0 + pl.x1) / 2, pl.y - pl.pull - 4, 14, plungerTip.position);
+      P((pl.x0 + pl.x1) / 2, pl.y - pl.pull - 28, 14, plungerRod.position);
       // steam: rises from the springs, puffs on bumper hits; a still veil under reduced motion
       if (o.reduced) { if (!veil) layVeil(); }
       else {
         veil = false;
         const puffs = fx.filter((e) => e.k === 'steam' && t - e.t < 0.05).map((e) => e.i);
-        for (let i = 0; i < steamN; i++) {
+        for (let i = 0; i < Q.steam; i++) {
           sLife[i] += dt * (0.35 + (i % 7) * 0.04);
-          if (sLife[i] > 1) { sLife[i] = 0; sSrc[i] = (puffs.length && Math.random() < 0.6) ? puffs[0] : (i * 7 + Math.floor(t * 3)) % steamSources.length; }
+          if (sLife[i] > 1) { sLife[i] = 0; sSrc[i] = (puffs.length && steamRnd() < 0.6) ? puffs[0] : (i * 7 + Math.floor(t * 3)) % steamSources.length; }
           steamAt(i, t);
         }
         sGeo.attributes.position.needsUpdate = true;
@@ -1078,7 +1096,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       // the springs warm from 100 F to 143 F: the steam thickens and more of it rises (a boil is the most)
       const heat = G.f ? Math.max(0, Math.min(1, (G.f.springTemp - 100) / 43)) : 0, boiling = !!(G.f && G.f.boilUntil > G.t), SM = AMBIENT.steam;
       steam.material.opacity = boiling ? SM.boil : SM.cold + (SM.hot - SM.cold) * heat;
-      sGeo.setDrawRange(0, Math.ceil(steamN * (boiling ? 1 : SM.countCold + (1 - SM.countCold) * heat)));
+      sGeo.setDrawRange(0, Math.ceil(Q.steam * (boiling ? 1 : SM.countCold + (1 - SM.countCold) * heat)));
       // the lake: the two layers of light drift past each other (still under reduced motion, hidden on the lowest tier)
       for (const r of ripple) {
         r.mesh.visible = tierName !== 'low';
@@ -1086,8 +1104,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       }
       // slingshot plastics flash when they kick
       for (const side of ['L', 'R']) {
-        const pl = window.__pbSlings && window.__pbSlings[side];
-        if (!pl) continue;
+        const pl = slings[side];
         const hit = fx.find((e) => e.k === 'flash' && e.name === 'sling' + side && t - e.t < 0.2);
         pl.material.emissiveIntensity = 0.25 + (hit ? 2.2 * (1 - (t - hit.t) / 0.2) : 0);
         pl.position.y = hit ? -1.5 * (1 - (t - hit.t) / 0.2) : 0;
@@ -1097,7 +1114,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const mood = G.mb ? { valley: ['#b48cff', 0.35], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] }[G.mb.kind]
         : G.mode ? { soak: ['#8fe6d6', 0.75], derby: ['#ffc070', 0.75], raid: ['#ff8a8a', 0.65], tower: ['#9cc8ff', 0.75], tub: ['#7fe0e8', 0.75], coaster: ['#ff9ad6', 0.75] }[G.mode.id] : null;
       const moodKey = mood ? mood.join() : 'none';
-      if (moodKey !== moodState.key) { moodState.key = moodKey; moodState.t0 = G.mb ? G.mb.t0 : G.mode ? G.mode.t0 - 2.2 : G.t; moodState.fromC = hemi.color.clone(); moodState.fromK = key.intensity; moodState.fromH = hemi.intensity; }
+      if (moodKey !== moodState.key) { moodState.key = moodKey; moodState.t0 = G.mb ? G.mb.t0 : G.mode ? G.mode.t0 - 2.2 : G.t; moodState.fromC.copy(hemi.color); moodState.fromK = key.intensity; moodState.fromH = hemi.intensity; }
       const mk = Math.min(1, Math.max(0, (G.t - moodState.t0) / 0.6));
       hemi.color.copy(moodState.fromC).lerp(tmpC.set(mood ? mood[0] : '#9fb4ff'), mk);
       key.intensity = moodState.fromK + (1.35 * (mood ? mood[1] : 1) - moodState.fromK) * mk;
