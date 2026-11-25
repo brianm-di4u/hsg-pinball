@@ -178,8 +178,8 @@ median) at full speed, and within two frames (19 ms median, 33 ms max) at 4× CP
   tuning further. The levers are outlane geometry, ball-save length and flipper strength.
 - **Visual gates:** six categories at 6.5 against gates of 7 (see above). The next real levers would be a typeface
   pass, glare control on chrome, and a playfield label system built into the painting.
-- **Asset size:** the packs total 5.9 MB against the 6 MB budget. The models (3.4 MB of base64 GLB) could be
-  quantized like Tub Rally's model packs.
+- **Asset size:** done in wave 2 (W3-S4-01, W3-S4-02): the models are quantized and the Row is low-poly (744 KB, was
+  3.4 MB), and the art pack is 868 KB (was 1.9 MB). With three.js the packs are 2.3 MB.
 - **Out of scope** (as specified): multiplayer, online leaderboards, a table editor.
 
 ## Harness requests
