@@ -127,12 +127,8 @@ function softwareGL(renderer) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// asset packs: classic scripts (file:// safe) that set window.__PB_MODELS / window.__PB_ART
-function loadScript(src) {
-  return new Promise((res) => { const s = document.createElement('script'); s.src = src; s.onload = () => res(true); s.onerror = () => res(false); document.head.appendChild(s); });
-}
+// asset packs: classic scripts (file:// safe) that set window.__PB_MODELS / window.__PB_ART, loaded by main.js (startLoads)
 async function loadPacks() {
-  // the packs themselves are loaded by main.js at boot
   const art = {};
   const src = window.__PB_ART || {};
   await Promise.all(Object.entries(src).map(([k, uri]) => new Promise((res) => {
