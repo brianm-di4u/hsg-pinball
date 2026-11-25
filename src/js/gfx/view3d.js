@@ -7,7 +7,7 @@ import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE } from './playf
 import { allLabels, labelScale } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
-import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS } from './hardware.js';
+import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, flanges } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 
 // flashers: point lights that flare on big hits (they cost every lit pixel). glow (S4-22): one additive sprite that flares in the same
@@ -207,6 +207,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     gate: new THREE.MeshStandardMaterial({ color: '#d8dde4', roughness: 0.2, metalness: 1 }),
     wireChrome: new THREE.MeshStandardMaterial({ color: '#c8ccd2', roughness: 0.34, metalness: 1, envMapIntensity: 0.35 }),
     blade: new THREE.MeshStandardMaterial({ color: '#9aa1ab', roughness: 0.38, metalness: 0.9, envMapIntensity: 0.4 }),
+    flange: new THREE.MeshStandardMaterial({ color: '#868d97', roughness: 0.55, metalness: 0.35, envMapIntensity: 0.3 }),   // the feet of the guides: brushed, so a bevel neither glares nor goes black
     bladeTop: new THREE.MeshStandardMaterial({ color: '#b9bec5', roughness: 0.45, metalness: 1, envMapIntensity: 0.3 }),
     rampWall: new THREE.MeshPhysicalMaterial({ color: '#cfe4f8', roughness: 0.06, metalness: 0, transparent: true, opacity: 0.2, clearcoat: 1, side: THREE.DoubleSide, depthWrite: false }),
     rampLip: new THREE.MeshPhysicalMaterial({ color: '#eef8ff', roughness: 0.1, metalness: 0, transparent: true, opacity: 0.75, clearcoat: 1 }),
@@ -263,7 +264,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
 
   await step(0.3);
   // ------------------------------------------------------------------------------------------- walls
-  const geo = { blackRubber: [], blade: [], bladeTop: [], rampRibbon: [], rampLip: [], wire: [], railCap: [], wood: [], chrome: [], rubber: [], black: [], target: [], gate: [], ramp: [], rampEdge: [], steel: [], brass: [] };
+  const geo = { blackRubber: [], flange: [], blade: [], bladeTop: [], rampRibbon: [], rampLip: [], wire: [], railCap: [], wood: [], chrome: [], rubber: [], black: [], target: [], gate: [], ramp: [], rampEdge: [], steel: [], brass: [] };
   const box = (a, b, w, h, y0, bucket, extra = 0) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) + extra;
     const g = new THREE.BoxGeometry(L, h, w);
@@ -309,6 +310,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       box(a, b, 2.2, 20, 0, 'blade', 0); roundCap(a, b, 1.5, 20, 'bladeTop');
     }
   });
+  // each inner guide's blade stands on a bevelled flange, near the width a ball stops at
+  for (const { a, b, side } of flanges(T)) {
+    const sh = new THREE.Shape(); [...side, ...[...side].reverse().map(([x, z]) => [-x, z])].forEach(([x, z], i) => (i ? sh.lineTo(x, z) : sh.moveTo(x, z))); sh.closePath();
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]), g = new THREE.ExtrudeGeometry(sh, { depth: L, bevelEnabled: false });
+    g.rotateY(Math.atan2(b[1] - a[1], b[0] - a[0]) + Math.PI / 2); const m = P(...a); g.translate(m.x, m.y, m.z); geo.flange.push(g);
+  }
   // ramp: floor strip and side walls from the ramp centre line; wire rails as tubes
   const rampZ = pathZ;
   const ramp = T.ramps.find((r) => r.layer === LAYER.RAMP), wire = T.ramps.find((r) => r.layer === LAYER.WIRE);
@@ -442,7 +449,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const merge = THREE.mergeGeometries;
   const addMerged = (list, mat, cast = true) => { if (!list.length) return null; const m = new THREE.Mesh(merge(list.map((g) => g.index ? g.toNonIndexed() : g)), mat); m.castShadow = cast; m.receiveShadow = true; scene.add(m); return m; };
   addMerged(geo.wood, M.wood); addMerged(geo.chrome, M.chrome); addMerged(geo.steel, M.steel); addMerged(geo.rubber, M.rubber);
-  addMerged(geo.gate, M.gate); addMerged(geo.rampEdge, M.rampEdge, false); addMerged(geo.brass, M.lacquerTop); addMerged(geo.railCap, M.railCap); addMerged(geo.wire, M.wireChrome); addMerged(geo.blade, M.blade); addMerged(geo.bladeTop, M.bladeTop); addMerged(geo.blackRubber, M.blackRubber);
+  addMerged(geo.gate, M.gate); addMerged(geo.rampEdge, M.rampEdge, false); addMerged(geo.brass, M.lacquerTop); addMerged(geo.railCap, M.railCap); addMerged(geo.wire, M.wireChrome); addMerged(geo.blade, M.blade); addMerged(geo.flange, M.flange); addMerged(geo.bladeTop, M.bladeTop); addMerged(geo.blackRubber, M.blackRubber);
   const ribbon = addMerged(geo.rampRibbon, M.rampWall, false); if (ribbon) ribbon.renderOrder = 2; addMerged(geo.rampLip, M.rampLip, false);
   const rampMesh = addMerged(geo.ramp, M.rampPlastic, false); if (rampMesh) rampMesh.renderOrder = 2;
 

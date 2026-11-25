@@ -110,8 +110,10 @@ holes.push({ x: CX, y: 740, r: 12, maxSpeed: 1600, sw: 'lock', name: 'lock', kic
 triggers.push({ a: [222, 708], b: [mx(222), 708], sw: 'lockEnter', oneWay: true, name: 'lockEnter' });
 // the lane is closed at the top (the Arlington stands behind it), so the lock is only reached from below
 wall([[218, 760], [mx(218), 760]], { r: 4, e: 0.3, name: 'lockBack' });
-// the Arlington toy's footprint is solid, so the ball never rolls through it
-wall([[219, 762], [219, 784], [CX, 797], [mx(219), 784], [mx(219), 762]], { r: 3, e: 0.3, name: 'arlingtonBlock', vis: 'none' });  // peaked: no ledge
+// the Arlington toy's footprint is solid, so the ball never rolls through it: its back is the hotel's own (y 786 at the corners), pitched 4 mm to the
+// middle so that no ball can rest on it (W2-S3-02). The sides stay 2 mm inside the hotel's: a ball that rolls off the back comes down a side and is
+// thrown clear by the end of the lane wall, flush with the hotel (x 217) a bot starts a sixth fewer modes, part of the way there its ball is 5% shorter
+wall([[219, 762], [219, 783], [CX, 787], [mx(219), 783], [mx(219), 762]], { r: 3, e: 0.3, name: 'arlingtonBlock', vis: 'none' });
 
 // Reserve Street: the channel between the south bank and the ramp block, up into the top of the table
 triggers.push({ a: [372, 760], b: [437, 760], sw: 'reserve', oneWay: true, name: 'reserve' });

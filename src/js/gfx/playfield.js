@@ -71,7 +71,7 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
   // 4. pinstripes along every playfield wall (gold), and a glow line round the outline
   g.strokeStyle = 'rgba(212,175,55,0.55)'; g.lineWidth = 1.2 * k; g.lineCap = 'round';
   for (const s of T.segs) {
-    if (s.mask !== 1 || s.kind === 4 || s.kind === 3) continue;
+    if (s.vis === 'none' || s.mask !== 1 || s.kind === 4 || s.kind === 3) continue;   // a wall nobody sees has no keyline (the Arlington's, on the pond)
     const L = Math.hypot(s.bx - s.ax, s.by - s.ay); if (L < 14) continue;
     const off = s.r + 4, ux = (s.bx - s.ax) / L, uy = (s.by - s.ay) / L, ins = 4;   // keylines hug the part and stop short of its ends
     for (const sgn of [1, -1]) {

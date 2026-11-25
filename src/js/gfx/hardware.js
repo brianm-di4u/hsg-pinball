@@ -1,7 +1,7 @@
 // The table's small hardware as plain numbers (table mm), so a test can hold each part against the physics table and the 3D view only builds
 // what is listed here. A part is a rod {a: [x, y, z], b: [x, y, z], r}. The rule for every one of them (W2-S3-01): below the height of a ball
 // it stands inside a wall's own capsule, so no ball on the playfield can ever roll through it.
-import { LAYER } from '../sim/physics.js';
+import { LAYER, K } from '../sim/physics.js';
 
 /** The height of a ramp's or wire's centre line nearest to (x, y). */
 export function pathZ(r, x, y) {
@@ -92,3 +92,14 @@ export const TOYS = {
   vapors: { x: 138, y: 585, back: 8, scale: [1250, 1250, 1250] },
   spinner: { x: 36, y: 700, scale: [1000, 1000, 1000], swing: 14, axle: 18 },
 };
+
+// W2-S3-02: an inner metal guide is a 2.2 mm blade, and a ball stops at the wall's own capsule, 8 mm wide. Each blade stands on a bevelled flange:
+// `w` wide at most and never out of the capsule, upright to `lip`, then sloping up to the blade at `top`; its ends reach as far as the capsule
+// lets them, so two guides that meet at a corner meet here too. [half width, height] up one side.
+export const FLANGE = { w: 5.5, lip: 1.5, top: 4.5, blade: 2.2, inset: 0.25 };
+export function flanges(T) {
+  return T.segs.filter((s) => s.kind === K.WALL && s.mask & LAYER.FIELD && s.group !== 'rail' && s.vis !== 'none').map((s) => {
+    const half = Math.min(FLANGE.w / 2, s.r - FLANGE.inset), end = Math.sqrt(s.r * s.r - half * half) - 0.05, L = Math.hypot(s.bx - s.ax, s.by - s.ay), ux = (s.bx - s.ax) / L, uy = (s.by - s.ay) / L;
+    return { seg: s, half, a: [s.ax - ux * end, s.ay - uy * end], b: [s.bx + ux * end, s.by + uy * end], side: [[half, 0], [half, FLANGE.lip], [FLANGE.blade / 2, FLANGE.top]] };
+  });
+}
