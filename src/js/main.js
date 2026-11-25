@@ -648,6 +648,7 @@ window.__game = {
   applySettings(o) { app.applySettings(o); return { ...app.settings }; },
   modeInfo() { return view && view.modeInfo ? view.modeInfo() : null; },
   glowInfo() { return view && view.glowInfo ? view.glowInfo() : null; },
+  landmarkInfo() { return view && view.landmarkInfo ? view.landmarkInfo() : null; },
   nameInfo() { return view && view.nameInfo ? view.nameInfo() : null; },
   labelInfo() { return view && view.labelInfo ? view.labelInfo() : null; },
   labelLayer() { return !!(view && view.labelInfo && view.labelInfo().length); },

@@ -13,7 +13,7 @@ export const MODE_MAX_SCALE = 1.05;    // the six mode names under their inserts
 export const BATH_ROW_GAP = 10;        // mm between the two rows of bathhouse names
 // How far each feature label may grow before its box meets an insert, a wall, a toy or another label: measured with
 // tools/check-layout.mjs, which fails if any of these is too big. A label with no entry may grow to LABEL_MAX_SCALE.
-export const LABEL_CAPS = { 'SPA CITY': 1, 'MOUNTAIN TOWER': 1.3, 'THE VAPORS': 1, 'THE ARLINGTON': 1.25, 'EXTRA BALL': 1.15, 'VALLEY OF THE VAPORS': 1.05, 'SHOOT AGAIN': 1.7, '2X': 1.3, '3X': 1.3, '4X': 1.3, '5X': 1.3 };
+export const LABEL_CAPS = { 'SPA CITY': 1, 'MOUNTAIN TOWER': 1.3, 'THE VAPORS': 1, 'THE ARLINGTON': 1.25, 'EXTRA BALL': 1.15, 'VALLEY OF THE VAPORS': 1.05, 'SHOOT AGAIN': 1.7, '2X': 1.3, '3X': 1.3, '4X': 1.3, '5X': 1.3, '143°F BOIL': 1.45, 'FIFTH SEASON': 1.5 };
 /** The factor for a label printed at `size` mm where the table shows cssPerMm CSS pixels per mm. */
 export const labelScale = (cssPerMm, size, cap = LABEL_MAX_SCALE) => (cssPerMm > 0 ? Math.min(cap, Math.max(1, LABEL_MIN_PX / (size * cssPerMm))) : 1);
 
@@ -30,6 +30,8 @@ export const FEATURE_LABELS = [
   ['EXTRA BALL', VAP.x + 30, VAP.y - 140, 6.5, '#c8ffc0', 0, 800, true],
   ['THERMAL SPRINGS', 76, 735, 6.5, '#ffb08a', Math.PI / 2, 700, false],
   ['VALLEY OF THE VAPORS', CX, 448, 6.5, '#ffffff', 0, 700, false],
+  ['FIFTH SEASON', 23, 630, 6, '#9fdcff', Math.PI / 2, 700, true],   // the spinner's meter, beside its three inserts (W2-S2-10)
+  ['143°F BOIL', 87, 904, 6.5, '#ffb08a', 0, 800, true],               // the cap of the thermometer the playfield paints round the heat inserts
 ];
 
 /**

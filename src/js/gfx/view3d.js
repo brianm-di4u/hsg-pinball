@@ -3,8 +3,9 @@
 // watchdog) and the post chain follows hsg-football post3d.js (HDR target, bloom with a high threshold so only lamps
 // glow). Geometry for walls, ramp and wire is generated from the physics table so the picture always matches play.
 import { K, BALL_R, LAYER } from '../sim/physics.js';
-import { paintPlayfield, paintLabels } from './playfield.js';
+import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE } from './playfield.js';
 import { allLabels, labelScale } from '../sim/labels.js';
+import { chaseStates, chasePath, CHASE } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 
 // flashers: point lights that flare on big hits (they cost every lit pixel). glow (S4-22): one additive sprite that flares in the same
@@ -93,6 +94,17 @@ export const MODE_ART = {
   arlGlass: [0.3, 0.55, 0.8], arlMulti: 1.6, arlLockLit: 0.14,     // [0.1, 0.4, 0.7] before S4-10; the Arlington's windows by locks held (0 to 2), in multiball, and the pulse added while the lock is lit
   arlSize: [1050, 2100, 1150],   // the Arlington's width, height and depth scale: [820, 1640, 900] before S4-10, so its twin towers read from the player's camera
   easeS: 0.5,                  // seconds the tower and windows take to settle
+};
+
+// World first (W2-S2-10): each bathhouse's windows follow its own insert (`standby` until it is hit, `lit` once it is, pulsing with it while
+// it is the target), and so does a warm glow over its roof, because the play camera sees the roofs and little of the windows. The Arlington
+// carries three roof lanterns, one a lock, and a wash of light over its roof that steps up with them and pulses gold in Arlington
+// Multiball. Nothing here moves under reduced motion. Reverse any of it here.
+export const LANDMARKS = {
+  house: { standby: 0.2, lit: 2.2, glow: 0.8, size: [36, 30], h: 24 },      // the windows were 0.9, shimmering, all eight alike; the glow over the roof, its size (mm) and height
+  lanterns: [[-21, 781, 47], [0, 777, 56], [21, 781, 47]], r: 4.2,     // each lantern: mm from the hotel's middle, up the table, and above it
+  lantern: 1.9,
+  wash: { size: [92, 52], at: [778, 60], locks: [0, 0.22, 0.42], lit: 0.1, multi: 0.75, hz: 1.4 },   // its size and place (mm), its strength by locks held, what a lit lock adds, and in multiball
 };
 
 export function probeGL() {
@@ -237,6 +249,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     plane.rotation.x = -Math.PI / 2; plane.position.copy(P(MODE_ART.at[0], MODE_ART.at[1], 0.2)); plane.renderOrder = -0.5; plane.visible = false;
     scene.add(plane); artPlanes[id] = { plane, a: 0 };
   }
+  // the plunger's scale lies on the lane's floor; it is drawn where the tip, 14 mm up, is seen against the floor from this camera (placePullScale)
+  const pullTex = new THREE.CanvasTexture(paintPullScale(T, 6)); pullTex.colorSpace = THREE.SRGBColorSpace; pullTex.anisotropy = 4;
+  const pullMesh = new THREE.Mesh(new THREE.PlaneGeometry(PULL_SCALE.x1 - PULL_SCALE.x0, T.plunger.maxPull), new THREE.MeshBasicMaterial({ map: pullTex, transparent: true, opacity: 0.85, depthWrite: false }));
+  pullMesh.rotation.x = -Math.PI / 2; pullMesh.renderOrder = 0.5; scene.add(pullMesh);
   const labelList = allLabels(lamps);
   let lblKey = '', lblScales = [];
   // cabinet body around the playfield
@@ -441,7 +457,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         if (m.name === 'bumper_body') { m.emissive = new THREE.Color('#3fe0c5'); m.emissiveIntensity = 0.35; m.color.set('#1f7f78'); m.opacity = 0.72; m.roughness = 0.15; }   // translucent spring-water teal, lit from inside
         if (m.name === 'bumper_cap') { m.map = decals.cap; m.color.set('#ffffff'); m.roughness = 0.6; m.envMapIntensity = 0.3; }
         if (m.name === 'sign_panel') { m.map = decals.sign; m.emissiveMap = decals.sign; m.emissive = new THREE.Color('#ffffff'); m.emissiveIntensity = 0.85; m.color.set('#ffffff'); glowMats.push(m); }
-        if (m.name === 'spinner_plate') { m.map = decals.spinner; m.color.set('#8a8a8a'); m.metalness = 0; m.roughness = 0.75; m.envMapIntensity = 0.2; }
+        if (m.name === 'spinner_plate') { m.map = decals.spinner; m.color.set('#f0ece2'); m.metalness = 0; m.roughness = 0.75; m.envMapIntensity = 0.2; }
         if (m.name === 'flipper_body') { m.color.set('#ffffff'); m.map = decals.flipper; m.roughness = 0.36; }
         if (m.name === 'bumper_base' || m.name === 'chrome') m.envMapIntensity = 0.45;
         if (m.name === 'chrome') { m.metalness = 1; m.roughness = 0.12; }
@@ -454,13 +470,14 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // bathhouses behind their targets, facing the field
   // a model's front faces local +Z; facing sim direction (fx, fy) means rotation.y = atan2(fx, -fy)
   const face = (fx, fy) => Math.atan2(fx, -fy);
+  const houses = [];   // {lamp, o, glass}: a bathhouse, its insert and its lit windows
   for (const t of targets) {
     const nm = t.name && t.name.startsWith('bh') ? t.name.slice(2).toLowerCase() : null;
     if (!nm) continue;
     const s = T.segs[t.seg];
     let nx = s.nx, ny = s.ny; if (ny < 0) { nx = -nx; ny = -ny; }  // back = up the table
     const bh = place('bh_' + nm, (s.ax + s.bx) / 2 + nx * 2.5, (s.ay + s.by) / 2 + ny * 2.5, 0, face(-nx, -ny), 900);
-    if (bh) { bh.scale.set(900, 1550, 900); bh.position.y = -2.2; }   // standups: taller so each façade reads from the player's camera
+    if (bh) { bh.scale.set(900, 1550, 900); bh.position.y = -2.2; houses.push({ lamp: t.name, o: bh, glass: [], at: [(s.ax + s.bx) / 2 + nx * 7, (s.ay + s.by) / 2 + ny * 7], angle: Math.atan2(s.by - s.ay, s.bx - s.ax) }); }   // standups: taller so each façade reads from the player's camera
   }
   // landmarks sized to read from the player's camera: the tower stands in the dead area right of the ramp mouth,
   // the Arlington's twin towers rise twice as tall behind the lock, the Vapors sign is enlarged over its scoop
@@ -469,7 +486,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // their lit windows follow the game (below), not the shared shimmer
   const glassOf = (o) => { const out = []; if (o) o.traverse((n) => { if (n.isMesh) for (const m of (Array.isArray(n.material) ? n.material : [n.material])) if (/glass_lit/.test(m.name)) { out.push(m); const i = glowMats.indexOf(m); if (i >= 0) glowMats.splice(i, 1); } }); return out; };
   const towerGlass = glassOf(tw), arlGlass = glassOf(ar);
-  const prog = { tower: 0, arl: 0, towerLevel: -1, arlLevel: -1 };   // eased values: the tower's level (0 to 3) and the windows' glow
+  for (const h of houses) h.glass = glassOf(h.o);
+  const prog = { tower: 0, arl: 0, wash: 0, towerLevel: -1, arlLevel: -1 };   // eased values: the tower's level (0 to 3) and the windows' glow
   { const fx = 2 * CX - 177.5 - VAP.x, fy = 110 - VAP.y, L = Math.hypot(fx, fy);
     place('vapors', VAP.x - (fx / L) * 8, VAP.y - (fy / L) * 8, 0, face(fx / L, fy / L), 1250); }
   const bumperObjs = bumpers.map((c) => {
@@ -587,6 +605,24 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const halos = new THREE.InstancedMesh(haloGeo, new THREE.MeshBasicMaterial({ map: soft, color: '#ffffff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), lamps.length);
   lamps.forEach((l, i) => { tmpS.set(l.size * 2.05, 1, l.size * 2.05); halos.setMatrixAt(i, tmpM.compose(P(l.x, l.y, 0.5), tmpQ.identity(), tmpS)); halos.setColorAt(i, tmpC.setRGB(0, 0, 0)); });
   halos.renderOrder = 1; halos.frustumCulled = false; scene.add(halos);
+
+  // the chase from the tower to the lock: soft golden lights along the way, drawn only while it runs
+  const chaseAt = chasePath(lamps), chaseGold = new THREE.Color('#ffc94a');
+  const chase = new THREE.InstancedMesh(haloGeo, new THREE.MeshBasicMaterial({ map: soft, color: '#ffffff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), chaseAt.length);
+  chaseAt.forEach(([x, y], i) => { tmpS.set(30, 1, 30); chase.setMatrixAt(i, tmpM.compose(P(x, y, 0.6), tmpQ.identity(), tmpS)); chase.setColorAt(i, tmpC.setRGB(0, 0, 0)); });
+  chase.renderOrder = 1; chase.frustumCulled = false; chase.visible = false; scene.add(chase);
+  // the glow over each bathhouse's roof
+  const LH = LANDMARKS.house, houseGold = new THREE.Color('#ffbf4d');
+  const roofs = new THREE.InstancedMesh(haloGeo, new THREE.MeshBasicMaterial({ map: soft, color: '#ffffff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), Math.max(1, houses.length));
+  houses.forEach((h, i) => { roofs.setMatrixAt(i, tmpM.compose(P(h.at[0], h.at[1], LH.h), tmpQ.setFromEuler(tmpE.set(0, h.angle, 0)), tmpS.set(LH.size[0], 1, LH.size[1]))); roofs.setColorAt(i, tmpC.setRGB(0, 0, 0)); });
+  roofs.renderOrder = 2; roofs.frustumCulled = false; roofs.visible = houses.length > 0; scene.add(roofs);
+  // the Arlington's roof lanterns and the wash of light over its roof
+  const lanternGold = new THREE.Color('#ffbf4d'), lanternDark = new THREE.Color('#6b4f2a'), LM = LANDMARKS;
+  const lanterns = new THREE.InstancedMesh(new THREE.SphereGeometry(LM.r, 12, 8), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), LM.lanterns.length);
+  LM.lanterns.forEach(([dx, y, h], i) => { lanterns.setMatrixAt(i, tmpM.compose(P(CX + dx, y, h), tmpQ.identity(), tmpS.set(1, 1, 1))); lanterns.setColorAt(i, lanternDark); });
+  lanterns.frustumCulled = false; lanterns.visible = !!ar; scene.add(lanterns);
+  const wash = new THREE.Mesh(haloGeo, new THREE.MeshBasicMaterial({ map: soft, color: lanternGold, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  wash.scale.set(LM.wash.size[0], 1, LM.wash.size[1]); wash.position.copy(P(CX, LM.wash.at[0], LM.wash.at[1])); wash.renderOrder = 2; wash.visible = false; scene.add(wash);
 
   // ball reflections: the real table seen from mid-playfield (cube camera), not the studio environment
   const cubeRT = new THREE.WebGLCubeRenderTarget(Q.msaa ? 256 : 128, { type: THREE.HalfFloatType });
@@ -716,6 +752,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     camera.position.set(target.x, target.y + Math.cos(PITCH) * d, target.z + Math.sin(PITCH) * d);
     camera.lookAt(target);
     camera.userData.base = camera.position.clone();
+    placePullScale();
+  }
+  // slide the plunger's scale to where this camera sees the tip's edge (14 mm above the floor) over the floor, so the letters read true from any of them
+  function placePullScale() {
+    const p = T.plunger, at = P((PULL_SCALE.x0 + PULL_SCALE.x1) / 2, p.y - p.maxPull / 2, 0), c = camera.position;
+    pullMesh.position.set(at.x, 0.24, at.z + (at.z - c.z) * 14 / Math.max(1, c.y - 14));
   }
 
   function placeFollow(y) {
@@ -843,6 +885,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     modeInfo() { return { art: Object.fromEntries(Object.entries(artPlanes).map(([id, e]) => [id, +e.a.toFixed(3)])), tower: tw ? { level: +prog.tower.toFixed(3), scaleY: +tw.scale.y.toFixed(1) } : null, arlington: { glow: +prog.arl.toFixed(3), windows: arlGlass.length, scale: ar ? [ar.scale.x, ar.scale.y, ar.scale.z] : null } }; },
     /** For tests: where each steam particle is, how often they were sent to the GPU, and the level of every lit window and neon. */
     glowInfo() { const at = (l) => l.map((m) => m.emissiveIntensity); return { at: Array.from(sPos, Math.round), uploads: sGeo.attributes.position.version, windows: { row: at(glowMats.filter((m) => /glass_lit|neon|sign/.test(m.name || ''))), tower: at(towerGlass), arlington: at(arlGlass) } }; },
+    /** For tests: each bathhouse's window levels and roof glow, the Arlington's roof (its lanterns and wash), the chase's dots and where the plunger's scale lies. */
+    landmarkInfo() { const lv = (mesh, n) => Array.from({ length: n }, (_, i) => { const c = new THREE.Color(); mesh.getColorAt(i, c); return Math.max(c.r, c.g, c.b); }); return { houses: Object.fromEntries(houses.map((h) => [h.lamp, h.glass.map((m) => m.emissiveIntensity)])), roofs: Object.fromEntries(lv(roofs, houses.length).map((v, i) => [houses[i].lamp, v])), lanterns: lv(lanterns, LANDMARKS.lanterns.length), wash: wash.visible ? wash.material.opacity : 0, chase: chase.visible ? lv(chase, CHASE.dots) : null, pullScale: oz - pullMesh.position.z }; },
     nameInfo() { return { visible: nameSprite.visible, name: nameShown, opacity: nameSprite.material.opacity, height: nameSprite.scale.y }; },
     highlightInfo() { return { rims: ballPool.filter((B) => B.rim.visible).length, ghosts: ballPool.reduce((n, B) => n + B.ghosts.filter((g) => g.visible).length, 0), floorDark: pfDark.value }; },
     /** 'full' (default framing) or a close view {x, y, z, dist, pitch, yaw} in table mm and radians (review captures, attract). */
@@ -854,7 +898,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (camMode === 'full') { fitCamera(camera.aspect); return; }
       const look = P(m.x, m.y, m.z || 0), d = m.dist || 260, pitch = m.pitch ?? 0.85, yaw = m.yaw || 0;
       camera.position.set(look.x + Math.sin(yaw) * Math.sin(pitch) * d, look.y + Math.cos(pitch) * d, look.z + Math.cos(yaw) * Math.sin(pitch) * d);
-      camera.lookAt(look); camera.userData.base = camera.position.clone();
+      camera.lookAt(look); camera.userData.base = camera.position.clone(); placePullScale();
     },
     draw(G, alpha, lampOn, interp, o) {
       canvas.style.visibility = 'visible';
@@ -909,6 +953,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         for (const m of rimMeshes) m.instanceColor.needsUpdate = true;
       }
       halos.instanceColor.needsUpdate = true;
+      const run = chaseStates(G, o.reduced);
+      chase.visible = !!run;
+      if (run) { run.forEach((v, i) => chase.setColorAt(i, tmpC.copy(chaseGold).multiplyScalar(1.3 * v))); chase.instanceColor.needsUpdate = true; }
       // targets flash, drops
       const fx = o.effects;
       for (const tg of targets) {
@@ -999,7 +1046,18 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         for (const m of towerGlass) m.emissiveIntensity = (prog.towerGlow || 0.9) * (0.92 + 0.08 * shimmer(m));
         const locks = Math.max(0, Math.min(2, f.locks || 0)), arlGoal = G.mb && G.mb.kind === 'arlington' ? MODE_ART.arlMulti : MODE_ART.arlGlass[locks] + (f.lockLit && !o.reduced ? MODE_ART.arlLockLit * (0.5 + 0.5 * Math.sin(t * 4)) : 0);
         prog.arl += (arlGoal - prog.arl) * ke;
-        for (const m of arlGlass) m.emissiveIntensity = prog.arl * (0.94 + 0.06 * shimmer(m)); }
+        for (const m of arlGlass) m.emissiveIntensity = prog.arl * (0.94 + 0.06 * shimmer(m));
+        // its roof: a lantern a lock, and the wash over them; both pulse gold in Arlington Multiball
+        const LW = LANDMARKS.wash;
+        const multi = G.mb && G.mb.kind === 'arlington', beat = multi && !o.reduced ? 0.72 + 0.28 * Math.sin(t * 2 * Math.PI * LW.hz) : 1;
+        prog.wash += ((multi ? LW.multi : LW.locks[locks] + (f.lockLit ? LW.lit : 0)) - prog.wash) * ke;
+        wash.material.opacity = prog.wash * beat; wash.visible = !!ar && wash.material.opacity > 0.004;
+        LANDMARKS.lanterns.forEach((_, i) => lanterns.setColorAt(i, tmpC.copy(lanternGold).multiplyScalar(LANDMARKS.lantern * (multi ? beat : lampOn['lockLamp' + i] || 0)).add(lanternDark)));
+        lanterns.instanceColor.needsUpdate = true;
+        // the bathhouses: each one's windows and roof go with its insert
+        houses.forEach((h, i) => roofs.setColorAt(i, tmpC.copy(houseGold).multiplyScalar(LH.glow * (lampOn[h.lamp] || 0))));
+        if (houses.length) roofs.instanceColor.needsUpdate = true;
+        for (const h of houses) for (const m of h.glass) m.emissiveIntensity = (LH.standby + (LH.lit - LH.standby) * (lampOn[h.lamp] || 0)) * (0.94 + 0.06 * shimmer(m)); }
       // follow camera: track the lowest ball (the one the player must deal with), eased
       if (follow && camMode === 'full' && interp.balls.length) {
         const low = interp.balls.reduce((a, b) => (b.y < a.y ? b : a));
@@ -1089,7 +1147,7 @@ function makeDecals(THREE) {
     const gr = g.createLinearGradient(0, 0, w, 0); gr.addColorStop(0, '#1d3550'); gr.addColorStop(0.5, '#2f5878'); gr.addColorStop(1, '#1d3550');
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
     // a spinning flag shows both faces, so it carries a symmetric motif rather than words: racing-silk diamonds
-    g.fillStyle = '#c9a050'; for (let i = 0; i < 7; i++) { const x = 18 + i * 37; g.beginPath(); g.moveTo(x, h / 2); g.lineTo(x + 16, 10); g.lineTo(x + 32, h / 2); g.lineTo(x + 16, h - 10); g.closePath(); g.fill(); }
+    g.fillStyle = '#ffd877'; for (let i = 0; i < 7; i++) { const x = 18 + i * 37; g.beginPath(); g.moveTo(x, h / 2); g.lineTo(x + 16, 10); g.lineTo(x + 32, h / 2); g.lineTo(x + 16, h - 10); g.closePath(); g.fill(); }
     g.fillStyle = '#d4af37'; g.fillRect(0, 0, w, 6); g.fillRect(0, h - 6, w, 6);
   });
   const flipper = tex(256, 64, (g, w, h) => {

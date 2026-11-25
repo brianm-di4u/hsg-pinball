@@ -1,6 +1,7 @@
 // 2D canvas renderer: the fallback when WebGL is missing or too slow (tier '2d'), and the `?debug=physics` overlay.
 // Draws the same sim and lamp states as the 3D view, top-down.
 import { K, BALL_R } from '../sim/physics.js';
+import { chaseStates, chasePath } from '../sim/lamps.js';
 
 const RIM_LIT = 0.55;   // S2-10: a lamp at this brightness or more counts as lit for the white rim
 export function createView2D(canvas, T, lamps) {
@@ -60,7 +61,10 @@ export function createView2D(canvas, T, lamps) {
         if (opts.rim && v > RIM_LIT) { ctx.globalAlpha = 1; ctx.lineWidth = Math.max(1.5, 2 * s); ctx.strokeStyle = '#ffffff'; ctx.shadowBlur = 0; ctx.stroke(); }   // S2-10: a lit insert gets a white rim too
         ctx.restore();
       }
-      ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+      ctx.shadowBlur = 0;
+      const run = chaseStates(G, opts.reduced);   // the light from the tower to the lock a ramp lit
+      if (run) chasePath(lamps).forEach(([x, y], i) => { if (!run[i]) return; ctx.globalAlpha = run[i]; ctx.fillStyle = '#ffc94a'; ctx.beginPath(); ctx.arc(X(x), Y(y), 5 * s, 0, Math.PI * 2); ctx.fill(); });
+      ctx.globalAlpha = 1;
       // ramps (translucent)
       for (const r of T.ramps) {
         ctx.strokeStyle = r.layer === 2 ? 'rgba(140,200,255,0.18)' : 'rgba(220,220,240,0.12)';

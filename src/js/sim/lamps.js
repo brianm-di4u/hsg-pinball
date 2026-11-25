@@ -68,6 +68,24 @@ function swept(G, l) {
 }
 const offeringSkill = (G) => G.ball.inLane || G.ball.skillUntil > G.t;
 
+// The last houses of the Row (W2-S2-10): in open play, with no more than `houses` still to hit, their inserts breathe; until then an unhit one is dark (CD-WF2-07).
+export const ROW_HINT = { houses: 2, level: 0.12, hz: 1.2 };
+// A ramp that lights the lock sends a golden light from the tower's top lamp to the lock arrow (W2-S2-10): `dots` soft lights along the way,
+// the two inserts at its ends. One pass, `secs` long, `tail` of the way bright at once.
+export const CHASE = { from: 'tower2', to: 'arrowLock', dots: 9, secs: 0.7, tail: 0.35 };
+/** How bright the chase is at each of its dots, first to last, or null when there is none (never under reduced motion). */
+export function chaseStates(G, reduced = false) {
+  const u = G.lockChase == null ? -1 : (G.t - G.lockChase) / CHASE.secs;
+  if (reduced || G.scene !== 'game' || u < 0 || u > 1) return null;
+  const head = u * (1 + CHASE.tail);
+  return Array.from({ length: CHASE.dots }, (_, i) => { const d = (head - i / (CHASE.dots - 1)) / CHASE.tail; return d < 0 || d > 1 ? 0 : 1 - d; });
+}
+/** Where the chase's dots lie on the table. */
+export function chasePath(lamps) {
+  const a = lamps.find((l) => l.name === CHASE.from), b = lamps.find((l) => l.name === CHASE.to);
+  return Array.from({ length: CHASE.dots }, (_, i) => { const s = i / (CHASE.dots - 1); return [a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s]; });
+}
+
 /** 0..1 brightness for every lamp. t is the render time (s) for blinking; with `reduced` (reduced motion) no lamp depends on t. */
 export function lampStates(G, lamps, t, reduced = false) {
   if (G.scene === 'attract' || G.scene === 'over') return reduced ? Object.fromEntries(lamps.map((l) => [l.name, CALM.idle])) : showStates(G.lampShow ? G : { lampShow: { name: 'attract' } }, lamps, t);
@@ -99,8 +117,9 @@ function liveStates(G, lamps, t, reduced, hold = false) {
   for (let i = 0; i < 3; i++) set('tower' + i, i < f.towerLevel ? 1 : i === f.towerLevel ? ((f.ramps % 3) ? slow * 0.6 : 0) : 0);
   for (let i = 0; i < 3; i++) set('lockLamp' + i, i < f.locks ? 1 : (f.lockLit && i === f.locks) ? (reduced ? CALM.next : slow) : 0);
   for (let i = 0; i < 3; i++) set('fifth' + i, f.ebLit ? fast : (f.fifth >= (i + 1) * 100 ? 1 : 0));
+  const unhit = f.row.filter((v) => !v).length, hint = !m && !mb && unhit <= ROW_HINT.houses ? ROW_HINT.level * (reduced ? 1 : 0.5 + 0.5 * Math.sin(t * 2 * Math.PI * ROW_HINT.hz)) : 0;
   BATHHOUSES.forEach((b, i) => {
-    let v = f.row[i] ? 1 : 0;
+    let v = f.row[i] ? 1 : hint;
     if (m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1))) { if (m.lit.includes(i)) v = fast; else if (reduced && v) v = CALM.done; }
     if (mb && mb.kind === 'soak') v = mb.hit[i] ? 0.25 : fast;
     set('bh' + b, v);
@@ -116,6 +135,8 @@ function liveStates(G, lamps, t, reduced, hold = false) {
   set('grandSoak', f.grandSoakLit ? fast : (mb && mb.kind === 'soak') ? 1 : 0);
   const temp = Math.round(((f.springTemp - 100) / 43) * 5);
   for (let i = 0; i < 5; i++) set('temp' + i, f.boilUntil > G.t ? fast : i < temp ? 1 : 0);
+  const chase = chaseStates(G, reduced);
+  if (chase) { set(CHASE.from, Math.max(out[CHASE.from], chase[0])); set(CHASE.to, Math.max(out[CHASE.to], chase[CHASE.dots - 1])); }
   return out;
 }
 

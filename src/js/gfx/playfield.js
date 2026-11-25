@@ -4,6 +4,7 @@
 // (paintLabels), sized for the screen it is shown on.
 import { shape } from './view2d.js';
 import { CX } from '../sim/table-spa-city.js';
+import { SKILL_LANES } from '../sim/physics.js';
 import { allLabels, grownCentre } from '../sim/labels.js';
 
 const FONT = '"Futura", "Century Gothic", "Avenir Next", "Trebuchet MS", system-ui, sans-serif';
@@ -78,6 +79,8 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
   }
   g.save(); outline(); g.strokeStyle = 'rgba(79,195,255,0.35)'; g.lineWidth = 3 * k; g.stroke(); g.restore();
 
+  paintThermometer(g, lamps.filter((l) => l.group === 'temp'), X, Y, k);
+
   // 5. (the lettering is its own layer: paintLabels, below, so it can be sized for the screen and sit over the mode art)
 
   // 6. inserts: unlit plastic look (dark tinted with a light rim). The lit glow is a separate emissive layer.
@@ -92,6 +95,38 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
     }
   }
   return { canvas: cv, mask, W, H, k };
+}
+
+// The springs' thermometer (W2-S2-10): a brass tube round the heat inserts, a red bulb at its foot and a tick at each insert. Its cap is the 143°F BOIL label.
+function paintThermometer(g, temps, X, Y, k) {
+  if (!temps.length) return;
+  const x = temps[0].x, y0 = temps[0].y, y1 = temps[temps.length - 1].y, w = 7.6, foot = y0 - 14, top = y1 + 4;
+  g.save();
+  g.fillStyle = 'rgba(10,8,18,0.72)'; g.strokeStyle = '#d4af37'; g.lineWidth = 1.6 * k;
+  g.beginPath(); g.moveTo(X(x - w), Y(foot)); g.lineTo(X(x - w), Y(top)); g.arc(X(x), Y(top), w * k, Math.PI, 0); g.lineTo(X(x + w), Y(foot)); g.closePath(); g.fill(); g.stroke();
+  g.lineWidth = 0.8 * k; g.strokeStyle = 'rgba(255,236,190,0.75)';
+  for (const l of temps) for (const s of [-1, 1]) { g.beginPath(); g.moveTo(X(x + s * w), Y(l.y)); g.lineTo(X(x + s * (w + 3)), Y(l.y)); g.stroke(); }
+  g.fillStyle = '#a9432c'; g.strokeStyle = '#d4af37'; g.lineWidth = 1.6 * k;
+  g.beginPath(); g.arc(X(x), Y(foot), 8.4 * k, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.restore();
+}
+
+// The plunger's scale (W2-S2-10): where its tip stands at the pulls that drop the ball in A, P and S (SKILL_LANES, the nearest first, as on
+// Launch), a letter on the left of the slot and a bracket on the right. As tall as the whole pull, the resting tip at its top edge.
+export const PULL_SCALE = { x0: 481, x1: 516 };
+export function paintPullScale(T, pxPerMm) {
+  const p = T.plunger, k = pxPerMm, y = (f) => f * p.maxPull * k;
+  const cv = document.createElement('canvas'); cv.width = Math.round((PULL_SCALE.x1 - PULL_SCALE.x0) * k); cv.height = Math.round(p.maxPull * k);
+  const g = cv.getContext('2d'), X = (x) => (x - PULL_SCALE.x0) * k;
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 0.9 * k; g.font = `800 ${6.4 * k}px ${FONT}`;
+  const all = SKILL_LANES.flat(), y0 = y(Math.min(...all) - 0.03), y1 = y(Math.max(...all) + 0.03);
+  g.fillStyle = 'rgba(16,10,8,0.9)'; for (const x of [482.6, 507.6]) g.fillRect(X(x), y0, 6.6 * k, y1 - y0);   // a dark strip each side, over the wood and its keylines
+  SKILL_LANES.forEach(([lo, hi], i) => {
+    g.strokeStyle = 'rgba(212,175,55,0.8)';
+    g.beginPath(); g.moveTo(X(508.6), y(lo)); g.lineTo(X(512.6), y(lo)); g.lineTo(X(512.6), y(hi)); g.lineTo(X(508.6), y(hi)); g.stroke();
+    g.fillStyle = '#ffd877'; g.fillText('SPA'[i], X(485.9), y((lo + hi) / 2));
+  });
+  return cv;
 }
 
 /**

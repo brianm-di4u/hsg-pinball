@@ -101,6 +101,7 @@ function resetPlayer(G) {
   G.mode = null;
   G.mb = null;
   G.bonus = null;
+  G.lockChase = null;   // when a ramp last lit the lock: only the lamps read it
 }
 
 // ------------------------------------------------------------------------------------------------- cues
@@ -481,7 +482,7 @@ function major(G, name) {
       dmd(G, 'JACKPOT', fmt(v), 1800, 3, 'jackpot'); sound(G, 'jackpot'); show(G, 'jackpot', 1000);
     } else if (f.ramps % 3 === 0) {
       f.towerLevel = Math.min(3, f.towerLevel + 1);
-      if (!G.mb) f.lockLit = true;
+      if (!G.mb) { if (!f.lockLit) G.lockChase = G.t; f.lockLit = true; }   // the ramp lights the lock: the lamps run from the tower to it (W2-S2-10)
       const t = ['woolman', 'rix', 'tower'][Math.min(2, f.towerLevel - 1)];
       dmd(G, 'TOWER LEVEL ' + f.towerLevel, fact(t), 2000, 2, 'tower');
       if (!G.mb) after(G, 2.1, () => { dmd(G, 'LOCK IS LIT', 'SHOOT THE ARLINGTON', 1500, 2); sound(G, 'lit', 1, null, { n: 0 }); });
