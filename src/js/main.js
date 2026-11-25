@@ -439,7 +439,7 @@ function mixState() {
   if (demo || !G) return;
   const f = G.f, m = G.mode;
   let x;
-  if (G.mb) x = G.mb.kind === 'valley' ? 1 : 0.7;
+  if (G.mb && !G.mb.cooldown) x = G.mb.kind === 'valley' ? 1 : 0.7;
   else if (m) x = (m.id === 'raid' && m.phase === 2) || m.end - G.t < 10 ? 1 : 0.6;
   else x = Math.min(0.9, 0.2 + 0.12 * f.modesPlayed.reduce((a, b) => a + b, 0));
   musicIntensity(x);
@@ -553,7 +553,7 @@ function statusLine() {
   const p = G.player;
   let line = 'BALL ' + p.ball + (p.extraBalls ? ' · EB' : '');
   if (G.mode) line = G.mode.id.toUpperCase() + ' ' + Math.max(0, Math.ceil(G.mode.end - G.t)) + 's · ' + (G.mode.progress | 0) + '/' + G.mode.need;
-  else if (G.mb) line = { arlington: 'ARLINGTON MULTIBALL', soak: 'GRAND SOAK', valley: 'VALLEY OF THE VAPORS' }[G.mb.kind];
+  else if (G.mb) line = G.mb.cooldown ? 'THE VAPORS CLEAR' : { arlington: 'ARLINGTON MULTIBALL', soak: 'GRAND SOAK', valley: 'VALLEY OF THE VAPORS' }[G.mb.kind];
   else if (G.ball.inLane) line = 'SKILL SHOT: LANE ' + 'SPA'[G.ball.skillLane];
   else if (beat.length && Math.floor(now() / 3) % 2) line = beatLine(p.score) || line;
   return line;
@@ -639,14 +639,14 @@ function render(alpha, still = false) {
   const wins = G.f.modesWon.reduce((x, y) => x + y, 0), ladder = `Wins ${wins}/${LADDER.wizardWins} · Tower ${G.f.towerLevel}/3`;
   setLine('#score', demo || !(dmd.cur || touchChip()) ? '' : fmt(p.score));   // the display has the score except under a callout; on a phone in portrait the plate always has it
   setText('#ballno', demo ? 'Demo' : G.scene === 'over' ? 'Game over' : 'Ball ' + p.ball + ' of ' + p.ballsPerGame);
-  const modeText = G.mode ? `${G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : (G.mode.progress | 0) + '/' + G.mode.need} · ${Math.max(0, Math.ceil(G.mode.end - G.t))}s` : G.mb ? { arlington: 'Arlington Multiball', soak: 'Grand Soak Multiball', valley: 'Valley of the Vapors' }[G.mb.kind] : '';   // fact: raid
+  const modeText = G.mode ? `${G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : (G.mode.progress | 0) + '/' + G.mode.need} · ${Math.max(0, Math.ceil(G.mode.end - G.t))}s` : G.mb ? (G.mb.cooldown ? 'The Vapors Clear' : { arlington: 'Arlington Multiball', soak: 'Grand Soak Multiball', valley: 'Valley of the Vapors' }[G.mb.kind]) : '';   // fact: raid
   setLine('#modeline', demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), modeText, ladder) : (modeText || ladder) + saveLeft);
   // the callout banner on the table (P-N01): the display's line and the running mode, where the eye already is; not in the demo, not under a first-game tip, and off when the player turns it off
   const showCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden && !!(dmd.cur || modeText);
   setText('#co-t', showCo && dmd.cur ? dmd.cur.text || '' : ''); setText('#co-s', showCo && dmd.cur ? String(dmd.cur.sub || '') : ''); setText('#co-m', showCo ? modeText : '');
   if (showCo !== uiCache.callout) { uiCache.callout = showCo; $('#callout').hidden = !showCo; }
   const showLaunch = !demo && !paused && launchReady(G);   // only for a served ball: never over the right flipper's thumb while the table plunges a saved, kicked back or multiball ball (W5-S3-01)
-  const mg = demo ? '' : G.f.modesPlayed.map((p, i) => ((G.mode && G.mode.i === i) || (G.mb && G.mb.kind === 'valley') ? 'on' : G.f.modesWon[i] ? 'won' : p ? 'played' : !G.mode && !G.mb && i === nextModeIndex(G.f) ? 'next' : '')).join(',');
+  const mg = demo ? '' : G.f.modesPlayed.map((p, i) => ((G.mode && G.mode.i === i) || (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) ? 'on' : G.f.modesWon[i] ? 'won' : p ? 'played' : !G.mode && !G.mb && i === nextModeIndex(G.f) ? 'next' : '')).join(',');
   if (mg !== uiCache.mg) { uiCache.mg = mg; const cls = mg.split(','); document.querySelectorAll('#modegrid li').forEach((li, i) => { li.className = cls[i] || ''; }); }
   // the wins bar under the modes, with a notch at the win that lights the extra ball: filled once that has been given, or the game's extra balls are used up (W5-S3-01)
   const eb = !demo && (G.f.ebLitByModes || p.eb >= EB_CAP), won = demo ? 0 : Math.min(wins, LADDER.wizardWins), wb = demo ? '' : won + (eb ? 'e' : '');

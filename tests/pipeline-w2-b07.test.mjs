@@ -1,0 +1,134 @@
+// Pipeline wave 2, batch W2-B07: core loop rules (W1-P-N01, W1-S2-01, W1-P-N02, W1-P-N04).
+import { compileTable } from '../src/js/sim/table.js';
+import { spec } from '../src/js/sim/table-spa-city.js';
+import { createGame, newGame, tick, api, WIZARD } from '../src/js/sim/rules.js';
+import { buildLamps, lampStates } from '../src/js/sim/lamps.js';
+import { addBall } from '../src/js/sim/physics.js';
+
+const T = compileTable(spec);
+const L = buildLamps();
+
+function inPlay(seed = 7, difficulty = 'standard') {
+  const G = createGame(T, { seed });
+  newGame(G, { balls: 3, seed, difficulty });
+  Object.assign(G.w.balls[0], { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: 0 } });
+  Object.assign(G.ball, { inLane: false, launched: true, saveUntil: 0 });
+  G.cues.length = 0;
+  return G;
+}
+function run(G, secs) { for (let i = 0; i < Math.round(secs * 120); i++) tick(G); }
+function hit(G, name, extra = {}) {
+  const b = G.w.balls[0];
+  G.w.events.push({ t: extra.t || 'hit', sw: T.sw[name], speed: 1200, dir: 1, ball: b && b.id, x: 240, y: 500, ...extra });
+  tick(G);
+}
+function sink(G, hole) {
+  const h = T.holes.find((q) => q.name === hole);
+  const b = G.w.balls.find((q) => !(q.held && q.held.drained)) || addBall(G.w, h.x, h.y);
+  b.held = { sw: h.sw, since: G.t }; b.x = h.x; b.y = h.y; b.vx = b.vy = 0;
+  G.w.events.push({ t: 'hole', sw: h.sw, ball: b.id, speed: 300 });
+  tick(G);
+  return b;
+}
+function drainOne(G) {
+  const b = G.w.balls.find((q) => !(q.held && q.held.drained));
+  if (!b) return;
+  b.held = { sw: -1, drained: true, since: G.t };
+  G.w.events.push({ t: 'drain', ball: b.id, x: 240 });
+  tick(G);
+}
+
+export const tests = [
+  // ---------------------------------------------------------------------------------------------- W1-P-N01
+  {
+    name: 'W1-P-N01 Valley 62 s timeout enters single-ball cooldown: wizard scoring & ball save stop, uncollected pot is announced, modes/locks/Grand Soak stay gated until 2 balls drain into Round 2',
+    node: true,
+    async run(t) {
+      const G = inPlay(101);
+      api.startValley(G);
+      run(G, 3);
+      // hold all 3 balls safely in place so they don't drain prematurely
+      for (const b of G.w.balls) Object.assign(b, { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: G.t } });
+      t.equal(G.w.balls.length, 3, 'three balls live in Valley');
+      // score 3 wizard shots so mb.total > 0 is uncollected at timeout
+      for (let i = 0; i < 3; i++) hit(G, 'orbitTop', { t: 'roll' });
+      const pot = G.mb.total;
+      t.expect(pot >= 150000, 'uncollected wizard pot built: ' + pot);
+      G.ball.saveUntil = G.t + 20;
+      G.cues.length = 0;
+      G.mb.end = G.t + 0.25;
+      run(G, 0.5);
+
+      // Post-timeout cooldown invariants while 3 balls remain live
+      t.expect(G.mb && G.mb.kind === 'valley' && G.mb.cooldown === true, 'entered post-wizard cooldown instead of clearing G.mb with 3 balls live');
+      t.equal(G.ball.saveUntil, 0, 'ball save turned off immediately at timeout');
+      t.equal(G.mb.total, 0, 'wizard pot cleared after announcement');
+      t.equal(G.f.round, 0, 'Round 2 waits for single-ball transition');
+      const clearDmd = G.cues.find((c) => c.k === 'dmd' && c.text === 'THE VAPORS CLEAR');
+      t.expect(clearDmd && /UNCOLLECTED/.test(clearDmd.sub) && clearDmd.sub.includes(pot.toLocaleString('en-US')), 'uncollected pot announced on DMD: ' + JSON.stringify(clearDmd));
+      const lamps = lampStates(G, L, 0.1);
+      t.equal(lamps.wizard, 0, 'wizard star off during cooldown');
+
+      // Wizard scoring stopped; modes, Grand Soak, and locks remain blocked while >1 ball is live
+      G.ball.lastMajor = { t: -10, side: '' }; G.ball.combo = 0;
+      const sBefore = G.player.score;
+      hit(G, 'orbitTop', { t: 'roll' });
+      t.equal(G.player.score - sBefore, 7500, 'orbit pays plain 7,500, not wizard 50k+');
+      G.f.grandSoakLit = true;
+      G.f.ramps = 2;
+      hit(G, 'rampMade', { t: 'roll' });
+      t.equal(G.f.lockLit, false, 'ramp does not light lock during cooldown');
+      G.f.lockLit = true;
+      sink(G, 'lock');
+      t.equal(G.f.locks, 0, 'lock saucer does not lock a ball during cooldown');
+      G.f.lockLit = false;
+      sink(G, 'vapors');
+      t.equal(G.mode, null, 'The Vapors does not start a Round 2 mode with 3 balls live');
+      t.equal(G.mb.kind, 'valley', 'The Vapors does not start Grand Soak during cooldown');
+
+      // Drain ball 1 of 3 -> still 2 balls live, still in cooldown
+      drainOne(G);
+      t.equal(G.w.balls.length, 2, 'two balls left');
+      t.expect(G.mb && G.mb.cooldown === true, 'still in cooldown with 2 balls live');
+      sink(G, 'vapors');
+      t.equal(G.mode, null, 'still no mode with 2 balls live');
+
+      // Drain ball 2 of 3 -> 1 ball left, cleanly ends wizard and advances to Round 2
+      G.cues.length = 0;
+      drainOne(G);
+      t.equal(G.w.balls.length, 1, 'one ball left');
+      t.equal(G.mb, null, 'G.mb === null once ballsInPlay <= 1');
+      t.equal([G.f.wizards, G.f.round], [1, 1], 'wizard counted and Round 2 started');
+      t.expect(G.cues.some((c) => c.k === 'dmd' && c.text === 'WIZARD MODE OVER'), 'WIZARD MODE OVER shown');
+      t.expect(G.cues.some((c) => c.k === 'sound' && c.name === 'mbEnd'), 'mbEnd cue fired');
+
+      // Now single-ball Round 2 mode starts cleanly
+      G.f.grandSoakLit = false;
+      sink(G, 'vapors');
+      t.expect(G.mode !== null && G.w.balls.length === 1, 'Round 2 mode starts cleanly with 1 ball live');
+    },
+  },
+  {
+    name: 'W1-P-N01 invariant: G.mb === null implies ballsInPlay <= 1 before any mode or lock starts, even with stray extra balls',
+    node: true,
+    async run(t) {
+      const G = inPlay(102);
+      // Even if G.mb were somehow null with 2 balls on the playfield, single-ball gates refuse mode/lock/Grand Soak starts
+      const b2 = addBall(G.w, 200, 500, 0, 0);
+      b2.held = { sw: -2, since: G.t };
+      G.f.grandSoakLit = true;
+      G.f.lockLit = true;
+      sink(G, 'lock');
+      t.equal(G.f.locks, 0, 'lockHole refuses to lock when ballsInPlay > 1');
+      sink(G, 'vapors');
+      t.equal([G.mode, G.mb], [null, null], 'vapors refuses Grand Soak and mode when ballsInPlay > 1');
+      t.equal(api.startMode(G, 0), false, 'startMode refuses when ballsInPlay > 1');
+      // Once down to 1 ball, mode and lock work normally
+      drainOne(G);
+      t.equal(G.w.balls.length, 1, 'back to one ball');
+      G.f.grandSoakLit = false;
+      sink(G, 'vapors');
+      t.expect(G.mode !== null, 'mode starts once ballsInPlay === 1');
+    },
+  },
+];

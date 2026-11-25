@@ -162,6 +162,7 @@ function serve(G) {
 }
 
 function ballsInPlay(G) { return G.w.balls.filter((b) => !(b.held && b.held.drained)).length; }
+const singleBall = (G) => !G.mb && ballsInPlay(G) <= 1;   // no multiball or post-wizard cooldown, and at most one ball live (W1-P-N01)
 
 // the cue follows after a moment (delay, in seconds) so it does not land on top of the launch or a fanfare; null for none
 function startBallSave(G, secs, delay = 0.2) {
@@ -484,10 +485,10 @@ function major(G, name) {
       dmd(G, 'JACKPOT', fmt(v), 1800, 3, 'jackpot'); sound(G, 'jackpot'); show(G, 'jackpot', 1000);
     } else if (f.ramps % 3 === 0) {
       f.towerLevel = Math.min(3, f.towerLevel + 1);
-      if (!G.mb) { if (!f.lockLit) G.lockChase = G.t; f.lockLit = true; }   // the ramp lights the lock: the lamps run from the tower to it (W2-S2-10)
+      if (singleBall(G)) { if (!f.lockLit) G.lockChase = G.t; f.lockLit = true; }   // the ramp lights the lock: the lamps run from the tower to it (W2-S2-10)
       const t = ['woolman', 'rix', 'tower'][Math.min(2, f.towerLevel - 1)];
       dmd(G, 'TOWER LEVEL ' + f.towerLevel, fact(t), 2000, 2, 'tower');
-      if (!G.mb) after(G, 2.1, () => { dmd(G, 'LOCK IS LIT', 'SHOOT THE ARLINGTON', 1500, 2); sound(G, 'lit', 1, null, { n: 0 }); });
+      if (singleBall(G)) after(G, 2.1, () => { dmd(G, 'LOCK IS LIT', 'SHOOT THE ARLINGTON', 1500, 2); sound(G, 'lit', 1, null, { n: 0 }); });
       sound(G, 'towerUp');
     } else if (!G.mode) dmd(G, 'MOUNTAIN TOWER', (3 - (f.ramps % 3)) + ' MORE FOR NEXT LEVEL', 1100, 1);
   } else if (name === 'orbitTop') {
@@ -501,7 +502,7 @@ function major(G, name) {
     else if (!G.mode && !G.mb && f.reserves++ % 3 === 0) dmd(G, 'RESERVE STREET', fact(f.reserves % 2 ? 'jug' : 'leased'), 1400, 1);   // S4-05: the street has something to say
   }
   if (G.mode) modeEvent(G, name);
-  if (G.mb && G.mb.kind === 'valley') valleyShot(G, name);
+  if (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) valleyShot(G, name);
 }
 
 // ------------------------------------------------------------------------------------------------- saucers
@@ -523,15 +524,15 @@ function vapors(G, e) {
     const v = score(G, 250000); G.mb.superLit = false; f.jackpots++; G.mb.hit = new Array(8).fill(0);
     dmd(G, 'SUPER JACKPOT', fmt(v), 2500, 3, 'jackpot'); sound(G, 'superJackpot'); show(G, 'jackpot', 2000); return kick(1.6);
   }
-  if (G.mb && G.mb.kind === 'valley') { valleyShot(G, 'vapors'); return kick(1.0); }
+  if (G.mb && G.mb.kind === 'valley') { if (!G.mb.cooldown) valleyShot(G, 'vapors'); return kick(1.0); }
   if (G.mode && G.mode.id === 'raid' && G.mode.phase === 2) { modeEvent(G, 'vapors'); return kick(1.6); }
-  if (f.wizardLit && !G.mb) { startValley(G); return kick(2.4); }
-  if (f.grandSoakLit && !G.mb) { startGrandSoak(G); return kick(2.0); }
+  if (f.wizardLit && singleBall(G)) { startValley(G); return kick(2.4); }
+  if (f.grandSoakLit && singleBall(G)) { startGrandSoak(G); return kick(2.0); }
   if (f.ebLit) {
     f.ebLit = false; f.fifth = 0; G.player.extraBalls++; G.player.eb++;
     dmd(G, 'EXTRA BALL', '', 2200, 3, 'eb'); sound(G, 'extraBall'); show(G, 'eb', 1500); return kick(2.0);
   }
-  if (!G.mode && !G.mb) { startMode(G); return kick(2.2); }
+  if (!G.mode && singleBall(G)) { startMode(G); return kick(2.2); }
   mystery(G);
   kick(1.8);
 }
@@ -569,7 +570,7 @@ function lockHole(G, e) {
   const f = G.f, h = G.T.holes.find((q) => q.name === 'lock');
   sound(G, 'saucer');
   if (G.mode) modeEvent(G, 'lock');
-  if (f.lockLit && !G.mb) {
+  if (f.lockLit && singleBall(G)) {
     f.locks++; f.lockLit = false;
     const b = G.w.balls.find((q) => q.id === e.ball);
     if (f.locks >= 3) { f.locks = 0; startArlington(G, e.ball); return; }
@@ -585,6 +586,7 @@ function lockHole(G, e) {
 
 // ------------------------------------------------------------------------------------------------- modes
 function startMode(G, forceIdx) {
+  if (!singleBall(G)) return false;
   const f = G.f;
   const i = forceIdx ?? nextModeIndex(f);
   const M = MODES[i];
@@ -723,7 +725,7 @@ function endMode(G, won, tilted = false) {
 
 // ------------------------------------------------------------------------------------------------- multiballs
 function addMultiballs(G, n) {
-  for (let k = 0; k < n; k++) after(G, 0.5 + k * 1.1, () => autoLaunch(G, 0.4));
+  for (let k = 0; k < n; k++) after(G, 0.5 + k * 1.1, () => autoLaunch(G, 0.4), { mb: true });
 }
 
 function startArlington(G, heldBallId) {
@@ -738,6 +740,7 @@ function startArlington(G, heldBallId) {
 }
 
 function startGrandSoak(G) {
+  if (!singleBall(G)) return false;
   G.f.grandSoakLit = false;
   G.mb = { kind: 'soak', hit: new Array(8).fill(0), superLit: false, t0: G.t }; G.f.mbs[1]++;
   dmd(G, 'GRAND SOAK', 'HIT BATHHOUSES', 2400, 3, { kind: 'multiball', id: 'soak' }); sound(G, 'multiball'); show(G, 'multiball', 2400);
@@ -774,10 +777,24 @@ function valleyShot(G, name) {
 function tickMultiball(G) {
   const mb = G.mb;
   if (mb.kind === 'valley') {
+    if (mb.cooldown) {
+      if (ballsInPlay(G) <= 1) endMultiball(G);
+      return;
+    }
     const mult = 1 << Math.min(WIZARD.maxDoublings, Math.floor((G.t - mb.t0) / WIZARD.doubleEvery));
     if (mult > mb.mult) sound(G, 'multUp', 1, null, { n: Math.log2(mult) });   // the multiplier doubles, a step higher each time
     mb.mult = mult;
-    if (G.t > mb.end) { dmd(G, 'THE VAPORS CLEAR', '', 1800, 2); sound(G, 'vaporsClear', 1, null); endMultiball(G); }   // S3-02: it ends here; before, the message was shown and the wizard ran on until the balls drained
+    if (G.t > mb.end) {
+      // W1-P-N01: wizard scoring and ball save stop at timeout, remaining pot is announced, and a cooldown holds until single-ball play resumes Round 2
+      const pot = mb.total;
+      mb.total = 0; mb.shots = 0;
+      G.ball.saveUntil = 0;
+      dropTimers(G, (q) => !q.mb);
+      dmd(G, 'THE VAPORS CLEAR', pot > 0 ? 'UNCOLLECTED ' + fmt(pot) : '', 1800, 2);
+      sound(G, 'vaporsClear', 1, null);
+      if (ballsInPlay(G) <= 1) endMultiball(G);
+      else { mb.cooldown = true; cue(G, { k: 'mb', kind: 'valley', on: false }); }
+    }
   }
 }
 

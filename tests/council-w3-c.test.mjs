@@ -393,7 +393,7 @@ export const tests = [
   },
   // ---------------------------------------------------------------------------------------------- S3-02
   {
-    name: 'S3-02 the Valley of the Vapors ends when its time is up, with the balls still in play, and the round goes up',
+    name: 'S3-02 the Valley of the Vapors ends wizard scoring when its time is up, cools down until one ball remains, and the round goes up',
     node: true,
     async run(t) {
       const G = fresh(50);
@@ -407,10 +407,16 @@ export const tests = [
       G.mb.end = G.t + 0.5;
       const balls = G.w.balls.length;
       run(G, 1);
-      t.equal(G.mb, null, 'the wizard is over when the clock runs out, not when the balls drain');
-      const texts = G.cues.filter((c) => c.k === 'dmd').map((c) => c.text);
-      t.expect(texts.includes('THE VAPORS CLEAR') && texts.includes('WIZARD MODE OVER'), 'the display says it: ' + texts.join(' / '));
-      t.expect(G.w.balls.length === balls && balls >= 1, 'the balls are still on the table, playing on');
+      t.expect(G.mb && G.mb.cooldown === true, 'at timeout with multiple balls live, the wizard enters cooldown until single-ball play (W1-P-N01)');
+      t.equal(G.ball.saveUntil, 0, 'ball save is turned off at timeout');
+      let texts = G.cues.filter((c) => c.k === 'dmd').map((c) => c.text);
+      t.expect(texts.includes('THE VAPORS CLEAR'), 'the display says THE VAPORS CLEAR: ' + texts.join(' / '));
+      t.expect(G.w.balls.length === balls && balls >= 2, 'the balls are still on the table, playing out');
+      // draining down to one ball completes the wizard transition cleanly into Round 2
+      while (G.w.balls.length > 1) { const b = G.w.balls[0]; G.w.events.push({ t: 'drain', ball: b.id, x: 240 }); tick(G); }
+      t.equal(G.mb, null, 'at one ball the wizard is over and G.mb clears');
+      texts = G.cues.filter((c) => c.k === 'dmd').map((c) => c.text);
+      t.expect(texts.includes('WIZARD MODE OVER'), 'the display says WIZARD MODE OVER: ' + texts.join(' / '));
       t.equal(G.f.wizards, 1, 'it counts as a finished wizard');
       t.equal(G.f.round, 1, 'and the round went up');
       t.expect(!G.f.wizardLit && G.f.modesWon.every((v) => !v), 'with the ladder empty again');

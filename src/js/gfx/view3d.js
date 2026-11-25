@@ -1125,7 +1125,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         for (const sb of slingBands) if (sb.side === side) { const k = hit ? Math.sin(Math.min(1, (t - hit.t) / 0.12) * Math.PI) : 0; sb.mesh.position.set(sb.base.x + sb.n[0] * 4 * k, sb.base.y, sb.base.z - sb.n[1] * 4 * k); }
       }
       // mood lighting per mode and multiball (lerped, never strobing)
-      const mood = G.mb ? { valley: ['#b48cff', 0.35], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] }[G.mb.kind]
+      const mood = G.mb && !G.mb.cooldown ? { valley: ['#b48cff', 0.35], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] }[G.mb.kind]
         : G.mode ? { soak: ['#8fe6d6', 0.75], derby: ['#ffc070', 0.75], raid: ['#ff8a8a', 0.65], tower: ['#9cc8ff', 0.75], tub: ['#7fe0e8', 0.75], coaster: ['#ff9ad6', 0.75] }[G.mode.id] : null;
       const moodKey = mood ? mood.join() : 'none';
       if (moodKey !== moodState.key) { moodState.key = moodKey; moodState.t0 = G.mb ? G.mb.t0 : G.mode ? G.mode.t0 - 2.2 : G.t; moodState.fromC.copy(hemi.color); moodState.fromK = key.intensity; moodState.fromH = hemi.intensity; moodState.settled = false; if (Q.cube) cubeAge = 1e9; }
@@ -1140,7 +1140,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       scene.environmentIntensity = 0.32 * moodScale;   // the room reflections dim with the lights
       // camera shake (nudge, tilt, a small kick on bumper hits); none with reduced motion
       // mode art, the tower and the Arlington's windows
-      { const want = G.mb && G.mb.kind === 'valley' ? 'valley' : G.mode ? G.mode.id : '', k = o.reduced ? 1 : Math.min(1, dt / MODE_ART.fadeS), ke = o.reduced ? 1 : Math.min(1, dt / MODE_ART.easeS);
+      { const want = G.mb && G.mb.kind === 'valley' && !G.mb.cooldown ? 'valley' : G.mode ? G.mode.id : '', k = o.reduced ? 1 : Math.min(1, dt / MODE_ART.fadeS), ke = o.reduced ? 1 : Math.min(1, dt / MODE_ART.easeS);
         for (const [id, e] of Object.entries(artPlanes)) { const goal = id === want && !o.demo ? 1 : 0; e.a += Math.max(-k, Math.min(k, goal - e.a)); e.plane.visible = e.a > 0.004; e.plane.material.opacity = e.a * MODE_ART.opacity; }
         const lvl = Math.max(0, Math.min(3, (G.f && G.f.towerLevel) || 0)), f = G.f || {};
         prog.tower += (lvl - prog.tower) * ke;

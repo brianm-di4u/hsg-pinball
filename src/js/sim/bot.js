@@ -27,7 +27,7 @@ export function wantedShots(G) {
   const f = G.f, m = G.mode, mb = G.mb;
   const bh = (idx) => idx.map((i) => BATHHOUSES[i]);
   if (mb) {
-    if (mb.kind === 'valley') return mb.shots >= 6 ? ['vapors'] : ['ramp', 'orbit', 'reserve', 'vapors'];
+    if (mb.kind === 'valley') return mb.cooldown ? ['ramp', 'orbit'] : mb.shots >= 6 ? ['vapors'] : ['ramp', 'orbit', 'reserve', 'vapors'];
     if (mb.kind === 'arlington') return mb.jackpotLit ? ['ramp'] : ['orbit', 'reserve'];
     if (mb.kind === 'soak') return mb.superLit ? ['vapors'] : bh(mb.hit.map((h, i) => (h ? -1 : i)).filter((i) => i >= 0));
   }

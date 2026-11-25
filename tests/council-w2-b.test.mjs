@@ -265,7 +265,8 @@ export const tests = [
       t.equal(up.map((c) => c.n).join(), '1,2', 'each doubling has a cue a step higher than the last');
       G.mb.end = G.t + 0.5; run(G, 1);
       t.equal(sounds(G, 'vaporsClear').length, 1, 'THE VAPORS CLEAR has its cue');
-      t.equal(sounds(G, 'mbEnd').length, 1, 'the wizard ending when its clock runs out has one (S3-02: the clock now ends it)');
+      while (G.w.balls.length > 1) { const b = G.w.balls[0]; G.w.events.push({ t: 'drain', ball: b.id, x: 240 }); tick(G); }
+      t.equal(sounds(G, 'mbEnd').length, 1, 'the wizard ending once balls drain to one after timeout has its cue (W1-P-N01)');
       api.startValley(G); G.cues.length = 0; api.endMultiball(G);
       t.equal(sounds(G, 'mbEnd').length, 1, 'and so does ending it any other way');
       const H = fresh(15); H.ball.inLane = false; api.startArlington(H); H.cues.length = 0; api.endMultiball(H);
