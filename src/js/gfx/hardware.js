@@ -192,6 +192,14 @@ export const ARL_TERRACE = { h: 1.8, pts: [[210.5, 757], [274.5, 757], [274.5, 7
 export const BUMPER_COLLAR = { inner: 25.8, step: 28.4, h: 2.2, out: [30.2, 31.2], lobes: 9, low: 1.2 };
 /** A bumper collar's outer edge (mm from the bumper's middle), at an angle. */
 export const collarEdge = (a, k = 0) => BUMPER_COLLAR.out[0] + (BUMPER_COLLAR.out[1] - BUMPER_COLLAR.out[0]) * (0.5 + 0.5 * Math.cos(BUMPER_COLLAR.lobes * a + k * 1.7));
+// W3-S3-02, painted in the floor (flat: a ball rolls over all of it). The paving the Arlington's terrace stands in, pointed back where Central
+// Avenue and Fountain Street meet at its Y; Reserve Street's stone kerbs and a brass jug fountain beside its switch (the Administration Building's
+// jug fountains on the sidewalk, research/town-content.md 4.1); Central Avenue's brick kerbs and an iron grate over Hot Springs Creek, which runs
+// in a tunnel under it (town-content.md 6).
+export const ARL_PAVING = [[199, 752], [286, 752], [286, 786], [242.5, 806], [199, 786]];
+export const RESERVE_KERB = 2.6;
+export const RESERVE_FOUNTAIN = { x: 379.5, basin: [770, 3.6], post: [779, 2.2], jug: [759, 3.2] };   // its x; the basin's, the spout's post's and the jug's y and size
+export const CENTRAL_AVE = { kerbs: [{ x0: 14, x1: 17.2, y0: 500, y1: 880 }, { x0: 54.8, x1: 58, y0: 566, y1: 874 }], brick: 6, grate: { x: 38, y: 678, w: 22, h: 10, bars: 7 } };
 /** The Peak Trail as a flat strip: its outline (table mm). */
 export function trailOutline(t = TOWER_ROCK.trail) {
   const L = [], R = [], p = t.pts;

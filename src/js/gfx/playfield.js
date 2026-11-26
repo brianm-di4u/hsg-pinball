@@ -5,7 +5,7 @@
 import { CX } from '../sim/table-spa-city.js';
 import { SKILL_LANES } from '../sim/physics.js';
 import { allLabels, grownCentre } from '../sim/labels.js';
-import { rollovers, RESERVE_INLAY, CHEVRONS, chevronX } from './hardware.js';
+import { rollovers, RESERVE_INLAY, CHEVRONS, chevronX, ARL_PAVING, RESERVE_KERB, RESERVE_FOUNTAIN, CENTRAL_AVE } from './hardware.js';
 
 const FONT = '"Futura", "Century Gothic", "Avenir Next", "Trebuchet MS", system-ui, sans-serif';
 const SERIF = '"Rockwell", "Bookman Old Style", Georgia, "Times New Roman", serif';
@@ -66,6 +66,10 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
   g.fillStyle = '#1a120c'; g.fillRect(X(479), Y(840), X(518) - X(479), Y(0) - Y(840));
   for (let i = 0; i < 14; i++) { g.fillStyle = `rgba(90,60,30,${0.05 + (i % 3) * 0.03})`; g.fillRect(X(480 + i * 2.7), Y(840), 1.2 * k, Y(0) - Y(840)); }
 
+  // W3-S3-02: the Arlington's paving and Central Avenue's kerbs and creek grate, under the keylines
+  paintPaving(g, X, Y, k);
+  paintCentralAve(g, X, Y, k);
+
   // 4. pinstripes along every playfield wall (gold), and a glow line round the outline
   g.strokeStyle = 'rgba(212,175,55,0.55)'; g.lineWidth = 1.2 * k; g.lineCap = 'round';
   for (const s of T.segs) {
@@ -108,8 +112,58 @@ function paintReserve(g, X, Y, k) {
       x += w;
     }
   }
+  // W3-S3-02: a kerb of long pale stones down each side
+  for (const kx of [x0, x1 - RESERVE_KERB]) for (let y = y0; y < y1; y += 9.5) { g.fillStyle = ((y - y0) / 9.5) % 2 ? '#b2aa9c' : '#a39b8d'; slab(kx + 0.3, y + 0.3, RESERVE_KERB - 0.6, Math.min(9.5, y1 - y) - 0.6, 0.8); g.fill(); }
   g.restore();
   g.save(); g.strokeStyle = 'rgba(212,175,55,0.6)'; g.lineWidth = 1.4 * k; slab(x0 + 0.7, y0 + 0.7, x1 - x0 - 1.4, y1 - y0 - 1.4, 2.6); g.stroke(); g.restore();
+  paintFountain(g, X, Y, k);
+}
+
+// W3-S3-02: a brass jug fountain on Reserve Street's sidewalk, beside its switch, seen from above: its post and spout over a little basin, a jug by it.
+function paintFountain(g, X, Y, k) {
+  const { x, basin: [by, br], post: [py, pr], jug: [jy, jr] } = RESERVE_FOUNTAIN, brass = '#d4af37';
+  g.save(); g.lineWidth = 1.1 * k; g.strokeStyle = brass;
+  g.fillStyle = '#2f5a5e'; g.beginPath(); g.arc(X(x), Y(by), br * k, 0, Math.PI * 2); g.fill(); g.stroke();   // the basin, spring water in it
+  g.fillStyle = 'rgba(160,236,230,0.55)'; g.beginPath(); g.arc(X(x), Y(by), br * 0.45 * k, 0, Math.PI * 2); g.fill();   // where the water falls
+  g.fillStyle = '#9c7424'; g.beginPath(); if (g.roundRect) g.roundRect(X(x - pr), Y(py + pr), 2 * pr * k, 2 * pr * k, 0.6 * k); else g.rect(X(x - pr), Y(py + pr), 2 * pr * k, 2 * pr * k); g.fill(); g.stroke();   // the post
+  g.lineWidth = 1.2 * k; g.beginPath(); g.moveTo(X(x), Y(py - pr)); g.quadraticCurveTo(X(x + 1.6), Y(by + br + 0.6), X(x), Y(by + br * 0.35)); g.stroke();   // the spout
+  g.lineWidth = 0.8 * k; g.strokeStyle = '#7a5a20'; g.fillStyle = '#e6d9bb';   // the jug: a stoneware body, its neck and its handle
+  g.beginPath(); g.ellipse(X(x), Y(jy), jr * 0.8 * k, jr * k, 0, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.beginPath(); g.rect(X(x - jr * 0.32), Y(jy + jr * 1.45), jr * 0.64 * k, jr * 0.5 * k); g.fill(); g.stroke();
+  g.beginPath(); g.arc(X(x + jr * 0.8), Y(jy + jr * 0.2), jr * 0.45 * k, -Math.PI / 2, Math.PI / 2); g.stroke();
+  g.restore();
+}
+
+// W3-S3-02: the paving the Arlington's terrace stands in (the 3D view puts the terrace and the hotel on it): stone flags inside a darker kerb,
+// pointed back where the two streets of its Y meet. Flat: a ball rolls over it.
+function paintPaving(g, X, Y, k) {
+  const pts = ARL_PAVING, ys = pts.map((p) => p[1]), xs = pts.map((p) => p[0]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), tones = ['#a89c84', '#9a8f79', '#b3a78e', '#8f846f', '#a1957d'];
+  const path = () => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.closePath(); };
+  g.save(); path(); g.clip(); g.globalAlpha = 0.92; g.fillStyle = '#3a332c'; g.fillRect(X(x0), Y(y1), (x1 - x0) * k, (y1 - y0) * k);
+  for (let r = 0, y = y0; y < y1; r++, y += 7) for (let i = 0, x = x0 - (r % 2 ? 6 : 0); x < x1; i++) {
+    const w = 10 + ((r * 5 + i * 3) % 4) * 1.5; g.fillStyle = tones[(r * 2 + i * 3) % tones.length];
+    g.beginPath(); if (g.roundRect) g.roundRect(X(x + 0.6), Y(y + 6.4), (w - 1.2) * k, 5.8 * k, 1.2 * k); else g.rect(X(x + 0.6), Y(y + 6.4), (w - 1.2) * k, 5.8 * k); g.fill();
+    x += w;
+  }
+  g.restore();
+  g.save(); g.globalAlpha = 0.9; g.strokeStyle = '#6e6352'; g.lineWidth = 1.8 * k; g.lineJoin = 'round'; path(); g.stroke(); g.restore();
+}
+
+// W3-S3-02: Central Avenue: a brick kerb down each side of the lane, and an iron grate over the creek that runs in a tunnel under the street.
+function paintCentralAve(g, X, Y, k) {
+  const { kerbs, brick, grate: q } = CENTRAL_AVE, bricks = ['#7a3b28', '#8a4a32', '#6e3524'];
+  g.save(); g.globalAlpha = 0.78; g.fillStyle = '#2a1a14';
+  for (const c of kerbs) {
+    g.fillRect(X(c.x0), Y(c.y1), (c.x1 - c.x0) * k, (c.y1 - c.y0) * k);   // the mortar
+    for (let i = 0, y = c.y0; y < c.y1; i++, y += brick) { g.fillStyle = bricks[i % 3]; g.fillRect(X(c.x0 + 0.3), Y(Math.min(c.y1, y + brick) - 0.3), (c.x1 - c.x0 - 0.6) * k, (Math.min(brick, c.y1 - y) - 0.6) * k); }
+  }
+  g.restore();
+  const gx0 = q.x - q.w / 2, gy1 = q.y + q.h / 2;
+  g.save(); g.fillStyle = '#100d0c'; g.strokeStyle = '#6a635b'; g.lineWidth = 1.3 * k;
+  g.beginPath(); if (g.roundRect) g.roundRect(X(gx0), Y(gy1), q.w * k, q.h * k, 1 * k); else g.rect(X(gx0), Y(gy1), q.w * k, q.h * k); g.fill(); g.stroke();
+  g.fillStyle = '#4c4640';
+  for (let i = 0; i < q.bars; i++) { const bx = gx0 + 1.8 + (i + 0.5) * ((q.w - 3.6) / q.bars) - 0.6; g.fillRect(X(bx), Y(gy1 - 1.6), 1.2 * k, (q.h - 3.2) * k); }
+  g.restore();
 }
 
 // The outlanes' warning (W2-S3-03): three chevrons down the lane, pointing the way the ball is lost, amber to red.

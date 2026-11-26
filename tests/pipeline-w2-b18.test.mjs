@@ -1,10 +1,14 @@
 // Pipeline wave 2, batch W2-B18: environment, storytelling and scale. W3-S3-02: the hero toys stand in pieces of their own places instead of on
 // bare floor: the Mountain Tower on a mossy rock with the Peak Trail round its foot, the Arlington on a stone terrace, each Thermal Springs bumper
-// in a low tufa terrace; none of it where a ball can touch it.
+// in a low tufa terrace; none of it where a ball can touch it. Painted in the floor: the paving the terrace stands in, Reserve Street's kerbs and a
+// brass jug fountain beside its switch, Central Avenue's brick kerbs and an iron grate over the creek in its tunnel.
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { LAYER, BALL_R } from '../src/js/sim/physics.js';
-import { TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline, seatReach, SEAT_BALL, TOYS } from '../src/js/gfx/hardware.js';
+import { buildLamps } from '../src/js/sim/lamps.js';
+import { allLabels, labelBox, labelScale } from '../src/js/sim/labels.js';
+import { paintPlayfield } from '../src/js/gfx/playfield.js';
+import { TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline, seatReach, SEAT_BALL, TOYS, ARL_PAVING, RESERVE_INLAY, RESERVE_KERB, RESERVE_FOUNTAIN, CENTRAL_AVE, rollovers } from '../src/js/gfx/hardware.js';
 
 const T = compileTable(spec);
 const toSeg = (s, x, y) => { const dx = s.bx - s.ax, dy = s.by - s.ay, q = Math.max(0, Math.min(1, ((x - s.ax) * dx + (y - s.ay) * dy) / (dx * dx + dy * dy))); return Math.hypot(x - s.ax - q * dx, y - s.ay - q * dy); };
@@ -98,4 +102,67 @@ const seatTests = [
   },
 ];
 
-export const tests = [...seatTests];
+// a canvas that records what is drawn (as pipeline-w2-b02's)
+function fakeCanvas() {
+  const calls = [];
+  const ctx = () => {
+    const st = {};
+    const get = (o, k) => (k in o ? o[k] : /^create.*Gradient$/.test(String(k)) ? () => ({ addColorStop() {} }) : k === 'measureText' ? (q) => ({ width: q.length * 5 }) : (...a) => { calls.push({ k, a, fill: st.fillStyle, stroke: st.strokeStyle }); });
+    return new Proxy(st, { get, set: (o, k, v) => { o[k] = v; return true; } });
+  };
+  globalThis.document = { createElement: () => { const c = ctx(); return { width: 0, height: 0, getContext: () => c }; } };
+  return { calls, done() { delete globalThis.document; } };
+}
+const L = buildLamps(T);
+// a label's box as large as it gets (on the smallest screen), [x0, y0, x1, y1]; the lettering here is upright or turned a quarter
+const labelAt = (text) => { const l = allLabels(L).find((q) => q.text === text), b = labelBox(l, labelScale(0.01, l.size, l.cap)), up = Math.abs(Math.sin(b.angle)) > 0.5, [a, c] = up ? [b.hh, b.hw] : [b.hw, b.hh]; return [b.x - a, b.y - c, b.x + a, b.y + c]; };
+const apart = (p, q, gap = 0) => p[2] + gap <= q[0] || q[2] + gap <= p[0] || p[3] + gap <= q[1] || q[3] + gap <= p[1];
+const insertBox = (l) => [l.x - l.size, l.y - l.size, l.x + l.size, l.y + l.size];
+
+const paintTests = [
+  {
+    name: 'W3-S3-02 the floor: the Arlington\'s terrace stands in its paving, Reserve Street has stone kerbs and a jug fountain beside its switch, Central Avenue brick kerbs and a creek grate; each where it is drawn, clear of the inserts, the lettering and the switches',
+    node: true,
+    async run(t) {
+      // where they lie
+      const inPaving = (x, y) => { let c = false; const P = ARL_PAVING; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [xi, yi] = P[i], [xj, yj] = P[j]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
+      t.expect(ARL_TERRACE.pts.every((p) => inPaving(...p)), 'the terrace is inside the paving');
+      const pv = [Math.min(...ARL_PAVING.map((p) => p[0])), Math.min(...ARL_PAVING.map((p) => p[1])), Math.max(...ARL_PAVING.map((p) => p[0])), Math.max(...ARL_PAVING.map((p) => p[1]))];
+      t.expect(pv[0] < Math.min(...ARL_TERRACE.pts.map((p) => p[0])) - 8 && pv[2] > Math.max(...ARL_TERRACE.pts.map((p) => p[0])) + 8, 'and it shows round it: ' + pv.join(', '));
+      const F = RESERVE_FOUNTAIN, R = RESERVE_INLAY, fb = [F.x - 4.5, F.jug[0] - F.jug[1] * 1.1, F.x + 4.5, F.post[0] + F.post[1]];
+      t.expect(fb[0] >= R.x0 + RESERVE_KERB - 0.5 && fb[1] > R.y0 && fb[3] < R.y1, 'the fountain is on Reserve Street\'s stone, by its kerb: ' + fb.join(', '));
+      const slots = rollovers(T).filter(([n]) => n === 'reserve');
+      t.expect(slots.every(([, x]) => x - 2.6 > fb[2] + 1), 'beside the switch, not on its wires');
+      const G = CENTRAL_AVE.grate, gb = [G.x - G.w / 2, G.y - G.h / 2, G.x + G.w / 2, G.y + G.h / 2];
+      const orbit = T.segs.find((s) => s.name === 'orbitWall'), rail = 10 + 4;
+      t.expect(gb[0] > rail + 4 && gb[2] < orbit.ax - orbit.r - 4, 'the grate is in Central Avenue, off both its sides: ' + gb.join(', '));
+      for (const k of CENTRAL_AVE.kerbs) t.expect(k.x0 >= rail - 0.01 && k.x1 <= orbit.ax - orbit.r + 0.01 && k.x1 - k.x0 < 4, 'a kerb along a side of the lane: ' + JSON.stringify(k));
+      const sp = TOYS.spinner; t.expect(gb[3] < sp.y - sp.swing - 2, 'clear of the spinner\'s swing');
+      // clear of the inserts and of the lettering as large as it grows
+      for (const l of L) for (const [nm, b] of [['paving', pv], ['fountain', fb], ['grate', gb]]) t.expect(apart(insertBox(l), b, 1), nm + ' is clear of insert ' + l.name);
+      for (const tx of ['FIFTH SEASON', 'CENTRAL AVENUE']) t.expect(apart(labelAt(tx), gb, 0.5), 'the grate is clear of ' + tx + ': ' + labelAt(tx).map((v) => v.toFixed(1)).join(', '));
+      t.expect(apart(labelAt('RESERVE ST'), fb, 1), 'the fountain is clear of RESERVE ST');
+      for (const tx of ['THE ARLINGTON', 'LOCK']) { const l = allLabels(L).find((q) => q.text === tx); if (l) t.expect(apart(labelAt(tx), pv, 1), 'the paving is clear of ' + tx); }
+      // and they are painted
+      const f = fakeCanvas();
+      try {
+        paintPlayfield(T, L, {}, 2);
+        const X = (x) => x * 2, Y = (y) => (T.height - y) * 2;
+        const flags = f.calls.filter((q) => q.k === 'roundRect' && /^#(a89c84|9a8f79|b3a78e|8f846f|a1957d)$/.test(q.fill) && Math.abs(q.a[3] - 5.8 * 2) < 0.01);   // a flag is 5.8 mm deep
+        t.expect(flags.length >= 30 && flags.every((q) => q.a[0] + q.a[2] >= X(pv[0]) - 12 && q.a[0] <= X(pv[2]) + 1 && q.a[1] >= Y(pv[3]) - 14 && q.a[1] <= Y(pv[1])), flags.length + ' flags of the paving, in it');
+        const bricks = f.calls.filter((q) => q.k === 'fillRect' && /^#(7a3b28|8a4a32|6e3524)$/.test(q.fill));
+        t.expect(bricks.length >= 100 && bricks.every((q) => CENTRAL_AVE.kerbs.some((k) => q.a[0] >= X(k.x0) && q.a[0] + q.a[2] <= X(k.x1))), bricks.length + ' bricks, in the kerbs');
+        const bars = f.calls.filter((q) => q.k === 'fillRect' && q.fill === '#4c4640');
+        t.equal(bars.length, G.bars, 'the grate\'s bars');
+        t.expect(bars.every((q) => q.a[0] > X(gb[0]) && q.a[0] + q.a[2] < X(gb[2]) && q.a[1] > Y(gb[3]) && q.a[1] + q.a[3] < Y(gb[1])), 'inside its frame');
+        const basin = f.calls.find((q) => q.k === 'arc' && q.fill === '#2f5a5e'), jug = f.calls.find((q) => q.k === 'ellipse' && q.fill === '#e6d9bb');
+        t.expect(basin && Math.abs(basin.a[0] - X(F.x)) < 0.01 && Math.abs(basin.a[1] - Y(F.basin[0])) < 0.01 && basin.stroke === '#d4af37', 'a brass-rimmed basin at the fountain');
+        t.expect(jug && Math.abs(jug.a[0] - X(F.x)) < 0.01 && Math.abs(jug.a[1] - Y(F.jug[0])) < 0.01, 'and a jug by it');
+        const kerbs = f.calls.filter((q) => q.k === 'roundRect' && /^#(b2aa9c|a39b8d)$/.test(q.fill) && q.a[2] < X(RESERVE_KERB) + 0.01);   // (the fake canvas keeps a fill after a restore: the brass line's path is not a stone)
+        t.expect(kerbs.length >= 8 && kerbs.every((q) => (q.a[0] >= X(R.x0) - 0.01 && q.a[0] + q.a[2] <= X(R.x0 + RESERVE_KERB) + 0.01) || (q.a[0] >= X(R.x1 - RESERVE_KERB) - 0.01 && q.a[0] + q.a[2] <= X(R.x1) + 0.01)), kerbs.length + ' kerb stones down Reserve Street\'s sides');
+      } finally { f.done(); }
+    },
+  },
+];
+
+export const tests = [...seatTests, ...paintTests];
