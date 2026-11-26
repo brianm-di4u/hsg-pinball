@@ -38,6 +38,7 @@ const app = {
   stats: loadStats(),
   storageOk: () => storageWritable(),
   newerSave: () => newerSave(),
+  announce: (text, kind = 'urgent') => announce(text, kind),
 };
 
 let G = createGame(T, { seed: TEST ? 1 : (Date.now() & 0xffff) });
@@ -215,6 +216,7 @@ app.runInfo = () => ({ ball: G.player.ball, balls: G.player.ballsPerGame, daily:
 app.isDaily = () => !!G.daily;
 app.start = (resume = null, o = {}) => {
   unlock(); resumeAudio();
+  clearLive();   // W5-S5-05: flush any stale screen-reader backlog before a new/resumed game starts
   demo = false; bot = null; paused = false;
   const daily = resume ? resume.daily : o.daily ? todayKey() : null;   // the daily table: dealt from the date, fixed rules
   G = createGame(T, { seed: daily ? dailySeed(daily) : TEST ? 1 : (Date.now() & 0xffffff) });
@@ -266,7 +268,7 @@ app.startDaily = () => app.start(null, { daily: true });
 // what the Records screen and the title show, read fresh from the saves
 app.progress = () => { const today = todayKey(), daily = loadDaily(today); return { stats: app.stats, rank: rankOf(app.stats.score), daily, today, streak: streakOf(daily.days, today) }; };
 app.resume = () => { resumeAudio(); paused = false; screens.close(); document.body.dataset.scene = demo ? 'title' : 'game'; lastNow = performance.now(); tableEl.focus({ preventScroll: true }); };
-app.quit = () => { resumeAudio(); paused = false; coach.disarm(); screens.title(); startDemo(); };
+app.quit = () => { clearLive(); resumeAudio(); paused = false; coach.disarm(); screens.title(); startDemo(); };
 // the speaker button and the M key: silence everything for this visit (nothing in the saved settings changes)
 const muteBtn = $('#b-mute');
 const syncMuteBtn = (btn, muted) => {
@@ -301,6 +303,7 @@ app.applySettings = (s) => {
 function pause() {
   if (demo || paused || G.scene === 'over') return;
   paused = true; suspendAudio();
+  clearLive();   // W5-S5-05: silence stale gameplay callout backlog on pause
   // keys released while paused never reach the game, so let go of everything now
   G.w.pending.length = 0;   // a flip queued for a later substep must not fire after the release
   for (const f of G.w.flippers) if (f.held) flipper(G, f.side, false);
@@ -496,16 +499,21 @@ function now() { return renderClock != null ? renderClock : (performance.now() -
 function routeCues() {
   for (const c of G.cues) {
     switch (c.k) {
-      case 'dmd': if (!demo || c.prio >= 3) dmd.push(c); if (!demo) { noteFact(c.sub); noteFact(c.text); announce(c.text + (c.sub ? '. ' + c.sub : '')); } break;
+      case 'dmd': if (!demo || c.prio >= 3) dmd.push(c); if (!demo) {
+        noteFact(c.sub); noteFact(c.text);
+        const msg = c.text + (c.sub ? '. ' + c.sub : '');
+        const kind = c.text === 'TILT' ? 'flush' : c.text === 'DANGER' || c.text === 'LAST WARNING' ? 'urgent' : (c.prio || 0) <= 1 ? 'routine' : 'prio';
+        announce(msg, kind);
+      } break;
       case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); if (c.name !== 'flip') haptic(c.name); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by where it happened; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
       case 'flash': case 'steam': case 'spin': case 'kick': case 'kickback': effects.push({ ...c, t: now() }); if (c.k === 'kickback' && !demo && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } break;   // kickback: its solenoid's flash (W3-S4-09)
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowUntil = performance.now() + 500; if (!demo) slowmoDip(c.ms || 500); } break;
       case 'mode': if (!demo) { startMusic(G.mb ? mbScene(G.mb.kind) : c.on ? 'mode' : 'main', c.on ? c.id : null); mixState(); } break;
       case 'mb': if (!demo) { startMusic(c.on ? mbScene(c.kind) : (G.mode ? 'mode' : 'main'), !c.on && G.mode ? G.mode.id : null); mixState(); } break;
-      case 'serve': if (!demo) { announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.'); if (!c.resumed) { if (G.player.ball === 1 && !G.player.score) clearResume(); else saveResume(G.player, G.f, G.settings.practice, G.difficulty, G.daily, G.rng.state(), G.ball.skillLane); } } break;
-      case 'bonus': if (!demo) announce('Ball ' + G.player.ball + ' over. Bonus ' + fmt(c.total) + '. Score ' + fmt(G.player.score)); break;
-      case 'over': if (!demo) { announce('Game over. Final score ' + fmt(c.score)); gameOverFlow(c); } else setTimeout(() => demo && startDemo(), 1500); break;
-      case 'tilt': effects.push({ k: 'tilt', t: now() }); break;
+      case 'serve': if (!demo) { announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.', 'prio'); if (!c.resumed) { if (G.player.ball === 1 && !G.player.score) clearResume(); else saveResume(G.player, G.f, G.settings.practice, G.difficulty, G.daily, G.rng.state(), G.ball.skillLane); } } break;
+      case 'bonus': if (!demo) announce('Ball ' + G.player.ball + ' over. Bonus ' + fmt(c.total) + '. Score ' + fmt(G.player.score), 'prio'); break;
+      case 'over': if (!demo) { announce('Game over. Final score ' + fmt(c.score), 'urgent'); gameOverFlow(c); } else setTimeout(() => demo && startDemo(), 1500); break;
+      case 'tilt': if (!demo) { if (!live.textContent.startsWith('TILT')) clearLive(); else liveQ.length = 0; } effects.push({ k: 'tilt', t: now() }); break;
     }
   }
   G.cues.length = 0;
@@ -630,10 +638,44 @@ window.addEventListener('error', (e) => logOnce('uncaught error', e.error || e.m
 window.addEventListener('unhandledrejection', (e) => logOnce('unhandled rejection', e.reason));
 
 const live = $('#live');
-// announcements are spoken one at a time, 900 ms apart, and queued (not dropped) when they arrive together
+// W5-S5-05: prioritized screen-reader queue. Routine callouts (dmd prio <= 1) collapse to latest-wins;
+// priority lifecycle/major events (serve, bonus, over, warning, tilt, UI confirms) jump ahead of routine
+// items; start/pause/quit/tilt flush stale queued lines and cancel pending timers immediately.
 const liveQ = []; let liveTimer = 0;
-function announce(text) { liveQ.push(text); if (liveQ.length > 8) liveQ.shift(); if (!liveTimer) pumpLive(); }
-function pumpLive() { if (!liveQ.length) { liveTimer = 0; return; } live.textContent = liveQ.shift(); liveTimer = setTimeout(pumpLive, 900); }
+function clearLive() { clearTimeout(liveTimer); liveTimer = 0; liveQ.length = 0; }
+function announce(text, kind = 'prio') {
+  if (!text) return;
+  if (kind === 'flush') {
+    clearLive();
+    if (live.textContent === text) live.textContent = '';
+    live.textContent = text;
+    liveTimer = setTimeout(pumpLive, 900);
+    return;
+  }
+  if (kind === 'routine') {
+    const idx = liveQ.findIndex((q) => q.kind === 'routine');
+    if (idx >= 0) liveQ[idx].text = text;
+    else liveQ.push({ text, kind: 'routine' });
+  } else if (kind === 'urgent') {
+    for (let i = liveQ.length - 1; i >= 0; i--) if (liveQ[i].kind === 'routine') liveQ.splice(i, 1);
+    const at = liveQ.findIndex((q) => q.kind !== 'urgent');
+    if (at >= 0) liveQ.splice(at, 0, { text, kind: 'urgent' });
+    else liveQ.push({ text, kind: 'urgent' });
+  } else {
+    const at = liveQ.findIndex((q) => q.kind === 'routine');
+    if (at >= 0) liveQ.splice(at, 0, { text, kind: 'prio' });
+    else liveQ.push({ text, kind: 'prio' });
+    if (liveQ.length > 6) liveQ.shift();
+  }
+  if (!liveTimer) pumpLive();
+}
+function pumpLive() {
+  if (!liveQ.length) { liveTimer = 0; return; }
+  const next = liveQ.shift();
+  if (live.textContent === next.text) live.textContent = '';
+  live.textContent = next.text;
+  liveTimer = setTimeout(pumpLive, 900);
+}
 
 // ------------------------------------------------------------------------------------------------- DMD base screen
 function dmdBase(d) {
@@ -952,6 +994,7 @@ window.__game = {
   viewScale(x, y) { const a = view.toScreen(x, y), b = view.toScreen(x + 100, y); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 100; },
   coach() { return { active: coach.active, armed: coach.armed, step: coach.step, stepId: coach.stepId, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen, shownIds: [...coach.shownIds] }; },
   toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode !== document.body }; },   // tests: the goal toast (W2-S4-05)
+  liveState() { return { text: live.textContent, pending: liveQ.map((q) => ({ text: q.text, kind: q.kind })), active: !!liveTimer }; },   // tests: prioritized #live region state (W5-S5-05)
   setToday(d) { setToday(d); if (screens.current === 'title') screens.title(); return todayKey(); },
   startDaily() { app.startDaily(); return G.daily; },
   audioList() { return audioList(); },

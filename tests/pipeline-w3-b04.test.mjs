@@ -312,4 +312,166 @@ export const tests = [
       await t.page.evaluate(() => { window.matchMedia = window.__origMM; });
     },
   },
+  // ---------------------------------------------------------------------------------------------- W5-S5-05 (ARIA & screen-reader semantics)
+  {
+    name: 'W5-S5-05 ARIA & screen-reader semantics: #gl aria-hidden, prioritized & flushed #live queue, Settings slider outputs/aria-valuetext and #s-diff-hint aria-describedby, High Scores sr-only thead, unified mobile #hp-b tabpanel (no desktop tabpanel role), Records progressbar and calendar sr-only spans, and >=6 s confirmOn with blur/Esc disarm, .armed styling, and #live announcement',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t);
+      await t.game('applySettings', { tipsSeen: true });
+
+      // 1. #gl canvas is aria-hidden="true" with no aria-label (relying on <main id="table">)
+      const glAria = await t.page.evaluate(() => {
+        const gl = document.getElementById('gl'), tbl = document.getElementById('table');
+        return { glHidden: gl.getAttribute('aria-hidden'), glLabel: gl.getAttribute('aria-label'), tblLabel: tbl.getAttribute('aria-label'), tblDesc: tbl.getAttribute('aria-describedby') };
+      });
+      t.equal(glAria, { glHidden: 'true', glLabel: null, tblLabel: 'Pinball table', tblDesc: 'table-help' }, '#gl is aria-hidden="true" while <main id="table"> carries table ARIA');
+
+      // 2. Prioritized #live queue: routine callouts cap to latest-wins, urgent/priority jump ahead, tilt/pause/quit/start flush queue & timer
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('step', 2);   // routes Ball 1 dmd + serve, arming liveTimer
+      // Emit 5 rapid routine bathhouse hits (prio 1) -> must collapse to strictly 1 latest-wins routine entry (OZARK)
+      for (const sw of ['bhSuperior', 'bhHale', 'bhMaurice', 'bhFordyce', 'bhOzark']) {
+        await t.game('act', 'switch', sw, 'target');
+        await t.game('step', 1);
+      }
+      let ls = await t.game('liveState');
+      const routines = ls.pending.filter((q) => q.kind === 'routine');
+      t.equal(routines.length, 1, '5 rapid routine callouts collapse to 1 latest-wins pending routine entry: ' + JSON.stringify(ls.pending));
+      t.expect(/OZARK/.test(routines[0].text), 'latest-wins routine entry keeps latest hit (OZARK): ' + routines[0].text);
+
+      // Priority warning (DANGER) drops stale routine callout and jumps to front
+      await t.game('setState', { player: { bob: 1.5, warnings: 0, tilted: false } });
+      await t.game('act', 'nudge', 'up');
+      await t.game('step', 1);
+      ls = await t.game('liveState');
+      t.equal(ls.pending.filter((q) => q.kind === 'routine').length, 0, 'urgent warning drops stale routine callout');
+      t.expect(ls.pending[0] && /DANGER|LAST WARNING/.test(ls.pending[0].text), 'warning jumps to front of liveQ: ' + JSON.stringify(ls.pending));
+
+      // TILT flushes queue & speaks TILT immediately
+      for (let i = 0; i < 6 && !(await t.state()).player.tilted; i++) { await t.game('act', 'nudge', 'up'); await t.game('step', 1); }
+      ls = await t.game('liveState');
+      t.expect(/^TILT/.test(ls.text) && ls.pending.length === 0, 'TILT flushes stale queue and speaks immediately: ' + JSON.stringify(ls));
+
+      // Pause flushes pending liveQ & clears liveTimer
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('step', 2);
+      await t.game('act', 'switch', 'bhHale', 'target');
+      await t.game('step', 1);
+      t.expect((await t.game('liveState')).pending.length >= 1, 'queue populated before pause');
+      await t.game('scene', 'pause');
+      ls = await t.game('liveState');
+      t.equal([ls.pending.length, ls.active], [0, false], 'pause() flushes liveQ and clears liveTimer');
+
+      // 3. confirmOn: >=6 s timeout, .armed warning styling, #live announcement, Escape disarm without closing Pause, and blur disarm
+      const confirmCheck = await t.page.evaluate(() => {
+        const origST = window.setTimeout;
+        const delays = [];
+        window.setTimeout = (fn, ms, ...a) => { delays.push(ms); return origST.call(window, fn, ms, ...a); };
+        try {
+          const q = document.getElementById('b-quit');
+          q.focus();
+          q.click();
+          return {
+            armed: q.classList.contains('armed'),
+            text: q.textContent.trim(),
+            live: document.getElementById('live').textContent.trim(),
+            delays,
+          };
+        } finally {
+          window.setTimeout = origST;
+        }
+      });
+      t.equal(confirmCheck.armed, true, '#b-quit adds .armed warning class on first click');
+      t.expect(confirmCheck.delays.some((d) => d >= 6000), 'confirmOn timeout is >= 6000 ms: ' + JSON.stringify(confirmCheck.delays));
+      t.equal(confirmCheck.live, confirmCheck.text, 'confirmOn announces armed prompt via #live');
+      const armedContrast = await t.contrastReport({ selector: '#screens' });
+      t.equal(armedContrast.fails.length, 0, 'Pause with armed coral .btn.armed passes WCAG contrast: ' + JSON.stringify(armedContrast.fails.slice(0, 3)));
+      await shot(t, 'w5-s5-05-pause-armed');
+
+      // Pressing Escape disarms #b-quit WITHOUT closing Pause and announces Cancelled
+      await t.page.keyboard.press('Escape');
+      await t.waitFrames(2);
+      const afterEsc = await t.page.evaluate(() => ({
+        screen: window.__game.getState().screen,
+        armed: document.getElementById('b-quit').classList.contains('armed'),
+        text: document.getElementById('b-quit').textContent.trim(),
+        live: document.getElementById('live').textContent.trim(),
+      }));
+      t.equal(afterEsc, { screen: 'pause', armed: false, text: 'Quit to title', live: 'Cancelled' }, 'Escape disarms confirmOn without closing Pause');
+
+      // Blur disarms #b-quit cleanly
+      await t.page.click('#b-quit');
+      t.equal(await t.page.locator('#b-quit').evaluate((n) => n.classList.contains('armed')), true, '#b-quit re-armed');
+      await t.page.focus('#b-resume');
+      t.equal(await t.page.locator('#b-quit').evaluate((n) => [n.classList.contains('armed'), n.textContent.trim()]), [false, 'Quit to title'], 'blur disarms confirmOn cleanly');
+
+      // Quit flushes liveQ
+      await t.page.click('#b-quit');
+      await t.page.click('#b-quit');
+      await t.waitFrames(2);
+      t.equal((await t.state()).screen, 'title', 'confirmed Quit returns to Title');
+      ls = await t.game('liveState');
+      t.equal([ls.pending.length, ls.active], [0, false], 'quit() flushes liveQ and clears liveTimer');
+
+      // 4. Settings: slider % <output> + aria-valuetext + #s-difficulty aria-describedby="s-diff-hint" aria-live="polite"
+      await t.game('scene', 'settings');
+      const setAria = await t.page.evaluate(() => ({
+        diffDesc: document.getElementById('s-difficulty').getAttribute('aria-describedby'),
+        diffLive: document.getElementById('s-diff-hint').getAttribute('aria-live'),
+        vol: [document.getElementById('s-vol').getAttribute('aria-valuetext'), document.getElementById('s-vol-out').textContent.trim()],
+      }));
+      t.equal(setAria, { diffDesc: 's-diff-hint', diffLive: 'polite', vol: ['80%', '80%'] }, 'Settings links #s-diff-hint aria-describedby/aria-live and slider % output/aria-valuetext');
+
+      // 5. High Scores: <thead class="sr-only"> column headers
+      await t.game('scene', 'scores');
+      const ths = await t.page.evaluate(() => [...document.querySelectorAll('.scores thead.sr-only th[scope="col"]')].map((n) => n.textContent.trim()));
+      t.equal(ths, ['Rank', 'Initials', 'Score'], 'High scores table exposes <thead class="sr-only"> column headers');
+
+      // 6. Help: unified single #hp-b tabpanel on mobile (containing BOTH The table & Modes/Scoring), and zero role="tabpanel" on desktop when .help-tabs is hidden
+      await t.game('scene', 'help');
+      const helpAria = await t.page.evaluate(() => ({
+        hpBCount: document.querySelectorAll('.hp-b').length,
+        hasTableInHpB: !!document.querySelector('#hp-b .hp-b-table h3') && document.querySelector('#hp-b .hp-b-table h3').textContent.trim() === 'The table',
+        hasModesInHpB: !!document.querySelector('#hp-b .hp-b-modes #help-scoring'),
+        tabpanels: [...document.querySelectorAll('#screens [role="tabpanel"]')].map((n) => n.id),
+      }));
+      t.equal([helpAria.hpBCount, helpAria.hasTableInHpB, helpAria.hasModesInHpB], [1, true, true], 'The table and Modes/Scoring live inside ONE #hp-b wrapper');
+      if (t.viewport === 'mobile') {
+        t.equal(helpAria.tabpanels, ['hp-a', 'hp-b'], 'mobile Help sets role="tabpanel" on #hp-a and unified #hp-b');
+        await t.page.click('#ht-b');
+        t.equal(await t.page.locator('#hp-b .hp-b-table').isVisible(), true, 'mobile Table and modes tab shows The table inside #hp-b');
+        t.equal(await t.page.locator('#hp-b #help-scoring').isVisible(), true, 'mobile Table and modes tab shows Scoring inside #hp-b');
+        await shot(t, 'w5-s5-05-help-tab-b');
+      } else {
+        t.equal(helpAria.tabpanels, [], 'desktop Help removes role="tabpanel" when .help-tabs is hidden');
+        t.equal(await t.page.locator('#hp-b .hp-b-table').isVisible(), true, 'desktop Help shows The table');
+        t.equal(await t.page.locator('#hp-b #help-scoring').isVisible(), true, 'desktop Help shows Scoring');
+        await shot(t, 'w5-s5-05-help-desktop');
+      }
+      await t.checkLayout({ allowScrollY: true });
+
+      // 7. Records: role="progressbar" on .bar and .sr-only spans (no li[aria-label]) on .cal
+      await t.game('scene', 'records');
+      const recAria = await t.page.evaluate(() => {
+        const bar = document.querySelector('.records-screen .bar');
+        const calLis = [...document.querySelectorAll('.cal li')];
+        return {
+          barRole: bar.getAttribute('role'),
+          barMin: bar.getAttribute('aria-valuemin'),
+          barMax: bar.getAttribute('aria-valuemax'),
+          barNow: Number(bar.getAttribute('aria-valuenow')),
+          liWithAriaLabel: calLis.filter((li) => li.hasAttribute('aria-label')).length,
+          liWithSrOnly: calLis.filter((li) => { const s = li.querySelector('.sr-only'); return s && s.textContent.trim().length > 5; }).length,
+        };
+      });
+      t.equal([recAria.barRole, recAria.barMin, recAria.barMax], ['progressbar', '0', '100'], 'rank meter uses role="progressbar" with min/max');
+      t.expect(Number.isFinite(recAria.barNow) && recAria.barNow >= 0 && recAria.barNow <= 100, 'rank meter has numeric aria-valuenow: ' + recAria.barNow);
+      t.equal([recAria.liWithAriaLabel, recAria.liWithSrOnly], [0, 28], 'all 28 calendar cells replace li[aria-label] with .sr-only spans');
+      await shot(t, 'w5-s5-05-records');
+      await t.checkLayout({ allowScrollY: true });
+    },
+  },
 ];

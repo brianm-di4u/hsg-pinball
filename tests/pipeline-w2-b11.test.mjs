@@ -109,7 +109,7 @@ export const tests = [
 
       t.equal(await t.page.locator('[data-balls="3"]').getAttribute('aria-pressed'), 'true', '3-ball tab active');
       t.equal(await t.page.locator('[data-diff="easy"]').getAttribute('aria-pressed'), 'true', 'Easy tab active after Easy game');
-      const rowText = () => t.page.locator('.scores tr').evaluateAll((rs) => rs.map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
+      const rowText = () => t.page.locator('.scores tbody tr').evaluateAll((rs) => rs.map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
       let rows = await rowText();
       t.expect(/9,100,000/.test(rows[0]), 'Easy #1 is 9,100,000: ' + rows[0]);
       t.equal(await t.page.locator('.scores tr.hl').count(), 1, 'new Easy score is highlighted');

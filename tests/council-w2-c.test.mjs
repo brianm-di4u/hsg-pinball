@@ -276,10 +276,10 @@ export const tests = [
       t.equal(saved.find((r) => r.initials === 'OLD').difficulty, 'standard', 'and the old row is saved as Standard');
       // W1-P-N05 / OQ-WF1-01: High scores partitions Easy / Standard / Expert into tabs
       t.equal(await t.page.locator('[data-diff="expert"]').getAttribute('aria-pressed'), 'true', 'High scores opens on the Expert tab');
-      const expCells = await t.page.locator('.scores tr').evaluateAll((rows) => rows.map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
+      const expCells = await t.page.locator('.scores tbody tr').evaluateAll((rows) => rows.map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
       t.expect(/9,000,000/.test(expCells[0]) && !expCells.some((c) => /OLD/.test(c)), 'the Expert tab shows the new Expert score and not Standard rows: ' + expCells.slice(0, 3).join(' | '));
       await t.page.click('[data-diff="standard"]');
-      const stdCells = await t.page.locator('.scores tr').evaluateAll((rows) => rows.map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
+      const stdCells = await t.page.locator('.scores tbody tr').evaluateAll((rows) => rows.map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
       t.expect(/OLD/.test(stdCells[0]) && !stdCells.some((c) => /9,000,000/.test(c)), 'the Standard tab keeps the old Standard rows untouched: ' + stdCells.slice(0, 3).join(' | '));
       await t.page.click('[data-diff="expert"]');
       await t.shot('S1-17-high-scores-expert');

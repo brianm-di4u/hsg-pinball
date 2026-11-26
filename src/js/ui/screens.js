@@ -144,15 +144,35 @@ export function createScreens(root, app) {
     return `<button type="button" id="b-modal-mute" class="btn icon modal-mute${muted ? ' muted' : ''}" aria-label="${muted ? 'Sound is off: turn it back on' : 'Mute all sound'}" aria-pressed="${muted}" title="Mute (M)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3z" fill="currentColor"/><path class="waves" d="M15.5 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="slash" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>`;
   };
   const bindModalMute = () => { const mb = root.querySelector('#b-modal-mute'); if (mb) mb.addEventListener('click', () => { app.toggleMute(); }); };
-  // a destructive button: the first tap asks, a second tap within 3 s does it
+  // a destructive button (W5-S5-05): first tap arms with coral warning styling and an explicit #live announcement;
+  // stays armed for >=6 s (6.5 s) or until blur, Escape, or screen close; second tap confirms.
+  const CONFIRM_MS = 6500;
   const confirmOn = (sel, fn, doneCue = 'ui', prompt = 'Tap again to confirm') => {
     const n = root.querySelector(sel); if (!n) return;
-    const label = n.textContent; let timer = 0;
+    const label = n.textContent; let timer = 0, armed = false;
+    const disarm = (say = false) => {
+      if (!armed) return;
+      clearTimeout(timer); timer = 0; armed = false;
+      n.textContent = label;
+      n.classList.remove('armed');
+      if (say && app.announce) app.announce('Cancelled', 'flush');
+    };
+    const onEsc = (e) => {
+      if (!armed || e.code !== 'Escape') return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      disarm(true);
+    };
+    window.addEventListener('keydown', onEsc, true);
+    n.addEventListener('blur', () => disarm(false));
+    onClean(() => { clearTimeout(timer); timer = 0; armed = false; window.removeEventListener('keydown', onEsc, true); });
     n.addEventListener('click', () => {
-      app.sfx(timer ? doneCue : 'ui');
-      if (timer) { clearTimeout(timer); timer = 0; fn(); return; }
+      app.sfx(armed ? doneCue : 'ui');
+      if (armed) { disarm(false); fn(); return; }
+      armed = true;
       n.textContent = prompt;
-      timer = setTimeout(() => { timer = 0; n.textContent = label; }, 3000);
+      n.classList.add('armed');
+      if (app.announce) app.announce(prompt, 'flush');
+      timer = setTimeout(() => disarm(false), CONFIRM_MS);
     });
   };
 
@@ -262,7 +282,7 @@ export function createScreens(root, app) {
       on('#b-resume', () => app.resume());
       on('#b-help', () => S.help('pause'));
       on('#b-settings', () => S.settings('pause'));
-      confirmOn('#b-restart', () => app.restart());
+      confirmOn('#b-restart', () => app.restart(), 'ui', 'Tap again to restart — loses this game');
       confirmOn('#b-quit', () => app.quit(), 'uiBack', quitPrompt);   // the second tap leaves the game: a back sound
       bindModalMute();
     },
@@ -418,6 +438,8 @@ export function createScreens(root, app) {
               <tr><th>Gamepad</th><td>Bumpers or triggers flip, A plunges, Y or a flick of the stick nudges, Start pauses. In menus the D-pad moves, Left/Right switches tabs, LB/RB or right stick scrolls, A presses, B goes back.</td></tr>
               <tr><th>Mute</th><td>M · the speaker button</td></tr>
               <tr><th>Tip</th><td>On Windows, Z and / work best: while one Shift is held, Windows hides the other Shift's release.</td></tr>`;
+      const mq = matchMedia('(max-aspect-ratio: 4 / 5)');
+      const tabbed = mq.matches;
       el(`<section class="screen dialog wide" data-tab="a" role="dialog" aria-modal="true" aria-labelledby="h-h">
         <h2 id="h-h">How to play</h2>
         <p class="goal-line"><b>Goal.</b> ${GOAL_LINE}</p>
@@ -425,9 +447,8 @@ export function createScreens(root, app) {
           <button type="button" role="tab" id="ht-a" class="btn sm primary" data-tab="a" aria-selected="true" aria-controls="hp-a">Controls</button>
           <button type="button" role="tab" id="ht-b" class="btn sm" data-tab="b" aria-selected="false" aria-controls="hp-b" tabindex="-1">Table and modes</button>
         </div>
-        <div class="cols" tabindex="0" role="region" aria-label="How to play">
-          <div>
-            <div class="hp hp-a" id="hp-a" role="tabpanel" aria-labelledby="ht-a">
+        <div class="cols help-cols" tabindex="0" role="region" aria-label="How to play">
+          <div class="hp hp-a" id="hp-a"${tabbed ? ' role="tabpanel" aria-labelledby="ht-a"' : ''}>
             <h3>Controls</h3>
             <table class="keys"><tbody>${app.touch ? `
               <tr><th>Flippers</th><td>Tap and hold the lower left or right half of the table</td></tr>
@@ -437,47 +458,58 @@ export function createScreens(root, app) {
               <tr><th>Mute</th><td>The speaker button</td></tr>` : kbRows}
             </tbody></table>
             ${app.touch ? `<details class="disclosure" id="h-kb-wrap"><summary class="disclosure-sum">Keyboard, mouse &amp; gamepad</summary><div class="disclosure-body"><table class="keys"><tbody>${kbRows}</tbody></table></div></details>` : ''}
+          </div>
+          <div class="hp hp-b" id="hp-b"${tabbed ? ' role="tabpanel" aria-labelledby="ht-b"' : ''}>
+            <div class="hp-b-table">
+              <h3>The table</h3>
+              <ul>
+                <li><b>Skill shot:</b> plunge into the flashing S·P·A lane. Flippers move the lit lane. Hold Launch and let go when the bar reaches the lit lane's mark.</li>
+                <li><b>S·P·A lanes:</b> light all three for a bonus multiplier (up to 5×).</li>
+                <li><b>Thermal springs</b> (pop bumpers, S·P·A and 3-way+ combos) heat up to 143 °F, then boil for 2× playfield points.</li>
+                <li><b>Bathhouse Row:</b> hit all eight, ${BATHHOUSES.join(', ')}, to light <b>Grand Soak</b> multiball (a second Row while lit boosts it to 1.5×).</li>
+                <li><b>Mountain Tower ramp:</b> each ramp lights a lock and every 3 raise the tower.</li>
+                <li><b>The Arlington:</b> lock 3 balls for <b>Arlington Multiball</b>. Jackpots on the ramp grow with Tower level, and stacking a mode with multiball adds 50% to mode steps. Dropping to one ball in Arlington or Grand Soak gives 10 seconds to shoot the Arlington or the Vapors to restart it once.</li>
+                <li><b>Central Avenue orbit:</b> the spinner fills the Fifth Season meter for an extra ball.</li>
+                <li><b>Kickbacks:</b> a ball that rolls down an outlane after the ball save has run out is sent back to the shooter lane, once a side each ball on Standard. Table difficulty in Settings changes how many.</li>
+                <li><b>The Vapors</b> scoop starts modes, collects what's lit, or pays a mystery award.</li>
+              </ul>
             </div>
-            <div class="hp hp-b">
-            <h3>The table</h3>
-            <ul>
-              <li><b>Skill shot:</b> plunge into the flashing S·P·A lane. Flippers move the lit lane. Hold Launch and let go when the bar reaches the lit lane's mark.</li>
-              <li><b>S·P·A lanes:</b> light all three for a bonus multiplier (up to 5×).</li>
-              <li><b>Thermal springs</b> (pop bumpers, S·P·A and 3-way+ combos) heat up to 143 °F, then boil for 2× playfield points.</li>
-              <li><b>Bathhouse Row:</b> hit all eight, ${BATHHOUSES.join(', ')}, to light <b>Grand Soak</b> multiball (a second Row while lit boosts it to 1.5×).</li>
-              <li><b>Mountain Tower ramp:</b> each ramp lights a lock and every 3 raise the tower.</li>
-              <li><b>The Arlington:</b> lock 3 balls for <b>Arlington Multiball</b>. Jackpots on the ramp grow with Tower level, and stacking a mode with multiball adds 50% to mode steps. Dropping to one ball in Arlington or Grand Soak gives 10 seconds to shoot the Arlington or the Vapors to restart it once.</li>
-              <li><b>Central Avenue orbit:</b> the spinner fills the Fifth Season meter for an extra ball.</li>
-              <li><b>Kickbacks:</b> a ball that rolls down an outlane after the ball save has run out is sent back to the shooter lane, once a side each ball on Standard. Table difficulty in Settings changes how many.</li>
-              <li><b>The Vapors</b> scoop starts modes, collects what's lit, or pays a mystery award.</li>
-            </ul>
+            <div class="hp-b-modes">
+              <h3>Modes at the Vapors</h3>
+              <ol class="modes">${MODES.map((m) => `<li><b>${esc(m.name)}</b>: ${esc(m.goal.toLowerCase())}</li>`).join('')}</ol>
+              <p>Win two to light an extra ball and win four to light the wizard mode, <b>Valley of the Vapors</b> (all lanes, Lock and Bathhouse Row feed the pot; finishing a Row lights a 2× Super Collect). A mode you lose pays a smaller bonus; timing out one shot shy pays a near-miss bonus, and a lost mode keeps part of its progress when it comes round again. If the ball drains in a mode you have made a start on, it waits: the Vapors serves it next, with what you made. Finish the Valley and the round goes up with higher goals, values and mechanical remixes (shifting Raid targets, boil boosts, reversing Soak). The bar under the modes counts your wins, and its notch is the extra ball.</p>
+              <h3>Scoring</h3>
+              <ul id="help-scoring">
+                <li><b>Combo:</b> a second big shot (the ramp or an orbit) within 3 seconds pays 20,000 times the chain, up to ${fmt(20000 * COMBO_MAX)}.</li>
+                <li><b>Modes:</b> every step pays 15,000 or more, and most pay 50,000 to 200,000 more for finishing.</li>
+                <li><b>Extra ball:</b> 300 spins fill the Fifth Season meter. At most ${EB_CAP === 2 ? 'two' : EB_CAP} extra balls a game.</li>
+                <li><b>Bonus</b> at the end of each ball: 2,000 a bathhouse, 10,000 a tower level, ${fmt(LADDER.bonusWon)} a mode won (${fmt(LADDER.bonusPlayed)} if only played) and 10 a spin, times the S·P·A multiplier.</li>
+                <li><b>Match:</b> a score that ends in the match number is a match, stamped in your records.</li>
+                <li><b>Beat the table:</b> the display shows the next high score to pass.</li>
+              </ul>
             </div>
           </div>
-          <div>
-            <div class="hp hp-b" id="hp-b" role="tabpanel" aria-labelledby="ht-b">
-            <h3>Modes at the Vapors</h3>
-            <ol class="modes">${MODES.map((m) => `<li><b>${esc(m.name)}</b>: ${esc(m.goal.toLowerCase())}</li>`).join('')}</ol>
-            <p>Win two to light an extra ball and win four to light the wizard mode, <b>Valley of the Vapors</b> (all lanes, Lock and Bathhouse Row feed the pot; finishing a Row lights a 2× Super Collect). A mode you lose pays a smaller bonus; timing out one shot shy pays a near-miss bonus, and a lost mode keeps part of its progress when it comes round again. If the ball drains in a mode you have made a start on, it waits: the Vapors serves it next, with what you made. Finish the Valley and the round goes up with higher goals, values and mechanical remixes (shifting Raid targets, boil boosts, reversing Soak). The bar under the modes counts your wins, and its notch is the extra ball.</p>
-            <h3>Scoring</h3>
-            <ul id="help-scoring">
-              <li><b>Combo:</b> a second big shot (the ramp or an orbit) within 3 seconds pays 20,000 times the chain, up to ${fmt(20000 * COMBO_MAX)}.</li>
-              <li><b>Modes:</b> every step pays 15,000 or more, and most pay 50,000 to 200,000 more for finishing.</li>
-              <li><b>Extra ball:</b> 300 spins fill the Fifth Season meter. At most ${EB_CAP === 2 ? 'two' : EB_CAP} extra balls a game.</li>
-              <li><b>Bonus</b> at the end of each ball: 2,000 a bathhouse, 10,000 a tower level, ${fmt(LADDER.bonusWon)} a mode won (${fmt(LADDER.bonusPlayed)} if only played) and 10 a spin, times the S·P·A multiplier.</li>
-              <li><b>Match:</b> a score that ends in the match number is a match, stamped in your records.</li>
-              <li><b>Beat the table:</b> the display shows the next high score to pass.</li>
-            </ul>
-            </div>
-            <div class="hp hp-c" id="hp-c" role="region" aria-label="About this game">
+          <div class="hp hp-c" id="hp-c" role="region" aria-label="About this game">
             <h3>About</h3>${'' /* fact: reserved, older */}
             <p class="small" id="help-about">An original game in the open-source Hot Springs Games collection (MIT). Places are shown as setting only; no affiliation with any business. Facts come from the collection's research notes, with "about" or "reportedly" where sources disagree. Horses, riders and characters are fictional. Hot Springs was set aside by Congress on April 20, 1832, forty years before Yellowstone.</p>
-            </div>
           </div>
         </div>
         <div class="menu"><button type="button" id="b-about" class="btn sm help-about-link" aria-controls="hp-c" aria-expanded="false">About this game</button><button type="button" id="b-back" class="btn primary" autofocus>Back</button></div>
       </section>`);
       // on a phone the help is one section at a time (CSS shows every section on a wider screen): Controls, Table and modes, and About from the footer
       const sec = root.querySelector('.screen'), tabs = [...root.querySelectorAll('.help-tabs [role=tab]')], aboutBtn = root.querySelector('#b-about'), body = root.querySelector('.cols');
+      // W5-S5-05: remove tabpanel role when .help-tabs is hidden on wide screens; keep single #hp-b tabpanel on portrait mobile
+      const syncHelpAria = () => {
+        const isTabbed = mq.matches;
+        for (const [id, tabId] of [['#hp-a', 'ht-a'], ['#hp-b', 'ht-b']]) {
+          const panel = root.querySelector(id);
+          if (!panel) continue;
+          if (isTabbed) { panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', tabId); }
+          else { panel.removeAttribute('role'); panel.removeAttribute('aria-labelledby'); }
+        }
+      };
+      mq.addEventListener('change', syncHelpAria);
+      onClean(() => mq.removeEventListener('change', syncHelpAria));
       // 'Scroll for more' is only said when there is more: a section that fits has nothing under it
       const fits = bindScrollCue(sec, body);
       const kbWrap = root.querySelector('#h-kb-wrap');
@@ -509,7 +541,7 @@ export function createScreens(root, app) {
         ${back === 'over' ? didLine(did) : ''}
         <div class="pair seg" role="group" aria-label="Length of game">${[3, 5].map((n) => `<button type="button" class="btn sm${n === curBalls ? ' primary' : ''}" data-balls="${n}" aria-pressed="${n === curBalls}">${n}-ball games</button>`).join('')}</div>
         <div class="seg seg3" role="group" aria-label="Table difficulty">${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm${k === curDiff ? ' primary' : ''}" data-diff="${k}" aria-pressed="${k === curDiff}">${name}</button>`).join('')}</div>
-        <table class="scores" aria-label="High scores"><tbody></tbody></table>
+        <table class="scores" aria-label="High scores"><thead class="sr-only"><tr><th scope="col">Rank</th><th scope="col">Initials</th><th scope="col">Score</th></tr></thead><tbody></tbody></table>
         <div class="menu">${back === 'over' ? `<div class="pair"><button type="button" id="b-again" class="btn primary" autofocus>${againLabel}</button><button type="button" id="b-back" class="btn">Title</button></div>` : '<button type="button" id="b-back" class="btn primary" autofocus>Back</button>'}</div>
       </section>`);
       const tbody = root.querySelector('.scores tbody');
@@ -538,7 +570,7 @@ export function createScreens(root, app) {
       const stat = (k, v) => `<tr><th>${k}</th><td>${fmt(v)}</td></tr>`;
       const wins = st.modeWins.reduce((a, b) => a + b, 0);
       const cells = [];
-      for (let i = 27; i >= 0; i--) { const k = shiftDay(P.today, -i), played = d.days[k] && d.days[k].plays > 0; cells.push(`<li class="${played ? 'on' : ''}${i === 0 ? ' today' : ''}" aria-label="${niceDate(k)}${played ? ': played, best ' + fmt(d.days[k].best) : ': not played'}"><span aria-hidden="true">${+k.slice(8, 10)}</span></li>`); }
+      for (let i = 27; i >= 0; i--) { const k = shiftDay(P.today, -i), played = d.days[k] && d.days[k].plays > 0; cells.push(`<li class="${played ? 'on' : ''}${i === 0 ? ' today' : ''}"><span aria-hidden="true">${+k.slice(8, 10)}</span><span class="sr-only">${niceDate(k)}${played ? ': played, best ' + fmt(d.days[k].best) : ': not played'}</span></li>`); }
       const todayRec = d.days[P.today];
       const mq = matchMedia('(max-aspect-ratio: 4 / 5)');
       const portrait = mq.matches;
@@ -554,7 +586,7 @@ export function createScreens(root, app) {
             <div class="rp rp-a" id="rp-a"${portrait ? ' role="tabpanel" aria-labelledby="rt-a"' : ''}>
             <h3>Rank</h3>
             <p class="rank-name"><b id="r-rank">${esc(r.name)}</b> <span class="small">(${r.i + 1} of ${RANKS.length})</span></p>
-            <div class="bar" role="img" aria-label="${Math.round(r.frac * 100)} percent of the way to ${esc(r.next || r.name)}"><i style="width:${Math.round(r.frac * 100)}%"></i></div>
+            <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(r.frac * 100)}" aria-valuetext="${Math.round(r.frac * 100)}% of the way to ${esc(r.next || r.name)}" aria-label="Rank progress toward ${esc(r.next || r.name)}"><i style="width:${Math.round(r.frac * 100)}%"></i></div>
             <p class="small">${fmt(st.score)} points in all${r.next ? ' · ' + fmt(r.toNext) + ' to ' + esc(r.next) : ' · the top of the Row'}</p>
             <h3>Best scores</h3>
             <table class="keys"><tbody><tr><th>Easy</th><td>${best('easy')}</td></tr><tr><th>Standard</th><td>${best('standard')}</td></tr><tr><th>Expert</th><td>${best('expert')}</td></tr></tbody></table>

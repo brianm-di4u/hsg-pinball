@@ -156,7 +156,7 @@ export const tests = [
       await t.page.waitForSelector('#b-ok');
       await t.page.click('#b-ok');
       await t.page.waitForSelector('[data-balls]');
-      const cell = () => t.page.locator('.scores tr').first().textContent().then((x) => x.replace(/s+/g, ' ').trim());
+      const cell = () => t.page.locator('.scores tbody tr').first().textContent().then((x) => x.replace(/s+/g, ' ').trim());
       t.expect(/7,777,777/.test(await cell()), 'the new score tops the 5-ball table, which is the one showing: ' + (await cell()));
       t.equal(await t.page.locator('[data-balls="5"]').getAttribute('aria-pressed'), 'true', 'the 5-ball toggle is the one pressed');
       await shot(t, 'S3-08-high-scores-5-ball');
@@ -166,7 +166,7 @@ export const tests = [
       await t.page.click('[data-balls="3"]');
       t.expect(/OLD/.test(await cell()) && !/7,777,777/.test(await cell()), 'the 3-ball table shows the old score and not the 5-ball one: ' + (await cell()));
       t.equal(await t.page.locator('[data-balls="3"]').getAttribute('aria-pressed'), 'true', 'and its toggle is pressed');
-      t.equal(await t.page.locator('.scores tr').count(), 1, 'the 3-ball table is the one old row, as saved');
+      t.equal(await t.page.locator('.scores tbody tr').count(), 1, 'the 3-ball table is the one old row, as saved');
       await t.checkLayout();
     },
   },
@@ -180,10 +180,10 @@ export const tests = [
       await t.page.reload(); await t.waitIdle(30000);
       t.equal((await t.state()).scores[0].initials, 'OLD', 'the scores in the state are the saved ones');
       await t.game('scene', 'scores');
-      t.expect(/OLD/.test(await t.page.locator('.scores tr').first().textContent()), 'High scores shows them, not an empty table');
+      t.expect(/OLD/.test(await t.page.locator('.scores tbody tr').first().textContent()), 'High scores shows them, not an empty table');
       t.equal(await t.page.locator('[data-balls="3"]').getAttribute('aria-pressed'), 'true', 'on the 3-ball tab');
       await t.page.click('[data-balls="5"]');
-      t.expect(!/OLD/.test(await t.page.locator('.scores tr').first().textContent()), 'the 5-ball tab is its own table');
+      t.expect(!/OLD/.test(await t.page.locator('.scores tbody tr').first().textContent()), 'the 5-ball tab is its own table');
     },
   },
 
