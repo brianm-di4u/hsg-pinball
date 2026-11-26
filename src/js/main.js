@@ -3,7 +3,7 @@
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
-import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY } from './sim/rules.js';
+import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, isBoiling, WIZARD } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
@@ -228,6 +228,7 @@ app.start = (resume = null, o = {}) => {
     G.f.locks = Math.max(0, Math.min(2, Math.floor(G.f.locks || 0)));
     G.f.locksLit = Math.max(0, Math.min(3 - G.f.locks, Math.floor(G.f.locksLit || 0)));
     G.f.boilUntil = 0;   // a sim-clock time from the saved game: the clock starts again at 0
+    G.f.grandSoakMult = G.f.grandSoakMult >= 1.5 ? 1.5 : 1;   // W1-S4-01: clamp upgraded Grand Soak multiplier (legacy saves default to 1)
     G.f.held = heldFrom(resume.features.held);   // W1-S2-06: a mode held over at the drain comes back with the game (an older save has none)
     G.f.modeCarry = G.f.modeCarry.map((v) => Math.max(0, Math.min(50, Math.floor(v))));   // W1-S4-07: clamp carried mode progress from storage
     // W1-P-N04: restore PRNG state + skillLane (or mix ball index for legacy resumes) so resumed balls never repeat Ball 1 RNG
@@ -597,9 +598,9 @@ function dmdBase(d) {
 }
 // the Valley: the score, the clock and multiplier, and the shots toward the collect (VAPORS! once it is lit) with the pot it pays
 function valleyScreen(d, s) {
-  const mb = G.mb, pot = 'POT ' + fmt(mb.total);
+  const mb = G.mb, pot = 'POT ' + fmt(mb.total), eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1));
   d.center(s, 0, 1, 3);
-  d.center('VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 'S · ' + mb.mult + 'X', 11, 1, 3);
+  d.center('VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 'S · ' + eff + 'X', 11, 1, 3);
   const last = (mb.shots >= 6 ? 'VAPORS! ' : mb.shots + '/6 · ') + pot;
   d.center(last.length <= 21 ? last : mb.shots >= 6 ? 'VAPORS! ' + fmt(mb.total) : pot, 22, 1, mb.shots >= 6 ? 3 : 2);
 }
@@ -673,7 +674,7 @@ function modeStatus(m) {
 }
 function mbStatus(mb) {
   if (mb.cooldown) return 'THE VAPORS CLEAR';
-  if (mb.kind === 'valley') return 'VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + (mb.shots >= 6 ? 'VAPORS!' : mb.mult + 'X · ' + mb.shots + '/6');
+  if (mb.kind === 'valley') { const eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return 'VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + (mb.shots >= 6 ? 'VAPORS!' : eff + 'X · ' + mb.shots + '/6'); }
   if (mb.kind === 'arlington') return mb.jackpotLit ? 'RAMP JP LIT' : 'ORBIT LIGHTS JP';
   if (mb.kind === 'soak') return mb.superLit ? 'SUPER AT VAPORS' : 'GRAND SOAK ' + mb.hit.filter(Boolean).length + '/8';
   return MB_LINE[mb.kind];
@@ -681,7 +682,7 @@ function mbStatus(mb) {
 // the side line's words for the same (the Arlington and a multiball under a mode keep their names, which the line has room for)
 function mbWords(mb, short) {
   if (mb.cooldown) return 'The Vapors Clear';
-  if (mb.kind === 'valley') return (short ? 'Valley ' : 'Valley of the Vapors · ') + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + mb.mult + 'x · ' + (mb.shots >= 6 ? 'Vapors!' : mb.shots + '/6') + (!short && mb.total ? ' · pot ' + fmt(mb.total) : '');
+  if (mb.kind === 'valley') { const eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return (short ? 'Valley ' : 'Valley of the Vapors · ') + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + eff + 'x · ' + (mb.shots >= 6 ? 'Vapors!' : mb.shots + '/6') + (!short && mb.total ? ' · pot ' + fmt(mb.total) : ''); }
   if (G.mode) return MB_SHORT[mb.kind];
   if (mb.kind === 'soak') return 'Grand Soak Multiball · ' + (mb.superLit ? 'super at the Vapors' : mb.hit.filter(Boolean).length + '/8');
   return { arlington: 'Arlington Multiball' }[mb.kind];
@@ -781,8 +782,9 @@ function render(alpha, still = false) {
   const modeOnly = G.mode ? `${G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : G.mode.id === 'raid' && G.mode.phase === 2 && G.mode.paused == null ? 'Hurry up ' + hurry(G.mode) : (G.mode.progress | 0) + '/' + G.mode.need} · ${G.mode.paused != null ? 'paused' : Math.ceil(modeLeft(G)) + 's'}` : '';   // fact: raid
   const mr = !G.mb && G.ball.mbRestart && G.t <= G.ball.mbRestart.until ? G.ball.mbRestart : null;
   const mbText = G.mb ? mbWords(G.mb, !!G.mode || touchChip()) : mr ? 'Restart MB · ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's' : '';   // W1-S3-01 / W1-S4-07: live multiball or restart hurry-up state
+  const boilTag = !demo && G.scene === 'game' && !p.tilted && isBoiling(G) ? ' · 2X BOIL' : '';   // W1-S4-01: active 143 F Boil 2x playfield indicator
   const modeText = [modeOnly, mbText].filter(Boolean).join(' · ');   // W1-S2-02: a multiball under a mode is named beside it, not hidden
-  setLine('#modeline', demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), modeText, ladder) : (modeText || ladder) + saveLeft);
+  setLine('#modeline', demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder) : (modeText || ladder) + boilTag + saveLeft);
   // the callout banner on the table (P-N01): the display's line and the running mode, where the eye already is; not in the demo, not under a first-game tip, and off when the player turns it off
   const showCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden && !!(dmd.cur || modeText);
   setText('#co-t', showCo && dmd.cur ? dmd.cur.text || '' : ''); setText('#co-s', showCo && dmd.cur ? String(dmd.cur.sub || '') : ''); setText('#co-m', showCo ? modeText : '');

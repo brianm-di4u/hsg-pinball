@@ -74,8 +74,15 @@ const STAND_GAP = 2, STAND_STEPS = 7;   // S5-15: a standup hit within 2 s of th
 const BONUS_SECS = 2.6, BONUS_TILTED_SECS = 1.2, BONUS_SKIP_AFTER = 0.8;   // the end-of-ball count: 2.6 s for every ball and not skippable before S1-06; a tilted ball says NO BONUS for 1.2 s
 // The Valley of the Vapors (S3-02): it lasts `secs` seconds and then ends (it used to run until the balls drained). Each shot pays `shot`
 // times a multiplier that doubles every `doubleEvery` seconds up to 2 to the `maxDoublings`. maxDoublings was 5 (32x, 1.6M a shot);
-// at 3 the top is 8x. Put 5 back to take the retune out.
-export const WIZARD = { secs: 62, shot: 50000, doubleEvery: 10, maxDoublings: 3 };
+// at 3 the top is 8x (W1-S4-01: Boil doubles Valley shots up to this same `maxMult` cap). Put 5 back to take the retune out.
+export const WIZARD = { secs: 62, shot: 50000, doubleEvery: 10, maxDoublings: 3, maxMult: 8 };
+// W1-S4-01: Hot Springs synergy web — reachable 143 F Boil (+3 F/bumper, +2 F/S-P-A rollover, +5 F/3-way+ combo, +10 F/Mystery or 5x S-P-A)
+// promoting Boil (30 s) to a 2x playfield multiplier, plus mode+multiball stacking (+50% mode steps) and duplicate-Row Grand Soak upgrade (1.5x).
+export const HEAT = { bumper: 3, spa: 2, combo: 5, mystery: 10, spaOverflow: 10, boilSecs: 30 };
+export const isBoiling = (G) => !!(G && G.f && G.f.boilUntil > G.t);
+const boilMult = (G) => (isBoiling(G) ? 2 : 1);
+const stackMult = (G) => (G.mb && !G.mb.cooldown ? 1.5 : 1);
+const modeWorth = (G, base, isStep = false) => Math.round(worth(G, base) * (isStep ? stackMult(G) : 1) * boilMult(G));
 // W1-S4-07: recovery windows and near-miss consolation instead of flat binary cutoffs.
 export const MB_RESTART_SECS = 10;   // once-per-multiball hurry-up window at Arlington or The Vapors on dropping to 1 ball
 export const GRACE_SECS = 2.5;       // brief grace window when a timed mode expires one shot short with a ball on the ramp or orbit
@@ -139,7 +146,7 @@ export function createGame(table, { seed = 1 } = {}) {
 function resetPlayer(G) {
   G.player = { score: 0, ball: 1, ballsPerGame: G.settings.balls, extraBalls: 0, bonusX: 1, tilted: false, warnings: 0,
     bob: 0, match: null, skillShots: 0, eb: 0 };
-  G.f = { spa: [0, 0, 0], springTemp: 100, boilUntil: 0, row: new Array(8).fill(0), rowsDone: 0, grandSoakLit: false,
+  G.f = { spa: [0, 0, 0], springTemp: 100, boilUntil: 0, row: new Array(8).fill(0), rowsDone: 0, grandSoakLit: false, grandSoakMult: 1,
     ramps: 0, towerLevel: 0, locksLit: 0, lockRamps: 0, locks: 0, fifth: 0, spins: 0, ebLit: false, modesPlayed: [0, 0, 0, 0, 0, 0],
     modesWon: [0, 0, 0, 0, 0, 0], nextMode: 0, wizardLit: false, ebLitByModes: false, bathsTotal: 0, orbits: 0, round: 0,
     boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0], held: null, modeCarry: [0, 0, 0, 0, 0, 0] };   // this game's tallies, for the records and goals (progress.js)
@@ -460,6 +467,7 @@ function lane(G, i) {
   const f = G.f;
   sound(G, 'rollover');
   score(G, 1000);
+  addSpringHeat(G, HEAT.spa);   // W1-S4-01: S-P-A rollovers warm the Thermal Springs (+2 F)
   if (G.ball.skillUntil > G.t && i === G.ball.skillLane) {
     G.ball.skillUntil = 0;
     G.player.skillShots++;
@@ -471,8 +479,15 @@ function lane(G, i) {
   f.spa[i] = 1;
   if (f.spa.every(Boolean)) {
     f.spa = [0, 0, 0];
-    if (G.player.bonusX < 5) G.player.bonusX++;
-    dmd(G, 'S·P·A COMPLETE', 'BONUS ' + G.player.bonusX + 'X', 1600, 2); sound(G, 'spa'); show(G, 'spa', 900);
+    if (G.player.bonusX < 5) {
+      G.player.bonusX++;
+      dmd(G, 'S·P·A COMPLETE', 'BONUS ' + G.player.bonusX + 'X', 1600, 2);
+    } else {
+      const v = score(G, 25000 * boilMult(G));
+      addSpringHeat(G, HEAT.spaOverflow);
+      dmd(G, 'S·P·A MAX BONUS', fmt(v) + ' · +' + HEAT.spaOverflow + '°F', 1600, 2);
+    }
+    sound(G, 'spa'); show(G, 'spa', 900);
   }
 }
 
@@ -488,7 +503,7 @@ function addSpringHeat(G, delta) {
   const wasBoiling = f.boilUntil > G.t;
   if (f.springTemp < 143) f.springTemp = Math.min(143, f.springTemp + delta);
   if (f.springTemp >= 143 && !wasBoiling) {
-    f.boilUntil = G.t + 30; f.boils++;
+    f.boilUntil = G.t + HEAT.boilSecs; f.boils++;
     dmd(G, 'THE SPRINGS BOIL', fact(f.boils % 2 ? 'temp' : 'deep'), 2200, 2, 'boil');
     sound(G, 'boil'); show(G, 'boil', 1500);
     return true;
@@ -498,11 +513,11 @@ function addSpringHeat(G, delta) {
 
 function bumper(G, i, e) {
   const f = G.f;
-  const boil = f.boilUntil > G.t;
-  const boiled = addSpringHeat(G, 1);
-  score(G, (500 + 10 * f.springTemp) * (boil ? 2 : 1));
+  const prevTemp = f.springTemp;
+  const boiled = addSpringHeat(G, HEAT.bumper);
+  score(G, (500 + 10 * f.springTemp) * boilMult(G));
   sound(G, 'bumper', 1); cue(G, { k: 'flash', name: 'bumper' + (i + 1) }); cue(G, { k: 'steam', i });
-  if (!boiled && f.springTemp % 10 === 0 && f.springTemp < 143) {
+  if (!boiled && Math.floor(f.springTemp / 10) > Math.floor(prevTemp / 10) && f.springTemp < 143) {
     dmd(G, SPRINGS[i], f.springTemp + '°F', 700, 0);
   }
 }
@@ -515,7 +530,7 @@ function bathhouse(G, i, e) {
   st.n = G.t - st.t < STAND_GAP ? Math.min(STAND_STEPS, st.n + 1) : 0; st.t = G.t;
   sound(G, 'target', 1, undefined, { n: st.n }); cue(G, { k: 'flash', name: 'bh' + name });
   if (G.mb && G.mb.kind === 'soak') {
-    const v = score(G, 20000 * Math.max(1, ballsInPlay(G)));
+    const v = score(G, Math.round(20000 * Math.max(1, ballsInPlay(G)) * (G.mb.mult || 1) * boilMult(G)));
     G.mb.hit[i] = 1; f.jackpots++;
     dmd(G, 'JACKPOT: ' + name.toUpperCase(), fmt(v), 1200, 2); sound(G, 'jackpot');
     if (G.mb.hit.every(Boolean) && !G.mb.superLit) { G.mb.superLit = true; dmd(G, 'SUPER JACKPOT LIT', 'SHOOT THE VAPORS', 1800, 3); }
@@ -525,15 +540,21 @@ function bathhouse(G, i, e) {
   if (G.mode) modeEvent(G, 'bh', i);
   if (!f.row[i]) {
     f.row[i] = 1;
-    score(G, 3000);
+    score(G, 3000 * boilMult(G));
     dmd(G, name.toUpperCase(), fact('bh' + name), 1500, 1);
     if (f.row.every(Boolean)) {
       f.rowsDone++;
       f.row = new Array(8).fill(0);
-      f.grandSoakLit = true;
-      dmd(G, 'BATHHOUSE ROW COMPLETE', 'GRAND SOAK AT THE VAPORS', 2400, 3, 'row'); sound(G, 'complete'); show(G, 'row', 1600);
+      if (f.grandSoakLit) {
+        f.grandSoakMult = 1.5;   // W1-S4-01: duplicate Bathhouse Row while Grand Soak is already lit upgrades its jackpots 1.5x
+        dmd(G, 'ROW SUPERCHARGED', 'GRAND SOAK 1.5X', 2400, 3, 'row');
+      } else {
+        f.grandSoakLit = true;
+        dmd(G, 'BATHHOUSE ROW COMPLETE', 'GRAND SOAK AT THE VAPORS', 2400, 3, 'row');
+      }
+      sound(G, 'complete'); show(G, 'row', 1600);
     }
-  } else { score(G, 500); if (!G.mode) dmd(G, name.toUpperCase(), '500', 700, 0); }   // a house already lit: its name again, so the player knows which one it was
+  } else { const v = score(G, 500 * boilMult(G)); if (!G.mode) dmd(G, name.toUpperCase(), fmt(v), 700, 0); }   // a house already lit: its name again, so the player knows which one it was
 }
 
 function spinner(G, e) {
@@ -573,7 +594,8 @@ function major(G, name) {
   const last = G.ball.lastMajor;
   if (G.t - last.t < 3) {
     G.ball.combo = Math.min(COMBO_MAX, G.ball.combo + 1);   // S3-10: it grew without a cap (a 10-way combo paid 200,000)
-    const v = score(G, 20000 * G.ball.combo);
+    if (G.ball.combo >= 2) addSpringHeat(G, HEAT.combo);   // W1-S4-01: 3-way+ combos warm the Thermal Springs (+5 F)
+    const v = score(G, 20000 * G.ball.combo * boilMult(G));
     dmd(G, (G.ball.combo + 1) + '-WAY COMBO', fmt(v), 1100, 2); sound(G, 'combo', 1, undefined, { n: G.ball.combo });
   } else G.ball.combo = 0;
   G.ball.lastMajor = { t: G.t, side };
@@ -582,7 +604,7 @@ function major(G, name) {
     score(G, 10000 + 5000 * f.towerLevel);
     sound(G, 'rampMade');
     if (G.mb && G.mb.kind === 'arlington' && G.mb.jackpotLit) {
-      const v = score(G, G.mb.jackpot); G.mb.jackpot += 25000; G.mb.jackpotLit = false; G.f.jackpots++;
+      const v = score(G, G.mb.jackpot * boilMult(G)); G.mb.jackpot += 25000; G.mb.jackpotLit = false; G.f.jackpots++;
       dmd(G, 'JACKPOT', fmt(v), 1800, 3, 'jackpot'); sound(G, 'jackpot'); show(G, 'jackpot', 1000);
     } else {
       const towerUp = f.ramps % 3 === 0;
@@ -629,7 +651,7 @@ function vapors(G, e) {
   const kick = (secs) => holdThen(G, e.ball, secs, h.kickAngle, h.kickSpeed);
   // priorities: super jackpot, raid hurry-up, wizard, grand soak, extra ball, mode start, mystery
   if (G.mb && G.mb.kind === 'soak' && G.mb.superLit) {
-    const v = score(G, 250000); G.mb.superLit = false; f.jackpots++; G.mb.hit = new Array(8).fill(0);
+    const v = score(G, Math.round(250000 * (G.mb.mult || 1) * boilMult(G))); G.mb.superLit = false; f.jackpots++; G.mb.hit = new Array(8).fill(0);
     dmd(G, 'SUPER JACKPOT', fmt(v), 2500, 3, 'jackpot'); sound(G, 'superJackpot'); show(G, 'jackpot', 2000);
     if (G.mode && G.mode.id === 'raid' && G.mode.phase === 2) modeEvent(G, 'vapors');   // W1-S2-02: the same shot collects the Raid's hurry-up too
     return kick(1.6);
@@ -676,7 +698,7 @@ export function mystery(G, forced) {
       else { score(G, 25000); label = '25,000 POINTS'; }
       break;
     case 'heat':
-      if (!(f.boilUntil > G.t)) addSpringHeat(G, 10);
+      if (!(f.boilUntil > G.t)) addSpringHeat(G, HEAT.mystery);
       else { score(G, 25000); label = '25,000 POINTS'; }
       break;
     case 'tower': f.ramps++; if (f.ramps % 3 === 0) f.towerLevel = Math.min(3, f.towerLevel + 1); if (singleBall(G)) advanceLockRamps(G, false); break;
@@ -816,17 +838,17 @@ function modeEvent(G, kind, arg) {
   const M = MODES[m.i];
   if (M.id === 'soak' && kind === 'bh' && m.lit.includes(arg)) {
     m.progress++; G.f.bathsTotal++;
-    score(G, worth(G, 15000));
+    score(G, modeWorth(G, 15000, true));
     dmd(G, 'BATH ' + m.progress + ' OF ' + m.need, BATHHOUSES[arg].toUpperCase(), 1000, 2); modeHit(G, m.progress);
     m.data.at = arg + 1 > 8 - SOAK.lit ? 0 : arg + 1; m.lit = soakPair(m.data.at); m.data.nextMove = G.t + SOAK.dwell;   // on to the houses south of this one
   } else if (M.id === 'derby' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve')) {
     m.data.horses[0] = Math.min(100, m.data.horses[0] + 18); m.progress = m.data.horses[0];
-    score(G, worth(G, 25000)); modeHit(G, Math.round(m.progress / 12.5));
+    score(G, modeWorth(G, 25000, true)); modeHit(G, Math.round(m.progress / 12.5));
     dmd(G, 'DERBY DAY', 'YOU ' + placeOf(m) + ' · ' + Math.round(m.progress) + '%', 900, 2, { kind: 'derby', horses: [...m.data.horses] });
   } else if (M.id === 'raid') {
     if (m.phase === 1 && kind === 'bh' && m.lit.includes(arg)) {
       m.lit = m.lit.filter((q) => q !== arg); m.progress++;
-      score(G, worth(G, 20000)); modeHit(G, m.progress);
+      score(G, modeWorth(G, 20000, true)); modeHit(G, m.progress);
       dmd(G, 'CLUB LEAD FOUND', m.progress + ' OF ' + m.need, 1000, 2);
       if (m.progress >= m.need) {
         m.phase = 2; m.data.value = worth(G, 200000); m.data.nextTick = G.t + 1.5;
@@ -834,7 +856,8 @@ function modeEvent(G, kind, arg) {
         dmd(G, 'HURRY UP', 'SHOOT THE VAPORS', 1600, 3); sound(G, 'hurry');
       }
     } else if (m.phase === 2 && kind === 'vapors') {
-      const v = score(G, Math.round(m.data.value / 1000) * 1000);
+      const base = Math.round(m.data.value / 1000) * 1000;
+      const v = score(G, Math.round(base * stackMult(G) * boilMult(G)));
       dmd(G, 'RAID COMPLETE', fmt(v), 2200, 3, 'jackpot');
       const slots = fact(G.f.modeWins[2] % 2 ? 'slots111' : 'slots');   // S4-05: the two slot-machine facts take turns, and now they are shown
       cue(G, { k: 'fact', text: slots });
@@ -843,14 +866,14 @@ function modeEvent(G, kind, arg) {
     }
   } else if (M.id === 'tower' && kind === 'rampMade') {
     m.progress++;
-    const v = score(G, worth(G, 40000 * m.progress));
+    const v = score(G, modeWorth(G, 40000 * m.progress, true));
     dmd(G, ['WOOLMAN TOWER', 'RIX TOWER', 'MOUNTAIN TOWER'][Math.min(2, m.progress - 1)], fmt(v), 1500, 2, 'tower'); sound(G, 'towerUp');
-    if (m.progress >= m.need) { score(G, worth(G, 100000)); dmd(G, 'TOP OF THE TOWER', fact('tower'), 2200, 3); endMode(G, true); }
+    if (m.progress >= m.need) { score(G, modeWorth(G, 100000, false)); dmd(G, 'TOP OF THE TOWER', fact('tower'), 2200, 3); endMode(G, true); }
   } else if (M.id === 'tub' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve')) {
     const side = MAJOR[kind];
     if (!m.data.want || side === m.data.want) {
       m.progress++; m.data.want = side === 'L' ? 'R' : 'L';
-      score(G, worth(G, 30000)); modeHit(G, m.progress);
+      score(G, modeWorth(G, 30000, true)); modeHit(G, m.progress);
       dmd(G, 'TUB RACE LEG ' + m.progress, 'NOW SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 1000, 2);
       if (m.progress >= m.need) { dmd(G, 'TUB RACE WON', fact('tubs'), 2200, 3); endMode(G, true); }
     } else { dmd(G, 'WRONG SIDE', 'SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 700, 1); sound(G, 'switch'); }
@@ -858,11 +881,11 @@ function modeEvent(G, kind, arg) {
     if (kind === 'spin') { m.data.spins += arg; if (m.data.spins < 25) return; m.data.spins = 0; }
     m.progress++;
     const drop = kind === 'rampMade';
-    score(G, worth(G, drop ? 45000 : 35000)); modeHit(G, m.progress);
+    score(G, modeWorth(G, drop ? 45000 : 35000, true)); modeHit(G, m.progress);
     dmd(G, (drop ? 'COASTER DROP ' : 'COASTER LAP ') + m.progress, (drop ? 'BONUS · ' : '') + 'OF ' + m.need, 900, 2);
     if (m.progress >= m.need) { dmd(G, 'COASTER HILL DONE', fact('coaster'), 2200, 3); endMode(G, true); }
   }
-  if (M.id === 'soak' && m.progress >= m.need) { score(G, worth(G, 50000)); dmd(G, 'A FULL COURSE', fact('baths21'), 2200, 3); endMode(G, true); }
+  if (M.id === 'soak' && m.progress >= m.need) { score(G, modeWorth(G, 50000, false)); dmd(G, 'A FULL COURSE', fact('baths21'), 2200, 3); endMode(G, true); }
 }
 
 // a hit that moves a mode on: the voice is the mode's own and climbs a step with each one
@@ -883,10 +906,10 @@ function tickMode(G) {
     const rank = h.slice(1).filter((x) => x > h[0]).length;
     if (rank > (m.data.rank || 0)) sound(G, 'rivalPass', 1, null);   // a rival goes by
     m.data.rank = rank;
-    if (h[0] >= 100) { const first = h.slice(1).every((x) => x < 100); score(G, worth(G, first ? 150000 : 50000)); dmd(G, first ? 'YOU WIN THE DERBY' : 'YOU PLACED', fact('derby1936'), 2200, 3); return endMode(G, first); }
+    if (h[0] >= 100) { const first = h.slice(1).every((x) => x < 100); score(G, modeWorth(G, first ? 150000 : 50000, false)); dmd(G, first ? 'YOU WIN THE DERBY' : 'YOU PLACED', fact('derby1936'), 2200, 3); return endMode(G, first); }
     if (h.slice(1).some((x) => x >= 100) && h[0] < 100) {
       // a rival has crossed the line first: second place (that one rival alone ahead) still pays, otherwise the race is lost
-      if (rank === 1) { score(G, worth(G, 50000)); dmd(G, 'YOU PLACED 2ND', fact('derby1936'), 2200, 3); } else dmd(G, 'BEATEN AT THE WIRE', '', 1600, 2);
+      if (rank === 1) { score(G, modeWorth(G, 50000, false)); dmd(G, 'YOU PLACED 2ND', fact('derby1936'), 2200, 3); } else dmd(G, 'BEATEN AT THE WIRE', '', 1600, 2);
       return endMode(G, false);
     }
   }
@@ -909,7 +932,7 @@ function tickMode(G) {
     }
     if (near) {
       const nm = NEAR_MISS[m.id];
-      const v = score(G, worth(G, nm.bonus));
+      const v = score(G, modeWorth(G, nm.bonus, false));
       dmd(G, nm.title, 'NEAR MISS · ' + fmt(v), 2000, 2);
       endMode(G, false);
       return;
@@ -953,9 +976,10 @@ function startArlington(G, heldBallId) {
 function startGrandSoak(G) {
   if (!singleBall(G)) return false;
   G.ball.mbRestart = null;
-  G.f.grandSoakLit = false;
-  G.mb = { kind: 'soak', hit: new Array(8).fill(0), superLit: false, t0: G.t }; G.f.mbs[1]++;
-  dmd(G, 'GRAND SOAK', 'HIT BATHHOUSES', 2400, 3, { kind: 'multiball', id: 'soak' }); sound(G, 'multiball'); show(G, 'multiball', 2400);
+  const mult = G.f.grandSoakMult > 1 ? 1.5 : 1;
+  G.f.grandSoakLit = false; G.f.grandSoakMult = 1;
+  G.mb = { kind: 'soak', hit: new Array(8).fill(0), superLit: false, mult, t0: G.t }; G.f.mbs[1]++;
+  dmd(G, 'GRAND SOAK', mult > 1 ? '1.5X BATHHOUSES' : 'HIT BATHHOUSES', 2400, 3, { kind: 'multiball', id: 'soak' }); sound(G, 'multiball'); show(G, 'multiball', 2400);
   startBallSave(G, tune(G).saveSecsMulti, 1.4);
   addMultiballs(G, 1);
   cue(G, { k: 'mb', kind: 'soak', on: true });
@@ -966,7 +990,7 @@ function offerMultiballRestart(G) {
   if (!mb) return;
   G.mb = null;
   cue(G, { k: 'mb', kind: mb.kind, on: false });
-  G.ball.mbRestart = { kind: mb.kind, until: G.t + MB_RESTART_SECS, jackpot: mb.jackpot || 0, hit: mb.hit ? [...mb.hit] : null, superLit: !!mb.superLit, tickSec: null };
+  G.ball.mbRestart = { kind: mb.kind, until: G.t + MB_RESTART_SECS, jackpot: mb.jackpot || 0, hit: mb.hit ? [...mb.hit] : null, superLit: !!mb.superLit, mult: mb.mult || 1, tickSec: null };
   dmd(G, 'RESTART MULTIBALL', 'ARLINGTON OR VAPORS', 2000, 3);
   sound(G, 'hurry');
 }
@@ -980,7 +1004,7 @@ function restartMultiball(G, heldBallId, hole) {
     dmd(G, 'MULTIBALL RESTARTED', 'RAMP JACKPOTS', 2200, 3, 'multiball');
     addMultiballs(G, 2);
   } else {
-    G.mb = { kind: 'soak', hit: mr.hit ? [...mr.hit] : new Array(8).fill(0), superLit: !!mr.superLit, t0: G.t, restarted: true };
+    G.mb = { kind: 'soak', hit: mr.hit ? [...mr.hit] : new Array(8).fill(0), superLit: !!mr.superLit, mult: mr.mult || 1, t0: G.t, restarted: true };
     dmd(G, 'MULTIBALL RESTARTED', 'HIT BATHHOUSES', 2200, 3, { kind: 'multiball', id: 'soak' });
     addMultiballs(G, 1);
   }
@@ -1025,7 +1049,8 @@ function valleyShot(G, name) {
     mb.total = 0; mb.shots = 0;
     return;
   }
-  const v = WIZARD.shot * mb.mult;
+  const effMult = Math.min(WIZARD.maxMult, mb.mult * boilMult(G));
+  const v = WIZARD.shot * effMult;
   mb.total += v; mb.shots++;
   score(G, v);
   dmd(G, 'VALLEY OF THE VAPORS', fmt(mb.total) + (mb.shots >= 6 ? ' · VAPORS' : ''), 900, 2);

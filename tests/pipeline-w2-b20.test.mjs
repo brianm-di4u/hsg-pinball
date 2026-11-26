@@ -1,0 +1,242 @@
+// Pipeline wave 2, batch W2-B20: emergent systems (W1-S4-01 Hot Springs synergy web & reachable 143 F Boil;
+// W1-S4-03 contextual onboarding ladder; W1-S4-04 Valley of the Vapors recombination & Rounds 1-4 mechanical remixes).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compileTable } from '../src/js/sim/table.js';
+import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
+import { createGame, newGame, tick, api, mystery, MODES, HEAT, isBoiling, WIZARD } from '../src/js/sim/rules.js';
+import { simulate } from '../tools/balance.mjs';
+
+const T = compileTable(spec);
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const shot = async (t, name) => { const d = path.resolve(GAME, 'screenshots', 'w2-b20', t.viewport); fs.mkdirSync(d, { recursive: true }); await t.page.screenshot({ path: path.join(d, name + '.png') }); };
+const MODE = Object.fromEntries(MODES.map((m, i) => [m.id, i]));
+
+function inPlay(seed = 31, opts = {}) {
+  const G = createGame(T, { seed });
+  newGame(G, { balls: 3, seed, ...opts });
+  Object.assign(G.w.balls[0], { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: 0 } });
+  Object.assign(G.ball, { inLane: false, launched: true, saveUntil: 0, skillUntil: 0 });
+  G.cues.length = 0;
+  return G;
+}
+const run = (G, secs) => { for (let i = 0; i < Math.round(secs * 120); i++) tick(G); };
+const holdAll = (G) => { for (const b of G.w.balls) Object.assign(b, { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: G.t } }); };
+function hit(G, name, kind = 'hit') {
+  const b = G.w.balls[0];
+  G.w.events.push({ t: kind, sw: T.sw[name], speed: 1200, dir: 1, ball: b && b.id, x: 240, y: 500 });
+  tick(G);
+}
+function sink(G, hole) {
+  const h = T.holes.find((q) => q.name === hole), b = G.w.balls[0];
+  b.held = { sw: h.sw, since: G.t }; b.x = h.x; b.y = h.y;
+  G.w.events.push({ t: 'hole', sw: h.sw, ball: b.id, speed: 300 });
+  tick(G);
+}
+const dmds = (G) => G.cues.filter((c) => c.k === 'dmd').map((c) => c.text);
+
+export const tests = [
+  // ---------------------------------------------------------------------------------------------- W1-S4-01
+  {
+    name: 'W1-S4-01 reachable 143 F Boil: bumpers (+3 F), S-P-A rollovers (+2 F, +10 F at 5x), 3-way+ combos (+5 F), and Mystery heat all feed addSpringHeat() and trigger Boil in bot play',
+    node: true,
+    async run(t) {
+      t.expect(HEAT.bumper >= 2 && HEAT.bumper <= 3, 'bumper heat gain is +2..+3 F/hit: ' + HEAT.bumper);
+      t.equal([HEAT.spa, HEAT.combo, HEAT.mystery, HEAT.boilSecs], [2, 5, 10, 30], 'heat table matches contract');
+
+      // 1. Bumpers reach 143 F in 15 hits (was 43 hits)
+      let G = inPlay(101);
+      for (let i = 0; i < 15; i++) hit(G, 'bumper' + (1 + (i % 3)), 'bumper');
+      t.equal([G.f.springTemp, isBoiling(G), G.f.boils], [143, true, 1], '15 bumper hits reach 143 F and trigger Boil');
+      t.expect(dmds(G).includes('THE SPRINGS BOIL'), 'THE SPRINGS BOIL announced');
+
+      // 2. S-P-A rollovers add +2 F each; completing S-P-A at 5x pays 25,000 + +10 F and triggers Boil
+      G = inPlay(102);
+      hit(G, 'laneS');
+      t.equal(G.f.springTemp, 102, 'S-P-A rollover adds +2 F');
+      G.player.bonusX = 5; G.f.springTemp = 132; G.f.spa = [1, 1, 0]; G.cues.length = 0;
+      const s0 = G.player.score;
+      hit(G, 'laneA');   // +2 F -> 134, then 5x overflow +10 F -> 143 F Boil + 25,000
+      t.equal([G.f.springTemp, isBoiling(G), G.f.boils], [143, true, 1], '5x S-P-A completion adds +10 F and triggers Boil');
+      t.equal(G.player.score - s0, 1000 + 25000, '5x S-P-A completion pays 25,000 overflow');
+
+      // 3. 3-way+ combos add +5 F (2-way combo does not) and can trigger Boil
+      G = inPlay(103);
+      hit(G, 'orbitTop'); run(G, 0.4);
+      hit(G, 'reserve');   // 2-way combo
+      t.equal(G.f.springTemp, 100, '2-way combo adds 0 F');
+      run(G, 0.4);
+      hit(G, 'orbitTop');  // 3-way combo -> +5 F
+      t.equal(G.f.springTemp, 105, '3-way combo adds +5 F');
+      G.f.springTemp = 140; run(G, 0.4);
+      hit(G, 'reserve');   // 4-way combo -> +5 F -> 143 F Boil
+      t.equal([G.f.springTemp, isBoiling(G)], [143, true], '4-way combo triggers 143 F Boil');
+
+      // 4. Mystery 'heat' routes through addSpringHeat() and triggers Boil at 143 F
+      G = inPlay(104);
+      G.f.springTemp = 135;
+      mystery(G, 'heat');
+      t.equal([G.f.springTemp, isBoiling(G), G.f.boils], [143, true, 1], 'Mystery heat triggers Boil');
+
+      // 5. Real bot play triggers Boil reliably across 30 Standard games (was 1/30)
+      const std = simulate({ games: 30, skill: 0.8, seed: 1, rotate: true });
+      const boils = std.cues['THE SPRINGS BOIL'] || 0;
+      t.log('Standard 30-game boils:', boils, 'score median:', Math.round(std.scoreMedian));
+      t.expect(boils >= 10, 'Boil triggers reliably in 30 Standard bot games: ' + boils);
+    },
+  },
+  {
+    name: 'W1-S4-01 active 143 F Boil doubles Bathhouse Row, combos, modes, and multiball jackpots, excludes end-of-ball bonus, and caps Wizard mode at 8x',
+    node: true,
+    async run(t) {
+      const measure = (boiling, fn) => {
+        const G = inPlay(201);
+        if (boiling) { G.f.springTemp = 143; G.f.boilUntil = G.t + 30; }
+        return fn(G);
+      };
+
+      // Bathhouse Row unhit (3k -> 6k) & repeat (500 -> 1k)
+      const bh0 = measure(false, (G) => { const s = G.player.score; hit(G, 'bhSuperior', 'target'); const a = G.player.score - s; hit(G, 'bhSuperior', 'target'); return [a, G.player.score - s - a]; });
+      const bh1 = measure(true, (G) => { const s = G.player.score; hit(G, 'bhSuperior', 'target'); const a = G.player.score - s; hit(G, 'bhSuperior', 'target'); return [a, G.player.score - s - a]; });
+      t.equal([bh0, bh1], [[3000, 500], [6000, 1000]], 'Boil doubles Bathhouse Row unhit and repeat points');
+
+      // Combos (2-way: 20k -> 40k)
+      const cb = (boil) => measure(boil, (G) => { hit(G, 'orbitTop'); run(G, 0.3); const s = G.player.score; hit(G, 'reserve'); return G.player.score - s - 5000; });
+      t.equal([cb(false), cb(true)], [20000, 40000], 'Boil doubles combo points');
+
+      // Modes (Soak bath: 15k -> 30k; Tower ramp step 1: 40k -> 80k)
+      const soakStep = (boil) => measure(boil, (G) => { api.startMode(G, MODE.soak); run(G, 2.4); const s = G.player.score; hit(G, 'bh' + BATHHOUSES[G.mode.lit[0]], 'target'); return G.player.score - s; });
+      t.equal([soakStep(false), soakStep(true)], [3000 + 15000, 6000 + 30000], 'Boil doubles Bathhouse Soak step + target');
+
+      // Arlington Multiball jackpot (Tower Level 2 -> 125k base -> 250k boiling)
+      const arlJp = (boil) => measure(boil, (G) => { G.f.towerLevel = 2; api.startArlington(G); run(G, 0.2); holdAll(G); const s = G.player.score; hit(G, 'rampMade'); return G.player.score - s - (10000 + 5000 * 2); });
+      t.equal([arlJp(false), arlJp(true)], [125000, 250000], 'Boil doubles Tower-scaled Arlington ramp jackpot');
+
+      // Grand Soak bathhouse jackpot & Super Jackpot
+      const soakJp = (boil) => measure(boil, (G) => {
+        api.startGrandSoak(G); run(G, 2); holdAll(G);
+        const s1 = G.player.score; hit(G, 'bhSuperior', 'target'); const jp = G.player.score - s1;
+        G.mb.superLit = true; const s2 = G.player.score; sink(G, 'vapors'); const sup = G.player.score - s2 - 5000;
+        return [jp, sup];
+      });
+      t.equal([soakJp(false), soakJp(true)], [[40000, 250000], [80000, 500000]], 'Boil doubles Grand Soak jackpot and Super Jackpot');
+
+      // End-of-ball bonus is EXCLUDED from Boil
+      const bonusOf = (boil) => measure(boil, (G) => {
+        G.f.row = [1, 1, 1, 0, 0, 0, 0, 0]; G.f.towerLevel = 2; G.player.bonusX = 2;
+        G.w.events.push({ t: 'drain', ball: G.w.balls[0].id, x: 240 }); tick(G);
+        return G.bonus.total;
+      });
+      t.equal(bonusOf(true), bonusOf(false), 'end-of-ball bonus is excluded from 2x Boil: ' + bonusOf(true));
+
+      // Wizard mode: Boil doubles 1x -> 2x and 4x -> 8x, but stays CAPPED at 8x (400,000/shot)
+      const wizShot = (boil, age) => measure(boil, (G) => {
+        api.startValley(G); G.mb.t0 = G.t - age; tick(G);
+        const t0 = G.mb.total; hit(G, 'orbitTop');
+        return G.mb.total - t0;
+      });
+      t.equal([wizShot(false, 1), wizShot(true, 1)], [WIZARD.shot, WIZARD.shot * 2], 'Boil doubles 1x Wizard shot to 2x');
+      t.equal([wizShot(false, 25), wizShot(true, 25)], [WIZARD.shot * 4, WIZARD.shot * 8], 'Boil doubles 4x Wizard shot to 8x');
+      t.equal([wizShot(false, 40), wizShot(true, 40)], [WIZARD.shot * 8, WIZARD.shot * 8], 'Wizard mode caps Boil at 8x (never 16x)');
+    },
+  },
+  {
+    name: 'W1-S4-01 mode+multiball stacking adds +50% to mode-step value, and duplicate Bathhouse Row while grandSoakLit upgrades Grand Soak jackpots 1.5x (preserved across Restart Multiball)',
+    node: true,
+    async run(t) {
+      // 1. Mode + multiball stacking (+50% mode-step value): Bathhouse Soak under Grand Soak & Tower Climb under Arlington
+      const G1 = inPlay(301);
+      api.startMode(G1, MODE.soak); run(G1, 2.4);
+      api.startGrandSoak(G1); run(G1, 2); holdAll(G1);
+      const s0 = G1.player.score;
+      hit(G1, 'bh' + BATHHOUSES[G1.mode.lit[0]], 'target');
+      // 2-ball Grand Soak jackpot (40,000) + stacked Bathhouse Soak step (15,000 * 1.5 = 22,500)
+      t.equal(G1.player.score - s0, 40000 + 22500, 'stacked Bathhouse Soak step pays +50% (22,500) on top of Grand Soak jackpot (40,000)');
+
+      const G2 = inPlay(302);
+      api.startMode(G2, MODE.tower); run(G2, 2.4);
+      api.startArlington(G2); run(G2, 0.2); holdAll(G2);
+      G2.mb.jackpotLit = false;
+      const st0 = G2.player.score;
+      hit(G2, 'rampMade');
+      // Ramp base (10,000) + stacked Tower Climb step 1 (40,000 * 1.5 = 60,000)
+      t.equal(G2.player.score - st0, 10000 + 60000, 'stacked Tower Climb step 1 pays +50% (60,000)');
+
+      // Stacking + Boil compose cleanly (1.5x * 2x = 3x on mode step)
+      const G3 = inPlay(303);
+      G3.f.springTemp = 143; G3.f.boilUntil = G3.t + 30;
+      api.startMode(G3, MODE.tower); run(G3, 2.4);
+      api.startArlington(G3); run(G3, 0.2); holdAll(G3);
+      G3.mb.jackpotLit = false;
+      const sb0 = G3.player.score;
+      hit(G3, 'rampMade');
+      t.equal(G3.player.score - sb0, 10000 + 120000, 'stacked + boiling Tower Climb step 1 pays 40,000 * 1.5 * 2 = 120,000');
+
+      // 2. Duplicate Bathhouse Row while grandSoakLit is true upgrades Grand Soak to 1.5x
+      const R = inPlay(304);
+      for (const b of BATHHOUSES) hit(R, 'bh' + b, 'target');
+      t.equal([R.f.grandSoakLit, R.f.grandSoakMult], [true, 1], 'first Row lights Grand Soak at 1x');
+      R.cues.length = 0;
+      for (const b of BATHHOUSES) hit(R, 'bh' + b, 'target');
+      t.equal([R.f.grandSoakLit, R.f.grandSoakMult], [true, 1.5], 'duplicate Row while grandSoakLit upgrades grandSoakMult to 1.5');
+      t.expect(dmds(R).includes('ROW SUPERCHARGED'), 'ROW SUPERCHARGED announced on duplicate Row');
+      sink(R, 'vapors'); run(R, 2); holdAll(R);
+      t.equal([R.mb && R.mb.kind, R.mb && R.mb.mult, R.f.grandSoakMult], ['soak', 1.5, 1], 'Grand Soak starts with 1.5x and resets stored upgrade');
+      const sj0 = R.player.score;
+      hit(R, 'bhSuperior', 'target');
+      t.equal(R.player.score - sj0, 20000 * 2 * 1.5, 'upgraded Grand Soak bathhouse jackpot pays 1.5x (60,000 with 2 balls)');
+      R.mb.superLit = true;
+      const sup0 = R.player.score;
+      sink(R, 'vapors');
+      t.equal(R.player.score - sup0, 5000 + 250000 * 1.5, 'upgraded Grand Soak Super Jackpot pays 1.5x (375,000)');
+
+      // Restarting an upgraded Grand Soak preserves the 1.5x multiplier
+      const extra = R.w.balls[R.w.balls.length - 1];
+      R.ball.saveUntil = 0;
+      R.w.events.push({ t: 'drain', ball: extra.id, x: 240 }); tick(R);
+      t.equal(R.ball.mbRestart && R.ball.mbRestart.mult, 1.5, 'mbRestart carries 1.5x upgrade');
+      sink(R, 'lock'); run(R, 2); holdAll(R);
+      t.equal(R.mb && R.mb.mult, 1.5, 'restarted Grand Soak preserves 1.5x multiplier');
+    },
+  },
+  {
+    name: 'W1-S4-01 in the game: 2X BOIL shows in HUD while boiling, grandSoakMult persists across Continue (legacy saves default cleanly), and Help fits cleanly',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.evaluate(() => localStorage.clear());
+      await t.reload(); await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, callouts: true });
+      await t.game('newGame', { balls: 3, seed: 401 });
+      await t.game('pause'); await t.game('step', 241);
+
+      const ml = () => t.page.evaluate(() => document.querySelector('#modeline').textContent);
+      t.expect(!/2X BOIL/.test(await ml()), 'no 2X BOIL when cool: ' + await ml());
+      await t.game('setState', { features: { springTemp: 143, boilUntil: 999 } });
+      await t.game('step', 2);
+      t.expect(/2X BOIL/.test(await ml()), 'HUD shows 2X BOIL while springs boil: ' + await ml());
+      await t.waitFrames(2);
+      await shot(t, 'w1-s4-01-boil-hud');
+      await t.checkLayout();
+
+      // grandSoakMult persists across Continue and legacy saves without it default to 1
+      await t.game('setState', { features: { grandSoakLit: true, grandSoakMult: 1.5, boilUntil: 0 }, player: { ball: 1, score: 25000 }, ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      const saved = await t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-pinball:resume')));
+      t.equal(saved && saved.features.grandSoakMult, 1.5, 'resume stores grandSoakMult 1.5');
+      await t.reload(); await t.waitIdle(30000);
+      await t.page.click('#b-continue'); await t.waitFrames(6); await t.game('pause'); await t.game('step', 4);
+      t.equal((await t.state()).features.grandSoakMult, 1.5, 'Continue restores grandSoakMult 1.5');
+
+      await t.page.evaluate((r) => { delete r.features.grandSoakMult; localStorage.setItem('hsg-pinball:resume', JSON.stringify(r)); }, saved);
+      await t.reload(); await t.waitIdle(30000);
+      await t.page.click('#b-continue'); await t.waitFrames(6); await t.game('pause'); await t.game('step', 4);
+      t.equal((await t.state()).features.grandSoakMult, 1, 'legacy resume without grandSoakMult defaults to 1');
+
+      await t.game('scene', 'help'); await t.waitFrames(2);
+      await t.checkLayout();
+      await t.page.evaluate(() => localStorage.clear());
+    },
+  },
+];
