@@ -98,6 +98,9 @@ export function createScreens(root, app) {
       const res = app.resumeInfo ? app.resumeInfo() : null;
       const resTag = res ? (res.daily ? 'Daily' : res.practice ? 'Practice' : DIFF_NAME[res.difficulty] || 'Standard') : '';
       const hasRes = !!res;
+      const ruleChips = [];
+      if (app.settings.balls === 5) ruleChips.push('5-BALL');
+      if (app.settings.practice) ruleChips.push('PRACTICE · UNRANKED');
       el(`<section class="screen title" role="dialog" aria-modal="true" aria-labelledby="t-h">
         <div class="title-art" aria-hidden="true"></div>
         <h1 id="t-h"><span class="t-small">Spa City</span><span class="t-big">Pinball</span></h1>
@@ -111,7 +114,8 @@ export function createScreens(root, app) {
           <div class="pair"><button type="button" id="b-help" class="btn">How to play</button><button type="button" id="b-settings" class="btn">Settings</button></div>
           <button type="button" id="b-credits" class="btn">Credits</button>
         </div>
-        <div class="seg seg3 t-diff" id="t-diff" role="group" aria-label="Table difficulty"><span class="sr-only" id="t-diff-live">${DIFF_NAME[diff]} table</span>${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm${k === diff ? ' is-on' : ''}" data-tdiff="${k}" aria-pressed="${k === diff}">${name}</button>`).join('')}</div>
+        <div class="seg seg3 t-diff" id="t-diff" role="group" aria-label="Table difficulty"><span class="sr-only" id="t-diff-live">${DIFF_NAME[diff]} table · ${app.settings.balls}-ball${app.settings.practice ? ' · Practice (unranked)' : ''}</span>${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm${k === diff ? ' is-on' : ''}" data-tdiff="${k}" aria-pressed="${k === diff}">${name}</button>`).join('')}</div>
+        ${ruleChips.length ? `<div class="t-rules" id="t-rules"><button type="button" id="b-rules-chip" class="btn sm t-rules-chip" aria-label="Change active table rules in Settings">${ruleChips.join(' · ')}</button></div>` : ''}
         <p class="hint">${app.touch ? 'Tap the left or right side to flip · hold Launch to plunge' : customKeys() ? `${keyName(KEYS.flipL[0])} and ${keyName(KEYS.flipR[0])} to flip · hold ${keyName(KEYS.plunge[0])} to plunge` : 'Z and / (or Shift) to flip · hold Space to plunge'}</p>
         ${noSave('t-nosave', true)}
         <p class="hint" id="t-rank">Rank: ${esc(P.rank.name)}${P.daily.days[P.today] ? ' · daily played today' : ' · today\'s daily table is waiting'}</p>
@@ -122,12 +126,18 @@ export function createScreens(root, app) {
         app.sfx('ui');
         const k = b.dataset.tdiff;
         app.applySettings({ difficulty: k });
-        if (diffLive) diffLive.textContent = DIFF_NAME[k] + ' table';
+        if (diffLive) diffLive.textContent = `${DIFF_NAME[k]} table · ${app.settings.balls}-ball${app.settings.practice ? ' · Practice (unranked)' : ''}`;
         for (const q of diffBtns) { const isOn = q.dataset.tdiff === k; q.classList.toggle('is-on', isOn); q.setAttribute('aria-pressed', String(isOn)); }
       });
       on('#b-continue', () => app.continueGame());
-      on('#b-play', () => app.start());
-      on('#b-daily', () => app.startDaily());
+      if (hasRes) {
+        confirmOn('#b-play', () => app.start(), 'ui', 'Tap again — replaces saved game');
+        confirmOn('#b-daily', () => app.startDaily(), 'ui', 'Tap again — replaces saved game');
+      } else {
+        on('#b-play', () => app.start());
+        on('#b-daily', () => app.startDaily());
+      }
+      on('#b-rules-chip', () => S.settings('title', app.settings.practice ? '#s-practice' : '#s-balls'));
       on('#b-credits', () => S.credits('title'));
       on('#b-records', () => S.records('title'));
       on('#b-help', () => S.help('title'));
@@ -156,8 +166,10 @@ export function createScreens(root, app) {
       const r = app.runInfo ? app.runInfo() : { ball: 1, balls: 3, daily: false, practice: false, difficulty: 'standard', score: 0 };
       const hasRes = app.canContinue();
       const quitPrompt = r.ball === 1 && !hasRes ? 'Tap again to quit — loses Ball 1 run' : hasRes ? 'Tap again to quit — loses current ball' : 'Tap again to quit — loses this game';
+      const pill = r.daily ? '<span class="run-badge daily">DAILY</span>' : r.practice ? '<span class="run-badge practice">PRACTICE · UNRANKED</span>' : r.difficulty !== 'standard' ? `<span class="run-badge diff">${DIFF_NAME[r.difficulty].toUpperCase()}</span>` : '';
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="p-h">
         <h2 id="p-h">Paused</h2>
+        <p class="pause-meta" id="p-meta">${pill}<span>Ball ${r.ball} of ${r.balls} · ${DIFF_NAME[r.difficulty] || 'Standard'}</span></p>
         <p class="small goal-line">${GOAL_LINE}</p>
         <div class="menu">
           <button type="button" id="b-resume" class="btn primary" autofocus>Resume</button>
@@ -173,14 +185,14 @@ export function createScreens(root, app) {
       confirmOn('#b-restart', () => app.restart());
       confirmOn('#b-quit', () => app.quit(), 'uiBack', quitPrompt);   // the second tap leaves the game: a back sound
     },
-    settings(back) {
+    settings(back, focusSel = null) {
       current = 'settings';
       const s = app.settings;
       // the keyboard rows: each action shows its keys, and a press on the button waits for the key to use instead
       const keyRows = () => `<h3 class="sub">Keys</h3>${REBIND.map((a) => `<div class="row"><span>${ACTION_NAME[a]}</span><button type="button" class="btn sm keybtn" data-act="${a}" aria-label="${ACTION_NAME[a]}: ${esc(keyList(a))}. Press to choose another key.">${esc(keyList(a))}</button></div>`).join('')}
           <div class="row"><span>Default keys</span><button type="button" id="s-keys-reset" class="btn sm">Reset keys</button></div>
           <p class="hint" id="s-keys-hint" aria-live="polite">Pick a key button, then press the new key. Esc cancels.</p>`;
-      const opt = (id, label, vals, cur) => `<label class="row"><span>${label}</span><select id="${id}">${vals.map(([v, t]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+      const opt = (id, label, vals, cur, desc = '') => `<label class="row"><span>${label}</span><select id="${id}"${desc ? ` aria-describedby="${desc}"` : ''}>${vals.map(([v, t]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="s-h">
         <h2 id="s-h">Settings</h2>
         ${noSave('s-nosave')}
@@ -192,10 +204,12 @@ export function createScreens(root, app) {
           <label class="row"><span>Effects volume</span><input id="s-sfxvol" type="range" min="0" max="1" step="0.05" value="${s.sfxVol}"></label>
           <label class="row"><span>Music volume</span><input id="s-musvol" type="range" min="0" max="1" step="0.05" value="${s.musicVol}"></label>
           ${opt('s-motion', 'Motion', [['auto', 'Follow system'], ['full', 'Full'], ['reduced', 'Reduced']], s.motion)}
-          ${opt('s-difficulty', 'Table difficulty', DIFF_OPTS, s.difficulty)}
+          ${opt('s-difficulty', 'Table difficulty', DIFF_OPTS, s.difficulty, 's-diff-hint')}
           <p class="hint" id="s-diff-hint">${DIFF_HINT[s.difficulty]}${back === 'pause' ? ' Applies to the next game.' : ''}</p>
-          ${opt('s-balls', 'Balls per game', [[3, '3'], [5, '5']], s.balls)}
-          ${opt('s-practice', 'Practice (endless ball save)', [[0, 'Off'], [1, 'On']], +s.practice)}
+          ${opt('s-balls', 'Balls per game', [[3, '3'], [5, '5']], s.balls, back === 'pause' ? 's-balls-hint' : '')}
+          ${back === 'pause' ? '<p class="hint" id="s-balls-hint">Applies to the next game.</p>' : ''}
+          ${opt('s-practice', 'Practice (endless ball save)', [[0, 'Off'], [1, 'On']], +s.practice, back === 'pause' ? 's-practice-hint' : '')}
+          ${back === 'pause' ? '<p class="hint" id="s-practice-hint">Applies to the next game.</p>' : ''}
           ${opt('s-tier', 'Graphics quality', [['auto', 'Automatic'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low'], ['2d', 'Flat 2D']], s.tier)}
           ${opt('s-glow', 'Ball highlight', [[1, 'On'], [0, 'Off']], +s.ballGlow)}
           ${typeof navigator.vibrate === 'function' || typeof navigator.getGamepads === 'function' ? opt('s-haptics', 'Vibration', [[1, 'On'], [0, 'Off']], +s.haptics) : ''}
@@ -243,6 +257,7 @@ export function createScreens(root, app) {
       root.querySelectorAll('select, input').forEach((n) => n.addEventListener('change', read));
       root.querySelector('#s-difficulty').addEventListener('change', (e) => { root.querySelector('#s-diff-hint').textContent = DIFF_HINT[e.target.value] + (back === 'pause' ? ' Applies to the next game.' : ''); });
       on('#b-back', () => { read(); back === 'pause' ? S.pause() : S.title(); });
+      if (focusSel) { const target = root.querySelector(focusSel); if (target) target.focus({ preventScroll: false }); }
     },
     // the gamepad in a menu: up and down move between the controls, left and right change a list or a slider, A presses
     navigate(cmd) {

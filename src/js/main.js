@@ -800,6 +800,17 @@ function render(alpha, still = false) {
   const wins = G.f.modesWon.reduce((x, y) => x + y, 0), ladder = `Wins ${wins}/${LADDER.wizardWins} · Tower ${G.f.towerLevel}/3`;
   setLine('#score', demo || !(dmd.cur || touchChip()) ? '' : fmt(p.score));   // the display has the score except under a callout; on a phone in portrait the plate always has it
   setText('#ballno', demo ? 'Demo' : G.scene === 'over' ? 'Game over' : 'Ball ' + p.ball + ' of ' + p.ballsPerGame);
+  // W5-S1-02: compact DAILY / PRACTICE / non-Standard difficulty pill beside #ballno during active play
+  const badge = demo || G.scene === 'over' ? null : G.daily ? ['daily', 'DAILY', 'Daily table'] : G.settings.practice ? ['practice', 'PRACTICE', 'Practice game, unranked'] : G.difficulty !== 'standard' ? ['diff', G.difficulty.toUpperCase(), (G.difficulty === 'easy' ? 'Easy' : 'Expert') + ' table'] : null;
+  const bk = badge ? badge[0] + ':' + badge[1] : '';
+  if (bk !== uiCache.runBadge) {
+    uiCache.runBadge = bk;
+    const el = $('#runbadge');
+    el.hidden = !badge;
+    el.className = badge ? 'run-badge ' + badge[0] : 'run-badge';
+    el.textContent = badge ? badge[1] : '';
+    el.setAttribute('aria-label', badge ? badge[2] : '');
+  }
   // W1-S3-03: the tilt warnings this ball has had stay in view (the callout is up for 1.2 s): 'Tilt' and a dot for each warning, an open dot for each left
   const allowed = (DIFFICULTY[G.difficulty] || DIFFICULTY.standard).tiltAfter, warned = !demo && G.scene === 'game' && !p.tilted ? Math.min(p.warnings, allowed) : 0;
   const tw = warned ? warned + '/' + allowed : '';

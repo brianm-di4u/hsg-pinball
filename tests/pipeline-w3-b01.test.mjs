@@ -189,4 +189,91 @@ export const tests = [
       t.equal(await t.page.$('#b-continue'), null, 'quitting after consumed Continue writes no mid-ball snapshot (no Daily save-scumming)');
     },
   },
+  // ---------------------------------------------------------------------------------------------- W5-S1-02
+  {
+    name: 'W5-S1-02 Title guards Play and Daily behind confirmOn when Continue exists, displays 5-ball/Practice status chip linking to Settings, renders DAILY/PRACTICE pills beside #ballno and in Pause, and appends Applies to the next game on Pause Settings',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t, '2026-11-14');
+
+      // 1. Without a saved Continue, Play starts immediately on first click (zero friction)
+      await t.page.click('#b-play');
+      await t.waitFrames(4);
+      t.equal((await t.state()).demo, false, 'without Continue, Play starts on first click');
+
+      // 2. Create a Ball-2 saved resume -> return to Title -> first click on #b-play and #b-daily asks to confirm without wiping resume
+      await t.game('pause');
+      await t.game('setState', { player: { ball: 1, score: 51000 }, ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.game('setToday', '2026-11-14');
+      await t.page.waitForSelector('#b-continue');
+      const savedBefore = await t.page.evaluate(() => localStorage.getItem('hsg-pinball:resume'));
+      await t.page.click('#b-play');
+      await t.waitFrames(2);
+      t.equal((await t.state()).screen, 'title', 'first click on Play with Continue leaves Title open');
+      t.expect(/replaces saved game/i.test(await t.page.textContent('#b-play')), 'Play asks to confirm replacing saved game');
+      t.equal(await t.page.evaluate(() => localStorage.getItem('hsg-pinball:resume')), savedBefore, 'first click on Play preserves hsg-pinball:resume');
+
+      await t.page.click('#b-daily');
+      await t.waitFrames(2);
+      t.equal((await t.state()).screen, 'title', 'first click on Daily with Continue leaves Title open');
+      t.expect(/replaces saved game/i.test(await t.page.textContent('#b-daily')), 'Daily asks to confirm replacing saved game');
+      t.equal(await t.page.evaluate(() => localStorage.getItem('hsg-pinball:resume')), savedBefore, 'first click on Daily preserves hsg-pinball:resume');
+
+      // Second click on Daily confirms and starts Daily Table -> HUD and Pause show DAILY pill
+      await t.page.click('#b-daily');
+      await t.waitFrames(4);
+      let s = await t.state();
+      t.equal([s.demo, s.screen, s.seed], [false, null, dailySeed('2026-11-14')], 'second click on Daily launches Daily Table');
+      t.equal(await t.page.locator('#runbadge').isVisible(), true, 'DAILY pill visible beside #ballno');
+      t.equal((await t.page.textContent('#runbadge')).trim(), 'DAILY', 'HUD badge reads DAILY');
+      await shot(t, 'w5-s1-02-hud-daily');
+      await t.checkLayout();
+      await t.game('scene', 'pause');
+      await t.waitFrames(2);
+      t.expect(/DAILY/.test(await t.page.textContent('#p-meta')), 'Pause shows DAILY pill: ' + await t.page.textContent('#p-meta'));
+      await shot(t, 'w5-s1-02-pause-daily');
+
+      // 3. Settings opened from Pause appends "Applies to the next game." to #s-balls and #s-practice (omitted from Title)
+      await t.page.click('#b-settings');
+      await t.page.waitForSelector('#s-balls-hint');
+      t.equal((await t.page.textContent('#s-balls-hint')).trim(), 'Applies to the next game.', 'Pause Settings adds Applies to the next game on Balls');
+      t.equal((await t.page.textContent('#s-practice-hint')).trim(), 'Applies to the next game.', 'Pause Settings adds Applies to the next game on Practice');
+      await t.checkLayout({ allowScrollY: true });
+      await t.page.click('#b-back');
+      await t.game('scene', 'title');
+      await t.page.click('#b-settings');
+      await t.waitFrames(2);
+      t.equal(await t.page.locator('#s-balls-hint').count(), 0, 'Title Settings omits Applies to the next game on Balls');
+      t.equal(await t.page.locator('#s-practice-hint').count(), 0, 'Title Settings omits Applies to the next game on Practice');
+
+      // 4. Enable 5-ball + Practice -> Title shows compact clickable status chip linking to Settings (CD-WF5-01); in-play HUD & Pause show PRACTICE pill
+      await t.page.selectOption('#s-balls', '5');
+      await t.page.selectOption('#s-practice', '1');
+      await t.page.click('#b-back');
+      await t.page.waitForSelector('#b-rules-chip');
+      const chipTxt = (await t.page.textContent('#b-rules-chip')).trim();
+      t.expect(/5-BALL/.test(chipTxt) && /PRACTICE · UNRANKED/.test(chipTxt), 'Title shows active 5-BALL and PRACTICE · UNRANKED chip: ' + chipTxt);
+      const chipBox = await t.page.locator('#b-rules-chip').boundingBox();
+      t.expect(chipBox.height >= 43.9, 'status chip is >= 44 px tall: ' + chipBox.height);
+      const contrast = await t.contrastReport({ selector: '#screens' });
+      t.equal(contrast.fails.length, 0, 'Title with status chip passes WCAG contrast: ' + JSON.stringify(contrast.fails.slice(0, 3)));
+      await shot(t, 'w5-s1-02-title-rules-chip');
+      await t.page.click('#b-rules-chip');
+      await t.waitFrames(2);
+      t.equal((await t.state()).screen, 'settings', 'clicking Title rules chip opens Settings');
+      await t.page.click('#b-back');
+      await t.page.click('#b-play');
+      await t.waitFrames(4);
+      t.equal((await t.page.textContent('#runbadge')).trim(), 'PRACTICE', 'HUD badge reads PRACTICE in Practice mode');
+      await t.game('scene', 'pause');
+      await t.waitFrames(2);
+      t.expect(/PRACTICE · UNRANKED/.test(await t.page.textContent('#p-meta')), 'Pause shows PRACTICE · UNRANKED pill');
+      await t.checkLayout();
+      await t.game('applySettings', { balls: 3, practice: false });
+    },
+  },
 ];

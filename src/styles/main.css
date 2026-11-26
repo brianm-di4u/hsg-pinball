@@ -60,6 +60,13 @@ body[data-view="2d"] #gl { visibility: hidden; }
 @media (max-height: 520px) and (min-aspect-ratio: 4 / 5) { .mode-grid { grid-template-columns: repeat(2, 1fr); gap: 3px; } .mode-grid li { padding: 2px; font-size: 0.68em; } }
 .score-line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .ballno { color: var(--muted); font-size: 0.95em; }
+/* W5-S1-02: compact DAILY / PRACTICE / difficulty pill beside #ballno and inside Pause */
+.run-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font: 700 0.72em/1.3 var(--font); letter-spacing: 0.06em; white-space: nowrap; flex: none; }
+.run-badge[hidden] { display: none; }
+.run-badge.daily { background: #2e230d; color: #ffd877; border: 1px solid var(--gold); }
+.run-badge.practice { background: #0f2928; color: #9bf5ec; border: 1px solid var(--teal); }
+.run-badge.diff { background: #27223d; color: var(--text); border: 1px solid #7c6aa8; }
+.pause-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin: -6px 0 8px; font-size: 0.88em; color: var(--cream); }
 /* W1-S3-03: the nudge warnings given on this ball, beside the ball number while there are any: a filled dot for each, an open one for each left (red on the last) */
 .tilt-warn { color: #ffab8f; font-size: 0.85em; white-space: nowrap; letter-spacing: 0.04em; }
 .tilt-warn.last { color: #ff6b5b; font-weight: 700; }
@@ -132,6 +139,8 @@ kbd { font: 600 0.82em var(--font); background: var(--surface-2); color: var(--t
 .screen.title .hint { margin: 8px 0 0; }
 .t-diff { margin: 10px auto 0; max-width: none; }
 .t-diff .btn.is-on { background: linear-gradient(#3b325c, #292243); color: var(--gold-2); border-color: var(--gold-2); box-shadow: inset 0 0 0 1px rgba(255, 216, 119, 0.45); }
+.t-rules { margin-top: 8px; display: flex; justify-content: center; }
+.t-rules-chip { width: 100%; font-size: 0.84em; letter-spacing: 0.05em; color: var(--gold-2); background: linear-gradient(#26203c, #1a162b); border-color: rgba(212, 175, 55, 0.7); }
 .hint { color: var(--muted); font-size: 0.86em; margin-top: 14px; }
 .form .hint { margin: -4px 0 2px; }
 .hint.warn { color: var(--gold-2); border-left: 3px solid var(--gold); padding-left: 8px; text-align: left; }
@@ -203,6 +212,7 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .side .mode-line:empty, .side .score:empty { visibility: hidden; }
   .side .score-line { grid-area: line; display: flex; min-width: 0; justify-content: flex-start; align-items: center; gap: 6px; pointer-events: none; }
   .side .score-line .ballno { display: inline; flex: none; font-size: 0.72em; white-space: nowrap; }   /* the ball number stays beside the score (S2-02) */
+  .side .score-line .run-badge { font-size: 0.64em; padding: 1px 5px; }
   .side .score-line .tilt-warn { flex: none; font-size: 0.72em; }
   .side .score { min-width: 0; overflow: hidden; white-space: nowrap; line-height: 1.15; }
   /* the six modes as pips after the score plate: won is gold, played is outlined, the lit one glows, the next one is dashed */
