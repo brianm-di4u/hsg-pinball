@@ -28,14 +28,14 @@ export const tipText = (step, kind) => { const t = STEPS[step].text[kind] || STE
  * pause does not run the clock) and note('flip' | 'bathhouse' | 'vapors') when the player does the taught action.
  */
 export function createCoach(host) {
-  const c = { active: false, step: -1, stepId: null, kind: 'key', t0: 0, laneSince: null, startBall: 1, flipped: false, acted: false, text: '' };
+  const c = { active: false, step: -1, stepId: null, kind: 'key', t0: 0, laneSince: null, startBall: 1, flipped: false, acted: false, modeStarted: false, text: '' };
   const enter = (i, t) => {
-    c.step = i; c.stepId = STEPS[i].id; c.t0 = t; c.laneSince = null; c.flipped = false; c.acted = false;
+    c.step = i; c.stepId = STEPS[i].id; c.t0 = t; c.laneSince = null; c.flipped = false; c.acted = false; c.modeStarted = false;
     c.text = tipText(i, c.kind);
     host.show(c.text, STEPS[i].id); host.say(c.text);
   };
   c.start = (t = 0, ball = 1) => { if (c.active) return; c.active = true; c.startBall = ball; enter(0, t); };
-  c.stop = () => { if (!c.active) return; c.active = false; c.step = -1; c.stepId = null; c.laneSince = null; host.hide(); };
+  c.stop = () => { if (!c.active) return; c.active = false; c.step = -1; c.stepId = null; c.laneSince = null; c.modeStarted = false; host.hide(); };
   c.skip = () => { if (!c.active) return; c.stop(); host.done(true); };
   c.setKind = (kind) => {
     if (!KINDS.includes(kind) || kind === c.kind) return;
@@ -46,7 +46,7 @@ export function createCoach(host) {
     if (!c.active) return;
     if (what === 'flip') c.flipped = true;
     else if (c.stepId === 'goal' && what === 'bathhouse') c.acted = true;
-    else if (c.stepId === 'vapors' && what === 'vapors') c.acted = true;
+    else if (c.step > 0 && what === 'vapors') { c.modeStarted = true; if (c.stepId === 'vapors') c.acted = true; }
   };
   c.poll = ({ t, lane, balls, ball }) => {
     if (!c.active) return;
@@ -60,6 +60,8 @@ export function createCoach(host) {
     }
     if (c.laneSince != null) { c.t0 += Math.max(0, t - c.laneSince); c.laneSince = null; }
     const age = t - c.t0;
+    // Once a ball is in play and the player starts a mode, yield the top HUD to the mode callout instead of hiding it behind onboarding.
+    if (c.modeStarted && age > 0.7) { c.step = STEPS.length; c.stop(); host.done(false); return; }
     let next = false;
     if (s.until === 'launch') next = (!lane && balls > 0 && age > 0.3) || age > s.max;
     else if (s.until === 'flip') next = (c.flipped && age > 0.7) || age > s.max;
