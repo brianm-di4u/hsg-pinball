@@ -5,7 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
-import { createGame, newGame, tick, api, MODES, modeLeft, RAID_HURRY_SECS, SOAK, DERBY, nextModeIndex, heldFrom, ROUND } from '../src/js/sim/rules.js';
+import { createGame, newGame, tick, api, MODES, modeLeft, RAID_HURRY_SECS, SOAK, DERBY, nextModeIndex, heldFrom, ROUND, DIFFICULTY } from '../src/js/sim/rules.js';
+import { createWorld, addBall, step as simStep } from '../src/js/sim/physics.js';
+import { simulate, TARGETS } from '../tools/balance.mjs';
 import { buildLamps, lampStates, CALM } from '../src/js/sim/lamps.js';
 
 const T = compileTable(spec);
@@ -224,6 +226,67 @@ export const tests = [
       await t.game('act', 'switch', 'vapors', 'hole'); await t.game('step', 2);
       const m = (await t.state()).mode;
       t.equal(m && [m.id, m.progress], ['tower', 1], 'and the Vapors serves it at 1 of 3');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W1-S3-03
+  {
+    name: 'W1-S3-03 an outlane guard off each outer rail turns a ball hugging the rail toward the inlane; it touches the rail, and no ball rests on or behind it',
+    node: true,
+    async run(t) {
+      const L = T.segs.find((q) => q.name === 'outGuardL'), R = T.segs.find((q) => q.name === 'outGuardR');
+      t.expect(L && R, 'a guard on each side');
+      t.equal([R.ax + L.bx, R.bx + L.ax, R.ay, R.by].map((v) => +v.toFixed(3)), [485, 485, L.by, L.ay].map((v) => +v.toFixed(3)), 'mirrored about the middle');
+      t.expect(Math.min(L.ax, L.bx) - L.r <= 14 + 0.01 && Math.max(L.ay, L.by) < 432 && Math.min(L.ay, L.by) > 330, 'its top meets the rail, between the orbit deflector and the divider post: ' + JSON.stringify([L.ax, L.ay, L.bx, L.by]));
+      let worst = 0, n = 0;
+      for (let x = 14; x <= 70; x += 3.3) for (let y = 335; y <= 430; y += 6.1) for (const vx of [0, 60, -60]) {
+        if (T.segs.some((s2) => { const ux = s2.bx - s2.ax, uy = s2.by - s2.ay, L2 = ux * ux + uy * uy, u = Math.max(0, Math.min(1, ((x - s2.ax) * ux + (y - s2.ay) * uy) / L2)); return Math.hypot(x - s2.ax - ux * u, y - s2.ay - uy * u) < s2.r + 14; }) || T.circles.some((c) => Math.hypot(x - c.x, y - c.y) < c.r + 14)) continue;
+        const w = createWorld(T), b = addBall(w, x, y, vx, 0); let rest = 0;
+        for (let k = 0; k < 120 * 4 && b.y > 300; k++) { simStep(w); rest = Math.max(rest, b.still); }
+        n++; worst = Math.max(worst, rest);
+        t.expect(rest < 3, `at ${x.toFixed(1)}, ${y.toFixed(1)} (${vx}) the ball lay still ${rest.toFixed(2)} s`);
+      }
+      t.expect(n > 150, 'balls dropped: ' + n + ', longest still ' + worst.toFixed(2) + ' s');
+    },
+  },
+  {
+    name: 'W1-S3-03 side drains are under 35% for the skill-0.95 bot on Standard and the skill-0.8 bot on Expert; Standard keeps one kickback a side, Expert none and no save',
+    node: true,
+    async run(t) {
+      t.equal([DIFFICULTY.standard.kickbacks, DIFFICULTY.expert.kickbacks, DIFFICULTY.expert.saveSecs], [1, 0, 0], 'CD-WF0-05 and CD-WF1-05 as they were');
+      const s95 = simulate({ games: 100, skill: 0.95, seed: 9001, rotate: true }), x80 = simulate({ games: 100, skill: 0.8, seed: 9001, rotate: true, difficulty: 'expert' });
+      t.log(`Standard 0.95: side ${(s95.sideShare * 100).toFixed(1)}% of ${s95.drainTotal}, ball ${s95.ballAvg.toFixed(1)} s; Expert 0.8: side ${(x80.sideShare * 100).toFixed(1)}% of ${x80.drainTotal}, ball ${x80.ballAvg.toFixed(1)} s`);
+      t.expect(s95.sideShare < TARGETS.sideMax, 'Standard, skill 0.95: side drains ' + (s95.sideShare * 100).toFixed(1) + '% (48% before)');
+      t.expect(x80.sideShare < TARGETS.sideMax, 'Expert, skill 0.8: side drains ' + (x80.sideShare * 100).toFixed(1) + '% (59% before)');
+    },
+  },
+  {
+    name: 'W1-S3-03 in the game: the tilt warnings of the ball stay beside the ball number, a dot for each and an open one for each left, and go with the ball',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, difficulty: 'standard' });
+      await t.game('newGame', { balls: 3, seed: 98, difficulty: 'standard' }); await t.game('pause'); await t.game('step', 241);
+      const read = () => t.page.evaluate(() => { const e = document.querySelector('#tiltwarn'), r = e.getBoundingClientRect(); return { hidden: e.hidden || r.width === 0, text: e.textContent, label: e.getAttribute('aria-label'), last: e.classList.contains('last'), w: getComputedStyle(e).color }; });
+      t.expect((await read()).hidden, 'none before a warning');
+      const warn = async () => { const w0 = (await t.state()).player.warnings; for (let i = 0; i < 6 && (await t.state()).player.warnings === w0; i++) await t.game('act', 'nudge', 'up'); await t.game('step', 1); };
+      await warn();
+      let r = await read();
+      t.equal([r.hidden, r.text, r.last], [false, 'Tilt ●○', false], 'one warning of two: ' + r.text);
+      t.equal(r.label, 'Tilt warnings: 1 of 2', 'and it is said: ' + r.label);
+      await shot(t, 'w1-s3-03-tilt-1');
+      await warn();
+      r = await read();
+      t.equal([r.text, r.last], ['Tilt ●●', true], 'the last one: ' + r.text);
+      t.expect(/the next one tilts/.test(r.label), r.label);
+      await t.game('step', 600); r = await read();
+      t.equal(r.text, 'Tilt ●●', 'it stays while the ball is in play (the callout is gone)');
+      await t.game('setState', { ball: { saveUntil: 0 } }); await t.game('act', 'placeBall', 242, 60, 0, -1500); await t.game('step', 400);
+      t.equal([(await t.state()).player.ball, (await read()).hidden], [2, true], 'a new ball starts with none');
+      await t.checkLayout();
+      await t.game('applySettings', { difficulty: 'expert' });
+      await t.game('newGame', { balls: 3, seed: 99, difficulty: 'expert' }); await t.game('pause'); await t.game('step', 241);
+      await warn(); r = await read();
+      t.equal([r.text, r.last], ['Tilt ●', true], 'Expert has one warning, and it is the last: ' + r.text);
+      await t.game('applySettings', { difficulty: 'standard' });
     },
   },
 ];

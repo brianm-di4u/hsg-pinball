@@ -60,6 +60,9 @@ body[data-view="2d"] #gl { visibility: hidden; }
 @media (max-height: 520px) and (min-aspect-ratio: 4 / 5) { .mode-grid { grid-template-columns: repeat(2, 1fr); gap: 3px; } .mode-grid li { padding: 2px; font-size: 0.68em; } }
 .score-line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .ballno { color: var(--muted); font-size: 0.95em; }
+/* W1-S3-03: the nudge warnings given on this ball, beside the ball number while there are any: a filled dot for each, an open one for each left (red on the last) */
+.tilt-warn { color: #ffab8f; font-size: 0.85em; white-space: nowrap; letter-spacing: 0.04em; }
+.tilt-warn.last { color: #ff6b5b; font-weight: 700; }
 .score { font: 700 1.5em var(--display); color: var(--gold-2); font-variant-numeric: tabular-nums; }
 .controls-hint { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 0.85em; }
 kbd { font: 600 0.82em var(--font); background: var(--surface-2); color: var(--text); border: 1px solid #4a4266; border-bottom-width: 2px; border-radius: 4px; padding: 1px 5px; }
@@ -187,6 +190,7 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .side .mode-line:empty, .side .score:empty { visibility: hidden; }
   .side .score-line { grid-area: line; display: flex; min-width: 0; justify-content: flex-start; align-items: center; gap: 6px; pointer-events: none; }
   .side .score-line .ballno { display: inline; flex: none; font-size: 0.72em; white-space: nowrap; }   /* the ball number stays beside the score (S2-02) */
+  .side .score-line .tilt-warn { flex: none; font-size: 0.72em; }
   .side .score { min-width: 0; overflow: hidden; white-space: nowrap; line-height: 1.15; }
   /* the six modes as pips after the score plate: won is gold, played is outlined, the lit one glows, the next one is dashed */
   .side .mode-grid { grid-area: grid; justify-self: end; display: flex; gap: 5px; margin: 0; padding-bottom: 7px; }

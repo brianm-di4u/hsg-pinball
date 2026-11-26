@@ -3,7 +3,7 @@
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
-import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP, modeLeft, heldFrom } from './sim/rules.js';
+import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
@@ -657,6 +657,17 @@ function render(alpha, still = false) {
   const wins = G.f.modesWon.reduce((x, y) => x + y, 0), ladder = `Wins ${wins}/${LADDER.wizardWins} · Tower ${G.f.towerLevel}/3`;
   setLine('#score', demo || !(dmd.cur || touchChip()) ? '' : fmt(p.score));   // the display has the score except under a callout; on a phone in portrait the plate always has it
   setText('#ballno', demo ? 'Demo' : G.scene === 'over' ? 'Game over' : 'Ball ' + p.ball + ' of ' + p.ballsPerGame);
+  // W1-S3-03: the tilt warnings this ball has had stay in view (the callout is up for 1.2 s): 'Tilt' and a dot for each warning, an open dot for each left
+  const allowed = (DIFFICULTY[G.difficulty] || DIFFICULTY.standard).tiltAfter, warned = !demo && G.scene === 'game' && !p.tilted ? Math.min(p.warnings, allowed) : 0;
+  const tw = warned ? warned + '/' + allowed : '';
+  if (tw !== uiCache.tilt) {
+    uiCache.tilt = tw;
+    const el = $('#tiltwarn');
+    el.hidden = !warned;
+    el.textContent = warned ? 'Tilt ' + '\u25cf'.repeat(warned) + '\u25cb'.repeat(allowed - warned) : '';
+    el.classList.toggle('last', warned >= allowed);
+    el.setAttribute('aria-label', warned ? `Tilt warnings: ${warned} of ${allowed}` + (warned >= allowed ? ', the next one tilts' : '') : '');
+  }
   const modeOnly = G.mode ? `${G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : (G.mode.progress | 0) + '/' + G.mode.need} · ${G.mode.paused != null ? 'paused' : Math.ceil(modeLeft(G)) + 's'}` : '';   // fact: raid
   const mbText = G.mb ? (G.mb.cooldown ? 'The Vapors Clear' : G.mode ? MB_SHORT[G.mb.kind] : { arlington: 'Arlington Multiball', soak: 'Grand Soak Multiball', valley: 'Valley of the Vapors' }[G.mb.kind]) : '';
   const modeText = [modeOnly, mbText].filter(Boolean).join(' · ');   // W1-S2-02: a multiball under a mode is named beside it, not hidden

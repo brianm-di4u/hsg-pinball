@@ -36,6 +36,10 @@ const lowerLeft = () => {
   // slingshot: the kicker face first, then the two plain sides
   L.push({ pts: [[96, 322], [140, 196]], r: 5, e: 0.7, kind: 'SLING', kick: 1100, kickMin: 160, sw: 'sling', name: 'sling' });
   L.push({ pts: [[140, 196], [96, 229], [96, 322]], r: 4, e: 0.5, kind: 'RUBBER', name: 'slingBody' });
+  // the outlane guard (W1-S3-03): a short rubber off the outer rail above the outlane, angled in, so a ball hugging the rail is turned toward
+  // the divider's post and the inlane instead of straight down the outlane. Without it the skill-0.95 bot lost 48% of its balls down the sides
+  // on Standard and 59-71% on Expert (tools/balance.mjs, 200 games); with it 13% and 29-33%
+  L.push({ pts: [[14, 390], [22, 355]], r: 4, e: 0.5, kind: 'RUBBER', name: 'outGuard' });
   return L;
 };
 for (const l of lowerLeft()) {
