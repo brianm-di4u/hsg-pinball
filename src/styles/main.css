@@ -86,6 +86,7 @@ kbd { font: 600 0.82em var(--font); background: var(--surface-2); color: var(--t
 .btn:hover { border-color: var(--gold); }
 .btn:focus-visible { outline: 2px solid var(--gold-2); outline-offset: 3px; box-shadow: 0 0 0 5px rgba(212, 175, 55, 0.25), 0 0 18px rgba(255, 200, 90, 0.45); }
 .btn.primary { background: linear-gradient(#e8c25a, #b8892a); color: #1d1405; border-color: #ffe7a0; }
+.btn .btn-meta { font-weight: 600; font-size: 0.88em; }
 .btn.sm { padding: 4px 10px; min-height: 44px; }
 .btn.icon { display: inline-flex; align-items: center; gap: 8px; }
 #b-mute .lbl { display: none; }   /* icon only: Menu and Launch need the width */

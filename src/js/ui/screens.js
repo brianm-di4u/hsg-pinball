@@ -77,13 +77,13 @@ export function createScreens(root, app) {
   const BACK = ['#b-back', '#b-resume'];
   const on = (sel, fn, cue = BACK.includes(sel) ? 'uiBack' : 'ui') => { const n = root.querySelector(sel); if (n) n.addEventListener('click', (e) => { app.sfx(cue); fn(e); }); };
   // a destructive button: the first tap asks, a second tap within 3 s does it
-  const confirmOn = (sel, fn, doneCue = 'ui') => {
+  const confirmOn = (sel, fn, doneCue = 'ui', prompt = 'Tap again to confirm') => {
     const n = root.querySelector(sel); if (!n) return;
     const label = n.textContent; let timer = 0;
     n.addEventListener('click', () => {
       app.sfx(timer ? doneCue : 'ui');
       if (timer) { clearTimeout(timer); timer = 0; fn(); return; }
-      n.textContent = 'Tap again to confirm';
+      n.textContent = prompt;
       timer = setTimeout(() => { timer = 0; n.textContent = label; }, 3000);
     });
   };
@@ -95,14 +95,17 @@ export function createScreens(root, app) {
       current = 'title';
       const P = app.progress();
       const diff = app.settings.difficulty;
+      const res = app.resumeInfo ? app.resumeInfo() : null;
+      const resTag = res ? (res.daily ? 'Daily' : res.practice ? 'Practice' : DIFF_NAME[res.difficulty] || 'Standard') : '';
+      const hasRes = !!res;
       el(`<section class="screen title" role="dialog" aria-modal="true" aria-labelledby="t-h">
         <div class="title-art" aria-hidden="true"></div>
         <h1 id="t-h"><span class="t-small">Spa City</span><span class="t-big">Pinball</span></h1>
         <p class="tag">Bathhouse Row · Hot Springs, Arkansas</p>
         <p class="goal-line" id="t-goal">${GOAL_LINE}</p>
         <div class="menu">
-          ${app.canContinue() ? '<button type="button" id="b-continue" class="btn primary" autofocus>Continue game</button>' : ''}
-          <button type="button" id="b-play" class="btn${app.canContinue() ? '' : ' primary'}"${app.canContinue() ? '' : ' autofocus'}>Play</button>
+          ${hasRes ? `<button type="button" id="b-continue" class="btn primary" autofocus>Continue game<span class="btn-meta"> · Ball ${res.player.ball} · ${fmt(res.player.score)} · ${esc(resTag)}</span></button>` : ''}
+          <button type="button" id="b-play" class="btn${hasRes ? '' : ' primary'}"${hasRes ? '' : ' autofocus'}>Play</button>
           <button type="button" id="b-daily" class="btn">Daily table</button>
           <div class="pair"><button type="button" id="b-scores" class="btn">High scores</button><button type="button" id="b-records" class="btn">Records</button></div>
           <div class="pair"><button type="button" id="b-help" class="btn">How to play</button><button type="button" id="b-settings" class="btn">Settings</button></div>
@@ -150,6 +153,9 @@ export function createScreens(root, app) {
     },
     pause() {
       current = 'pause';
+      const r = app.runInfo ? app.runInfo() : { ball: 1, balls: 3, daily: false, practice: false, difficulty: 'standard', score: 0 };
+      const hasRes = app.canContinue();
+      const quitPrompt = r.ball === 1 && !hasRes ? 'Tap again to quit — loses Ball 1 run' : hasRes ? 'Tap again to quit — loses current ball' : 'Tap again to quit — loses this game';
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="p-h">
         <h2 id="p-h">Paused</h2>
         <p class="small goal-line">${GOAL_LINE}</p>
@@ -165,7 +171,7 @@ export function createScreens(root, app) {
       on('#b-help', () => S.help('pause'));
       on('#b-settings', () => S.settings('pause'));
       confirmOn('#b-restart', () => app.restart());
-      confirmOn('#b-quit', () => app.quit(), 'uiBack');   // the second tap leaves the game: a back sound
+      confirmOn('#b-quit', () => app.quit(), 'uiBack', quitPrompt);   // the second tap leaves the game: a back sound
     },
     settings(back) {
       current = 'settings';

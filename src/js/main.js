@@ -209,6 +209,8 @@ function mergeKnown(dst, src) {
 }
 
 app.canContinue = () => !!loadResume();
+app.resumeInfo = () => loadResume();
+app.runInfo = () => ({ ball: G.player.ball, balls: G.player.ballsPerGame, daily: !!G.daily, practice: !!G.settings.practice, difficulty: G.difficulty, score: G.player.score });
 app.isDaily = () => !!G.daily;
 app.start = (resume = null, o = {}) => {
   unlock(); resumeAudio();
@@ -220,6 +222,7 @@ app.start = (resume = null, o = {}) => {
   // the ladder starts at a different mode each game (CL-02): by the count of games started, or by the date on a daily table; a resumed game has its own
   let first = null;
   if (!resume) {
+    clearResume();   // W5-P-N02: starting a fresh game clears any prior ball-boundary resume immediately
     if (daily) first = dailySeed(daily) % 6;
     else if (!TEST || window.__game.ladder) { first = app.stats.started % 6; app.stats.started++; saveStats(app.stats); }
   }

@@ -123,4 +123,70 @@ export const tests = [
       await t.game('act', 'clock', null);
     },
   },
+  // ---------------------------------------------------------------------------------------------- W5-P-N02
+  {
+    name: 'W5-P-N02 Title Continue shows saved-run metadata (Ball, Score, Daily/Difficulty), Pause Quit warns honestly for Ball 1 vs saved Ball 2 vs single-use resumed Ball 2, and Daily resume remains single-use (CD-WF5-05/CD-WF6-02)',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t, '2026-11-14');
+
+      // 1. Ball 1 Pause -> Quit warns that the entire Ball 1 run will be lost (and still includes "again")
+      await t.game('newGame', { balls: 3, seed: 5, difficulty: 'expert' });
+      await t.game('pause');
+      await t.game('setState', { player: { score: 85000 } });
+      await t.game('scene', 'pause');
+      await t.waitFrames(2);
+      await t.page.click('#b-quit');
+      let quitTxt = (await t.page.textContent('#b-quit')).trim();
+      t.expect(/again/i.test(quitTxt) && /Ball 1/i.test(quitTxt), 'Ball 1 Quit warns entire Ball 1 run is lost: ' + quitTxt);
+      await shot(t, 'w5-p-n02-pause-quit-ball1');
+      await t.checkLayout();
+      await t.page.click('#b-resume');
+
+      // 2. Drain Ball 1 -> Ball 2 ball-boundary resume saved -> Pause Quit warns current-ball progress will be lost
+      await t.game('setState', { player: { ball: 1, score: 142500 }, ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      t.equal((await t.state()).player.ball, 2, 'Ball 2 served and saved');
+      await t.game('scene', 'pause');
+      await t.waitFrames(2);
+      await t.page.click('#b-quit');
+      quitTxt = (await t.page.textContent('#b-quit')).trim();
+      t.expect(/again/i.test(quitTxt) && /current ball/i.test(quitTxt), 'Ball 2 with resume warns current ball is lost: ' + quitTxt);
+      // Confirm Quit -> Title shows Continue with Ball 2, score and Expert difficulty metadata
+      await t.page.click('#b-quit');
+      await t.page.waitForSelector('#b-continue');
+      let contTxt = (await t.page.textContent('#b-continue')).trim();
+      t.expect(/Continue game · Ball 2 · 142,500 · Expert/.test(contTxt), 'Title Continue shows Ball, Score, Difficulty: ' + contTxt);
+      await shot(t, 'w5-p-n02-continue-expert');
+      await t.checkLayout();
+
+      // 3. Daily Table Ball 2 resume -> Title Continue shows Daily tag -> clicking Continue consumes token (CD-WF6-02) -> Pause Quit warns entire game will be lost
+      await t.game('startDaily');
+      await t.game('pause');
+      await t.game('setState', { player: { ball: 1, score: 64000 }, ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.game('setToday', '2026-11-14');
+      await t.page.waitForSelector('#b-continue');
+      contTxt = (await t.page.textContent('#b-continue')).trim();
+      t.expect(/Continue game · Ball 2 · 64,000 · Daily/.test(contTxt), 'Title Continue shows Daily tag: ' + contTxt);
+      await shot(t, 'w5-p-n02-continue-daily');
+      await t.page.click('#b-continue');
+      await t.waitFrames(6);
+      await t.game('pause');
+      await t.game('step', 4);
+      t.equal(await t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-pinball:resume'))), null, 'single-use Daily resume consumed on Continue');
+      await t.game('scene', 'pause');
+      await t.waitFrames(2);
+      await t.page.click('#b-quit');
+      quitTxt = (await t.page.textContent('#b-quit')).trim();
+      t.expect(/again/i.test(quitTxt) && /loses this game/i.test(quitTxt), 'after single-use Continue is consumed, Quit warns loses this game: ' + quitTxt);
+      await t.page.click('#b-quit');
+      await t.waitFrames(3);
+      t.equal(await t.page.$('#b-continue'), null, 'quitting after consumed Continue writes no mid-ball snapshot (no Daily save-scumming)');
+    },
+  },
 ];
