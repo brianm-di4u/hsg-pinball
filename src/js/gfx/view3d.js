@@ -732,18 +732,41 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   applyMaterials();
 
   // ------------------------------------------------------------------------------------------- contact shadows
-  {
+  // W3-S2-03: each spot is as dark as what stands on it (its `d`: 0.75 under a pop bumper down to 0.45 under a sling's plastic), carried per instance
+  // into its alpha; every spot was drawn at 0.85, a post as black as a bumper. A flipper's spot is a child of the flipper and swings with the bat
+  // (it lay where the bat rests, whatever the bat did), its offset toward the light kept as the bat turns (flipperShadow, each frame).
+  const contact = (() => {
     const spots = [];   // [x, y, w, h, rot, darkness]
     for (const c of T.circles) if (c.mask & LAYER.FIELD) spots.push([c.x + 3, c.y - 3, c.r * (c.kind === K.BUMPER ? 3.0 : 3.2), c.r * (c.kind === K.BUMPER ? 3.0 : 3.2), 0, c.kind === K.BUMPER ? 0.75 : 0.5]);
     for (const t of targets) { const s = T.segs[t.seg]; let nx = s.nx, ny = s.ny; if (ny < 0) { nx = -nx; ny = -ny; } spots.push([(s.ax + s.bx) / 2 + nx * 9, (s.ay + s.by) / 2 + ny * 9, 36, 30, Math.atan2(s.by - s.ay, s.bx - s.ax), 0.7]); }
-    for (const f of T.flippers) spots.push([f.x + Math.cos(f.rest) * f.len * 0.45 + 3, f.y + Math.sin(f.rest) * f.len * 0.45 - 4, f.len * 1.4, 34, f.rest, 0.5]);
     for (const n of ['slingBodyL', 'slingBodyR']) { const pts = T.spec.walls.find((w) => w.name === n).pts; const cx = pts.reduce((a, q) => a + q[0], 0) / pts.length, cy = pts.reduce((a, q) => a + q[1], 0) / pts.length; spots.push([cx + 3, cy - 4, 70, 140, 0.3 * (n.endsWith('L') ? -1 : 1), 0.45]); }
     spots.push([CX, 772, 64, 34, 0, 0.6], [458, 487, 44, 44, 0, 0.6], [VAP.x, VAP.y + 6, 60, 46, 0.25, 0.5]);
     const sg = new THREE.PlaneGeometry(1, 1); sg.rotateX(-Math.PI / 2);
-    const sm = new THREE.InstancedMesh(sg, new THREE.MeshBasicMaterial({ map: soft, color: '#000000', transparent: true, opacity: 0.85, depthWrite: false }), spots.length);
-    spots.forEach(([x, y, w, h, r, d], i) => { sm.setMatrixAt(i, new THREE.Matrix4().compose(P(x, y, 0.25), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, r, 0)), new THREE.Vector3(w, 1, h))); });
+    const dark = new THREE.InstancedBufferAttribute(new Float32Array(spots.map((s) => s[5])), 1); sg.setAttribute('aDark', dark);
+    const mat = new THREE.MeshBasicMaterial({ map: soft, color: '#000000', transparent: true, opacity: 1, depthWrite: false });
+    mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = 'attribute float aDark;\nvarying float vDark;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vDark = aDark;');
+      sh.fragmentShader = 'varying float vDark;\n' + sh.fragmentShader.replace('#include <alphamap_fragment>', '#include <alphamap_fragment>\n  diffuseColor.a *= vDark;');
+    };
+    mat.customProgramCacheKey = () => 'contact-dark';
+    const sm = new THREE.InstancedMesh(sg, mat, spots.length);
+    spots.forEach(([x, y, w, h, r], i) => { sm.setMatrixAt(i, new THREE.Matrix4().compose(P(x, y, 0.25), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, r, 0)), new THREE.Vector3(w, 1, h))); });
     sm.renderOrder = 0; sm.frustumCulled = false; scene.add(sm);
+    return { sm, dark };
+  })();
+  const FLIP_SHADOW = { d: 0.5, along: 0.45, w: 1.4, h: 34, light: [3, -4] };   // as dark as a post's; its middle `along` the bat, `w` bats long, `h` mm wide, moved toward the light
+  const flipShadowMat = new THREE.MeshBasicMaterial({ map: soft, color: '#000000', transparent: true, opacity: FLIP_SHADOW.d, depthWrite: false });
+  const flipShadowGeo = new THREE.PlaneGeometry(1, 1); flipShadowGeo.rotateX(-Math.PI / 2);
+  const flipShadows = flipperObjs.map((o, i) => {
+    const f = T.flippers[i], m = new THREE.Mesh(flipShadowGeo, flipShadowMat); m.name = 'flipper-shadow'; m.renderOrder = 0;
+    m.scale.set(f.len * FLIP_SHADOW.w / o.scale.x, 1 / o.scale.y, FLIP_SHADOW.h / o.scale.z); o.add(m); return m;
+  });
+  // the spot in the bat's own frame: along the bat, plus the light's offset (table mm) turned back by the bat's angle so it stays toward the light
+  function flipperShadow(i, a) {
+    const o = flipperObjs[i], f = T.flippers[i], [lx, ly] = FLIP_SHADOW.light, c = Math.cos(a), s = Math.sin(a);
+    flipShadows[i].position.set((f.len * FLIP_SHADOW.along + lx * c + ly * s) / o.scale.x, 0.25 / o.scale.y, (lx * s - ly * c) / o.scale.z);
   }
+  T.flippers.forEach((f, i) => flipperShadow(i, f.rest));
 
   await step(0.9);
   // ------------------------------------------------------------------------------------------- lamps (glowing inserts)
@@ -1052,12 +1075,21 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // ------------------------------------------------------------------------------------------- runtime
   let lastT = 0;
   // the tower as it stands: its level, how tall it is (mm), the scales of it and its parts, how far its sections and deck are down, and the beacon's light
+  // W3-S2-03: the contact shadows as drawn: each spot's darkness, whether the program that draws them takes it (its shader reads vDark), and each
+  // flipper's spot: where its middle lies (table mm), which way it points (radians, as a flipper's angle) and how dark it is
+  function shadowInfo() {
+    scene.updateMatrixWorld();
+    const prog = renderer.properties.get(contact.sm.material).currentProgram, gl = renderer.getContext();
+    const v = new THREE.Vector3(), d = new THREE.Vector3();
+    return { dark: Array.from(contact.dark.array), opacity: contact.sm.material.opacity, shader: (() => { try { return prog ? /vDark/.test(gl.getShaderSource(prog.fragmentShader)) : null; } catch { return null; } })(),
+      flippers: flipShadows.map((m) => { m.getWorldPosition(v); d.set(1, 0, 0).transformDirection(m.matrixWorld); return { at: [+(v.x + ox).toFixed(2), +(oz - v.z).toFixed(2), +v.y.toFixed(2)], angle: +Math.atan2(-d.z, d.x).toFixed(4), opacity: m.material.opacity }; }) };
+  }
   function towerInfo() { scene.updateMatrixWorld(); return { level: +prog.tower.toFixed(3), height: +new THREE.Box3().setFromObject(tw).max.y.toFixed(1), low: +new THREE.Box3().setFromObject(tw).min.y.toFixed(2), scales: [tw, ...twParts].map((o) => o.scale.toArray()), down: twParts.map((o, k) => +((twAt[k] - o.position.y) * 1000).toFixed(2)), beacon: beaconMats.map((m) => m.emissiveIntensity), crown: towerHalo ? +towerHalo.material.opacity.toFixed(3) : 0 }; }
   const view = {
     kind: '3d',
     get tier() { return tierName; },
     /** What a test can read of the picture's cost and the flash: point lights in the scene, the glow sprite that stands in for a flasher, and how metal the metals are. */
-    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size }, memory: { ...renderer.info.memory } }),
+    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
     maxRatio: () => Q.ratio,
     busy: () => false,
     resize(w, h, ratio) {
@@ -1144,7 +1176,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const v = new THREE.Vector3(); let n = 0;
       scene.updateMatrixWorld();
       scene.traverse((o) => {
-        if (!o.isMesh || o.isInstancedMesh || !o.visible || ballPool.some((B) => B.m === o || B.sh === o || B.rim === o || B.ghosts.includes(o)) || !o.geometry.attributes.position) return;
+        if (!o.isMesh || o.isInstancedMesh || o.name === 'flipper-shadow' || !o.visible || ballPool.some((B) => B.m === o || B.sh === o || B.rim === o || B.ghosts.includes(o)) || !o.geometry.attributes.position) return;
         const p = o.geometry.attributes.position;
         for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); const at = [v.x + ox, oz - v.z, v.y]; if (at.every((q, k) => q >= lo[k] && q <= hi[k])) n++; }
       });
@@ -1192,7 +1224,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       }
       if (pfFor !== Q.pf && (!view.quiet || view.quiet())) repaintPf();
       // flippers
-      interp.flippers.forEach((f, i) => { flipperObjs[i].rotation.y = f.angle; });
+      interp.flippers.forEach((f, i) => { flipperObjs[i].rotation.y = f.angle; flipperShadow(i, f.angle); });
       // balls
       interp.balls.forEach((b, i) => {
         const B = getBall(i);
