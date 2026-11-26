@@ -893,19 +893,31 @@ ROW = {m[0] for m in MODELS if m[0].startswith('bh_')}   # these get bake() in p
 UV_PARTS = {'bumper': 'bumper_cap', 'spinner': 'spinner_plate', 'vapors': 'sign_panel', 'flipper': 'flipper_body'}   # the game's code puts a picture on these: they must carry UVs that fill 0..1
 NO_AO = {'glass_lit', 'glass_dark', 'neon_turquoise', 'neon_coral', 'sign_panel', 'skylight_cobalt', 'skylight_amber'}
 
+# W3-S3-02 part 5 (OQ-WF7-W2-02): colour bands with no material and no draw part of their own. A face built in one of these is given the material
+# it names and carries the colour in its vertex colour instead (the base's colour times this tint, in linear light, so the band shows its own colour).
+TINTS = {'hedge': 'vapors_stone', 'vapors_stone_dark': 'vapors_stone', 'terrazzo': 'canopy_white'}
+def tint(name):
+    a, b = srgb(M[name][0]), srgb(M[TINTS[name]][0])
+    return tuple(min(1.0, x / y) for x, y in zip(a, b))
+
 def add_ao(ob, h=0.0032, floor=0.5, ground=0.0):
-    """Vertex-colour ground occlusion (COLOR_0): darken toward the base, from `ground` over its foot; glass, neon and the sign stay white."""
+    """Vertex-colour ground occlusion (COLOR_0): darken toward the base, from `ground` over its foot; glass, neon and the sign stay white.
+    A face in a TINTS material moves to its base material, its colour band in the vertex colour."""
     me = ob.data
     ca = me.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
     me.color_attributes.active_color = ca
     zmin = min(v.co.z for v in me.vertices)
     skip = {i for i, m in enumerate(me.materials) if m and m.name in NO_AO}
+    names = [m.name if m else None for m in me.materials]
+    band = {i: (names.index(TINTS[n]), tint(n)) for i, n in enumerate(names) if n in TINTS and TINTS[n] in names}
     for p in me.polygons:
+        k = (1.0, 1.0, 1.0)
+        if p.material_index in band: p.material_index, k = band[p.material_index]
         for li in p.loop_indices:
             if p.material_index in skip: c = 1.0
             else:
                 t = max(0.0, min(1.0, (me.vertices[me.loops[li].vertex_index].co.z - zmin - ground) / h)); c = floor + (1 - floor) * t * t * (3 - 2 * t)
-            ca.data[li].color = (c, c, c, 1.0)
+            ca.data[li].color = (c * k[0], c * k[1], c * k[2], 1.0)
 
 def export(name, objs):
     for o in bpy.context.scene.objects: o.select_set(o in objs)

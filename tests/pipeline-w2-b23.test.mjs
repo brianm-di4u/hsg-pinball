@@ -26,10 +26,13 @@ function glb(name) {
   };
   return j.nodes.filter((q) => q.mesh != null).flatMap((q) => j.meshes[q.mesh].primitives.map((p) => {
     const tr = q.translation || [0, 0, 0], pts = read(p.attributes.POSITION).map(([x, y, z]) => [(x + tr[0]) * 1000, -(z + tr[2]) * 1000, (y + tr[1]) * 1000]), ids = read(p.indices).map((r) => r[0]), tris = [];
+    const ca = p.attributes.COLOR_0 != null ? j.accessors[p.attributes.COLOR_0] : null, one = ca && ca.normalized ? { 5121: 255, 5123: 65535 }[ca.componentType] || 1 : 1;
+    const cols = ca ? read(p.attributes.COLOR_0).map((c) => c.slice(0, 3).map((x) => x / one)) : null;
     for (let i = 0; i < ids.length; i += 3) {
       const P = [pts[ids[i]], pts[ids[i + 1]], pts[ids[i + 2]]], u = P[1].map((c, k) => c - P[0][k]), v = P[2].map((c, k) => c - P[0][k]);
       const c = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...c);
-      if (l > 1e-9) tris.push({ p: P, n: c.map((q) => q / l) });
+      const col = cols ? [0, 1, 2].map((k) => (cols[ids[i]][k] + cols[ids[i + 1]][k] + cols[ids[i + 2]][k]) / 3) : [1, 1, 1];
+      if (l > 1e-9) tris.push({ p: P, n: c.map((q) => q / l), col });
     }
     return { mat: j.materials[p.material].name, pts, tris };
   }));
@@ -135,22 +138,28 @@ export const tests = [
     },
   },
   {
-    name: 'OQ-WF7-W2-02 the Vapors is a stone wedge inside its lane\'s V: rear and sides in stone courses over a hedge line, colour bands with no footprint of their own, a terrazzo forecourt, the sign as big and as high as before',
+    name: 'OQ-WF7-W2-02 the Vapors is a stone wedge inside its lane\'s V: its rear and sides in stone courses over a hedge line and its forecourt in terrazzo, all colour bands (in the vertex colour: no footprint, material or draw part of their own); the sign as big and as high as before',
     node: true,
     async run(t) {
       const m = glb('vapors'), S = TOYS.vapors.scale[0] / 1000, side = (y) => 10.7 - 0.875 * y, REAR = 11.2;   // toys.py VAP_SIDE and the wedge's rear (model mm)
       const low = m.flatMap((p) => p.pts).filter(([, , z]) => z < 11.0 - 0.01), wide = low.filter(([x, y]) => Math.abs(x) > side(y) + 0.02);
       t.equal(wide.length, 0, 'under the guides\' rolled tops (11 model mm, 13.75 on the table) nothing stands out of the V: ' + JSON.stringify(wide.slice(0, 3)));
-      const part = (k) => m.filter((p) => p.mat === k), tris = (k) => part(k).flatMap((p) => p.tris);
-      for (const k of ['hedge', 'vapors_stone_dark', 'terrazzo']) t.equal(part(k).length, 1, k + ' is one of its parts');
-      const hedge = tris('hedge'), dark = tris('vapors_stone_dark'), terr = tris('terrazzo'), onWall = ([x, y]) => Math.abs(Math.abs(x) - side(y)) < 0.02 || Math.abs(y - REAR) < 0.02;
-      t.expect(hedge.length > 0 && hedge.every((q) => q.n[1] > -0.5 && q.p.every((v) => v[2] >= 0.39 && v[2] <= 2.21)), 'the hedge line runs round its rear and sides, not its front, at its foot (0.4 to 2.2 mm)');
-      t.expect(dark.length > 0 && dark.every((q) => q.n[1] > -0.5 && q.p.every((v) => v[2] >= 2.19 && v[2] <= 11.01)), 'the darker stone courses are on its rear and sides, over the hedge');
-      const courses = new Set(dark.flatMap((q) => q.p.map((v) => v[2].toFixed(1))));
-      t.expect(courses.size >= 8, 'in courses up the wall: ' + [...courses].sort().join(', '));
-      t.expect([...hedge, ...dark].every((q) => q.p.every(onWall)), 'both lie in the wedge\'s own walls: no footprint of their own');
-      t.expect(terr.length > 0 && terr.every((q) => q.p.every((v) => v[2] <= 0.41)), 'the forecourt is terrazzo, on the floor');
-      const sign = part('sign_panel').flatMap((p) => p.pts), span = (k) => Math.max(...sign.map((v) => v[k])) - Math.min(...sign.map((v) => v[k]));
+      t.equal(m.map((p) => p.mat).sort(), ['brass', 'canopy_white', 'glass_lit', 'neon_coral', 'neon_turquoise', 'sign_body', 'sign_panel', 'starburst_gold', 'vapors_stone'], 'its parts: the bands are no materials or draw parts of their own (W3-S4-03: 50 materials at most)');
+      const tris = (k) => m.filter((p) => p.mat === k).flatMap((p) => p.tris), onWall = (q) => q.p.every(([x, y]) => Math.abs(Math.abs(x) - side(y)) < 0.02 || Math.abs(y - REAR) < 0.02);
+      const walls = tris('vapors_stone').filter((q) => onWall(q) && q.n[1] > -0.5 && Math.abs(q.n[2]) < 0.1), between = (q, z0, z1) => q.p.every((v) => v[2] >= z0 - 0.01 && v[2] <= z1 + 0.01);
+      const green = (c) => c[1] > 1.8 * c[0] && c[1] > 1.8 * c[2], warm = (c) => c[2] < 0.9 * c[0], plain = (c) => Math.abs(c[2] - c[0]) < 0.03 && Math.abs(c[1] - c[0]) < 0.03;
+      const foot = walls.filter((q) => between(q, 0.4, 2.2)), up = walls.filter((q) => between(q, 2.2, 11.0));
+      t.expect(foot.length > 0 && foot.every((q) => green(q.col)), 'its rear and sides are hedge green at their foot (0.4 to 2.2 mm): ' + JSON.stringify(foot.slice(0, 2).map((q) => q.col.map((x) => +x.toFixed(2)))));
+      const dark = up.filter((q) => warm(q.col)), light = up.filter((q) => plain(q.col)), levels = new Set(dark.map((q) => Math.min(...q.p.map((v) => v[2])).toFixed(1)));
+      t.expect(dark.length > 0 && light.length > 0 && dark.length + light.length === up.length, 'over it, stone courses in two tones and nothing else: ' + [dark.length, light.length, up.length].join(' / '));
+      t.expect(levels.size >= 4, 'the darker courses are four or more, between lighter ones: ' + [...levels].sort().join(', '));
+      const front = tris('vapors_stone').filter((q) => q.n[1] < -0.9);
+      t.expect(front.length > 0 && front.every((q) => !green(q.col) && !warm(q.col)), 'its front stays plain stone round the lobby');
+      const court = tris('canopy_white').filter((q) => q.p.every((v) => v[2] <= 0.41) && q.n[2] > 0.9 && q.p.some((v) => v[1] < 0.01));   // its top, from the front edge (the lobby's sill is white)
+      t.expect(court.length > 0 && court.every((q) => warm(q.col)), 'the forecourt is terrazzo, warmer than the canopy\'s white: ' + JSON.stringify(court.slice(0, 1).map((q) => q.col.map((x) => +x.toFixed(2)))));
+      const canopy = tris('canopy_white').filter((q) => q.p.every((v) => v[2] >= 7.2 - 0.01 && v[2] <= 7.8 + 0.01));
+      t.expect(canopy.length > 0 && canopy.every((q) => !warm(q.col)), 'and the canopy stays white');
+      const sign = m.filter((p) => p.mat === 'sign_panel').flatMap((p) => p.pts), span = (k) => Math.max(...sign.map((v) => v[k])) - Math.min(...sign.map((v) => v[k]));
       t.expect(span(0) >= 34.4 - 0.01, 'the sign is as wide as before (34.4 mm): ' + span(0).toFixed(2));
       t.expect(Math.hypot(span(1), span(2)) >= 10.2 - 0.01, 'and as tall (10.2 mm, leaning): ' + Math.hypot(span(1), span(2)).toFixed(2));
       t.expect(Math.min(...sign.map((v) => v[2])) * S >= 16, 'and starts 16 mm or more over the table: ' + (Math.min(...sign.map((v) => v[2])) * S).toFixed(1));
