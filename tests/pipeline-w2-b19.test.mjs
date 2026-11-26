@@ -157,5 +157,48 @@ export const tests = [
     },
   },
   ...modelTests,
+  // ------------------------------------------------------------------------------------------------------ W3-S2-01 (Low, the ball's shadow)
+  {
+    name: 'W3-S2-01 on Low nothing is drawn with a clearcoat, the scene\'s lacquer and plastics nor the toys\' (Arlington tiles, bumper caps, flippers); on High as built',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      await t.game('act', 'tier', 'high'); await t.waitFrames(4);
+      let m = (await t.state()).gfx.metal;
+      t.expect(m.coats >= 10, 'the clearcoated materials are found, the toys\' among them: ' + m.coats);
+      t.expect(m.coat >= 0.8, 'on High they keep their coat: ' + m.coat);
+      await t.game('act', 'tier', 'low'); await t.waitFrames(4);
+      m = (await t.state()).gfx.metal;
+      t.equal(m.coat, 0, 'on Low none has one');
+      t.expect(m.most <= 0.35, 'and the metals stay brushed (W2-P-N01): ' + m.most);
+      await t.game('act', 'tier', 'medium'); await t.waitFrames(4);
+      t.expect((await t.state()).gfx.metal.coat >= 0.8, 'on Medium as built again');
+      await t.game('act', 'tier', s0.tier); await t.waitFrames(4);
+    },
+  },
+  {
+    name: 'W3-S2-01 a ball on the wire ramp throws its shadow on the floor, fainter the higher it rides; on the solid ramp a soft one on the ramp; on the floor as before',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      const ball = async (x, y, layer) => {
+        await t.game('act', 'placeBall', x, y, 0, 0, layer); await t.game('step', 1);
+        const sh = (await t.state()).gfx.shadows.balls[0];
+        return { sh, z: sh.z };
+      };
+      for (const [x, y] of WIRE.pts.slice(0, 3)) {
+        const { sh, z } = await ball(x, y, LAYER.WIRE);
+        t.expect(z > 20, `on the wire at (${x}, ${y}) the ball rides ${z && z.toFixed(1)} mm up`);
+        t.expect(near(sh.y, 0.6, 0.01), `its shadow lies on the floor (${sh.y}), not in the air between the wires`);
+        t.expect(near(sh.opacity, 0.55 * Math.max(0.18, 1 - z / 110), 0.01), `and is fainter with height: ${sh.opacity.toFixed(3)} at ${z.toFixed(1)} mm`);
+      }
+      const R = T.ramps.find((r) => r.layer === LAYER.RAMP), [rx, ry] = R.pts[2];
+      const on = await ball(rx, ry, LAYER.RAMP);
+      t.expect(on.z > 20 && near(on.sh.y, on.z + 0.6, 0.05), `on the ramp at ${on.z && on.z.toFixed(1)} mm its shadow lies on the ramp (${on.sh.y})`);
+      t.expect(near(on.sh.opacity, 0.25, 0.001), 'soft there: ' + on.sh.opacity);
+      const fl = await ball(250, 500, LAYER.FIELD);
+      t.equal([fl.sh.y, fl.sh.opacity], [0.6, 0.55], 'on the floor as before');
+    },
+  },
   ...(process.env.B19_PICTURES ? pictures : []),
 ];

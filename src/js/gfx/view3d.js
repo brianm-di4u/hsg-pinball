@@ -31,6 +31,10 @@ export const LOW_METAL = { at: 0.5, metalness: 0.3, lift: 0.14, max: 0.9 };
 // and anything over 1 clips, so an idle and a lit arrow looked alike there. Without bloom the gain is `ldr`: idle to lit, all under 1.
 // W2-S1-01: a lit Row insert is 1.8 (1.5 before), so a house that is done reads beside its own windows; an idle arrow (lamps.js IDLE_ARROW) is 0.45.
 export const LAMP_GAIN = { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0.08, 0.95] };
+// A ball's contact shadow (W3-S2-01): on the floor `field`; on the solid ramp a soft one on the ramp (`ramp`); on the wire ramp there is nothing
+// under the ball between its two rails, so the shadow lies on the floor below, `wire.at` faded with the height it rides (1 - z / `wire.fade`, at
+// least `wire.least` of it). It was drawn at 0.55 at the ball's own height whatever was under it, a black disc in the air between the wires.
+export const BALL_SHADOW = { field: 0.55, ramp: 0.25, wire: { at: 0.55, fade: 110, least: 0.18 } };
 
 // The quality governor (S6-08): it watches the frame time and steps the tier down when the median of the last 60 frames is slow
 // (twice running), and says so when even Low is too slow. It now also steps back up: when the frames have held at 18 ms or
@@ -278,9 +282,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   pfMat.customProgramCacheKey = pfLow.customProgramCacheKey = () => 'pf-dark';
   const pfMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), pfMat);
   const metals = [];   // {m, metalness, color, low}: each metal of the table as built, and its Low finish (W2-P-N01); filled once the toys are in
+  const coats = [];    // {m, clearcoat}: each clearcoated material as built (W3-S2-01); filled once the toys are in
   function applyMaterials() {
     pfMesh.material = tierName === 'low' ? pfLow : pfMat;
     for (const e of metals) { const low = tierName === 'low'; e.m.metalness = low ? LOW_METAL.metalness : e.metalness; e.m.color.copy(low ? e.low : e.color); }
+    for (const e of coats) e.m.clearcoat = tierName === 'low' ? 0 : e.clearcoat;   // three builds the program without the coat once it is 0
   }
   applyMaterials();
   pfMesh.rotation.x = -Math.PI / 2; pfMesh.receiveShadow = true;
@@ -729,6 +735,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const hsl = m.color.getHSL({}, THREE.SRGBColorSpace), low = m.color.clone().setHSL(hsl.h, hsl.s, Math.max(hsl.l, Math.min(LOW_METAL.max, hsl.l + LOW_METAL.lift)), THREE.SRGBColorSpace);
     metals.push({ m, metalness: m.metalness, color: m.color.clone(), low });
   } });
+  // W3-S2-01: Low draws no clearcoat. A coat is a second shine over the colour, and Low has no room to shine back: it only cost a second specular
+  // pass on the scene's lacquer and plastics and on the toys that bring one in their models (the Arlington's tiles, the bumpers' caps, the flippers).
+  // Every other tier draws them as built.
+  scene.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material)) if (m.isMeshPhysicalMaterial && m.clearcoat > 0 && !coats.some((e) => e.m === m)) coats.push({ m, clearcoat: m.clearcoat }); });
+  if (!coats.some((e) => e.m === pfMat)) coats.push({ m: pfMat, clearcoat: pfMat.clearcoat });   // the painting's, whichever tier it was built on
   applyMaterials();
 
   // ------------------------------------------------------------------------------------------- contact shadows
@@ -900,10 +911,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const getBall = (i) => {
     while (ballPool.length <= i) {
       const m = new THREE.Mesh(ballGeo, M.ball); m.castShadow = true;
-      const sh = new THREE.Mesh(new THREE.PlaneGeometry(BALL_R * 3, BALL_R * 3), shadowMat); sh.rotation.x = -Math.PI / 2; sh.renderOrder = 1;
+      const sh = new THREE.Mesh(new THREE.PlaneGeometry(BALL_R * 3, BALL_R * 3), shadowMat.clone()); sh.rotation.x = -Math.PI / 2; sh.renderOrder = 1;
       const rim = new THREE.Mesh(rimGeo, rimMat); rim.renderOrder = 2; rim.visible = false;
       const ghosts = Array.from({ length: HIGHLIGHT.trailGhosts }, () => { const g = new THREE.Mesh(ghostGeo, new THREE.MeshBasicMaterial({ map: soft, color: '#dfe8ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); g.renderOrder = 2; g.visible = false; return g; });
-      scene.add(m, sh, rim, ...ghosts); ballPool.push({ m, sh, rim, ghosts, last: null });
+      scene.add(m, sh, rim, ...ghosts); ballPool.push({ m, sh, rim, ghosts, last: null, z: 0 });
     }
     return ballPool[i];
   };
@@ -1075,13 +1086,13 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // ------------------------------------------------------------------------------------------- runtime
   let lastT = 0;
   // the tower as it stands: its level, how tall it is (mm), the scales of it and its parts, how far its sections and deck are down, and the beacon's light
-  // W3-S2-03: the contact shadows as drawn: each spot's darkness, whether the program that draws them takes it (its shader reads vDark), and each
+  // W3-S2-03: the contact shadows as drawn (W3-S2-01: the balls' too, with the height each rides): each spot's darkness, whether the program that draws them takes it (its shader reads vDark), and each
   // flipper's spot: where its middle lies (table mm), which way it points (radians, as a flipper's angle) and how dark it is
   function shadowInfo() {
     scene.updateMatrixWorld();
     const prog = renderer.properties.get(contact.sm.material).currentProgram, gl = renderer.getContext();
     const v = new THREE.Vector3(), d = new THREE.Vector3();
-    return { dark: Array.from(contact.dark.array), opacity: contact.sm.material.opacity, shader: (() => { try { return prog ? /vDark/.test(gl.getShaderSource(prog.fragmentShader)) : null; } catch { return null; } })(),
+    return { balls: ballPool.filter((B) => B.sh.visible).map((B) => ({ z: +B.z.toFixed(2), y: +B.sh.position.y.toFixed(3), opacity: +B.sh.material.opacity.toFixed(4) })), dark: Array.from(contact.dark.array), opacity: contact.sm.material.opacity, shader: (() => { try { return prog ? /vDark/.test(gl.getShaderSource(prog.fragmentShader)) : null; } catch { return null; } })(),
       flippers: flipShadows.map((m) => { m.getWorldPosition(v); d.set(1, 0, 0).transformDirection(m.matrixWorld); return { at: [+(v.x + ox).toFixed(2), +(oz - v.z).toFixed(2), +v.y.toFixed(2)], angle: +Math.atan2(-d.z, d.x).toFixed(4), opacity: m.material.opacity }; }) };
   }
   function towerInfo() { scene.updateMatrixWorld(); return { level: +prog.tower.toFixed(3), height: +new THREE.Box3().setFromObject(tw).max.y.toFixed(1), low: +new THREE.Box3().setFromObject(tw).min.y.toFixed(2), scales: [tw, ...twParts].map((o) => o.scale.toArray()), down: twParts.map((o, k) => +((twAt[k] - o.position.y) * 1000).toFixed(2)), beacon: beaconMats.map((m) => m.emissiveIntensity), crown: towerHalo ? +towerHalo.material.opacity.toFixed(3) : 0 }; }
@@ -1089,7 +1100,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     kind: '3d',
     get tier() { return tierName; },
     /** What a test can read of the picture's cost and the flash: point lights in the scene, the glow sprite that stands in for a flasher, and how metal the metals are. */
-    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
+    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)), coats: coats.length, coat: Math.max(0, ...coats.map((e) => e.m.clearcoat)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
     maxRatio: () => Q.ratio,
     busy: () => false,
     resize(w, h, ratio) {
@@ -1235,8 +1246,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
           if (d > 0.01 && d < 60) B.m.quaternion.premultiply(tmpQ.setFromAxisAngle(tmpB.set(dz / d, 0, -dx / d), d / BALL_R));
         }
         B.m.position.copy(p); B.last = { id: b.id };
-        B.sh.position.set(p.x + 4 + b.z * 0.3, (b.z > 2 ? b.z : 0) + 0.6, p.z + 3 + b.z * 0.2);
-        B.sh.material.opacity = 0.55;
+        // W3-S2-01: on the wire there is no floor under the ball, so its shadow lies on the table below it, fainter the higher it rides
+        const BS = BALL_SHADOW, onRamp = b.layer === LAYER.RAMP, onWire = b.layer === LAYER.WIRE; B.z = b.z;
+        B.sh.position.set(p.x + 4 + b.z * 0.3, (onRamp ? b.z : 0) + 0.6, p.z + 3 + b.z * 0.2);
+        B.sh.material.opacity = onWire ? BS.wire.at * Math.max(BS.wire.least, 1 - b.z / BS.wire.fade) : onRamp ? BS.ramp : BS.field;
         // the highlight: rim glow, a speed-scaled trail (none under reduced motion) and the darker floor
         const hy = p.y - BALL_R + 0.9;
         B.rim.visible = !!o.highlight; B.rim.position.set(p.x, hy, p.z);
