@@ -86,10 +86,14 @@ export const tests = [
       t.equal([await initials(t), await cursor(t)], ['AAA', 0], 'Backspace at the first place does nothing more');
       await k('M'); await k('Q');
       t.equal(await initials(t), 'MQA', 'a capital letter types too');
-      await k('ArrowRight');
-      t.equal([await initials(t), await cursor(t)], ['MQB', 2], 'the right flipper still changes the letter');
-      await k('ArrowLeft');
-      t.equal(await initials(t), 'MQA', 'the left flipper too');
+      await k('ShiftRight');
+      t.equal([await initials(t), await cursor(t)], ['MQB', 2], 'the right flipper (Shift) still changes the letter');
+      await k('ShiftLeft');
+      t.equal(await initials(t), 'MQA', 'the left flipper (Shift) too');
+      await k('ArrowUp');
+      t.equal([await initials(t), await cursor(t)], ['MQB', 2], 'ArrowUp cycles the letter forward');
+      await k('ArrowDown');
+      t.equal([await initials(t), await cursor(t)], ['MQA', 2], 'ArrowDown cycles the letter backward without submitting');
       await k('1'); await k('.');
       t.equal(await initials(t), 'MQA', 'digits and punctuation are left alone');
       const hint = await t.page.locator('#e-hint').textContent();

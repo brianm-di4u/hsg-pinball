@@ -336,14 +336,19 @@ function haptic(name) {
 }
 applyKeys(app.settings.keys);   // the keys the player chose in Settings, if any
 const input = createInput(tableEl, {
-  menuMode() { return !!screens.current && screens.current !== 'entry'; },   // the gamepad steers a menu, not the table
-  menu(cmd) { if (cmd === 'back') this.action('pause', true, performance.now(), 'pad'); else screens.navigate(cmd); },
+  menuMode() { return !!screens.current; },   // the gamepad steers every menu, including Initials Entry (W5-P-N01)
+  menu(cmd) {
+    if (screens.current === 'entry') { if (screens.entryPad) screens.entryPad(cmd); return; }
+    if (cmd === 'back') this.action('pause', true, performance.now(), 'pad');
+    else screens.navigate(cmd);
+  },
   wantsKeys(a, e) {
     if (screens.current && e && (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter')) {
       const act = document.activeElement;
       if (act && act.tagName === 'BUTTON' && $('#screens').contains(act)) return false;
     }
-    return a === 'mute' ? !screens.current || screens.current === 'pause' : !screens.current || screens.current === 'entry' || a === 'pause';
+    if (screens.current === 'entry') return a === 'flipL' || a === 'flipR' || a === 'pause';
+    return a === 'mute' ? !screens.current || screens.current === 'pause' : !screens.current || a === 'pause';
   },
   touchActive() { return !screens.current && !paused; },
   wingsActive() { return !touchChip(); },   // the cabinet panels stand beside the table, not over it
@@ -352,7 +357,7 @@ const input = createInput(tableEl, {
     if (src === 'key' || src === 'touch' || src === 'pad') coach.setKind(src);
     if (a === 'tips') { if (down) coach.skip(); return; }
     if (a === 'mute') { if (down) app.toggleMute(); return; }
-    if (screens.current === 'entry') { if (down && screens.entryKey) screens.entryKey(a); return; }
+    if (screens.current === 'entry') { if (down && src === 'key' && screens.entryKey) screens.entryKey(a); return; }
     if (a === 'pause') {
       if (!down) return;
       if (screens.current === 'pause') app.resume();

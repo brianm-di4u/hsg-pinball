@@ -164,4 +164,96 @@ export const tests = [
       t.equal((await t.state()).scores[0].initials, 'ADA', 'submitting OK saves ADA');
     },
   },
+  // ---------------------------------------------------------------------------------------------- W5-P-N01
+  {
+    name: 'W5-P-N01 Initials Entry maps ArrowUp/ArrowDown and D-pad Up/Down to letter cycling (never plunger submission), ArrowLeft/ArrowRight and D-pad Left/Right to slot navigation, Shift/LB/RB to cabinet cycling, Backspace/Gamepad B to step back, and explicit Enter/Space/A (not on ▲/▼) to submit',
+    viewports: ['desktop', 'mobile'],
+    initScript: () => {
+      window.__pad = { id: 'test pad', connected: true, buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] };
+      navigator.getGamepads = () => [window.__pad];
+    },
+    async run(t) {
+      await clearSave(t);
+      const readEntry = () => t.page.evaluate(() => ({
+        screen: window.__game.getState().screen,
+        letters: [...document.querySelectorAll('.initials .ini span')].map((s) => s.textContent).join(''),
+        pos: [...document.querySelectorAll('.initials .ini')].findIndex((d) => d.classList.contains('on')),
+        hint: (document.getElementById('e-hint') || {}).textContent || '',
+      }));
+      const padPress = async (i) => {
+        await t.page.evaluate((k) => { window.__pad.buttons[k].pressed = true; }, i);
+        await t.waitFrames(3);
+        await t.page.evaluate((k) => { window.__pad.buttons[k].pressed = false; }, i);
+        await t.waitFrames(3);
+      };
+
+      // 1. Keyboard directional & cabinet-style cycling decoupled from raw plunge
+      await openEntry(t, 9999990);
+      let e = await readEntry();
+      if (t.viewport === 'mobile') t.equal(e.hint, 'Tap ▲ and ▼ to pick each letter · tap OK to save', 'touch hint matches WF-5 contract');
+      else t.expect(/↑ ↓ and ← →/.test(e.hint) && /Enter confirms/.test(e.hint), 'keyboard hint documents arrows and Enter: ' + e.hint);
+
+      // ArrowDown cycles backward (A -> _ -> Z), NEVER advances cursor or submits!
+      await t.page.keyboard.press('ArrowDown');
+      await t.page.keyboard.press('ArrowDown');
+      t.equal(await readEntry(), { screen: 'entry', letters: 'ZAA', pos: 0, hint: e.hint }, 'ArrowDown cycles letter backward without advancing or submitting');
+      await t.page.keyboard.press('ArrowUp');
+      await t.page.keyboard.press('ArrowUp');
+      await t.page.keyboard.press('ArrowUp');
+      t.equal(await readEntry(), { screen: 'entry', letters: 'BAA', pos: 0, hint: e.hint }, 'ArrowUp cycles letter forward (Z -> _ -> A -> B)');
+
+      // ArrowRight / ArrowLeft move slots 0..2; ShiftRight / ShiftLeft cycle letters
+      await t.page.keyboard.press('ArrowRight');
+      await t.page.keyboard.press('ShiftRight');
+      await t.page.keyboard.press('ShiftRight');
+      await t.page.keyboard.press('ArrowRight');
+      await t.page.keyboard.press('ArrowRight');   // clamped at slot 2
+      await t.page.keyboard.press('ShiftLeft');
+      await t.page.keyboard.press('ShiftLeft');
+      t.equal(await readEntry(), { screen: 'entry', letters: 'BCZ', pos: 2, hint: e.hint }, 'ArrowRight moves slots and Shift cycles letters');
+      await t.page.keyboard.press('ArrowLeft');
+      t.equal((await readEntry()).pos, 1, 'ArrowLeft steps slot back from 2 to 1');
+      await t.page.keyboard.press('Backspace');
+      t.equal(await readEntry(), { screen: 'entry', letters: 'ACZ', pos: 0, hint: e.hint }, 'Backspace steps backward one slot');
+
+      // Focus on ▼ button -> Enter cycles letter instead of submitting
+      await t.page.focus('[data-down="0"]');
+      await t.page.keyboard.press('Enter');
+      t.equal((await readEntry()).screen, 'entry', 'Enter on focused ▼ does not submit');
+      t.equal((await readEntry()).letters, '_CZ', 'Enter on focused ▼ decrements letter 1');
+
+      // 2. Gamepad: D-pad Up/Down cycle letters (never plunge-submit), Left/Right move slots, LB/RB cycle, B steps back, A clicks focused ▲/▼ or submits
+      await t.page.focus('#b-ok');
+      await padPress(12);   // D-pad Up: _ -> A
+      await padPress(12);   // D-pad Up: A -> B
+      t.equal((await readEntry()).letters, 'BCZ', 'D-pad Up cycles letter forward');
+      await padPress(13);   // D-pad Down: B -> A (NOT plunge submit!)
+      t.equal((await readEntry()).screen, 'entry', 'D-pad Down stays on entry screen (never submits)');
+      t.equal((await readEntry()).letters, 'ACZ', 'D-pad Down cycles letter backward');
+      await padPress(15);   // D-pad Right -> slot 1
+      t.equal((await readEntry()).pos, 1, 'D-pad Right moves to slot 1');
+      await padPress(5);    // RB -> C -> D
+      t.equal((await readEntry()).letters, 'ADZ', 'Gamepad RB cycles letter forward');
+      await padPress(15);   // D-pad Right -> slot 2
+      await padPress(4);    // LB -> Z -> Y
+      t.equal((await readEntry()).letters, 'ADY', 'Gamepad LB cycles letter backward');
+      await padPress(1);    // Gamepad B -> back to slot 1
+      t.equal((await readEntry()).pos, 1, 'Gamepad B steps backward one slot');
+      await padPress(14);   // D-pad Left -> slot 0
+      t.equal((await readEntry()).pos, 0, 'D-pad Left moves to slot 0');
+
+      // Gamepad A while focused on ▲ cycles letter without submitting
+      await t.page.focus('[data-up="0"]');
+      await padPress(0);    // A -> clicks focused ▲ (A -> B)
+      t.equal((await readEntry()).screen, 'entry', 'Gamepad A on focused ▲ does not submit');
+      t.equal((await readEntry()).letters, 'BDY', 'Gamepad A on focused ▲ increments slot 0');
+      await shot(t, 'w5-p-n01-entry-pad');
+
+      // Gamepad A while focused on OK submits cleanly
+      await t.page.focus('#b-ok');
+      await padPress(0);
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'scores', null, { timeout: 6000 });
+      t.equal((await t.state()).scores[0].initials, 'BDY', 'Gamepad A on OK saves BDY');
+    },
+  },
 ];

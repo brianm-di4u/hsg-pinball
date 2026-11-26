@@ -355,6 +355,7 @@ export function createScreens(root, app) {
     },
     // the gamepad in a menu: up and down move between the controls, left and right change a list or a slider, A presses
     navigate(cmd) {
+      if (cmd === 'lb' || cmd === 'rb') return;
       const all = [...root.querySelectorAll('button, select, input')].filter((n) => !n.disabled && n.getClientRects().length);
       if (!all.length) return;
       const at = all.indexOf(document.activeElement), a = all[at];
@@ -587,10 +588,10 @@ export function createScreens(root, app) {
     },
     entry(score, done, res, did = null) {
       focusStack.length = 0;
-      // on a keyboard the letter keys type, so the hint names the flipper keys that still change the letter: Shift, / and ← → as shipped, or the player's own non-letter keys (K-07)
+      // W5-P-N01 / K-07: arrows move slots (← →) and cycle letters (↑ ↓); non-letter, non-arrow flipper keys still cycle cabinet-style (Shift, /)
       const cycleKeys = () => {
-        if (!customKeys()) return 'Shift, / or ← →';
-        const names = [...KEYS.flipL, ...KEYS.flipR].filter((c) => !/^Key[A-Z]$/.test(c)).map(keyName);
+        if (!customKeys()) return 'Shift or /';
+        const names = [...KEYS.flipL, ...KEYS.flipR].filter((c) => !/^Key[A-Z]$/.test(c) && c !== 'ArrowLeft' && c !== 'ArrowRight').map(keyName);
         return names.length > 1 ? names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1] : names[0] || '';
       };
       current = 'entry';
@@ -607,7 +608,7 @@ export function createScreens(root, app) {
         ${res ? matchStamp(score, res.matched, false) : ''}
         <p>Enter your initials</p>
         <div class="initials" role="group" aria-label="Initials">${letters.map((l, i) => `<div class="ini ${i === pos ? 'on' : ''}"><button type="button" class="btn sm" data-up="${i}" aria-label="Letter ${i + 1} next">▲</button><span aria-live="polite">${l === ' ' ? '_' : l}</span><button type="button" class="btn sm" data-down="${i}" aria-label="Letter ${i + 1} previous">▼</button></div>`).join('')}</div>
-        <p class="hint" id="e-hint">${app.touch ? 'Flippers change the letter · plunger confirms' : 'Type your initials' + (cycleKeys() ? ', or change the letter with ' + cycleKeys() : '') + ' · plunger confirms'}</p>
+        <p class="hint" id="e-hint">${app.touch ? 'Tap ▲ and ▼ to pick each letter · tap OK to save' : 'Type your initials, or use ↑ ↓ and ← →' + (cycleKeys() ? ' (' + cycleKeys() + ')' : '') + ' · Enter confirms'}</p>
         <div class="menu"><button type="button" id="b-ok" class="btn primary" autofocus>OK</button></div>
       </section>`);
       const iniEls = [...root.querySelectorAll('.initials .ini')];
@@ -620,32 +621,58 @@ export function createScreens(root, app) {
         }
       };
       const cycle = (d) => { letters[pos] = A[(A.indexOf(letters[pos]) + d + A.length) % A.length]; sync(); };
+      const move = (d) => { const next = Math.max(0, Math.min(2, pos + d)); if (next !== pos) { pos = next; typedLast = false; app.sfx('ui'); sync(); } };
       const finish = () => done(letters.join('').replace(/ /g, '_'));
-      root.querySelectorAll('[data-up]').forEach((b) => b.addEventListener('click', () => { app.sfx('ui'); pos = +b.dataset.up; cycle(1); }));
-      root.querySelectorAll('[data-down]').forEach((b) => b.addEventListener('click', () => { app.sfx('ui'); pos = +b.dataset.down; cycle(-1); }));
+      root.querySelectorAll('[data-up]').forEach((b) => b.addEventListener('click', () => { app.sfx('ui'); pos = +b.dataset.up; typedLast = false; cycle(1); }));
+      root.querySelectorAll('[data-down]').forEach((b) => b.addEventListener('click', () => { app.sfx('ui'); pos = +b.dataset.down; typedLast = false; cycle(-1); }));
       on('#b-ok', () => finish());
-      // a keyboard types the letters (P-N03): a letter fills the place under the cursor and moves on (the last place takes the next letter instead), Backspace takes one back.
-      // The letter comes from the key as the player's layout reads it, and it is taken before the game's own keys, so Z types a Z here
+      // W5-P-N01 / P-N03: dedicated keyboard handling decoupled from raw plunge — ↑/↓ cycle letter, ←/→ move slots 0..2, A-Z types, Backspace steps back, Enter/Space submits only when not on a ▲/▼ button
       let typedLast = false;
       if (S.entryType) window.removeEventListener('keydown', S.entryType, true);
       S.entryType = (e) => {
         if (current !== 'entry') { window.removeEventListener('keydown', S.entryType, true); S.entryType = null; return; }
         if (e.ctrlKey || e.metaKey || e.altKey) return;
-        if (e.key === 'Backspace') {
+        if (e.key === 'ArrowUp') { app.sfx('ui'); typedLast = false; cycle(1); }
+        else if (e.key === 'ArrowDown') { app.sfx('ui'); typedLast = false; cycle(-1); }
+        else if (e.key === 'ArrowLeft') { move(-1); }
+        else if (e.key === 'ArrowRight') { move(1); }
+        else if (e.key === 'Backspace') {
           if (pos === 2 && typedLast) { letters[2] = 'A'; typedLast = false; } else if (pos > 0) { pos--; letters[pos] = 'A'; } else return;
+          app.sfx('uiBack');
+          sync();
+        } else if (e.key === 'Enter' || e.code === 'Space' || e.code === 'NumpadEnter') {
+          const act = document.activeElement;
+          if (act && act.tagName === 'BUTTON' && root.contains(act)) return;   // let focused ▲/▼ or OK button activate natively
+          if (e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+          e.preventDefault(); e.stopImmediatePropagation();
+          app.sfx('ui'); finish();
+          return;
         } else if (/^[a-z]$/i.test(e.key)) {
           if (e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); return; }
           letters[pos] = e.key.toUpperCase();
           if (pos < 2) pos++; else typedLast = true;
+          app.sfx('ui');
+          sync();
         } else return;
         e.preventDefault(); e.stopImmediatePropagation();
-        sync();
       };
       window.addEventListener('keydown', S.entryType, true);
-      onClean(() => { if (S.entryType) { window.removeEventListener('keydown', S.entryType, true); S.entryType = null; } });
+      onClean(() => { if (S.entryType) { window.removeEventListener('keydown', S.entryType, true); S.entryType = null; } S.entryKey = null; S.entryPad = null; });
       S.entryKey = (a) => {
-        if (a === 'flipL') cycle(-1); else if (a === 'flipR') cycle(1);
-        else if (a === 'plunge') { if (pos < 2) { pos++; sync(); } else finish(); }
+        if (a === 'flipL') { app.sfx('ui'); typedLast = false; cycle(-1); }
+        else if (a === 'flipR') { app.sfx('ui'); typedLast = false; cycle(1); }
+      };
+      S.entryPad = (cmd) => {
+        if (cmd === 'up' || cmd === 'rb') { app.sfx('ui'); typedLast = false; cycle(1); }
+        else if (cmd === 'down' || cmd === 'lb') { app.sfx('ui'); typedLast = false; cycle(-1); }
+        else if (cmd === 'left') move(-1);
+        else if (cmd === 'right') move(1);
+        else if (cmd === 'back') { if (pos > 0) { pos--; typedLast = false; app.sfx('uiBack'); sync(); } }
+        else if (cmd === 'ok') {
+          const act = document.activeElement;
+          if (act && root.contains(act) && (act.hasAttribute('data-up') || act.hasAttribute('data-down'))) act.click();
+          else { app.sfx('ui'); finish(); }
+        }
       };
     },
   };

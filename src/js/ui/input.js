@@ -130,7 +130,7 @@ export function createInput(target, handlers, wings = []) {
       pad.prev[a] = v;
     }
     if (handlers.menu && handlers.menuMode && handlers.menuMode()) {
-      const nav = { up: b(12) || ax(1) < -STICK, down: b(13) || ax(1) > STICK, left: b(14) || ax(0) < -STICK, right: b(15) || ax(0) > STICK, ok: b(0), back: b(1) };
+      const nav = { up: b(12) || ax(1) < -STICK, down: b(13) || ax(1) > STICK, left: b(14) || ax(0) < -STICK, right: b(15) || ax(0) > STICK, ok: b(0), back: b(1), lb: b(4), rb: b(5) };
       for (const [k, v] of Object.entries(nav)) { if (v && !pad.menu[k]) handlers.menu(k); pad.menu[k] = v; }
     } else pad.menu = {};
   }
