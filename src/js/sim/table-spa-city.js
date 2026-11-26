@@ -99,13 +99,15 @@ const bank = (a, b, names) => {
 bank([117, 650], [203, 694], BATHHOUSES.slice(0, 4));
 bank([mx(203), 694], [mx(117), 650], BATHHOUSES.slice(4));
 post(117, 650, 5); post(mx(117), 650, 5);
-wall([[199, 703], [218, 712]], { r: 3, e: 0.3, name: 'bankJoinL', vis: 'bankBack' });
-wall([[mx(218), 712], [mx(199), 703]], { r: 3, e: 0.3, name: 'bankJoinR', vis: 'bankBack' });
+wall([[199, 703], [212.8, 712]], { r: 3, e: 0.3, name: 'bankJoinL', vis: 'bankBack' });
+wall([[mx(212.8), 712], [mx(199), 703]], { r: 3, e: 0.3, name: 'bankJoinR', vis: 'bankBack' });
 
-// The Arlington: a centre lane up to the ball lock
-wall([[218, 700], [218, 760]], { r: 4, e: 0.3, name: 'lockLaneL' });
-wall([[mx(218), 700], [mx(218), 760]], { r: 4, e: 0.3, name: 'lockLaneR' });
-post(218, 700, 5, { name: 'lockPostL' }); post(mx(218), 700, 5, { name: 'lockPostR' });
+// The Arlington: a centre lane up to the ball lock. Its mouth is flared (W1-S2-03): the posts stand 14 mm out and 8 mm down from the lane's
+// walls, which bend in to the lane at y 724, so a shot a little off the middle is turned in instead of stopped on a post (the cradle
+// window was 0.42-0.44 from each flipper, see tools/shot-map.mjs --aim). The bank joins meet the flare.
+wall([[204, 692], [218, 724], [218, 760]], { r: 4, e: 0.3, name: 'lockLaneL' });
+wall([[mx(204), 692], [mx(218), 724], [mx(218), 760]], { r: 4, e: 0.3, name: 'lockLaneR' });
+post(204, 692, 5, { name: 'lockPostL' }); post(mx(204), 692, 5, { name: 'lockPostR' });
 holes.push({ x: CX, y: 740, r: 12, maxSpeed: 2400, sw: 'lock', name: 'lock', kickAngle: -Math.PI / 2, kickSpeed: 700, vis: 'saucer' });
 triggers.push({ a: [222, 708], b: [mx(222), 708], sw: 'lockEnter', oneWay: true, name: 'lockEnter' });
 // the lane is closed at the top (the Arlington stands behind it), so the lock is only reached from below

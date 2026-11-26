@@ -120,7 +120,7 @@ export const tests = [
       await still(t);
       t.equal((await t.state()).view, '3d', 'the view');
       const count = (lo, hi) => t.game('solidPoints', lo, hi);
-      for (const [name, x, y] of [['lockLaneL', 218, 700], ['lockLaneR', 267, 760], ['laneGuide', 376, 902], ['orbitWall', 62, 880]]) {   // its corners at one end
+      for (const [name, x, y] of [['lockLaneL', 218, 760], ['lockLaneR', 267, 760], ['laneGuide', 376, 902], ['orbitWall', 62, 880]]) {   // its corners at one end (W1-S2-03: the lock lane's foot is flared, so its upright top end is the one)
         const sides = [await count([x - 2.8, y - 4, -0.1], [x - 2.7, y + 4, 1.6]), await count([x + 2.7, y - 4, -0.1], [x + 2.8, y + 4, 1.6])];
         t.expect(sides.every((n) => n > 0), name + ': its foot is 5.5 mm wide, both sides: ' + sides);
       }
@@ -223,7 +223,7 @@ export const tests = [
       for (const n of ['gold', 'amber']) t.expect(c[n].h > 0.03 && c[n].h < 0.15 && c[n].s > 0.4, n + ': ' + JSON.stringify(c[n]));
       const count = (lo, hi) => t.game('solidPoints', lo, hi);
       t.expect(await count([363, 476, 24], [375, 488, 30]) > 20 && await count([409, 452, 24], [422, 465, 30]) > 20, 'a gold ball on each post at the ramp\'s mouth');
-      for (const x of [218, 267]) t.expect(await count([x - 5, 695, 16], [x + 5, 705, 24]) > 20, 'a post at the mouth of the lock, x ' + x);
+      for (const n of ['lockPostL', 'lockPostR']) { const c = T.circles.find((q) => q.name === n); t.expect(await count([c.x - 5, c.y - 5, 16], [c.x + 5, c.y + 5, 24]) > 20, 'a post at the mouth of the lock, x ' + c.x); }   // W1-S2-03 moved them out to the flare (they were at x 218 and 267, y 700)
       for (const y of [480, 520, 560]) t.equal(await count([477, y - 3, 44], [479, y + 3, 60]), 0, 'no tie at ' + y);   // a tie's points are at its ends
       for (const y of [640, 720]) t.expect(await count([516.5, y - 2, 60], [519, y + 2, 70]) > 4, 'one at ' + y);
       const settle = async (lit) => { await t.game('setState', { features: { lockLit: lit } }); await t.page.waitForFunction((want) => { window.__game.step(1); return Math.abs(window.__game.hardwareInfo().lockLamps[0] - want) < 0.003; }, lit ? LOCK_LAMP.lit : LOCK_LAMP.standby, { timeout: 15000 }); };

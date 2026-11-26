@@ -1,10 +1,18 @@
 // Pipeline wave 2, batch W2-B08: core loop rules (W1-S2-02 a mode and a multiball at once; W1-S2-03 the shots' geometry).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, MODES, modeLeft, WIZARD } from '../src/js/sim/rules.js';
 import { buildLamps, lampStates, MYSTERY_PULSE, CALM } from '../src/js/sim/lamps.js';
+import { AIM } from '../src/js/sim/bot.js';
+import { createWorld, addBall, step as simStep } from '../src/js/sim/physics.js';
+import { aimWindows } from '../tools/shot-map.mjs';
 
 const T = compileTable(spec);
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const shot = async (t, name) => { const d = path.resolve(GAME, 'screenshots', 'w2-b08', t.viewport); fs.mkdirSync(d, { recursive: true }); await t.page.screenshot({ path: path.join(d, name + '.png') }); };
 const L = buildLamps();
 const MODE = Object.fromEntries(MODES.map((m, i) => [m.id, i]));
 
@@ -42,6 +50,9 @@ function stacked(mode, mb, seed) {
 const TIMES = Array.from({ length: 480 }, (_, i) => i / 120);
 const peak = (G, n, reduced = false) => Math.max(...TIMES.map((tt) => lampStates(G, L, tt, reduced)[n]));
 const least = (G, n, reduced = false) => Math.min(...TIMES.map((tt) => lampStates(G, L, tt, reduced)[n]));
+let aimCache = null;
+const aim = () => (aimCache ||= aimWindows());   // tools/shot-map.mjs --aim, measured on this table (a few seconds)
+const width = (w) => (w ? +(w[1] - w[0]).toFixed(2) : 0);
 
 export const tests = [
   // ---------------------------------------------------------------------------------------------- W1-S2-02
@@ -144,6 +155,67 @@ export const tests = [
       const side = await t.page.evaluate(() => document.querySelector('#modeline').textContent);
       t.expect(/Tower/.test(side) && /Arlington/.test(side), 'the side line names both: ' + side);
       await t.game('act', 'clock', null);
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W1-S2-03
+  {
+    name: 'W1-S2-03 the Arlington lock is a shot to aim at: from the cradle 0.03 wide on each flipper (it was 0.02), and now from the roll and a drop too; the orbit, Vapors and ramp windows are as they were',
+    node: true,
+    async run(t) {
+      const A = aim();
+      for (const side of ['L', 'R']) {
+        t.expect(width(A.cradle[side].lock) >= 0.03, side + ' cradle: lock ' + JSON.stringify(A.cradle[side].lock));
+        t.expect(width(A.roll[side].lock) >= 0.02, side + ' roll: lock ' + JSON.stringify(A.roll[side].lock));
+        t.expect(width(A.drop[side].lock) >= 0.04, side + ' drop: lock ' + JSON.stringify(A.drop[side].lock));
+      }
+      // what the finding says must not move
+      t.equal([A.cradle.R.orbit, A.roll.R.orbit], [[0.78, 0.9], [0.83, 0.91]], 'Central Avenue from the right flipper');
+      t.equal([A.roll.R.vapors, A.cradle.R.vapors], [[0.55, 0.59], [0.53, 0.57]], 'the Vapors from the right flipper');
+      t.equal(A.roll.L.ramp, [0.65, 0.7], 'the Mountain Tower ramp, rolling off the left flipper');
+    },
+  },
+  {
+    name: 'W1-S2-03 the bot aims with this table: every number in AIM is the middle of the window the shot map measures for that shot',
+    node: true,
+    async run(t) {
+      const A = aim(), want = {};
+      for (const mode of ['roll', 'cradle']) for (const side of ['L', 'R']) {
+        const o = {}, bh = {};
+        for (const [k, [a, b]] of Object.entries(A[mode][side])) { const v = +((a + b) / 2).toFixed(3); if (k.startsWith('bh')) bh[k.slice(2)] = v; else o[k] = v; }
+        (want[mode] ||= {})[side] = { ...o, bh };
+      }
+      const sorted = (o) => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v));
+      t.equal(sorted(AIM), sorted(want), 'AIM is the shot map');
+      t.equal([AIM.cradle.L.lock, AIM.cradle.R.lock, AIM.roll.L.lock, AIM.roll.R.lock].every((v) => v > 0), true, 'and it aims the lock from both flippers, rolling and cradled');
+    },
+  },
+  {
+    name: 'W1-S2-03 no ball rests in or behind the flared mouth of the lock: dropped all over it, still or drifting, each is off it in under 3 s',
+    node: true,
+    async run(t) {
+      let worst = 0, n = 0;
+      for (let x = 196; x <= 289; x += 3.1) for (let y = 700; y <= 750; y += 6.3) for (const vx of [0, 40, -40]) {
+        const w = createWorld(T);
+        if (T.segs.some((s) => { const ux = s.bx - s.ax, uy = s.by - s.ay, L2 = ux * ux + uy * uy, u = Math.max(0, Math.min(1, ((x - s.ax) * ux + (y - s.ay) * uy) / L2)); return Math.hypot(x - s.ax - ux * u, y - s.ay - uy * u) < s.r + 14; }) || T.circles.some((c) => Math.hypot(x - c.x, y - c.y) < c.r + 14)) continue;
+        const b = addBall(w, x, y, vx, 0); let rest = 0;
+        for (let k = 0; k < 120 * 4 && !b.held && b.y > 660; k++) { simStep(w); rest = Math.max(rest, b.still); }
+        n++; worst = Math.max(worst, rest);
+        t.expect(rest < 3, `at ${x.toFixed(1)}, ${y.toFixed(1)} (${vx}) a ball lay still ${rest.toFixed(2)} s`);
+      }
+      t.expect(n > 150, 'balls dropped: ' + n + ', longest still ' + worst.toFixed(2) + ' s');
+    },
+  },
+  {
+    name: 'W1-S2-03 in the game: the gold posts stand at the flared mouth of the lock and nothing stands in its lane',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true });
+      await t.game('newGame', { seed: 5 }); await t.game('pause'); await t.game('step', 241);
+      const count = (lo, hi) => t.game('solidPoints', lo, hi);
+      for (const n of ['lockPostL', 'lockPostR']) { const c = T.circles.find((q) => q.name === n); t.expect(await count([c.x - 5, c.y - 5, 16], [c.x + 5, c.y + 5, 24]) > 20, n + ' has its gold post at ' + c.x + ', ' + c.y); }
+      t.equal(await count([228, 706, -1], [257, 723, 26]), 0, 'nothing in the lock lane');
+      await shot(t, 'w1-s2-03-play');
+      await t.game('act', 'camera', { x: 242, y: 715, dist: 260, pitch: 0.6, yaw: 0 }); await t.waitFrames(3); await shot(t, 'w1-s2-03-close-lock');
     },
   },
 ];
