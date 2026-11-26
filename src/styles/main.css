@@ -159,6 +159,14 @@ kbd { font: 600 0.82em var(--font); background: var(--surface-2); color: var(--t
 .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 44px; }
 .form h3.sub { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid rgba(212, 175, 55, 0.28); font-family: var(--display); letter-spacing: 0.03em; }
 .form h3.sub:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+/* W5-S5-04: collapsible Keyboard/Gamepad disclosure on coarse-pointer hybrid devices */
+.disclosure { margin-top: 10px; border-top: 1px solid rgba(212, 175, 55, 0.28); padding-top: 6px; }
+.disclosure-sum { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 6px 8px; border-radius: 8px; cursor: pointer; list-style: none; font: 700 1.02em var(--display); color: var(--gold-2); letter-spacing: 0.03em; }
+.disclosure-sum::-webkit-details-marker { display: none; }
+.disclosure-sum::after { content: '▸'; color: var(--gold-2); font: 700 0.95em var(--font); margin-left: 8px; }
+.disclosure[open] > .disclosure-sum::after { content: '▾'; }
+.disclosure-sum:hover { background: rgba(212, 175, 55, 0.08); }
+.disclosure-body { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
 .keybtn { min-width: 9em; }
 .range-wrap { display: inline-flex; align-items: center; gap: 10px; flex: 0 1 56%; justify-content: flex-end; min-width: 0; }
 .range-wrap input[type=range] { width: min(170px, 100%); flex: 1 1 auto; min-width: 96px; }
@@ -173,7 +181,7 @@ input[type=range]::-webkit-slider-runnable-track { height: 8px; border-radius: 4
 input[type=range]::-moz-range-track { height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--gold) 0%, var(--gold) var(--pct, 0%), #231e38 var(--pct, 0%), #231e38 100%); border: 1px solid #5a4f80; }
 input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%; border: 2px solid #ffe7a0; background: radial-gradient(circle at 35% 30%, #ffe7a0, #d4af37 55%, #8a6414); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
 input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #ffe7a0; background: radial-gradient(circle at 35% 30%, #ffe7a0, #d4af37 55%, #8a6414); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
-select:focus-visible, input:focus-visible, .cols:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--bg); }
+select:focus-visible, input:focus-visible, .cols:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--bg); }
 .screen h2[tabindex="-1"]:focus { outline: none; }
 .screen h2[tabindex="-1"]:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 4px; border-radius: 4px; }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
@@ -451,16 +459,16 @@ body:not(.reduced) .btn.launch.coached { animation: coach-ring 1.1s ease-in-out 
   .btn, select, .mode-grid li, .bar, .chips li, .cal li { border-color: var(--gold-2); }
   .mode-grid li.played { border-color: #d6c4ff; }
   .mode-grid li.on { border-color: #ffffff; }
-  .btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible { outline: 3px solid #ffffff; outline-offset: 3px; box-shadow: 0 0 0 2px #000000; }
+  .btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid #ffffff; outline-offset: 3px; box-shadow: 0 0 0 2px #000000; }
 }
 @media (forced-colors: active) {
-  .btn, select, input, .screen, .mode-grid li, .dmd-frame, .bar, .chips li, .cal li, .callout, .toast, .coach, .run-badge {
+  .btn, select, input, .screen, .mode-grid li, .dmd-frame, .bar, .chips li, .cal li, .callout, .toast, .coach, .run-badge, .disclosure-sum {
     border: 2px solid ButtonText;
     forced-color-adjust: auto;
   }
   .btn.primary, .mode-grid li.won, .cal li.on { background: Highlight; color: HighlightText; border-color: Highlight; }
   .mode-grid li.on, .ini.on { border-color: Highlight; outline: 2px solid Highlight; }
-  .btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
+  .btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
   .mode-grid::before { background: ButtonText; }
   .mode-grid::after { border-color: ButtonText; background: Canvas; }
   .mode-grid.eb-done::after { background: Highlight; }

@@ -28,7 +28,8 @@ const MAX_DT = 0.1;   // longest real time one frame may simulate (a stall beyon
 
 const app = {
   settings: loadSettings(),
-  touch: matchMedia('(pointer: coarse)').matches,
+  // live pointer-coarseness check (not frozen at boot) so 2-in-1 / hybrid devices update cleanly (W5-S5-04)
+  get touch() { return matchMedia('(pointer: coarse)').matches; },
   sfx: (n) => sfx(n),
   scores: (balls = app.scoresBalls(), difficulty = app.scoresDiff()) => loadScores(balls, difficulty),
   // the table the High scores screen opens on: the length the player plays, unless they have only ever saved scores on the other table (an older save keeps its scores on the 3-ball one)
@@ -350,6 +351,7 @@ const input = createInput(tableEl, {
     if (cmd === 'back') this.action('pause', true, performance.now(), 'pad');
     else screens.navigate(cmd);
   },
+  menuScroll(dy) { if (screens.scrollMenu) screens.scrollMenu(dy); },
   wantsKeys(a, e) {
     if (screens.current && e && (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter')) {
       const act = document.activeElement;
@@ -790,9 +792,10 @@ function interpolated(alpha) {
 function frame(ts) {
   requestAnimationFrame(frame);
   frameNo++;
-  input.pollPad(ts);
-  let dt = Math.min(MAX_DT, (ts - lastNow) / 1000);
+  let dt = Math.min(MAX_DT, Math.max(0, (ts - lastNow) / 1000));
   lastNow = ts;
+  // W5-S5-04: poll gamepad after updating lastNow so simTimeFor(ts) lands on substep 0 of this frame (zero +1-frame lag)
+  input.pollPad(ts);
   if (slowUntil && ts > slowUntil) { timeScale = 1; slowUntil = 0; }
   const resting = demoResting(ts);
   const running = !paused && !resting && !(TEST && window.__game.paused);

@@ -68,7 +68,7 @@ export function createScreens(root, app) {
   const cleanups = [];   // observers/listeners torn down whenever a screen closes or switches
   const onClean = (fn) => cleanups.push(fn);
   const focusStack = [];   // trigger-focus restore stack across modal/submenu transitions (W5-S3-12)
-  const FOCUSABLE = 'button:not([disabled]), select:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
+  const FOCUSABLE = 'button:not([disabled]), select:not([disabled]), input:not([disabled]), summary, [href], [tabindex]:not([tabindex="-1"])';
   const isVisible = (n) => !!(n && !n.disabled && !n.closest('[hidden], [inert]') && n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
   const focusables = () => [...root.querySelectorAll(FOCUSABLE)].filter((n) => n.tabIndex >= 0 && isVisible(n));
   // W5-S3-12: Tab / Shift+Tab focus wrap inside #screens while any modal is open
@@ -108,7 +108,9 @@ export function createScreens(root, app) {
       sec.classList.toggle('fits', ok);
       sec.classList.toggle('at-end', ok || body.scrollTop + body.clientHeight >= body.scrollHeight - 2);
     };
-    if (window.ResizeObserver) { const ro = new ResizeObserver(sync); ro.observe(body); onClean(() => ro.disconnect()); }
+    let raf = 0;
+    const deferSync = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync(); }); };
+    if (window.ResizeObserver) { const ro = new ResizeObserver(deferSync); ro.observe(body); onClean(() => { ro.disconnect(); cancelAnimationFrame(raf); }); }
     body.addEventListener('scroll', sync, { passive: true });
     onClean(() => body.removeEventListener('scroll', sync));
     sync();
@@ -270,9 +272,12 @@ export function createScreens(root, app) {
       const s = app.settings;
       const pct = (val) => Math.round(Number(val) * 100) + '%';
       // the keyboard rows: each action shows its keys, and a press on the button waits for the key to use instead
-      const keyRows = () => `<h3 class="sub">Keys</h3>${REBIND.map((a) => `<div class="row"><span>${ACTION_NAME[a]}</span><button type="button" class="btn sm keybtn" data-act="${a}" aria-label="${ACTION_NAME[a]}: ${esc(keyList(a))}. Press to choose another key.">${esc(keyList(a))}</button></div>`).join('')}
+      const keyFields = () => `${REBIND.map((a) => `<div class="row"><span>${ACTION_NAME[a]}</span><button type="button" class="btn sm keybtn" data-act="${a}" aria-label="${ACTION_NAME[a]}: ${esc(keyList(a))}. Press to choose another key.">${esc(keyList(a))}</button></div>`).join('')}
           <div class="row"><span>Default keys</span><button type="button" id="s-keys-reset" class="btn sm">Reset keys</button></div>
           <p class="hint" id="s-keys-hint" aria-live="polite">Pick a key button, then press the new key. Esc cancels.</p>`;
+      const keyRows = () => (app.touch
+        ? `<details class="disclosure" id="s-keys-wrap"${customKeys() ? ' open' : ''}><summary class="disclosure-sum">Keyboard controls</summary><div class="disclosure-body">${keyFields()}</div></details>`
+        : `<h3 class="sub">Keys</h3>${keyFields()}`);
       const opt = (id, label, vals, cur, desc = '') => `<label class="row"><span>${label}</span><select id="${id}"${desc ? ` aria-describedby="${desc}"` : ''}>${vals.map(([v, t]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
       const rangeRow = (id, label, val) => `<label class="row"><span>${label}</span><span class="range-wrap"><input id="${id}" type="range" min="0" max="1" step="0.05" value="${val}" style="--pct:${pct(val)}" aria-valuetext="${pct(val)}"><output for="${id}" id="${id}-out" class="range-out">${pct(val)}</output></span></label>`;
       el(`<section class="screen dialog scroll-dialog settings-screen" role="dialog" aria-modal="true" aria-labelledby="s-h">
@@ -305,12 +310,14 @@ export function createScreens(root, app) {
           ${document.fullscreenEnabled ? '<div class="row"><span>Full screen</span><button type="button" id="s-full" class="btn sm" aria-pressed="' + !!document.fullscreenElement + '">' + (document.fullscreenElement ? 'Leave full screen' : 'Go full screen') + '</button></div>' : ''}
           <div class="row"><span>First-game tips</span><button type="button" id="s-tips" class="btn sm">Show tips again</button></div>
           <p class="hint" id="s-tips-hint" aria-live="polite">${s.tipsSeen ? '' : 'The tips will show on the next ball.'}</p>
-          ${app.touch ? '' : keyRows()}
+          ${keyRows()}
         </div>
         <div class="menu"><button type="button" id="b-back" class="btn primary">Done</button></div>
       </section>`);
       const sec = root.querySelector('.screen'), form = root.querySelector('.form');
-      bindScrollCue(sec, form);
+      const syncScroll = bindScrollCue(sec, form);
+      const keysWrap = root.querySelector('#s-keys-wrap');
+      if (keysWrap) keysWrap.addEventListener('toggle', syncScroll);
       const syncRange = (inp) => {
         const p = pct(inp.value);
         inp.style.setProperty('--pct', p);
@@ -364,13 +371,27 @@ export function createScreens(root, app) {
       on('#b-back', () => { read(); back === 'pause' ? S.pause() : S.title(); });
       if (focusSel) { const target = root.querySelector(focusSel); if (target) target.focus({ preventScroll: false }); }
     },
-    // the gamepad in a menu: up and down move between the controls, left and right change a list or a slider, A presses
+    // the gamepad in a menu: up and down move between controls, left and right switch tabs or change a list/slider, LB/RB and right stick scroll .cols/.form, A presses
     navigate(cmd) {
-      if (cmd === 'lb' || cmd === 'rb') return;
-      const all = [...root.querySelectorAll('button, select, input')].filter((n) => !n.disabled && n.getClientRects().length);
+      const body = root.querySelector('.cols, .form');
+      if (cmd === 'lb' || cmd === 'rb') {
+        if (body && body.scrollHeight > body.clientHeight + 1) body.scrollTop += (cmd === 'rb' ? 1 : -1) * Math.max(120, Math.round(body.clientHeight * 0.55));
+        return;
+      }
+      const all = [...root.querySelectorAll('button, select, input, summary')].filter((n) => !n.disabled && isVisible(n) && !(n.getAttribute('role') === 'tab' && n.getAttribute('aria-selected') === 'false'));
       if (!all.length) return;
       const at = all.indexOf(document.activeElement), a = all[at];
-      if (cmd === 'ok') { if (a && a.tagName === 'BUTTON') a.click(); else if (!a) all[0].focus({ preventScroll: true }); return; }
+      if (cmd === 'ok') { if (a && (a.tagName === 'BUTTON' || a.tagName === 'SUMMARY')) a.click(); else if (!a) all[0].focus({ preventScroll: true }); return; }
+      if ((cmd === 'left' || cmd === 'right') && a && a.getAttribute('role') === 'tab') {
+        const tl = a.closest('[role="tablist"]');
+        const tabs = tl ? [...tl.querySelectorAll('[role="tab"]')].filter(isVisible) : [];
+        if (tabs.length > 1) {
+          const idx = tabs.indexOf(a), next = tabs[(idx + (cmd === 'right' ? 1 : -1) + tabs.length) % tabs.length];
+          next.focus({ preventScroll: true });
+          next.click();
+          return;
+        }
+      }
       if ((cmd === 'left' || cmd === 'right') && a && (a.tagName === 'SELECT' || a.type === 'range')) {
         const d = cmd === 'left' ? -1 : 1;
         if (a.tagName === 'SELECT') { const i = Math.max(0, Math.min(a.options.length - 1, a.selectedIndex + d)); if (i !== a.selectedIndex) { a.selectedIndex = i; a.dispatchEvent(new Event('change', { bubbles: true })); } }
@@ -380,9 +401,23 @@ export function createScreens(root, app) {
       const d = cmd === 'up' || cmd === 'left' ? -1 : 1, n = all[(at < 0 ? (d > 0 ? 0 : all.length - 1) : (at + d + all.length) % all.length)];
       n.focus({ preventScroll: false });
     },
+    scrollMenu(dy) {
+      const body = root.querySelector('.cols, .form');
+      if (body && body.scrollHeight > body.clientHeight + 1) body.scrollTop += dy;
+    },
     help(back) {
       if (current === 'title' || current === 'pause') pushTrigger(current);
       current = 'help';
+      const kbRows = `
+              <tr><th>Left flipper</th><td>${keyList('flipL')}</td></tr>
+              <tr><th>Right flipper</th><td>${keyList('flipR')}</td></tr>
+              <tr><th>Plunger</th><td>Hold ${keyList('plunge')}, then release (longer = stronger). A quick tap launches.</td></tr>
+              <tr><th>Nudge</th><td>${keyList('nudgeL')} (left) · ${keyList('nudgeR')} (right) · ${keyList('nudgeU')}. Too many and the table tilts. Keys can be changed in Settings.</td></tr>
+              <tr><th>Pause</th><td>Esc · P · the menu button</td></tr>
+              <tr><th>Mouse</th><td>Click the lower left or right half of the table to flip; click the top strip or middle-click to nudge.</td></tr>
+              <tr><th>Gamepad</th><td>Bumpers or triggers flip, A plunges, Y or a flick of the stick nudges, Start pauses. In menus the D-pad moves, Left/Right switches tabs, LB/RB or right stick scrolls, A presses, B goes back.</td></tr>
+              <tr><th>Mute</th><td>M · the speaker button</td></tr>
+              <tr><th>Tip</th><td>On Windows, Z and / work best: while one Shift is held, Windows hides the other Shift's release.</td></tr>`;
       el(`<section class="screen dialog wide" data-tab="a" role="dialog" aria-modal="true" aria-labelledby="h-h">
         <h2 id="h-h">How to play</h2>
         <p class="goal-line"><b>Goal.</b> ${GOAL_LINE}</p>
@@ -395,21 +430,13 @@ export function createScreens(root, app) {
             <div class="hp hp-a" id="hp-a" role="tabpanel" aria-labelledby="ht-a">
             <h3>Controls</h3>
             <table class="keys"><tbody>${app.touch ? `
-              <tr><th>Flippers</th><td>Tap and hold the left or right half of the table</td></tr>
+              <tr><th>Flippers</th><td>Tap and hold the lower left or right half of the table</td></tr>
               <tr><th>Plunger</th><td>Hold Launch, then let go (longer = stronger). A quick tap launches.</td></tr>
-              <tr><th>Nudge</th><td>Tap two fingers together on one side. Too many and the table tilts.</td></tr>
+              <tr><th>Nudge</th><td>Tap the top strip (left, middle or right), or tap two fingers together on one side. Too many and the table tilts.</td></tr>
               <tr><th>Pause</th><td>The ☰ button</td></tr>
-              <tr><th>Mute</th><td>The speaker button</td></tr>` : `
-              <tr><th>Left flipper</th><td>${keyList('flipL')}</td></tr>
-              <tr><th>Right flipper</th><td>${keyList('flipR')}</td></tr>
-              <tr><th>Plunger</th><td>Hold ${keyList('plunge')}, then release (longer = stronger). A quick tap launches.</td></tr>
-              <tr><th>Nudge</th><td>${keyList('nudgeL')} (left) · ${keyList('nudgeR')} (right) · ${keyList('nudgeU')}. Too many and the table tilts. Keys can be changed in Settings.</td></tr>
-              <tr><th>Pause</th><td>Esc · P · the menu button</td></tr>
-              <tr><th>Mouse</th><td>Click the left or right half of the table to flip.</td></tr>
-              <tr><th>Gamepad</th><td>Bumpers or triggers flip, A plunges, Y or a flick of the stick nudges, Start pauses. In menus the D-pad moves, A presses, B goes back.</td></tr>
-              <tr><th>Mute</th><td>M · the speaker button</td></tr>
-              <tr><th>Tip</th><td>On Windows, Z and / work best: while one Shift is held, Windows hides the other Shift's release.</td></tr>`}
+              <tr><th>Mute</th><td>The speaker button</td></tr>` : kbRows}
             </tbody></table>
+            ${app.touch ? `<details class="disclosure" id="h-kb-wrap"><summary class="disclosure-sum">Keyboard, mouse &amp; gamepad</summary><div class="disclosure-body"><table class="keys"><tbody>${kbRows}</tbody></table></div></details>` : ''}
             </div>
             <div class="hp hp-b">
             <h3>The table</h3>
@@ -453,6 +480,8 @@ export function createScreens(root, app) {
       const sec = root.querySelector('.screen'), tabs = [...root.querySelectorAll('.help-tabs [role=tab]')], aboutBtn = root.querySelector('#b-about'), body = root.querySelector('.cols');
       // 'Scroll for more' is only said when there is more: a section that fits has nothing under it
       const fits = bindScrollCue(sec, body);
+      const kbWrap = root.querySelector('#h-kb-wrap');
+      if (kbWrap) kbWrap.addEventListener('toggle', fits);
       const showTab = (id, focus = false) => {
         sec.dataset.tab = id;
         for (const b of tabs) { const on = b.dataset.tab === id; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; b.classList.toggle('primary', on); if (on && focus) b.focus(); }
