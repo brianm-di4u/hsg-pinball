@@ -27,9 +27,10 @@ const TIERS = {
 // instead, `metalness`, its colour lifted `lift` in lightness (sRGB) toward its own light silver or brass. Every other tier keeps the metals as built.
 export const LOW_METAL = { at: 0.5, metalness: 0.3, lift: 0.14, max: 0.9 };
 // The inserts' brightness rides in their instance colour, drawn without tone mapping: with bloom (High, Medium) a lit insert is HDR,
-// `floor` + v * `shot` (or `row` for the Row's inserts and the wizard star) and the bloom spreads it; without bloom (Low) the frame is 8-bit
+// `floor` + v * `shot` (`row` for the Row's inserts, `wizard` for its star) and the bloom spreads it; without bloom (Low) the frame is 8-bit
 // and anything over 1 clips, so an idle and a lit arrow looked alike there. Without bloom the gain is `ldr`: idle to lit, all under 1.
-export const LAMP_GAIN = { floor: 0.1, shot: 2.9, row: 1.5, ldr: [0.08, 0.95] };
+// W2-S1-01: a lit Row insert is 1.8 (1.5 before), so a house that is done reads beside its own windows; an idle arrow (lamps.js IDLE_ARROW) is 0.45.
+export const LAMP_GAIN = { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0.08, 0.95] };
 
 // The quality governor (S6-08): it watches the frame time and steps the tier down when the median of the last 60 frames is slow
 // (twice running), and says so when even Low is too slow. It now also steps back up: when the frames have held at 18 ms or
@@ -1070,7 +1071,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       // lamps
       lamps.forEach((l, i) => {
         const v = lampOn[l.name] || 0, li = lampInst[i];
-        const LG = LAMP_GAIN, gain = !Q.bloom ? LG.ldr[0] + v * (LG.ldr[1] - LG.ldr[0]) : LG.floor + v * (l.group === 'row' || l.name === 'wizard' ? LG.row : LG.shot);   // target inserts sit under their name plates: kept below bloom clip
+        const LG = LAMP_GAIN, gain = !Q.bloom ? LG.ldr[0] + v * (LG.ldr[1] - LG.ldr[0]) : LG.floor + v * (l.group === 'row' ? LG.row : l.name === 'wizard' ? LG.wizard : LG.shot);   // target inserts sit under their name plates: kept below bloom clip
         li.mesh.setColorAt(li.k, tmpC.copy(lampBase[i]).multiplyScalar(gain));
         halos.setColorAt(i, tmpC.copy(lampBase[i]).multiplyScalar(v * (l.group === 'spa' ? 0.75 : 0.2)));
       });

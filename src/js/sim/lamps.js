@@ -60,6 +60,9 @@ export const KICK = 0.6;
 // Reduced motion: nothing blinks or sweeps. A lamp that would blink is steady at full, one with nothing to say sits at `idle`. Where a
 // blink was all that set "the one now" apart from "already done", the done one steps back (`won`, `done`) or the next one waits at `next`.
 export const CALM = { idle: 0.12, next: 0.5, won: 0.5, done: 0.25 };
+// An idle shot arrow (W2-S1-01): every shot stays readable at this floor, the same in both motions. It was 0.35 in full motion, which the
+// 3D table drew at 1.1 (HDR), just under the bloom, so five idle arrows competed with the lit ones and the Row's inserts.
+export const IDLE_ARROW = CALM.idle;
 
 // A light show in play (W2-P-N05) is a flourish under the live inserts: for SHOW_SECS (rules.js) the pattern sweeps, at `max` at most, over
 // the groups that name neither a shot to make nor an award. Every insert the rules light is never dimmer than without the show, and a lit
@@ -133,8 +136,7 @@ function liveStates(G, lamps, t, reduced, hold = false) {
     const P = MYSTERY_PULSE;
     lift('arrowVapors', f.wizardLit || f.grandSoakLit || f.ebLit ? fast : reduced ? P.calm : hold ? P.hi : P.lo + (P.hi - P.lo) * (0.5 + 0.5 * Math.sin(t * 2 * Math.PI * P.hz)));
   }
-  if (!m && !mb && !out.arrowRamp) set('arrowRamp', 0.25);
-  for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock']) if (out[n] < 0.35) out[n] = reduced ? CALM.idle : 0.35;   // every shot stays readable
+  for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock']) if (out[n] < IDLE_ARROW) out[n] = IDLE_ARROW;   // every shot stays readable (the open-play ramp's 0.25 is gone: the 0.35 floor hid it, and it would now stand over the other idle shots)
   // progress
   for (let i = 0; i < 3; i++) set('tower' + i, i < f.towerLevel ? 1 : i === f.towerLevel ? ((f.ramps % 3) ? slow * 0.6 : 0) : 0);
   for (let i = 0; i < 3; i++) set('lockLamp' + i, i < f.locks ? 1 : (i < f.locks + (f.locksLit ?? (f.lockLit ? 1 : 0))) ? (reduced ? CALM.next : slow) : 0);

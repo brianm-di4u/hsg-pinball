@@ -4,10 +4,32 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compileTable } from '../src/js/sim/table.js';
+import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
+import { createGame, newGame, tick, api, MODES } from '../src/js/sim/rules.js';
+import { buildLamps, lampStates, IDLE_ARROW, CALM } from '../src/js/sim/lamps.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = process.env.B13_TAG || 'after';
 const shot = async (t, name) => { const d = path.resolve(GAME, 'screenshots', 'w2-b13', t.viewport); fs.mkdirSync(d, { recursive: true }); await t.page.screenshot({ path: path.join(d, name + '-' + TAG + '.png') }); };
+
+const T = compileTable(spec);
+const L = buildLamps();
+const ARROWS = ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock'];
+const MODE = Object.fromEntries(MODES.map((m, i) => [m.id, i]));
+// a game in play with its one ball held still mid-table, so nothing drains while the rules are driven by hand
+function inPlay(seed = 11) {
+  const G = createGame(T, { seed });
+  newGame(G, { balls: 3, seed });
+  Object.assign(G.w.balls[0], { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: 0 } });
+  Object.assign(G.ball, { inLane: false, launched: true, saveUntil: 0 });
+  G.cues.length = 0; G.lampShow = null;
+  return G;
+}
+const run = (G, secs) => { for (let i = 0; i < Math.round(secs * 120); i++) tick(G); };
+const TIMES = Array.from({ length: 480 }, (_, i) => i / 120);
+const least = (G, n, reduced = false) => Math.min(...TIMES.map((tt) => lampStates(G, L, tt, reduced)[n]));
+const peak = (G, n, reduced = false) => Math.max(...TIMES.map((tt) => lampStates(G, L, tt, reduced)[n]));
 
 // a game in the page held still, its ball waiting in the shooter lane (a loose one would drain), the opening over
 async function still(t, seed = 5) {
@@ -55,6 +77,43 @@ export const tests = [
       await t.game('act', 'tier', 'high'); await t.waitFrames(4);
       d = await levels();
       t.expect(d.arrowLock > 2, 'with bloom the lit arrow is HDR as before: ' + d.arrowLock);
+      await t.game('act', 'tier', s0.tier); await t.waitFrames(4);
+    },
+  },
+  // ------------------------------------------------------------------------------------------------------ W2-S1-01
+  {
+    name: 'W2-S1-01 an idle shot arrow sits at 0.12 in both motions (it was 0.35 in full motion), and a lit one still reaches 1',
+    node: true,
+    async run(t) {
+      t.equal(IDLE_ARROW, 0.12, 'the floor is 0.12, the level reduced motion already used');
+      let G = inPlay(); G.lampShow = null;
+      const idle = ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowLock'];
+      for (const reduced of [false, true]) t.equal(idle.map((n) => least(G, n, reduced)), [0.12, 0.12, 0.12, 0.12], (reduced ? 'reduced' : 'full') + ' motion, open play: the idle shots at the floor');
+      t.expect(idle.every((n) => peak(G, n) === 0.12), 'and no idle shot rises over it in full motion (the open-play ramp no longer stands at 0.25)');
+      t.equal(peak(G, 'arrowVapors'), 1, 'the Vapors, which serves the next mode, blinks to 1 as before');
+      G = inPlay(); G.f.lockLit = true;
+      t.equal([peak(G, 'arrowLock'), least(G, 'arrowLock')], [1, 0.2], 'a lit lock blinks 1 to 0.2: over the idle floor at both ends');
+      G = inPlay(); api.startMode(G, MODE.derby); run(G, 2.4); G.lampShow = null;
+      t.equal(['arrowRamp', 'arrowOrbit', 'arrowReserve'].map((n) => peak(G, n)), [1, 1, 1], 'Derby: its three shots reach 1');
+      t.equal(least(G, 'arrowLock'), 0.12, 'and the shot it does not want rests at the floor');
+    },
+  },
+  {
+    name: 'W2-S1-01 in 3D an idle arrow is drawn under 0.5 (clear of the bloom), a lit one at 3, and a lit Row insert at 1.9 (1.6 before)',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      await t.game('act', 'tier', s0.tier === 'low' ? 'medium' : s0.tier); await t.waitFrames(4);
+      await t.game('setState', { features: { lockLit: true, row: [1, 0, 0, 0, 0, 0, 0, 0] } });
+      const d = await t.page.evaluate((ns) => { const g = window.__game; g.act('clock', 600400); g.step(0); return Object.fromEntries(ns.map((n) => [n, g.act('lampLevel', n)])); }, [...ARROWS, 'bh' + BATHHOUSES[0], 'bh' + BATHHOUSES[1]]);
+      t.expect(d.arrowOrbit < 0.5 && d.arrowReserve < 0.5, 'idle arrows drawn under 0.5: ' + d.arrowOrbit.toFixed(3) + ', ' + d.arrowReserve.toFixed(3));
+      t.expect(d.arrowLock > 2.9, 'the lit lock arrow at 3: ' + d.arrowLock.toFixed(3));
+      const row = d['bh' + BATHHOUSES[0]];
+      t.expect(row > 1.85 && row < 1.95, 'a lit Row insert at 1.9: ' + row.toFixed(3));
+      t.expect(d['bh' + BATHHOUSES[1]] < 0.11, 'an unhit one dark (CD-WF2-07): ' + d['bh' + BATHHOUSES[1]].toFixed(3));
+      await t.game('act', 'tier', 'low'); await t.waitFrames(4);
+      const low = await t.page.evaluate(() => { const g = window.__game; g.act('clock', 600400); g.step(0); return [g.act('lampLevel', 'arrowOrbit'), g.act('lampLevel', 'arrowLock')]; });
+      t.expect(low[1] >= 4 * low[0], 'on Low the lit arrow is over four times an idle one: ' + low.map((v) => v.toFixed(3)).join(' against '));
       await t.game('act', 'tier', s0.tier); await t.waitFrames(4);
     },
   },
