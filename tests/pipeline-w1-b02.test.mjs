@@ -43,6 +43,8 @@ const header = (t) => t.page.evaluate(() => {
 });
 // where the top of the field is on screen: a ball riding under the arch, drawn in the view that is up
 const archLine = (t) => t.page.evaluate(() => { const g = window.__game, b = document.querySelector('#table').getBoundingClientRect(), out = []; for (let x = 30; x <= 498; x += 6) { const p = g.viewScreen(x, 830 + Math.sqrt(254 * 254 - (x - 264) ** 2) - 4 - 13.5); out.push([b.left + p[0], b.top + p[1]]); } return out; });
+// ruling 38: after a viewport change, wait until the page has refitted the flat view to it (its canvas is the table's new size), never for a time
+const refitted = (t, w, h) => t.page.waitForFunction(([w, h]) => { const c = document.querySelector('#c2d'), b = document.querySelector('#table').getBoundingClientRect(), r = Math.min(window.devicePixelRatio || 1, 2); return innerWidth === w && innerHeight === h && b.width > 0 && c.width === Math.round(b.width * r) && c.height === Math.round(b.height * r); }, [w, h], { timeout: 10000 });
 const covers = (r, pts, pad = 2) => pts.some(([x, y]) => x > r.l - pad && x < r.r + pad && y > r.t - pad && y < r.b + pad);
 const overlap = (a, b) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
 
@@ -250,6 +252,7 @@ export const tests = [
       await t.game('act', 'tier', '2d');
       for (const [w, hh] of [[320, 568], [390, 844], [820, 1180]]) {
         await t.page.setViewportSize({ width: w, height: hh });
+        await refitted(t, w, hh);
         await still(t);
         await t.page.evaluate(() => { const g = window.__game; g.setState({ player: { score: 1234567890 } }); g.step(1); });
         const h = await header(t), arch = await archLine(t);
