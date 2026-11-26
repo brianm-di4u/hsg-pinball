@@ -395,13 +395,13 @@ export const artTests = [
       await t.waitIdle(30000);   // the 3D table is built behind the title now
       const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
       let m = await t.game('modeInfo');
-      t.equal(Object.keys(m.art).sort(), ['coaster', 'derby', 'raid', 'tub', 'valley'], 'five paintings are in: derby, raid, tubs, coaster and the Vapors');
+      t.equal(Object.keys(m.art).sort(), ['coaster', 'derby', 'raid', 'soak', 'tower', 'tub', 'valley'], 'seven paintings are in: soak, derby, raid, tower, tubs, coaster and the Valley (W1-S1-11)');
       t.expect(Object.values(m.art).every((a) => a === 0), 'none shows before a mode');
       await t.game('act', 'placeBall', 254, 120, 0, 0);
       await t.waitFrames(6);
       await noShow(t);
       const before = await zonePixels(t);
-      const MODE = { derby: 1, raid: 2, tub: 4, coaster: 5 };
+      const MODE = { soak: 0, derby: 1, raid: 2, tower: 3, tub: 4, coaster: 5 };
       for (const [id, idx] of Object.entries(MODE)) {
         await t.game('act', 'mode', idx);
         await settleArt(t, id, true);
@@ -415,14 +415,15 @@ export const artTests = [
         await t.game('act', 'endMode', false);
         await settleArt(t, id, false);
       }
-      await t.game('act', 'mode', 0); await t.waitFrames(30); await noShow(t);
-      m = await t.game('modeInfo'); t.expect(Object.values(m.art).every((a) => a < 0.02), 'the Soak mode has no painting of its own (the bathhouse lamps carry it)');
-      const soak = await leastChanged(t, before);
-      t.expect(soak < 0.15, 'and with no painting the playfield is itself again between the flashes of the light show (least changed ' + (100 * soak).toFixed(0) + '%), so the check above is the painting and not the lamps');
-      await t.game('act', 'endMode', false);
+      await t.waitFrames(10); await noShow(t);
+      m = await t.game('modeInfo'); t.expect(Object.values(m.art).every((a) => a < 0.02), 'with no mode running no mode painting shows');
+      const idle = await leastChanged(t, before);
+      t.expect(idle < 0.15, 'and with no painting the playfield is itself again between the flashes of the light show (least changed ' + (100 * idle).toFixed(0) + '%), so the check above is the painting and not the lamps');
+      await t.game('act', 'multiball', 'soak'); await settleArt(t, 'soak', true);
+      m = await t.game('modeInfo'); t.expect(m.art.soak > 0.97, 'Grand Soak brings in the Bathhouse Row painting');
       await t.game('act', 'multiball', 'valley'); await settleArt(t, 'valley', true);
       await t.shot('S4-02-wizard-vapors');
-      m = await t.game('modeInfo'); t.expect(m.art.valley > 0.97, 'the wizard mode brings in the Vapors painting');
+      m = await t.game('modeInfo'); t.expect(m.art.valley > 0.97, 'the wizard mode brings in the mountain painting');
     },
   },
   {

@@ -1,10 +1,17 @@
 // Pipeline wave 2, batch W2-B12: mechanics/tone unity & visual parity (W1-S5-02, W1-S5-01, W1-S1-11, W1-S5-03).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, WIZARD, MODES, SOAK } from '../src/js/sim/rules.js';
 import { buildLamps, lampStates, CALM } from '../src/js/sim/lamps.js';
 import { AMBIENCE_FOR, SCENES } from '../src/js/ui/music.js';
+import { MODE_ART } from '../src/js/gfx/view3d.js';
 import { TICK } from '../src/js/sim/physics.js';
+
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const shot = async (t, name) => { const d = path.resolve(GAME, 'screenshots', 'w2-b12', t.viewport); fs.mkdirSync(d, { recursive: true }); await t.page.screenshot({ path: path.join(d, name + '.png') }); };
 
 const T = compileTable(spec);
 const L = buildLamps();
@@ -185,6 +192,46 @@ export const tests = [
       await t.game('act', 'mode', 5); await t.game('step', 4);   // Coaster Hill
       s = await t.state();
       t.equal(s.audio.ambience, 'coaster', 'Coaster Hill activates coaster ambience live');
+    },
+  },
+  // ------------------------------------------------------------------------------------------------------ W1-S1-11
+  {
+    name: 'W1-S1-11 MODE_ART.map maps valley and tower to palm-free pf-mountain, soak to pf-row, and removes pf-vapors',
+    node: true,
+    async run(t) {
+      t.equal(MODE_ART.map.valley, 'pf-mountain', 'valley uses palm-free pf-mountain (CD-WF1-07)');
+      t.equal(MODE_ART.map.tower, 'pf-mountain', 'tower uses bundled pf-mountain (OQ-WF1-02)');
+      t.equal(MODE_ART.map.soak, 'pf-row', 'soak uses bundled pf-row (OQ-WF1-02)');
+      t.expect(!Object.values(MODE_ART.map).includes('pf-vapors'), 'pf-vapors (with palm trees) is not referenced in MODE_ART.map');
+    },
+  },
+  {
+    name: 'W1-S1-11 in 3D: Valley, Tower, Bathhouse Soak and Grand Soak each fade in their remapped art (pf-mountain / pf-row)',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'reduced', tipsSeen: true });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause'); await t.game('step', 10);
+      t.equal((await t.state()).view, '3d', '3D view active');
+      await t.game('act', 'mode', 0); await t.waitFrames(4);
+      let m = await t.game('modeInfo');
+      t.expect(m.art.soak > 0.95, 'Bathhouse Soak fades in pf-row: ' + m.art.soak);
+      await shot(t, 'w1-s1-11-soak');
+      await t.game('act', 'endMode', false);
+      await t.game('act', 'mode', 3); await t.waitFrames(4);
+      m = await t.game('modeInfo');
+      t.expect(m.art.tower > 0.95, 'Tower Climb fades in pf-mountain: ' + m.art.tower);
+      await shot(t, 'w1-s1-11-tower');
+      await t.game('act', 'endMode', false);
+      await t.game('act', 'multiball', 'soak'); await t.waitFrames(4);
+      m = await t.game('modeInfo');
+      t.expect(m.art.soak > 0.95, 'Grand Soak multiball fades in pf-row: ' + m.art.soak);
+      await shot(t, 'w1-s1-11-grand-soak');
+      await t.game('act', 'multiball', 'valley'); await t.waitFrames(4);
+      m = await t.game('modeInfo');
+      t.expect(m.art.valley > 0.95, 'Valley of the Vapors wizard mode fades in palm-free pf-mountain: ' + m.art.valley);
+      await shot(t, 'w1-s1-11-valley');
     },
   },
 ];

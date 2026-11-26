@@ -20,7 +20,7 @@ function webpSize(b) {
   return [1 + b.readUIntLE(24, 3), 1 + b.readUIntLE(27, 3)];
 }
 const art = () => JSON.parse(/window\.__PB_ART = (\{.*\});/.exec(read('assets', 'art.js'))[1]);
-const USED = ['pf-full', ...Object.values(MODE_ART.map)];   // what the 3D table draws
+const USED = [...new Set(['pf-full', ...Object.values(MODE_ART.map)])];   // what the 3D table draws (deduplicated: tower & valley share pf-mountain after W1-S1-11)
 
 /** Which of art.js's pictures the page has decoded as an image, and how often. */
 const countImages = () => {
@@ -37,7 +37,7 @@ export const artTests = [
       const pack = art(), items = JSON.parse(read('art-src', 'art.json')).items, kb = fs.statSync(path.join(GAME, 'assets', 'art.js')).size / 1024;
       t.log(`art.js ${kb.toFixed(0)} KB`);
       t.expect(kb <= 0.85 * 1024, `assets/art.js is ${kb.toFixed(0)} KB, under 870`);
-      t.equal(Object.keys(pack).sort(), ['backglass', 'pf-mountain', 'pf-row', ...USED].sort(), 'what it holds: what the table draws, the backglass, and the two the modes are to get (OQ-WF1-02)');
+      t.equal(Object.keys(pack).sort(), ['backglass', 'pf-vapors', ...USED].sort(), 'what it holds: what the table draws, the backglass, and archived pf-vapors (W1-S1-11 mapped tower/valley to pf-mountain and soak to pf-row)');
       for (const n of ['pf-mountain', 'pf-row']) {
         const b = Buffer.from(pack[n].split(',')[1], 'base64');
         t.equal(webpSize(b), [512, 512], n); t.expect(b.length <= 41 * 1024, `${n}: ${b.length} bytes`);
@@ -74,7 +74,7 @@ export const artTests = [
       t.equal((await t.state()).view, '3d', 'the 3D table');
       const n = await decoded(t);
       for (const k of USED) t.expect(n[k] >= 1, `${k} is decoded: ${n[k]}`);
-      for (const k of ['pf-mountain', 'pf-row', 'backglass']) t.equal(n[k], 0, k + ' is not');
+      for (const k of ['pf-vapors', 'backglass']) t.equal(n[k], 0, k + ' is not');
       await shot(t, 'w3-s4-02-table');
     },
   },

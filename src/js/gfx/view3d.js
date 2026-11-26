@@ -91,7 +91,7 @@ export const NAME_FLASH = { inS: 0.08, holdS: 0.9, outS: 0.4, px: 15, lift: 105,
 // drawn under the lettering and the lamps), the Mountain Tower grows with its level and the Arlington's windows light one
 // by one with each lock. The paintings and the models are the ones the game already ships. Reverse any of it here.
 export const MODE_ART = {
-  map: { derby: 'pf-derby', raid: 'pf-raid', tub: 'pf-tub', coaster: 'pf-coaster', valley: 'pf-vapors' },   // mode id (or 'valley', the wizard) to painting
+  map: { soak: 'pf-row', derby: 'pf-derby', raid: 'pf-raid', tower: 'pf-mountain', tub: 'pf-tub', coaster: 'pf-coaster', valley: 'pf-mountain' },   // W1-S1-11 (CD-WF1-07, OQ-WF1-02): palm-free pf-mountain for valley/tower, pf-row for soak/Grand Soak
   at: [254, 345], size: 300,   // where it lies on the table (mm) and how wide
   opacity: 0.5, fadeS: 0.9,    // how strong it gets, and how long a fade takes
   towerDeck: [0.82, 0.88, 0.94, 1],                               // the size of the tower's deck, by level 0 to 3 (its mast rises a section a level: towerDrops)
@@ -133,7 +133,7 @@ function softwareGL(renderer) {
 async function loadPacks() {
   const art = {};
   const src = window.__PB_ART || {};
-  const decode = (keys) => Promise.all(keys.filter((k) => src[k]).map((k) => new Promise((res) => {
+  const decode = (keys) => Promise.all([...new Set(keys)].filter((k) => src[k] && !art[k]).map((k) => new Promise((res) => {
     const img = new Image(); img.onload = () => { art[k] = img; res(); }; img.onerror = () => res(); img.src = src[k];
   })));
   await decode(['pf-full', ...Object.values(MODE_ART.map)]);   // only the paintings this view draws
@@ -255,15 +255,18 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const lblMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: lblTex, transparent: true, depthWrite: false }));
   lblMesh.rotation.x = -Math.PI / 2; lblMesh.position.y = 0.22; lblMesh.renderOrder = 0.5; lblMesh.visible = false;
   scene.add(lblMesh);
-  // the mode paintings: one feathered plane each, all fading toward their own target
-  const artPlanes = {};
+  // the mode paintings: one feathered plane each, sharing a canvas texture when two modes use the same painting
+  const artPlanes = {}, artTex = {};
   for (const [id, key] of Object.entries(MODE_ART.map)) {
     const img = packs.art[key]; if (!img) continue;
-    const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
-    g.drawImage(img, 0, 0, 256, 256); g.globalCompositeOperation = 'destination-in';
-    const m = g.createRadialGradient(128, 128, 40, 128, 128, 136); m.addColorStop(0, 'rgba(0,0,0,1)'); m.addColorStop(0.55, 'rgba(0,0,0,0.9)'); m.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = m; g.fillRect(0, 0, 256, 256);
-    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    let tex = artTex[key];
+    if (!tex) {
+      const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+      g.drawImage(img, 0, 0, 256, 256); g.globalCompositeOperation = 'destination-in';
+      const m = g.createRadialGradient(128, 128, 40, 128, 128, 136); m.addColorStop(0, 'rgba(0,0,0,1)'); m.addColorStop(0.55, 'rgba(0,0,0,0.9)'); m.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = m; g.fillRect(0, 0, 256, 256);
+      tex = artTex[key] = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    }
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(MODE_ART.size, MODE_ART.size), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0, depthWrite: false }));
     plane.rotation.x = -Math.PI / 2; plane.position.copy(P(MODE_ART.at[0], MODE_ART.at[1], 0.2)); plane.renderOrder = -0.5; plane.visible = false;
     scene.add(plane); artPlanes[id] = { plane, a: 0 };
@@ -1140,7 +1143,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       scene.environmentIntensity = 0.32 * moodScale;   // the room reflections dim with the lights
       // camera shake (nudge, tilt, a small kick on bumper hits); none with reduced motion
       // mode art, the tower and the Arlington's windows
-      { const want = G.mb && G.mb.kind === 'valley' && !G.mb.cooldown ? 'valley' : G.mode ? G.mode.id : '', k = o.reduced ? 1 : Math.min(1, dt / MODE_ART.fadeS), ke = o.reduced ? 1 : Math.min(1, dt / MODE_ART.easeS);
+      { const want = G.mb && !G.mb.cooldown ? (G.mb.kind === 'valley' ? 'valley' : G.mb.kind === 'soak' ? 'soak' : G.mode ? G.mode.id : '') : G.mode ? G.mode.id : '', k = o.reduced ? 1 : Math.min(1, dt / MODE_ART.fadeS), ke = o.reduced ? 1 : Math.min(1, dt / MODE_ART.easeS);
         for (const [id, e] of Object.entries(artPlanes)) { const goal = id === want && !o.demo ? 1 : 0; e.a += Math.max(-k, Math.min(k, goal - e.a)); e.plane.visible = e.a > 0.004; e.plane.material.opacity = e.a * MODE_ART.opacity; }
         const lvl = Math.max(0, Math.min(3, (G.f && G.f.towerLevel) || 0)), f = G.f || {};
         prog.tower += (lvl - prog.tower) * ke;
