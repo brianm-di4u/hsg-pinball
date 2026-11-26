@@ -37,7 +37,7 @@ export const artTests = [
       const pack = art(), items = JSON.parse(read('art-src', 'art.json')).items, kb = fs.statSync(path.join(GAME, 'assets', 'art.js')).size / 1024;
       t.log(`art.js ${kb.toFixed(0)} KB`);
       t.expect(kb <= 0.85 * 1024, `assets/art.js is ${kb.toFixed(0)} KB, under 870`);
-      t.equal(Object.keys(pack).sort(), ['backglass', 'pf-vapors', ...USED].sort(), 'what it holds: what the table draws, the backglass, and archived pf-vapors (W1-S1-11 mapped tower/valley to pf-mountain and soak to pf-row)');
+      t.equal(Object.keys(pack).sort(), ['backglass', ...USED].sort(), 'what it holds: what the table draws and the backglass (W1-S1-11 mapped tower/valley to pf-mountain and soak to pf-row; ruling 41 took the undrawn pf-vapors out)');
       for (const n of ['pf-mountain', 'pf-row']) {
         const b = Buffer.from(pack[n].split(',')[1], 'base64');
         t.equal(webpSize(b), [512, 512], n); t.expect(b.length <= 41 * 1024, `${n}: ${b.length} bytes`);
@@ -45,8 +45,11 @@ export const artTests = [
       }
       const full = { backglass: [768, 1152], 'pf-full': [640, 1349], 'pf-mountain': [1536, 1024], 'pf-promenade': [1280, 853], 'pf-row': [1024, 683] };
       for (const [n, size] of Object.entries(full)) t.equal(webpSize(fs.readFileSync(path.join(GAME, 'art-src', 'packed', n + '.webp'))), size, n + ': its archive is still the whole painting');
-      for (const i of items) t.expect(i.name !== 'pf-promenade', 'pf-promenade is not packed');
-      t.expect(!/pf-promenade/.test(read('index.html')), 'and nothing in the game asks for it');
+      for (const n of ['pf-promenade', 'pf-vapors']) {
+        for (const i of items) t.expect(i.name !== n, n + ' is not packed');
+        t.expect(!read('index.html').includes(n), 'and nothing in the game asks for ' + n);
+      }
+      t.equal(webpSize(fs.readFileSync(path.join(GAME, 'art-src', 'packed', 'pf-vapors.webp'))), [256, 256], 'pf-vapors (CD-WF1-07\'s palms): its archive is the picture as it shipped');
     },
   },
   {
@@ -74,7 +77,8 @@ export const artTests = [
       t.equal((await t.state()).view, '3d', 'the 3D table');
       const n = await decoded(t);
       for (const k of USED) t.expect(n[k] >= 1, `${k} is decoded: ${n[k]}`);
-      for (const k of ['pf-vapors', 'backglass']) t.equal(n[k], 0, k + ' is not');
+      t.equal(n.backglass, 0, 'backglass is not');
+      t.expect(!('pf-vapors' in n), 'and pf-vapors is not in the pack at all (ruling 41)');
       await shot(t, 'w3-s4-02-table');
     },
   },
