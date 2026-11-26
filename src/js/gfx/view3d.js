@@ -7,7 +7,7 @@ import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE } from './playf
 import { allLabels, labelScale } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
-import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP } from './hardware.js';
+import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
 
@@ -659,9 +659,27 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const spinPlate = spinner ? spinner.getObjectByName('spinner_plate') : null;
   if (spinner) spinner.traverse((n) => { if (n.isMesh && n.material.name === 'chrome') { n.material.roughness = 0.5; n.material.envMapIntensity = 0.2; } });
   let spinAngle = 0, spinVel = 0;
-  // plunger
-  const plungerRod = new THREE.Mesh(new THREE.CylinderGeometry(5, 5, 40, 16), M.chrome); plungerRod.rotation.x = Math.PI / 2; scene.add(plungerRod);
-  const plungerTip = new THREE.Mesh(new THREE.CylinderGeometry(9, 9, 8, 20), M.blackRubber); plungerTip.rotation.x = Math.PI / 2; scene.add(plungerTip);
+  // plunger (W3-S4-09): a brass strike plate across the lane at the cabinet's front, the rod from it to the tip, and a spring round the rod that the
+  // pull squeezes against the plate; the rod is a unit long and stretched to its span each frame, the spring is made at its length at rest and
+  // squeezed to its span (its coil's pitch shortens), so neither passes y 0
+  const plX = (T.plunger.x0 + T.plunger.x1) / 2, PP = PLUNGER.plate, nm = (o, name) => { o.name = name; return o; };
+  const plungerRod = new THREE.Mesh(new THREE.CylinderGeometry(PLUNGER.rod, PLUNGER.rod, 1, 16), M.chrome); plungerRod.rotation.x = Math.PI / 2; scene.add(plungerRod);
+  const plungerTip = new THREE.Mesh(new THREE.CylinderGeometry(9, 9, PLUNGER.tip, 20), M.blackRubber); plungerTip.rotation.x = Math.PI / 2; scene.add(plungerTip);
+  const plungerSpring = (() => {
+    const { r, turns } = PLUNGER.spring, n = turns * 16, pts = [], rest = plungerSpan(T.plunger, 0).len - 2 * PLUNGER.spring.wire;   // the wire's ends inside the span
+    for (let i = 0; i <= n; i++) { const a = (i / 16) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * r, (i / n - 0.5) * rest, Math.sin(a) * r)); }
+    const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), n * 2, PLUNGER.spring.wire, 6, false);
+    const m = nm(new THREE.Mesh(g, M.chrome), 'plunger-spring'); m.rotation.x = Math.PI / 2; m.castShadow = true; scene.add(m); return m;
+  })();
+  const plungerPlate = nm(new THREE.Mesh(new THREE.BoxGeometry(PP.w, PP.h, PP.t), M.lacquerTop), 'plunger-plate');
+  plungerPlate.position.copy(P(plX, PP.y + PP.t / 2, PP.h / 2)); plungerPlate.castShadow = plungerPlate.receiveShadow = true; scene.add(plungerPlate);
+  // the kickers (W3-S4-09): a brass plate in each outlane's floor; it and a flasher light up when it gives a ball back
+  const kickers = kickerAt(T).map((k) => {
+    const mat = new THREE.MeshStandardMaterial({ color: '#c9a23f', roughness: 0.35, metalness: 0.85, envMapIntensity: 0.6, emissive: new THREE.Color('#ffb24a'), emissiveIntensity: 0 });
+    const o = nm(new THREE.Mesh(new THREE.BoxGeometry(KICKER.w, KICKER.h, KICKER.len), mat), 'kicker' + k.side);
+    o.position.copy(P(k.x, k.y, KICKER.h / 2)); o.receiveShadow = true; scene.add(o);
+    return { ...k, o, mat, glow: 0 };
+  });
   // every metal on the table, the toys' as well (the ball keeps its own reflection on every tier, so it is left as it is), and its Low finish
   scene.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material)) if (m !== M.ball && m.metalness >= LOW_METAL.at && !metals.some((e) => e.m === m)) {
     const hsl = m.color.getHSL({}, THREE.SRGBColorSpace), low = m.color.clone().setHSL(hsl.h, hsl.s, Math.max(hsl.l, Math.min(LOW_METAL.max, hsl.l + LOW_METAL.lift)), THREE.SRGBColorSpace);
@@ -1086,8 +1104,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       });
       return n;
     },
-    /** For tests: how far the lane gate's flap is open (radians), and which parts of the scoop and the saucer there are, which hole wears a picture, how bright the lock's lamps and their light are, and the colours of the wire and the ramp's mouth. */
-    hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])) }; },
+    /** For tests: how far the lane gate's flap is open (radians), and which parts of the scoop and the saucer there are, which hole wears a picture, how bright the lock's lamps and their light are,, the colours of the wire and the ramp's mouth, where the plunger's parts lie (table y) and how bright the kickers are. */
+    hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])),
+      plunger: (() => { scene.updateMatrixWorld(); const y = (o) => { const b = new THREE.Box3().setFromObject(o); return [+(oz - b.max.z).toFixed(2), +(oz - b.min.z).toFixed(2)]; }; return { rod: y(plungerRod), spring: y(plungerSpring), tip: y(plungerTip), plate: y(plungerPlate), squeeze: +plungerSpring.scale.y.toFixed(2) }; })(),
+      kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
+      flash: { lights: flashers.filter((l) => l.intensity > 0).map((l) => [+(l.position.x + ox).toFixed(1), +(oz - l.position.z).toFixed(1), Math.round(l.intensity)]), glow: glowSprite.visible ? [+(glowSprite.position.x + ox).toFixed(1), +(oz - glowSprite.position.z).toFixed(1), +glowSprite.material.opacity.toFixed(2)] : null } }; },
     /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, and the lowest point of it. */
     bumperInfo() { scene.updateMatrixWorld(); return bumperObjs.map((b) => ({ toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y })); },
     /** For tests: the bathhouse name showing, its size (mm), and where it and what it must keep off lie on the canvas (CSS px boxes [x0, y0, x1, y1]). */
@@ -1187,8 +1208,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         if (b.ring) { b.ring.material.opacity = k * 0.75; b.ring.scale.setScalar(1 + (1 - k) * 0.6); }
       });
       // flashers follow recent big events
-      const big = fx.filter((e) => e.k === 'flash' && t - e.t < 0.2).slice(-3);
-      const flashAt = (e) => (e.name && e.name.startsWith('bumper') ? bumpers[+e.name[6] - 1] : e.name && e.name.startsWith('sling') ? { x: e.name === 'slingL' ? 118 : 367, y: 260 } : { x: CX, y: 600 });
+      const big = fx.filter((e) => (e.k === 'flash' || e.k === 'kickback') && t - e.t < 0.2).slice(-3);   // a kickback's solenoid fires a flasher at its outlane (W3-S4-09)
+      const flashAt = (e) => (e.k === 'kickback' ? kickers.find((k) => k.side === e.side) || kickers[0] : e.name && e.name.startsWith('bumper') ? bumpers[+e.name[6] - 1] : e.name && e.name.startsWith('sling') ? { x: e.name === 'slingL' ? 118 : 367, y: 260 } : { x: CX, y: 600 });
+      for (const k of kickers) {   // the kicker's own glow: up at once, out over flashS (held steady, then off, under reduced motion)
+        const e = fx.filter((q) => q.k === 'kickback' && q.side === k.side && t - q.t >= 0 && t - q.t < KICKER.flashS).pop();
+        k.glow = e ? (o.reduced ? 1 : 1 - (t - e.t) / KICKER.flashS) : 0; k.mat.emissiveIntensity = 2.2 * k.glow;
+      }
       flashers.forEach((l, i) => {
         const e = big[i];
         if (!e || o.reduced) { l.intensity = 0; return; }
@@ -1207,9 +1232,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       // the lane gate: a ball going out holds it open, then it swings shut
       flap.rotation.x = gateOpen(interp.balls) ? GATE.open : o.reduced || flap.rotation.x < 0.01 ? 0 : flap.rotation.x * Math.exp(-GATE.closeRate * dt);
       // plunger
-      const pl = G.w.plunger;
-      P((pl.x0 + pl.x1) / 2, pl.y - pl.pull - 4, 14, plungerTip.position);
-      P((pl.x0 + pl.x1) / 2, pl.y - pl.pull - 28, 14, plungerRod.position);
+      const pl = G.w.plunger, ps = plungerSpan(pl);
+      P(plX, pl.y - pl.pull - PLUNGER.tip / 2, PLUNGER.z, plungerTip.position);
+      P(plX, (ps.from + ps.to) / 2, PLUNGER.z, plungerRod.position); plungerRod.scale.y = ps.len;
+      P(plX, (ps.from + ps.to) / 2, PLUNGER.z, plungerSpring.position); plungerSpring.scale.y = ps.squeeze;
       // steam: rises from the springs, puffs on bumper hits; a still veil under reduced motion
       if (o.reduced) { if (!veil) layVeil(); }
       else {

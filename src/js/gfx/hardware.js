@@ -150,3 +150,18 @@ export function rampMouth(T) {
 }
 // How bright the lock's two lamps are: standing by, and while a lock is lit. Steady: they do not blink with the arrow.
 export const LOCK_LAMP = { standby: 0.62, lit: 1.2, halo: 0.5, size: 44 };
+
+// W3-S4-09: the plunger's housing. A brass strike plate stands across the shooter lane at the cabinet's front (y 0 to `t`), the rod runs from it
+// to the back of the tip, and a coil spring round the rod is squeezed between the two as the plunger is pulled. Nothing of it is drawn in front of
+// y 0: the rod was a fixed 40 mm behind the tip, so at a full pull it reached y -8, through the front of the cabinet.
+export const PLUNGER = { tip: 8, rod: 5, z: 14, plate: { y: 0, t: 3, w: 30, h: 26 }, spring: { r: 6.6, wire: 0.75, turns: 9 } };
+/** Where the plunger's rod and spring run (table y, from the plate to the back of the tip) for a pull (mm), and how far the spring is squeezed (1 at rest). */
+export function plungerSpan(pl, pull = pl.pull) {
+  const from = PLUNGER.plate.y + PLUNGER.plate.t, to = pl.y - pull - PLUNGER.tip, rest = pl.y - PLUNGER.tip - from;
+  return { from, to, len: to - from, squeeze: (to - from) / rest };
+}
+
+// W3-S4-09: the kickback's hardware in each outlane: a brass kicker plate set in the floor below the lane's switch (on the floor, so a ball rolls
+// over it as over a rollover wire), and the flash of its solenoid when it gives a ball back: the kicker glows for `flashS` and a flasher fires there.
+export const KICKER = { y: 262, len: 20, w: 12, h: 0.6, flashS: 0.3 };
+export const kickerAt = (T) => chevronX(T).map((x, i) => ({ side: i ? 'R' : 'L', x, y: KICKER.y }));
