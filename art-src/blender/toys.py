@@ -835,12 +835,14 @@ def flip_outline(off, R=FLIP_R, r=FLIP_TIP, L=FLIP_L, nb=28, nt=12):
     pts += [((R + off) * math.cos(a), (R + off) * math.sin(a)) for a in [beta + (2 * PI - 2 * beta) * i / nb for i in range(nb + 1)]]
     return pts
 
+FLIP_PROUD = 0.0017   # W3-S1-01: how far the rubber stands out of the body's flanges (it was 0.5 mm, a line the play camera lost); its edge stays the bat's
 def flipper():
-    prof = [(-0.0011, 0.0), (-0.0005, 0.0006), (-0.0005, 0.0024), (-0.0013, 0.0028), (-0.0013, 0.0072), (-0.0005, 0.0076), (-0.0005, 0.0094), (-0.0011, 0.0100)]
+    p, g = FLIP_PROUD, FLIP_PROUD + 0.0008   # the flanges, and the groove the rubber sits in
+    prof = [(-p - 0.0006, 0.0), (-p, 0.0006), (-p, 0.0024), (-g, 0.0028), (-g, 0.0072), (-p, 0.0076), (-p, 0.0094), (-p - 0.0006, 0.0100)]
     d0 = max(d for d, _ in prof)                                                   # the body at its widest fills the UV square, seen from above
     uv = lambda co: ((co.x + FLIP_R + d0) / (FLIP_L + FLIP_R + FLIP_TIP + 2 * d0), (co.y + FLIP_R + d0) / (2 * (FLIP_R + d0)))
     loft([[(x, y, z) for x, y in flip_outline(d)] for d, z in prof], mt('flipper_body'), 'body', uv=uv)
-    rub = [(-0.0014, 0.0029), (-0.0004, 0.0029), (-0.00012, 0.0035), (0.0, 0.0050), (-0.00012, 0.0065), (-0.0004, 0.0071), (-0.0014, 0.0071)]
+    rub = [(-g - 0.0001, 0.0029), (-p + 0.0001, 0.0029), (-0.0004, 0.0035), (0.0, 0.0050), (-0.0004, 0.0065), (-p + 0.0001, 0.0071), (-g - 0.0001, 0.0071)]
     loft([[(x, y, z) for x, y in flip_outline(d)] for d, z in rub], mt('flipper_rubber'), 'rubber', caps=(False, False), closed=True)
     lathe([(0.0043, 0.0098), (0.0043, 0.0104), (0.0037, 0.0110)], mt('chrome'), 32, name='pivot_cap')
 
