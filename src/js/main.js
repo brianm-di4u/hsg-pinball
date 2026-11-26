@@ -3,7 +3,7 @@
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
-import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom } from './sim/rules.js';
+import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
@@ -559,7 +559,34 @@ function dmdBase(d) {
     return;
   }
   const s = fmt(G.player.score);
+  // W1-S3-01: the Valley of the Vapors and Derby Day have a screen of their own between callouts, so the stakes are always in view
+  if (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) return valleyScreen(d, s);
+  if (G.mode && G.mode.id === 'derby' && G.mode.paused == null && G.t >= G.mode.t0) return derbyScreen(d, s);
   d.center(s, 3, s.length <= 10 ? 2 : 1, 3);
+  d.center(statusLine(), 23, 1, 2);
+}
+// the Valley: the score, the clock and multiplier, and the shots toward the collect (VAPORS! once it is lit) with the pot it pays
+function valleyScreen(d, s) {
+  const mb = G.mb, pot = 'POT ' + fmt(mb.total);
+  d.center(s, 0, 1, 3);
+  d.center('VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 'S · ' + mb.mult + 'X', 11, 1, 3);
+  const last = (mb.shots >= 6 ? 'VAPORS! ' : mb.shots + '/6 · ') + pot;
+  d.center(last.length <= 21 ? last : mb.shots >= 6 ? 'VAPORS! ' + fmt(mb.total) : pot, 22, 1, mb.shots >= 6 ? 3 : 2);
+}
+// Derby Day: the score and your place on top, the four horses on their track, and the mode line under them. A rival in its surge runs
+// bright with a trail behind it; nothing blinks
+function derbyScreen(d, s) {
+  const m = G.mode, h = m.data.horses, rank = ['1ST', '2ND', '3RD', '4TH'][h.slice(1).filter((x) => x > h[0]).length];
+  d.text(s, 0, 0, 1, 3);
+  d.text(rank, 128 - (rank.length * 6 - 1), 0, 1, 3);
+  for (let k = 0; k < 4; k++) {
+    const y = 8 + k * 4, x = 2 + Math.round((Math.min(100, h[k]) / 100) * 118);
+    for (let q = 2; q < 122; q += 4) d.px(q, y + 1, 1);
+    const surging = k > 0 && G.t >= m.data.surge[k - 1] && G.t < m.data.surge[k - 1] + DERBY.surgeSecs;
+    if (surging) for (let q = 1; q <= 4; q++) d.px(x - 1 - q, y + (q % 2), 1);
+    d.rect(x - (k ? 1 : 2), y, k ? 3 : 4, 2, k === 0 || surging ? 3 : 2, true);
+  }
+  for (let y = 7; y < 22; y += 2) d.px(124, y, 2);   // the finish line
   d.center(statusLine(), 23, 1, 2);
 }
 // the bottom line of the display between callouts: the ball, the mode and its clock, the multiball or the skill shot, and on the
@@ -569,13 +596,38 @@ const MB_LINE = { arlington: 'ARLINGTON MULTIBALL', soak: 'GRAND SOAK', valley: 
 function statusLine() {
   const p = G.player;
   let line = 'BALL ' + p.ball + (p.extraBalls ? ' · EB' : '');
-  const modeLine = G.mode ? G.mode.id.toUpperCase() + ' ' + (G.mode.paused != null ? 'PAUSED' : Math.ceil(modeLeft(G)) + 's') + ' · ' + (G.mode.progress | 0) + '/' + G.mode.need : '';
-  const mbLine = G.mb ? (G.mb.cooldown ? 'THE VAPORS CLEAR' : MB_LINE[G.mb.kind]) : '';
+  const modeLine = G.mode ? modeStatus(G.mode) : '';
+  const mbLine = G.mb ? mbStatus(G.mb) : '';
   if (modeLine && mbLine) line = Math.floor(now() / BOTH_SECS) % 2 ? mbLine : modeLine;
   else if (modeLine || mbLine) line = modeLine || mbLine;
   else if (G.ball.inLane) line = 'SKILL SHOT: LANE ' + 'SPA'[G.ball.skillLane];
   else if (beat.length && Math.floor(now() / 3) % 2) line = beatLine(p.score) || line;
   return line;
+}
+// W1-S3-01: what a running mode and multiball are worth now, not only their names: the Raid's hurry-up value as it falls, the Derby
+// place, the Valley's clock, multiplier and shots, the Arlington jackpot's state and the houses left in Grand Soak (21 characters at most)
+const hurry = (m) => fmt(Math.round(m.data.value / 1000) * 1000);
+function modeStatus(m) {
+  if (m.paused != null) return m.id.toUpperCase() + ' PAUSED · ' + (m.progress | 0) + '/' + m.need;
+  const left = Math.ceil(modeLeft(G)) + 's';
+  if (m.id === 'raid' && m.phase === 2) return 'HURRY UP ' + hurry(m);
+  if (m.id === 'derby') return 'DERBY ' + left + ' · ' + (m.progress | 0) + '% · ' + ['1ST', '2ND', '3RD', '4TH'][m.data.horses.slice(1).filter((x) => x > m.data.horses[0]).length];
+  return m.id.toUpperCase() + ' ' + left + ' · ' + (m.progress | 0) + '/' + m.need;
+}
+function mbStatus(mb) {
+  if (mb.cooldown) return 'THE VAPORS CLEAR';
+  if (mb.kind === 'valley') return 'VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + (mb.shots >= 6 ? 'VAPORS!' : mb.mult + 'X · ' + mb.shots + '/6');
+  if (mb.kind === 'arlington') return mb.jackpotLit ? 'RAMP JP LIT' : 'ORBIT LIGHTS JP';
+  if (mb.kind === 'soak') return mb.superLit ? 'SUPER AT VAPORS' : 'GRAND SOAK ' + mb.hit.filter(Boolean).length + '/8';
+  return MB_LINE[mb.kind];
+}
+// the side line's words for the same (the Arlington and a multiball under a mode keep their names, which the line has room for)
+function mbWords(mb, short) {
+  if (mb.cooldown) return 'The Vapors Clear';
+  if (mb.kind === 'valley') return (short ? 'Valley ' : 'Valley of the Vapors · ') + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + mb.mult + 'x · ' + (mb.shots >= 6 ? 'Vapors!' : mb.shots + '/6') + (!short && mb.total ? ' · pot ' + fmt(mb.total) : '');
+  if (G.mode) return MB_SHORT[mb.kind];
+  if (mb.kind === 'soak') return 'Grand Soak Multiball · ' + (mb.superLit ? 'super at the Vapors' : mb.hit.filter(Boolean).length + '/8');
+  return { arlington: 'Arlington Multiball' }[mb.kind];
 }
 // the status line on a phone in portrait (W5-S3-01): the ball save first, then the mode and its clock and the multiball; with neither, the wins and tower, and what the Vapors serves next
 const MB_SHORT = { arlington: 'Arlington', soak: 'Grand Soak', valley: 'Valley' };
@@ -668,8 +720,8 @@ function render(alpha, still = false) {
     el.classList.toggle('last', warned >= allowed);
     el.setAttribute('aria-label', warned ? `Tilt warnings: ${warned} of ${allowed}` + (warned >= allowed ? ', the next one tilts' : '') : '');
   }
-  const modeOnly = G.mode ? `${G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : (G.mode.progress | 0) + '/' + G.mode.need} · ${G.mode.paused != null ? 'paused' : Math.ceil(modeLeft(G)) + 's'}` : '';   // fact: raid
-  const mbText = G.mb ? (G.mb.cooldown ? 'The Vapors Clear' : G.mode ? MB_SHORT[G.mb.kind] : { arlington: 'Arlington Multiball', soak: 'Grand Soak Multiball', valley: 'Valley of the Vapors' }[G.mb.kind]) : '';
+  const modeOnly = G.mode ? `${G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : G.mode.id === 'raid' && G.mode.phase === 2 && G.mode.paused == null ? 'Hurry up ' + hurry(G.mode) : (G.mode.progress | 0) + '/' + G.mode.need} · ${G.mode.paused != null ? 'paused' : Math.ceil(modeLeft(G)) + 's'}` : '';   // fact: raid
+  const mbText = G.mb ? mbWords(G.mb, !!G.mode || touchChip()) : '';   // W1-S3-01: the multiball's live state; a phone in portrait has room for the short form
   const modeText = [modeOnly, mbText].filter(Boolean).join(' · ');   // W1-S2-02: a multiball under a mode is named beside it, not hidden
   setLine('#modeline', demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), modeText, ladder) : (modeText || ladder) + saveLeft);
   // the callout banner on the table (P-N01): the display's line and the running mode, where the eye already is; not in the demo, not under a first-game tip, and off when the player turns it off
@@ -713,6 +765,7 @@ window.__game = {
     return s;
   },
   setState(s) { setGameState(G, s); return true; },
+  dmdRows() { return Array.from({ length: 32 }, (_, y) => Array.from(dmd.buf.slice(y * 128, y * 128 + 128)).join('')); },   // tests: the display's dots, a row of 0-3 levels each (W1-S3-01)
   progress() { return app.progress(); },
   applySettings(o) { app.applySettings(o); return { ...app.settings }; },
   modeInfo() { return view && view.modeInfo ? view.modeInfo() : null; },
@@ -766,6 +819,7 @@ window.__game = {
       case 'addBall': return addBall(w, a[0], a[1], a[2] || 0, a[3] || 0).id;
       case 'clearBalls': for (const b of [...w.balls]) removeBall(w, b); return true;
       case 'clock': renderClock = a[0] == null ? null : a[0] / 1000; return true;
+      case 'dmdClear': dmd.queue.length = 0; dmd.cur = null; return true;   // tests: drop the display's callouts, so its own screen shows (W1-S3-01)
       case 'tier': app.applySettings({ tier: a[0] }); return view ? view.kind + ':' + (view.tier || '') : null;
       case 'mode': api.startMode(G, a[0]); return G.mode && G.mode.id;
       case 'endMode': api.endMode(G, !!a[0]); return !G.mode;

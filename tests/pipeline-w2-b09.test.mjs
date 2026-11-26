@@ -289,4 +289,73 @@ export const tests = [
       await t.game('applySettings', { difficulty: 'standard' });
     },
   },
+  // ---------------------------------------------------------------------------------------------- W1-S3-01
+  {
+    name: 'W1-S3-01 the last five seconds of the Valley of the Vapors are counted down once a second, as a mode\'s are',
+    node: true,
+    async run(t) {
+      const G = inPlay(91); api.startValley(G); run(G, 1); G.cues.length = 0;
+      G.mb.end = G.t + 5.5; run(G, 6);
+      t.equal(G.cues.filter((c) => c.k === 'sound' && c.name === 'countTick').map((c) => c.n).join(), '5,4,3,2,1', 'five ticks, five to one');
+      t.expect(G.cues.some((c) => c.k === 'sound' && c.name === 'vaporsClear'), 'then the Vapors clear');
+      const H = inPlay(92); api.startValley(H); run(H, 1); H.cues.length = 0; run(H, 20);
+      t.equal(H.cues.filter((c) => c.k === 'sound' && c.name === 'countTick').length, 0, 'and none before the last five seconds');
+    },
+  },
+  {
+    name: 'W1-S3-01 in the game: the display and the side line show what a mode and a multiball are worth now (Valley, Raid hurry-up, Derby place, Arlington jackpot, Grand Soak)',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true, callouts: true });
+      const line = async () => { await t.game('step', 1); return (await t.state()).dmd.line; };
+      const side = () => t.page.evaluate(() => document.querySelector('#modeline').textContent);
+      const fresh = async (seed) => { await t.game('newGame', { seed }); await t.game('pause'); await t.game('step', 241); await t.game('act', 'dmdClear'); };
+      // the Valley: clock, multiplier and shots, then VAPORS! and the pot
+      await fresh(93);
+      await t.game('act', 'multiball', 'valley'); await t.game('step', 2);
+      let l = await line();
+      t.expect(/^VALLEY \d+s · 1X · 0\/6$/.test(l), 'Valley: ' + l);
+      if (t.viewport === 'desktop') t.expect(/^Valley of the Vapors · \d+s · 1x · 0\/6( · SAVE \d+s)?$/.test(await side()), 'side line: ' + await side());
+      else t.expect(/Valley \d+s · 1x · 0\/6$/.test(await side()), 'the pill: ' + await side());
+      for (let k = 0; k < 6; k++) { await t.game('act', 'switch', 'rampMade'); await t.game('step', 2); }
+      l = await line();
+      t.expect(/^VALLEY \d+s · VAPORS!$/.test(l), 'six shots: ' + l);
+      if (t.viewport === 'desktop') t.expect(/^Valley of the Vapors · \d+s · 1x · Vapors! · pot 300,000( · SAVE \d+s)?$/.test(await side()), 'side line with the pot: ' + await side());
+      await t.game('act', 'dmdClear'); await t.game('step', 1);
+      const rows = await t.game('dmdRows');
+      t.expect(rows.slice(0, 7).some((r) => /[1-3]/.test(r)) && rows.slice(11, 18).some((r) => /[1-3]/.test(r)) && rows.slice(22, 29).some((r) => /[1-3]/.test(r)), 'the display has three lines: score, clock, VAPORS! and pot');
+      await shot(t, 'w1-s3-01-valley');
+      // the Raid's hurry-up, falling
+      await fresh(94);
+      await t.game('act', 'mode', MODE.raid); await t.game('step', 300);
+      for (const i of (await t.state()).mode.lit) { await t.game('act', 'switch', 'bh' + BATHHOUSES[i]); await t.game('step', 2); }
+      const a = await line(); await t.game('step', 240); const b = await line();
+      const val = (x) => +x.replace(/[^0-9]/g, '');
+      t.expect(/^HURRY UP [\d,]+$/.test(a) && /^HURRY UP [\d,]+$/.test(b) && val(b) < val(a) && val(a) <= 200000, 'the hurry-up value falls: ' + a + ' then ' + b);
+      t.expect(/^Raid! 1967 · Hurry up [\d,]+ · \d+s$/.test(await side()), 'side line: ' + await side());
+      // Derby Day: the place, and the race on the display between callouts
+      await fresh(95);
+      await t.game('act', 'mode', MODE.derby); await t.game('step', 400); await t.game('act', 'dmdClear');
+      l = await line();
+      t.expect(/^DERBY \d+s · \d+% · (1ST|2ND|3RD|4TH)$/.test(l), 'Derby: ' + l);
+      await t.game('act', 'switch', 'rampMade'); await t.game('step', 900); await t.game('act', 'switch', 'orbitTop'); await t.game('step', 600); await t.game('act', 'dmdClear'); await t.game('step', 1);
+      const dr = await t.game('dmdRows');
+      const lanes = [8, 12, 16, 20].map((y) => dr[y].split('').findIndex((c) => c === '3' || c === '2'));
+      t.expect(lanes.every((x) => x >= 0) && dr[0].includes('3'), 'four horses on their track under the score and place: ' + lanes);
+      await shot(t, 'w1-s3-01-derby');
+      // the Arlington jackpot and the Grand Soak count
+      await fresh(96);
+      await t.game('act', 'multiball', 'arlington'); await t.game('step', 2);
+      t.equal(await line(), 'RAMP JP LIT', 'Arlington: the ramp jackpot is lit');
+      await t.game('act', 'switch', 'rampMade'); await t.game('step', 2);
+      t.equal(await line(), 'ORBIT LIGHTS JP', 'collected: the orbit lights it again');
+      await fresh(97);
+      await t.game('act', 'multiball', 'soak'); await t.game('step', 2);
+      t.equal(await line(), 'GRAND SOAK 0/8', 'Grand Soak: none of 8');
+      await t.game('act', 'switch', 'bhHale', 'target'); await t.game('step', 2);
+      t.equal(await line(), 'GRAND SOAK 1/8', 'one of 8');
+      t.expect(/^(SAVE \d+s · )?Grand Soak Multiball · 1\/8/.test(await side()), 'side line: ' + await side());
+      await t.checkLayout();
+    },
+  },
 ];

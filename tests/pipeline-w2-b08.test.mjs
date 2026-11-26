@@ -150,7 +150,7 @@ export const tests = [
       const line = async (ms) => { await t.game('act', 'clock', ms); await t.game('step', 0); return (await t.state()).dmd.line; };
       const a = await line(1000), b = await line(3000);
       t.expect(/^TOWER \d+s · 0\/3$/.test(a), 'first the mode: ' + a);
-      t.equal(b, 'ARLINGTON MULTIBALL', 'then the multiball');
+      t.equal(b, 'RAMP JP LIT', 'then the multiball, with what it pays now (it was its name, ARLINGTON MULTIBALL, before W1-S3-01)');
       await t.waitFrames(3);
       const side = await t.page.evaluate(() => document.querySelector('#modeline').textContent);
       t.expect(/Tower/.test(side) && /Arlington/.test(side), 'the side line names both: ' + side);

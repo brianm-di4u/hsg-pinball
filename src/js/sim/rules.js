@@ -912,6 +912,9 @@ function tickMultiball(G) {
     const mult = 1 << Math.min(WIZARD.maxDoublings, Math.floor((G.t - mb.t0) / WIZARD.doubleEvery));
     if (mult > mb.mult) sound(G, 'multUp', 1, null, { n: Math.log2(mult) });   // the multiplier doubles, a step higher each time
     mb.mult = mult;
+    // W1-S3-01: the last five seconds of the Valley are counted down once a second, as a mode's are
+    const left = mb.end - G.t;
+    if (left <= 5 && left > 0) { const sec = Math.ceil(left); if (mb.tickSec !== sec) { mb.tickSec = sec; sound(G, 'countTick', 1, null, { n: sec }); } }
     if (G.t > mb.end) {
       // W1-P-N01: wizard scoring and ball save stop at timeout, remaining pot is announced, and a cooldown holds until single-ball play resumes Round 2
       const pot = mb.total;
