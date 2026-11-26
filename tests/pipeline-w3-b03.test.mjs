@@ -256,4 +256,77 @@ export const tests = [
       t.equal((await t.state()).scores[0].initials, 'BDY', 'Gamepad A on OK saves BDY');
     },
   },
+  // ---------------------------------------------------------------------------------------------- W5-S1-17
+  {
+    name: 'W5-S1-17 M shortcut mutes on Title and all non-entry dialogs (except Settings select/key-capture and Initials typing) and Title/Pause expose a 1-tap >=44px Mute button synced with #b-mute',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t);
+      // 1. Title 1-tap #b-modal-mute button: visible, >= 44x44, synced with #b-mute and audio.muted
+      const btn = t.page.locator('#b-modal-mute');
+      t.equal(await btn.isVisible(), true, 'Title shows 1-tap #b-modal-mute button');
+      const box = await btn.boundingBox();
+      t.expect(box.width >= 44 && box.height >= 44, 'Title mute button is >= 44x44 px: ' + Math.round(box.width) + 'x' + Math.round(box.height));
+      t.equal(await btn.getAttribute('aria-pressed'), 'false', 'starts unmuted');
+      const titleContrast = await t.contrastReport({ selector: '#screens' });
+      t.equal(titleContrast.fails.length, 0, 'Title with #b-modal-mute passes WCAG contrast: ' + JSON.stringify(titleContrast.fails.slice(0, 3)));
+      await t.checkLayout();
+      await shot(t, 'w5-s1-17-title-mute');
+
+      await btn.click();
+      let s = await t.state();
+      t.equal([s.audio.muted, await btn.getAttribute('aria-pressed'), await t.page.locator('#b-mute').getAttribute('aria-pressed')], [true, 'true', 'true'], '1 tap on Title mutes and syncs #b-mute');
+      await btn.click();
+      s = await t.state();
+      t.equal([s.audio.muted, await btn.getAttribute('aria-pressed'), await t.page.locator('#b-mute').getAttribute('aria-pressed')], [false, 'false', 'false'], '2nd tap unmutes');
+
+      // 2. Keyboard M shortcut works across Title, Help, High Scores, Records, Credits, Settings (on heading), Pause, and Game Over
+      const checkM = async (label) => {
+        const before = (await t.state()).audio.muted;
+        await t.page.keyboard.press('KeyM');
+        const mid = (await t.state()).audio.muted;
+        t.equal(mid, !before, label + ': M toggles mute on');
+        await t.page.keyboard.press('KeyM');
+        t.equal((await t.state()).audio.muted, before, label + ': M toggles mute back');
+      };
+      await checkM('Title');
+      for (const sc of ['help', 'scores', 'records', 'credits', 'settings', 'pause', 'over']) {
+        await t.game('scene', sc);
+        await t.waitFrames(2);
+        await checkM(sc);
+      }
+
+      // 3. Pause also exposes 1-tap #b-modal-mute (>= 44x44, synced with #b-mute)
+      await t.game('newGame', { seed: 5 });
+      await t.game('scene', 'pause');
+      await t.waitFrames(2);
+      const pBox = await t.page.locator('#b-modal-mute').boundingBox();
+      t.expect(pBox && pBox.width >= 44 && pBox.height >= 44, 'Pause mute button is >= 44x44 px');
+      await t.page.click('#b-modal-mute');
+      t.equal((await t.state()).audio.muted, true, 'Pause mute button mutes in 1 tap');
+      await shot(t, 'w5-s1-17-pause-muted');
+      await t.checkLayout();
+      await t.page.click('#b-modal-mute');
+      t.equal((await t.state()).audio.muted, false, 'Pause mute button unmutes');
+
+      // 4. Settings: M on <select id="s-sound"> does NOT mute (S5-09), and M during active key-capture does NOT mute
+      await t.game('scene', 'settings');
+      await t.page.focus('#s-sound');
+      await t.page.keyboard.press('KeyM');
+      t.equal((await t.state()).audio.muted, false, 'M on Settings <select> does not mute');
+      if (t.viewport === 'desktop') {
+        await t.page.click('.keybtn[data-act="flipL"]');
+        await t.page.keyboard.press('KeyM');
+        t.equal((await t.state()).audio.muted, false, 'M during Settings key-capture does not mute');
+        await t.page.keyboard.press('Escape');
+      }
+
+      // 5. Initials Entry: M types 'M' and never mutes
+      await openEntry(t, 9999990);
+      await t.page.keyboard.press('KeyM');
+      t.equal((await t.state()).audio.muted, false, 'M on Initials Entry does not mute');
+      t.equal(await t.page.evaluate(() => [...document.querySelectorAll('.initials .ini span')].map((n) => n.textContent).join('')), 'MAA', 'M types M into Initials Entry');
+      await t.page.click('#b-ok');
+    },
+  },
 ];

@@ -268,10 +268,18 @@ app.resume = () => { resumeAudio(); paused = false; screens.close(); document.bo
 app.quit = () => { resumeAudio(); paused = false; coach.disarm(); screens.title(); startDemo(); };
 // the speaker button and the M key: silence everything for this visit (nothing in the saved settings changes)
 const muteBtn = $('#b-mute');
+const syncMuteBtn = (btn, muted) => {
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(muted));
+  btn.setAttribute('aria-label', muted ? 'Sound is off: turn it back on' : 'Mute all sound');
+  btn.classList.toggle('muted', muted);
+};
+app.isMuted = () => !!audio.muted;
 app.toggleMute = () => {
   const muted = !audio.muted;
   setVolumes({ muted });
-  muteBtn.setAttribute('aria-pressed', String(muted)); muteBtn.setAttribute('aria-label', muted ? 'Sound is off: turn it back on' : 'Mute all sound'); muteBtn.classList.toggle('muted', muted);
+  syncMuteBtn(muteBtn, muted);
+  syncMuteBtn($('#b-modal-mute'), muted);
   announce(muted ? 'Sound off' : 'Sound on');
   return muted;
 };
@@ -347,8 +355,14 @@ const input = createInput(tableEl, {
       const act = document.activeElement;
       if (act && act.tagName === 'BUTTON' && $('#screens').contains(act)) return false;
     }
+    if (a === 'mute') {
+      if (screens.current === 'entry' || screens.capturingKey) return false;
+      const act = document.activeElement;
+      if (act && (act.tagName === 'SELECT' || act.tagName === 'TEXTAREA' || (act.tagName === 'INPUT' && act.type !== 'range'))) return false;
+      return true;
+    }
     if (screens.current === 'entry') return a === 'flipL' || a === 'flipR' || a === 'pause';
-    return a === 'mute' ? !screens.current || screens.current === 'pause' : !screens.current || a === 'pause';
+    return !screens.current || a === 'pause';
   },
   touchActive() { return !screens.current && !paused; },
   wingsActive() { return !touchChip(); },   // the cabinet panels stand beside the table, not over it

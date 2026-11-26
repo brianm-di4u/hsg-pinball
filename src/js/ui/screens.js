@@ -136,6 +136,12 @@ export function createScreens(root, app) {
   // Back, Done and Resume sound lower than the forward click: the cue is named by the button unless the caller says otherwise (the game-over card's Continue is forward)
   const BACK = ['#b-back', '#b-resume'];
   const on = (sel, fn, cue = BACK.includes(sel) ? 'uiBack' : 'ui') => { const n = root.querySelector(sel); if (n) n.addEventListener('click', (e) => { app.sfx(cue); fn(e); }); };
+  // W5-S1-17: 1-tap Mute icon button inside Title and Pause headers (synced with #b-mute and audio.muted)
+  const modalMuteHtml = () => {
+    const muted = !!(app.isMuted && app.isMuted());
+    return `<button type="button" id="b-modal-mute" class="btn icon modal-mute${muted ? ' muted' : ''}" aria-label="${muted ? 'Sound is off: turn it back on' : 'Mute all sound'}" aria-pressed="${muted}" title="Mute (M)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3z" fill="currentColor"/><path class="waves" d="M15.5 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="slash" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>`;
+  };
+  const bindModalMute = () => { const mb = root.querySelector('#b-modal-mute'); if (mb) mb.addEventListener('click', () => { app.toggleMute(); }); };
   // a destructive button: the first tap asks, a second tap within 3 s does it
   const confirmOn = (sel, fn, doneCue = 'ui', prompt = 'Tap again to confirm') => {
     const n = root.querySelector(sel); if (!n) return;
@@ -150,6 +156,7 @@ export function createScreens(root, app) {
 
   const S = {
     get current() { return current; },
+    get capturingKey() { return !!unbind; },
     close() { current = null; el(''); },
     title() {
       const prev = current;
@@ -166,6 +173,7 @@ export function createScreens(root, app) {
       if (app.settings.balls === 5) ruleChips.push('5-BALL');
       if (app.settings.practice) ruleChips.push('PRACTICE · UNRANKED');
       el(`<section class="screen title" role="dialog" aria-modal="true" aria-labelledby="t-h">
+        ${modalMuteHtml()}
         <div class="title-art" aria-hidden="true"></div>
         <h1 id="t-h"><span class="t-small">Spa City</span><span class="t-big">Pinball</span></h1>
         <p class="tag">Bathhouse Row · Hot Springs, Arkansas</p>
@@ -207,6 +215,7 @@ export function createScreens(root, app) {
       on('#b-help', () => S.help('title'));
       on('#b-scores', () => S.scores('title'));
       on('#b-settings', () => S.settings('title'));
+      bindModalMute();
     },
     // who made it and where the facts come from: only what the game's own About text and the research notes already say (S4-04)
     credits(back) {
@@ -236,6 +245,7 @@ export function createScreens(root, app) {
       const quitPrompt = r.ball === 1 && !hasRes ? 'Tap again to quit — loses Ball 1 run' : hasRes ? 'Tap again to quit — loses current ball' : 'Tap again to quit — loses this game';
       const pill = r.daily ? '<span class="run-badge daily">DAILY</span>' : r.practice ? '<span class="run-badge practice">PRACTICE · UNRANKED</span>' : r.difficulty !== 'standard' ? `<span class="run-badge diff">${DIFF_NAME[r.difficulty].toUpperCase()}</span>` : '';
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="p-h">
+        ${modalMuteHtml()}
         <h2 id="p-h">Paused</h2>
         <p class="pause-meta" id="p-meta">${pill}<span>Ball ${r.ball} of ${r.balls} · ${DIFF_NAME[r.difficulty] || 'Standard'}</span></p>
         <p class="small goal-line">${GOAL_LINE}</p>
@@ -252,6 +262,7 @@ export function createScreens(root, app) {
       on('#b-settings', () => S.settings('pause'));
       confirmOn('#b-restart', () => app.restart());
       confirmOn('#b-quit', () => app.quit(), 'uiBack', quitPrompt);   // the second tap leaves the game: a back sound
+      bindModalMute();
     },
     settings(back, focusSel = null) {
       if (current === 'title' || current === 'pause') pushTrigger(current);
