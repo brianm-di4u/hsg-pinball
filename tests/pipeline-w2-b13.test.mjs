@@ -117,6 +117,44 @@ export const tests = [
       await t.game('act', 'tier', s0.tier); await t.waitFrames(4);
     },
   },
+  // ------------------------------------------------------------------------------------------------------ W2-S1-02
+  {
+    name: 'W2-S1-02 a mode painting opens at 0.48, settles to 0.30 (0.22 in a multiball), lies in the light of the mood inside its gilded ring, and is steady from the start under reduced motion',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      const info = () => t.game('modeInfo');
+      await t.game('act', 'mode', MODE.derby);
+      let at = await play(t, 600000, 15);   // 1.5 s: faded in, in its opening
+      let m = await info();
+      t.expect(m.art.derby > 0.99 && m.opacity.derby >= 0.45 && m.opacity.derby <= 0.5, 'Derby opens at 0.45 to 0.50: ' + JSON.stringify({ a: m.art.derby, opacity: m.opacity.derby }));
+      t.expect(m.ring > 0.8, 'inside its ring: ' + m.ring);
+      at = await play(t, at, 30);   // 4.5 s in
+      m = await info();
+      t.expect(m.opacity.derby >= 0.28 && m.opacity.derby <= 0.32, 'then settles to 0.28 to 0.32: ' + m.opacity.derby);
+      t.expect(m.tint < 0.9 && m.tint > 0.75, 'and takes the dimming of the Derby mood (0.75 of the light, half of that): ' + m.tint);
+      t.expect(Object.entries(m.opacity).every(([k, v]) => k === 'derby' || v === 0), 'no other painting shows');
+      await t.game('act', 'endMode', false); at = await play(t, at, 15);
+      m = await info();
+      t.expect(Object.values(m.art).every((a) => a < 0.02) && m.ring === 0, 'the painting and its ring leave with the mode: ' + JSON.stringify(m.art) + ' ring ' + m.ring);
+      t.equal(m.tint, 1, 'and open play has the full light');
+      await t.game('act', 'multiball', 'valley'); at = await play(t, at, 15);
+      m = await info();
+      t.expect(m.opacity.valley >= 0.45 && m.opacity.valley <= 0.5, 'the Valley opens at 0.45 to 0.50 as well: ' + m.opacity.valley);
+      at = await play(t, at, 30);
+      m = await info();
+      t.expect(Math.abs(m.opacity.valley - 0.22) < 0.02, 'and settles to 0.22 in a multiball: ' + m.opacity.valley);
+      await t.game('act', 'clock', null);
+      // reduced motion: no reveal, the steady strength at once
+      await t.game('newGame', { seed: 5 }); await t.game('pause'); await t.game('step', 241);
+      await t.game('applySettings', { motion: 'reduced' });
+      await t.game('act', 'mode', MODE.tower); at = await play(t, 700000, 2);
+      m = await info();
+      t.expect(m.art.tower === 1 && Math.abs(m.opacity.tower - 0.3) < 0.005, 'under reduced motion the Tower Climb painting is at 0.30 at once: ' + JSON.stringify({ a: m.art.tower, opacity: m.opacity.tower }));
+      await t.game('act', 'clock', null);
+      await t.game('applySettings', { motion: 'full' });
+    },
+  },
   {
     name: 'W2-B13 pictures: the table on High and Low, a mode painting, the Valley, a bathhouse name and a goal toast (for the owner; nothing asserted but that each was taken)',
     slow: true,

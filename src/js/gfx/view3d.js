@@ -103,7 +103,13 @@ export const NAME_FLASH = { inS: 0.08, holdS: 0.9, outS: 0.4, px: 15, lift: 105,
 export const MODE_ART = {
   map: { soak: 'pf-row', derby: 'pf-derby', raid: 'pf-raid', tower: 'pf-mountain', tub: 'pf-tub', coaster: 'pf-coaster', valley: 'pf-mountain' },   // W1-S1-11 (CD-WF1-07, OQ-WF1-02): palm-free pf-mountain for valley/tower, pf-row for soak/Grand Soak
   at: [254, 345], size: 300,   // where it lies on the table (mm) and how wide
-  opacity: 0.5, fadeS: 0.9,    // how strong it gets, and how long a fade takes
+  fadeS: 0.9,                  // how long a fade in or out takes
+  // W2-S1-02 (CD-WF2-02): the painting lies in the floor's own light (the mood of the mode and the darker foot of the table, uPfDark), inside a
+  // dark gilded medallion `ring` mm across, with a darker rest under the 2X-5X and mode inserts. It is `reveal` strong for the mode's opening
+  // (its fade and `introS` more), then settles over `settleS` to `steady` (`multi` in a multiball); under reduced motion it is steady from the
+  // start. It was an unlit picture at 0.5 for the whole mode. `mood`: how much of the mood's dimming the painting takes (1 = all of it);
+  // `rest`: how dark the rest under the inserts is, and its radius in insert sizes; `frame`: the ring's strength.
+  reveal: 0.48, introS: 1.2, settleS: 0.6, steady: 0.3, multi: 0.22, mood: 0.5, ring: 250, frame: 0.9, rest: [0.6, 2.4],
   towerDeck: [0.82, 0.88, 0.94, 1],                               // the size of the tower's deck, by level 0 to 3 (its mast rises a section a level: towerDrops)
   towerBeacon: [0, 0.25, 0.6, 2.4],                               // the light of the beacon on its antenna
   towerCrown: [0, 0.28, 0.58, 0.95],                              // W1-S5-03: overhead summit crown/deck glow by level 0 to 3
@@ -271,22 +277,58 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const lblMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: lblTex, transparent: true, depthWrite: false }));
   lblMesh.rotation.x = -Math.PI / 2; lblMesh.position.y = 0.22; lblMesh.renderOrder = 0.5; lblMesh.visible = false;
   scene.add(lblMesh);
-  // the mode paintings: one feathered plane each, sharing a canvas texture when two modes use the same painting
-  const artPlanes = {}, artTex = {};
+  // the mode paintings: one plane each, sharing a canvas texture when two modes use the same painting. Each is drawn in the floor's light: the
+  // mood's dimming (artTint, set each frame) and the same darkening toward the foot of the table as the painting under it (W2-S1-02).
+  const artPlanes = {}, artTex = {}, artTint = { value: 1 }, AS = MODE_ART.size, px = (mm) => mm * 256 / AS;
+  const inFloorLight = (m) => {
+    const v0 = ((MODE_ART.at[1] - AS / 2) / H).toFixed(5), vk = (AS / H).toFixed(5);
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uPfDark = pfDark; sh.uniforms.uArtTint = artTint;
+      sh.fragmentShader = 'uniform float uPfDark;\nuniform float uArtTint;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n  diffuseColor.rgb *= uArtTint * (1.0 - uPfDark * (1.0 - smoothstep(0.03, ' + HIGHLIGHT.floorTo.toFixed(3) + ', ' + v0 + ' + vMapUv.y * ' + vk + ')));');
+    };
+    m.customProgramCacheKey = () => 'art-dark';
+    return m;
+  };
+  const restAt = lamps.filter((l) => l.group === 'modes' || l.group === 'bonusx');   // the inserts the painting must not crowd
   for (const [id, key] of Object.entries(MODE_ART.map)) {
     const img = packs.art[key]; if (!img) continue;
     let tex = artTex[key];
     if (!tex) {
-      const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
-      g.drawImage(img, 0, 0, 256, 256); g.globalCompositeOperation = 'destination-in';
-      const m = g.createRadialGradient(128, 128, 40, 128, 128, 136); m.addColorStop(0, 'rgba(0,0,0,1)'); m.addColorStop(0.55, 'rgba(0,0,0,0.9)'); m.addColorStop(1, 'rgba(0,0,0,0)');
+      const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), r = px(MODE_ART.ring / 2) - 6;
+      g.drawImage(img, 0, 0, 256, 256);
+      // a soft dark rest under the 2X-5X and mode inserts (only where there is painting)
+      g.globalCompositeOperation = 'source-atop';
+      for (const l of restAt) {
+        const x = px(l.x - (MODE_ART.at[0] - AS / 2)), y = px(MODE_ART.at[1] + AS / 2 - l.y), R = px(l.size * MODE_ART.rest[1]);
+        const d = g.createRadialGradient(x, y, 0, x, y, R); d.addColorStop(0, `rgba(8,6,14,${MODE_ART.rest[0]})`); d.addColorStop(0.55, `rgba(8,6,14,${MODE_ART.rest[0] * 0.7})`); d.addColorStop(1, 'rgba(8,6,14,0)');
+        g.fillStyle = d; g.fillRect(x - R, y - R, 2 * R, 2 * R);
+      }
+      // inside the medallion only, its edge soft under the ring
+      g.globalCompositeOperation = 'destination-in';
+      const m = g.createRadialGradient(128, 128, r - 14, 128, 128, r); m.addColorStop(0, 'rgba(0,0,0,1)'); m.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = m; g.fillRect(0, 0, 256, 256);
       tex = artTex[key] = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
     }
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(MODE_ART.size, MODE_ART.size), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0, depthWrite: false }));
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(AS, AS), inFloorLight(new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0, depthWrite: false })));
     plane.rotation.x = -Math.PI / 2; plane.position.copy(P(MODE_ART.at[0], MODE_ART.at[1], 0.2)); plane.renderOrder = -0.5; plane.visible = false;
     scene.add(plane); artPlanes[id] = { plane, a: 0 };
   }
+  // the medallion: a dark band between two gold lines, with deco ticks round it, inlaid in the floor round whichever painting shows
+  const artRing = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), r = px(MODE_ART.ring / 2), band = px(7);
+    g.lineWidth = band; g.strokeStyle = 'rgba(12,9,20,0.86)'; g.beginPath(); g.arc(128, 128, r - band / 2, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = '#d4af37'; g.lineWidth = 2; g.beginPath(); g.arc(128, 128, r, 0, Math.PI * 2); g.stroke();
+    g.lineWidth = 1.3; g.beginPath(); g.arc(128, 128, r - band, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = 'rgba(232,194,90,0.85)'; g.lineWidth = 1.2;
+    for (let i = 0; i < 32; i++) { const a = (i / 32) * Math.PI * 2, k = i % 8 === 0 ? 0.15 : 0.3; g.beginPath(); g.moveTo(128 + Math.cos(a) * (r - band * (1 - k)), 128 + Math.sin(a) * (r - band * (1 - k))); g.lineTo(128 + Math.cos(a) * (r - band * k), 128 + Math.sin(a) * (r - band * k)); g.stroke(); }
+    g.fillStyle = '#e8c25a';
+    for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2 + Math.PI / 4, x = 128 + Math.cos(a) * (r - band / 2), y = 128 + Math.sin(a) * (r - band / 2), q = band * 0.55; g.beginPath(); g.moveTo(x + Math.cos(a) * q, y + Math.sin(a) * q); g.lineTo(x - Math.sin(a) * q * 0.6, y + Math.cos(a) * q * 0.6); g.lineTo(x - Math.cos(a) * q, y - Math.sin(a) * q); g.lineTo(x + Math.sin(a) * q * 0.6, y - Math.cos(a) * q * 0.6); g.closePath(); g.fill(); }
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(AS, AS), inFloorLight(new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0, depthWrite: false })));
+    mesh.rotation.x = -Math.PI / 2; mesh.position.copy(P(MODE_ART.at[0], MODE_ART.at[1], 0.21)); mesh.renderOrder = -0.4; mesh.visible = false; scene.add(mesh);
+    return mesh;
+  })();
+  const artState = { id: '', t0: 0, level: MODE_ART.steady };   // which painting the mode wants and since when (game time), and how strong the paintings are now
   // the plunger's scale lies on the lane's floor; it is drawn where the tip, 14 mm up, is seen against the floor from this camera (placePullScale)
   const pullTex = new THREE.CanvasTexture(paintPullScale(T, 6)); pullTex.colorSpace = THREE.SRGBColorSpace; pullTex.anisotropy = 4;
   const pullMesh = new THREE.Mesh(new THREE.PlaneGeometry(PULL_SCALE.x1 - PULL_SCALE.x0, T.plunger.maxPull), new THREE.MeshBasicMaterial({ map: pullTex, transparent: true, opacity: 0.85, depthWrite: false }));
@@ -994,8 +1036,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     toScreen(x, y, h = 0) { const v = P(x, y, h).project(camera), r = canvas.getBoundingClientRect(); return [(v.x + 1) / 2 * r.width, (1 - v.y) / 2 * r.height]; },
     /** For tests: the lettering's current scale factors, label by label, and its CSS size on this screen. */
     labelInfo() { return labelList.map((l, i) => ({ text: l.text, size: l.size, scale: lblScales[i] || 1, px: l.size * (lblScales[i] || 1) * cssPerMm(l.x, l.y, canvas.getBoundingClientRect().width) })); },
-    /** For tests: how much of each mode painting shows, the tower's height factor and the Arlington's window glow. */
-    modeInfo() { return { art: Object.fromEntries(Object.entries(artPlanes).map(([id, e]) => [id, +e.a.toFixed(3)])), tower: tw ? towerInfo() : null, arlington: { glow: +prog.arl.toFixed(3), windows: arlGlass.length, scale: ar ? [ar.scale.x, ar.scale.y, ar.scale.z] : null } }; },
+    /** For tests: how much of each mode painting shows (art: its fade, 0 to 1; opacity: as drawn), its ring and its tint, the tower's height factor and the Arlington's window glow. */
+    modeInfo() { return { art: Object.fromEntries(Object.entries(artPlanes).map(([id, e]) => [id, +e.a.toFixed(3)])), opacity: Object.fromEntries(Object.entries(artPlanes).map(([id, e]) => [id, +e.plane.material.opacity.toFixed(3)])), ring: artRing.visible ? +artRing.material.opacity.toFixed(3) : 0, tint: +artTint.value.toFixed(3), tower: tw ? towerInfo() : null, arlington: { glow: +prog.arl.toFixed(3), windows: arlGlass.length, scale: ar ? [ar.scale.x, ar.scale.y, ar.scale.z] : null } }; },
     /** For tests: where each steam particle is, how often they were sent to the GPU, and the level of every lit window and neon. */
     glowInfo() { const at = (l) => l.map((m) => m.emissiveIntensity); return { at: Array.from(sPos, Math.round), uploads: sGeo.attributes.position.version, windows: { row: at(glowMats.filter((m) => /glass_lit|neon|sign/.test(m.name || ''))), tower: at(towerGlass), arlington: at(arlGlass) } }; },
     /** For tests: each bathhouse's window levels and roof glow, the Arlington's roof (its lanterns and wash), the chase's dots and where the plunger's scale lies. */
@@ -1170,7 +1212,16 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       // camera shake (nudge, tilt, a small kick on bumper hits); none with reduced motion
       // mode art, the tower and the Arlington's windows
       { const want = G.mb && !G.mb.cooldown ? (G.mb.kind === 'valley' ? 'valley' : G.mb.kind === 'soak' ? 'soak' : G.mode ? G.mode.id : '') : G.mode ? G.mode.id : '', k = o.reduced ? 1 : Math.min(1, dt / MODE_ART.fadeS), ke = o.reduced ? 1 : Math.min(1, dt / MODE_ART.easeS);
-        for (const [id, e] of Object.entries(artPlanes)) { const goal = id === want && !o.demo ? 1 : 0; e.a += Math.max(-k, Math.min(k, goal - e.a)); e.plane.visible = e.a > 0.004; e.plane.material.opacity = e.a * MODE_ART.opacity; }
+        // its strength: the reveal while the mode opens, then steady (W2-S1-02); none of it eases under reduced motion
+        const shown = want && !o.demo ? want : '';
+        if (shown !== artState.id || G.t < artState.t0) { artState.id = shown; artState.t0 = G.t; }
+        const settled = o.reduced || G.t - artState.t0 >= MODE_ART.fadeS + MODE_ART.introS, steady = G.mb && !G.mb.cooldown ? MODE_ART.multi : MODE_ART.steady;
+        const level = settled ? steady : MODE_ART.reveal;
+        artState.level = o.reduced ? level : artState.level + (level - artState.level) * Math.min(1, dt / MODE_ART.settleS);
+        artTint.value = 1 - MODE_ART.mood * (1 - moodScale);
+        let most = 0;
+        for (const [id, e] of Object.entries(artPlanes)) { const goal = id === shown ? 1 : 0; e.a += Math.max(-k, Math.min(k, goal - e.a)); e.plane.visible = e.a > 0.004; e.plane.material.opacity = e.a * artState.level; most = Math.max(most, e.a); }
+        artRing.material.opacity = most * MODE_ART.frame; artRing.visible = most > 0.004;
         const lvl = Math.max(0, Math.min(3, (G.f && G.f.towerLevel) || 0)), f = G.f || {};
         prog.tower += (lvl - prog.tower) * ke;
         if (tw) { const i = Math.floor(prog.tower), j = Math.min(3, i + 1), u = prog.tower - i, mix = (arr) => arr[i] + (arr[j] - arr[i]) * u, drops = towerDrops(prog.tower); twParts.forEach((o, k) => { o.position.y = twAt[k] - drops[Math.min(k, 2)] / 1000; }); twDeck.scale.setScalar(mix(MODE_ART.towerDeck)); prog.towerGlow = mix(MODE_ART.towerGlass); for (const m of beaconMats) m.emissiveIntensity = mix(MODE_ART.towerBeacon); if (towerHalo) { const cr = mix(MODE_ART.towerCrown); towerHalo.position.y = 102 - drops[2]; towerHalo.scale.setScalar(mix(MODE_ART.towerCrownSize)); towerHalo.material.opacity = cr; towerHalo.visible = cr > 0.004; } }
