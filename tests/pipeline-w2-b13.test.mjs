@@ -96,14 +96,14 @@ export const tests = [
     node: true,
     async run(t) {
       t.equal(IDLE_ARROW, 0.12, 'the floor is 0.12, the level reduced motion already used');
-      let G = inPlay(); G.lampShow = null;
+      let G = inPlay(); G.lampShow = null; G.f.lockLit = false;   // a game starts with lock 1 lit (OQ-WF7-W2-01): with none lit, the lock is an idle shot
       const idle = ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowLock'];
       for (const reduced of [false, true]) t.equal(idle.map((n) => least(G, n, reduced)), [0.12, 0.12, 0.12, 0.12], (reduced ? 'reduced' : 'full') + ' motion, open play: the idle shots at the floor');
       t.expect(idle.every((n) => peak(G, n) === 0.12), 'and no idle shot rises over it in full motion (the open-play ramp no longer stands at 0.25)');
       t.equal(peak(G, 'arrowVapors'), 1, 'the Vapors, which serves the next mode, blinks to 1 as before');
       G = inPlay(); G.f.lockLit = true;
       t.equal([peak(G, 'arrowLock'), least(G, 'arrowLock')], [1, 0.2], 'a lit lock blinks 1 to 0.2: over the idle floor at both ends');
-      G = inPlay(); api.startMode(G, MODE.derby); run(G, 2.4); G.lampShow = null;
+      G = inPlay(); G.f.lockLit = false; api.startMode(G, MODE.derby); run(G, 2.4); G.lampShow = null;
       t.equal(['arrowRamp', 'arrowOrbit', 'arrowReserve'].map((n) => peak(G, n)), [1, 1, 1], 'Derby: its three shots reach 1');
       t.equal(least(G, 'arrowLock'), 0.12, 'and the shot it does not want rests at the floor');
     },

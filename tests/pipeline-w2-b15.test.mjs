@@ -213,6 +213,7 @@ export const tests = [
         const G = createGame(T, { seed: 9 });
         newGame(G, { balls: 3, seed: 9 });
         G.ball.inLane = false; G.ball.launched = true; G.ball.skillUntil = 0; G.lampShow = null;
+        G.f.lockLit = false;   // a game starts with lock 1 lit (OQ-WF7-W2-01); the idle arrows are read with none lit, the earned lock below
         return G;
       };
       const G = mk();

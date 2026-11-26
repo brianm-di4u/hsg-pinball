@@ -37,7 +37,9 @@ export const tests = [
     node: true,
     async run(t) {
       const G = fresh();
-      t.equal(wantedShots(G)[0], 'vapors', 'between modes the Vapors (it starts the next mode) comes first');
+      t.equal(wantedShots(G)[0], 'lock', 'a game starts with lock 1 lit (OQ-WF7-W2-01), so it wants the lock');
+      G.f.lockLit = false;
+      t.equal(wantedShots(G)[0], 'vapors', 'between modes, with no lock lit, the Vapors (it starts the next mode) comes first');
       G.f.lockLit = true;
       t.equal(wantedShots(G)[0], 'lock', 'with the lock lit it wants the lock');
       G.f.lockLit = false;

@@ -82,8 +82,9 @@ export const tests = [
       t.equal(G.player.score - sBefore, 7500, 'orbit pays plain 7,500, not wizard 50k+');
       G.f.grandSoakLit = true;
       G.f.ramps = 2;
+      const litBefore = G.f.locksLit;   // lock 1 is lit from the game's start (OQ-WF7-W2-01)
       hit(G, 'rampMade', { t: 'roll' });
-      t.equal(G.f.lockLit, false, 'ramp does not light lock during cooldown');
+      t.equal(G.f.locksLit, litBefore, 'ramp does not light a lock during cooldown');
       G.f.lockLit = true;
       sink(G, 'lock');
       t.equal(G.f.locks, 0, 'lock saucer does not lock a ball during cooldown');
@@ -145,18 +146,20 @@ export const tests = [
       // W2-B22 (ruling 30) retuned the ladder from W1-S2-01's 1/2/3 to 1/1/1: each ramp lights a lock (Arlington reach 10% -> 17% in balance --check)
       t.equal(LOCK_RAMPS, [1, 1, 1], 'one ramp per lock (W2-B22 retune of the 1/2/3 ladder)');
       const G = inPlay(201);
-      // Ramp 1 -> Lock 1 lit
+      // OQ-WF7-W2-01: a game starts with Lock 1 lit, so the ramps bank Locks 2 and 3
+      t.equal([G.f.locksLit, G.f.lockLit, G.f.towerLevel], [1, true, 0], 'a game starts with Lock 1 lit');
+      // Ramp 1 -> Lock 2 banked
       hit(G, 'rampMade', { t: 'roll' });
-      t.equal([G.f.locksLit, G.f.lockLit, G.f.towerLevel], [1, true, 0], '1st ramp lights Lock 1');
-      // Ramp 2 -> Lock 2 banked
-      hit(G, 'rampMade', { t: 'roll' });
-      t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [2, 0, 0], '2nd ramp banks Lock 2');
+      t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [2, 0, 0], '1st ramp banks Lock 2');
       // Lamps reflect both banked locks
       const lamps = lampStates(G, L, 0, true);
       t.equal([lamps.lockLamp0, lamps.lockLamp1, lamps.lockLamp2], [CALM.next, CALM.next, 0], 'two banked locks show on lockLamp0 and lockLamp1');
-      // Ramp 3 -> Lock 3 banked + Tower Level 1
+      // Ramp 2 -> Lock 3 banked
       hit(G, 'rampMade', { t: 'roll' });
-      t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [3, 0, 1], '3rd ramp banks Lock 3 and raises Tower Level 1');
+      t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [3, 0, 0], '2nd ramp banks Lock 3');
+      // Ramp 3 -> no fourth lock, Tower Level 1
+      hit(G, 'rampMade', { t: 'roll' });
+      t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [3, 0, 1], '3rd ramp: locksLit capped at 3, and it raises Tower Level 1');
       // Excess ramps cap at 3 - locks, and build nothing toward a fourth
       hit(G, 'rampMade', { t: 'roll' }); hit(G, 'rampMade', { t: 'roll' }); hit(G, 'rampMade', { t: 'roll' });
       t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [3, 0, 2], 'locksLit capped at 3 - locks; the 6th ramp raises Tower Level 2');
@@ -175,8 +178,7 @@ export const tests = [
       t.equal([G.f.locks, G.f.locksLit, G.mb.jackpot], [0, 0, 75000 + 25000 * 2], 'locks reset and base jackpot scales with Tower Level 2 (125,000)');
 
       // Mystery 'lock' banks cleanly on top of an already-lit lock up to 3 - locks
-      const H = inPlay(202);
-      hit(H, 'rampMade', { t: 'roll' });
+      const H = inPlay(202);   // Lock 1 lit from the start (OQ-WF7-W2-01)
       mystery(H, 'lock');
       t.equal(H.f.locksLit, 2, 'Mystery lock stacks onto existing lit lock');
       mystery(H, 'lock'); mystery(H, 'lock');

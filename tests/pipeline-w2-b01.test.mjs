@@ -225,10 +225,12 @@ export const tests = [
     name: 'W2-S2-10 a ramp that lights a lock runs a light from the tower to the lock arrow, once, in 0.7 s; nothing else does, and not under reduced motion',
     node: true,
     async run(t) {
-      // stackable locks, one ramp each since W2-B22 (ruling 30; W1-S2-01's ladder was 1/2/3): ramps 1, 2 and 3 light locks 1, 2 and 3, later ramps none
+      // stackable locks, one ramp each since W2-B22 (ruling 30; W1-S2-01's ladder was 1/2/3), and lock 1 lit from the game's start (OQ-WF7-W2-01):
+      // ramps 1 and 2 light locks 2 and 3, later ramps none
       let G = game();
+      t.equal([G.f.locksLit, chaseStates(G)], [1, null], 'a game starts with lock 1 lit, and no chase');
       hit(G, 'rampMade'); tick(G);
-      t.equal([G.f.locksLit, G.f.lockLit], [1, true], 'first ramp lights lock 1');
+      t.equal([G.f.locksLit, G.f.lockLit], [2, true], 'first ramp lights lock 2');
       const best = Array(CHASE.dots).fill(0), when = [], dark = 0.1;   // at 0.1 s of the render clock a slow blink is in its dark half
       let n = 0, tower = 0, lock = 0;
       for (let c; (c = chaseStates(G)) && n < 200; n++) {
@@ -245,10 +247,9 @@ export const tests = [
       t.expect(best.every((v) => v > 0.9) && when.every((v, i) => !i || v > when[i - 1]), 'each dot lights in turn: ' + when);
       t.expect(tower > 0 && lock > tower + 30, 'from the tower insert (' + tower + ') to the lock arrow (' + lock + ')');
       hit(G, 'rampMade'); tick(G);
-      t.expect(G.f.locksLit === 2 && chaseStates(G) !== null, 'second ramp lights lock 2, with its own chase');
-      ramp(G, 1);   // ramp 3 lights lock 3; let the chase expire
-      for (let i = 0; i < 120; i++) tick(G);
-      t.equal(G.f.locksLit, 3, 'three ramps bank all three locks');
+      t.expect(G.f.locksLit === 3 && chaseStates(G) !== null, 'second ramp lights lock 3, with its own chase');
+      for (let i = 0; i < 120; i++) tick(G);   // let the chase expire
+      t.equal(G.f.locksLit, 3, 'lock 1 and two ramps bank all three locks');
       ramp(G, 3);
       t.expect(chaseStates(G) === null && G.f.locksLit === 3, 'three more ramps with all three locks already banked: none');
       const path = chasePath(L), at = (q) => { const l = L.find((w) => w.name === q); return [l.x, l.y]; };

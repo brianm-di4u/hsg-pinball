@@ -33,7 +33,7 @@ rules for high scores. Keyboard, touch and gamepad.
 | Central Avenue orbit | left orbit with spinner | orbit 7,500; spinner 100 per spin; spins fill the **Fifth Season** meter (300 spins → extra ball lit) |
 | Reserve Street lane | the right channel up beside the ramp | 5,000; a combo shot |
 | The Vapors | scoop | starts the next mode (or the lit Grand Soak / wizard); otherwise a mystery award; 5,000 |
-| Arlington lock | centre saucer behind the Row | when lit, locks a ball (3 locks start **Arlington Multiball**); otherwise 2,500 and kicks out |
+| Arlington lock | centre saucer behind the Row | when lit, locks a ball (3 locks start **Arlington Multiball**); otherwise 2,500 and kicks out. Lock 1 is lit at the start of each game and after each Arlington Multiball (OQ-WF7-W2-01) |
 | Slingshots | | 110 |
 | Inlanes / outlanes | | 1,000 / 5,000 |
 | Combos | ramp, orbit or Reserve within 3 s of another major shot | 20,000 × combo count |
@@ -52,7 +52,7 @@ something made is held over (W1-S2-06): it is the next one the Vapors serves, an
 the extra ball at the Vapors once. All six played lights the wizard mode.
 
 ### 4.3 Multiballs
-- **Arlington Multiball** (3 balls): ramps light the lock; 3 locks start it. Jackpot at the ramp (lit after any
+- **Arlington Multiball** (3 balls): ramps light the lock, and lock 1 is lit at the start of each game and after each Arlington; 3 locks start it. Jackpot at the ramp (lit after any
   orbit), 75,000 rising by 25,000. 15 s ball save.
 - **Grand Soak** (2 balls): from a completed Row. Every bathhouse target is a jackpot (20,000 × balls in play);
   the Vapors scores a super jackpot when all 8 are re-hit.

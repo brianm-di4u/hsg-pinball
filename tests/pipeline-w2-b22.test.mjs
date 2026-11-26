@@ -99,8 +99,9 @@ export const tests = [
     name: 'W2-B22 (S3-03) between modes the bot wants the Vapors first; the ramp first only once a ramp toward the next lock is made and one more lights it',
     node: true,
     async run(t) {
-      const fresh = () => { const G = createGame(T, { seed: 1 }); newGame(G, { seed: 1 }); return G; };
-      t.equal(wantedShots(fresh())[0], 'vapors', 'a fresh game: the Vapors (it starts the next mode) comes first');
+      // a game starts with lock 1 lit (OQ-WF7-W2-01), and then the bot wants the lock (council-w2-c S3-03); the ladder below is read with no lock lit
+      const fresh = () => { const G = createGame(T, { seed: 1 }); newGame(G, { seed: 1 }); G.f.locksLit = 0; return G; };
+      t.equal(wantedShots(fresh())[0], 'vapors', 'no lock lit, no ramp toward one: the Vapors (it starts the next mode) comes first');
       const was = [...LOCK_RAMPS];
       try {
         LOCK_RAMPS.splice(0, 3, 2, 2, 3);   // a ladder where a lock takes more than one ramp
