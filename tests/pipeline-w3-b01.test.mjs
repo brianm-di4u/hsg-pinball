@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dailySeed } from '../src/js/progress.js';
+import { FACTS } from '../src/js/sim/facts.js';
+import { loadStats, saveStats } from '../src/js/save.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shot = async (t, name) => {
@@ -274,6 +276,159 @@ export const tests = [
       t.expect(/PRACTICE · UNRANKED/.test(await t.page.textContent('#p-meta')), 'Pause shows PRACTICE · UNRANKED pill');
       await t.checkLayout();
       await t.game('applySettings', { balls: 3, practice: false });
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W5-S4-07
+  {
+    name: 'W5-S4-07 save.js sanitizes discovered Scrapbook facts cleanly and preserves legacy saves without facts',
+    node: true,
+    async run(t) {
+      const mem = {};
+      globalThis.localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+      try {
+        t.equal(loadStats().facts, [], 'fresh profile starts with empty facts array');
+        mem['hsg-pinball:stats'] = JSON.stringify({ v: 1, games: 4, score: 120000, earned: { checkin: '2026-11-10' } });
+        let st = loadStats();
+        t.equal([st.games, st.facts], [4, []], 'legacy v1 stats without facts loads cleanly with empty facts');
+        mem['hsg-pinball:stats'] = JSON.stringify({ v: 1, games: 2, facts: ['bhSuperior', 'bhSuperior', 'bogusKey', 42, 'temp'] });
+        st = loadStats();
+        t.equal(st.facts, ['bhSuperior', 'temp'], 'unknown, non-string, and duplicate fact keys are stripped');
+        st.facts.push('tower');
+        saveStats(st);
+        t.equal(loadStats().facts, ['bhSuperior', 'temp', 'tower'], 'discovered facts round-trip cleanly');
+      } finally {
+        delete globalThis.localStorage;
+      }
+    },
+  },
+  {
+    name: 'W5-S4-07 portrait mobile Records provides Overview / Goals / Scrapbook tabs mirroring Help ergonomics, persists discovered 51-fact Scrapbook entries across ranked play, and keeps desktop whole with zero hidden 0-px buttons',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t, '2026-11-14');
+
+      // 1. Discover a sourced fact during ranked play (hitting Superior emits FACTS.bhSuperior.text)
+      await t.game('applySettings', { tipsSeen: true });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.game('act', 'switch', 'bhSuperior', 'target');
+      await t.game('step', 4);
+      let prog = await t.game('progress');
+      t.expect(prog.stats.facts.includes('bhSuperior'), 'ranked bathhouse hit records bhSuperior fact: ' + JSON.stringify(prog.stats.facts));
+
+      // Practice game must NOT record Scrapbook facts
+      await t.game('newGame', { balls: 3, seed: 5, practice: true });
+      await t.game('pause');
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.game('act', 'switch', 'bhFordyce', 'target');
+      await t.game('step', 4);
+      prog = await t.game('progress');
+      t.expect(!prog.stats.facts.includes('bhFordyce'), 'practice game does not record Scrapbook facts');
+
+      // Reload to verify persistence, then open Records
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.page.click('#b-records');
+      await t.waitFrames(2);
+      t.equal((await t.state()).screen, 'records', 'Records opened');
+      const totalFacts = Object.keys(FACTS).length;
+      t.equal(totalFacts, 51, '51 sourced facts in FACTS');
+
+      const shown = (sel) => t.page.locator(sel).first().isVisible();
+      const smallBtns = await t.page.evaluate(() => [...document.querySelectorAll('#screens button')].filter((b) => b.getBoundingClientRect().height < 44).length);
+      t.equal(smallBtns, 0, 'every button in Records DOM is >= 44 px tall (no hidden 0-px desktop tab buttons)');
+
+      if (t.viewport === 'desktop') {
+        t.equal(await t.page.locator('.rec-tabs').count(), 0, 'desktop Records shows all sections without mobile tabs');
+        t.expect(await shown('#rp-a') && await shown('#rp-b') && await shown('#rp-c'), 'desktop shows Overview, Goals, and Scrapbook together');
+        t.expect((await t.page.textContent('#rp-c')).includes(`Hot Springs Scrapbook (1 of ${totalFacts})`), 'desktop Scrapbook header shows 1 of 51');
+        t.expect((await t.page.textContent('#r-scrapbook')).includes(FACTS.bhSuperior.text), 'discovered bhSuperior fact text is revealed');
+        await shot(t, 'w5-s4-07-records-desktop');
+        await t.checkLayout({ allowScrollY: true });
+      } else {
+        t.expect(await shown('.rec-tabs'), 'portrait mobile renders .rec-tabs tablist');
+        t.equal(await t.page.locator('.rec-tabs [role=tab]').allTextContents(), ['Overview', 'Goals', 'Scrapbook'], 'three Records tabs');
+        t.equal(await t.page.locator('#rt-a').getAttribute('aria-selected'), 'true', 'Overview selected first');
+        t.expect(await shown('#rp-a') && !(await shown('#rp-b')) && !(await shown('#rp-c')), 'Overview panel visible alone initially');
+        await shot(t, 'w5-s4-07-records-overview');
+        await t.checkLayout({ allowScrollY: true });
+
+        // Click Goals tab -> Goals visible immediately at top without scrolling past stats
+        await t.page.click('#rt-b');
+        t.equal(await t.page.locator('#rt-b').getAttribute('aria-selected'), 'true', 'Goals tab selected');
+        t.expect(await shown('#rp-b') && !(await shown('#rp-a')) && !(await shown('#rp-c')), 'Goals panel visible alone');
+        const goalsTop = await t.page.evaluate(() => { const c = document.querySelector('.cols').getBoundingClientRect(), g = document.querySelector('#rp-b h3').getBoundingClientRect(); return g.top - c.top; });
+        t.expect(goalsTop < 80, 'Goals heading sits right at the top of the scroll body: ' + Math.round(goalsTop) + ' px');
+        await shot(t, 'w5-s4-07-records-goals');
+        await t.checkLayout({ allowScrollY: true });
+
+        // Keyboard ArrowRight from Goals tab moves to Scrapbook tab
+        await t.page.focus('#rt-b');
+        await t.page.keyboard.press('ArrowRight');
+        t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.id), 'rt-c', 'ArrowRight moves to Scrapbook tab');
+        t.expect(await shown('#rp-c') && !(await shown('#rp-a')) && !(await shown('#rp-b')), 'Scrapbook panel visible alone');
+        t.expect((await t.page.textContent('#rp-c')).includes(`Hot Springs Scrapbook (1 of ${totalFacts})`), 'mobile Scrapbook shows 1 of 51');
+        t.expect((await t.page.textContent('#r-scrapbook')).includes(FACTS.bhSuperior.text), 'discovered bhSuperior fact text is revealed');
+        t.equal(await t.page.locator('#r-scrapbook li').count(), totalFacts, 'all 51 Scrapbook slots rendered');
+        await shot(t, 'w5-s4-07-records-scrapbook');
+        await t.checkLayout({ allowScrollY: true });
+      }
+      await t.page.click('#b-back');
+      t.equal((await t.state()).screen, 'title', 'Back returns to Title');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- Ruling 45
+  {
+    name: 'Ruling 45 (W2-B23 / W1-S4-03) coach on early Ball-1 drain with default lock 1 lit from the start: Ball 2 serves cleanly, delivers the pending Arlington lock tip once on Ball 2, and still fires remaining contextual tips',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t, '2026-11-14');
+      // Fresh newcomer game with default OQ-WF7-W2-01 lit start (lock 1 lit from Ball 1 serve — NOT cleared!)
+      await t.game('newGame', { balls: 3, seed: 7 });
+      await t.game('pause');
+      await t.game('step', 30);
+      await t.page.waitForFunction(() => window.__game.coach().shown && window.__game.coach().stepId === 'plunge', null, { timeout: 6000 });
+      let s = await t.state();
+      t.equal(s.features.lockLit, true, 'lock 1 is lit from the start');
+
+      // Launch Ball 1 -> flip tip, then drain Ball 1 immediately (no ball save) before goal/vapors run
+      await t.game('act', 'plunge', 0.9);
+      await t.game('step', 90);
+      await t.page.waitForFunction(() => window.__game.coach().stepId === 'flip', null, { timeout: 6000 });
+      await t.game('setState', { ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 40, 0, -1600);
+      await t.game('step', 400);
+      await t.waitFrames(4);
+
+      s = await t.state();
+      t.equal(s.player.ball, 2, 'Ball 2 served after early Ball-1 drain with lock 1 still lit');
+      let c = await t.game('coach');
+      t.equal([c.active, c.armed, c.seen, c.shownIds.includes('lock')], [false, true, true, false], 'opening hand-off complete on Ball 2 serve while contextual ladder stays armed and lock tip waits for launch');
+
+      // Launch Ball 2 -> pending Arlington lock tip fires immediately once Ball 2 leaves the lane
+      await t.game('act', 'plunge', 0.9);
+      await t.game('step', 90);
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.game('step', 2);
+      await t.page.waitForFunction(() => window.__game.coach().stepId === 'lock', null, { timeout: 6000 });
+      c = await t.game('coach');
+      t.expect(/Arlington/.test(c.text) && c.shown, 'Ball 2 launch delivers the pending Arlington lock tip: ' + c.text);
+
+      // Let lock tip finish (> 5 s), verify it never repeats even though lock 1 is still lit, and verify another contextual tip (lane) still fires
+      await t.game('act', 'clearBalls');
+      await t.game('step', 660);
+      await t.page.waitForFunction(() => !window.__game.coach().active, null, { timeout: 6000 });
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.game('step', 4);
+      c = await t.game('coach');
+      t.equal([c.active, c.shownIds.filter((q) => q === 'lock').length], [false, 1], 'lock tip shown strictly once and does not repeat');
+
+      await t.game('act', 'switch', 'laneP');
+      await t.game('step', 2);
+      await t.page.waitForFunction(() => window.__game.coach().stepId === 'lane', null, { timeout: 6000 });
+      c = await t.game('coach');
+      t.expect(/S·P·A/.test(c.text) && c.shown, 'subsequent contextual lane tip still fires cleanly on Ball 2: ' + c.text);
     },
   },
 ];

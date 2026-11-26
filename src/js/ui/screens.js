@@ -65,8 +65,11 @@ export function createScreens(root, app) {
     return app.storageOk() ? '' : `<p class="hint warn" id="${id}" role="note">Progress cannot be saved in this browser: scores and settings will not be kept.</p>`;
   };
   let unbind = null;   // set while Settings waits for a key to bind: takes the listener off again
+  const cleanups = [];   // observers/listeners torn down whenever a screen closes or switches
+  const onClean = (fn) => cleanups.push(fn);
   const el = (html) => {
     if (unbind) unbind();
+    while (cleanups.length) { try { cleanups.pop()(); } catch { /* ignore */ } }
     root.innerHTML = html; root.hidden = !html;
     const st = document.getElementById('stage'); if (st) st.inert = !!html;
     // CD-WF5-06: prioritize visible [autofocus] ahead of DOM-order earlier buttons (e.g., segmented tabs)
@@ -346,7 +349,7 @@ export function createScreens(root, app) {
       const sec = root.querySelector('.screen'), tabs = [...root.querySelectorAll('.help-tabs [role=tab]')], aboutBtn = root.querySelector('#b-about'), body = root.querySelector('.cols');
       // 'Scroll for more' is only said when there is more: a section that fits has nothing under it
       const fits = () => sec.classList.toggle('fits', body.scrollHeight <= body.clientHeight + 1);
-      if (window.ResizeObserver) new ResizeObserver(fits).observe(body);
+      if (window.ResizeObserver) { const ro = new ResizeObserver(fits); ro.observe(body); onClean(() => ro.disconnect()); }
       const showTab = (id, focus = false) => {
         sec.dataset.tab = id;
         for (const b of tabs) { const on = b.dataset.tab === id; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; b.classList.toggle('primary', on); if (on && focus) b.focus(); }
@@ -396,16 +399,25 @@ export function createScreens(root, app) {
       const P = app.progress(), st = P.stats, r = P.rank, d = P.daily;
       const have = (id) => st.earned[id];
       const nGoals = GOALS.filter((g) => have(g.id)).length;
+      const factKeys = Object.keys(FACTS), seenFacts = new Set(st.facts || []), nFacts = factKeys.filter((k) => seenFacts.has(k)).length;
       const best = (k) => (st.best[k] ? fmt(st.best[k]) : '·');
       const stat = (k, v) => `<tr><th>${k}</th><td>${fmt(v)}</td></tr>`;
       const wins = st.modeWins.reduce((a, b) => a + b, 0);
       const cells = [];
       for (let i = 27; i >= 0; i--) { const k = shiftDay(P.today, -i), played = d.days[k] && d.days[k].plays > 0; cells.push(`<li class="${played ? 'on' : ''}${i === 0 ? ' today' : ''}" aria-label="${niceDate(k)}${played ? ': played, best ' + fmt(d.days[k].best) : ': not played'}"><span aria-hidden="true">${+k.slice(8, 10)}</span></li>`); }
       const todayRec = d.days[P.today];
-      el(`<section class="screen dialog wide" role="dialog" aria-modal="true" aria-labelledby="r-h">
+      const mq = matchMedia('(max-aspect-ratio: 4 / 5)');
+      const portrait = mq.matches;
+      el(`<section class="screen dialog wide records-screen"${portrait ? ' data-tab="a"' : ''} role="dialog" aria-modal="true" aria-labelledby="r-h">
         <h2 id="r-h">Records</h2>
+        ${portrait ? `<div class="rec-tabs" role="tablist" aria-label="Records sections">
+          <button type="button" role="tab" id="rt-a" class="btn sm primary" data-tab="a" aria-selected="true" aria-controls="rp-a">Overview</button>
+          <button type="button" role="tab" id="rt-b" class="btn sm" data-tab="b" aria-selected="false" aria-controls="rp-b" tabindex="-1">Goals</button>
+          <button type="button" role="tab" id="rt-c" class="btn sm" data-tab="c" aria-selected="false" aria-controls="rp-c" tabindex="-1">Scrapbook</button>
+        </div>` : ''}
         <div class="cols">
           <div>
+            <div class="rp rp-a" id="rp-a"${portrait ? ' role="tabpanel" aria-labelledby="rt-a"' : ''}>
             <h3>Rank</h3>
             <p class="rank-name"><b id="r-rank">${esc(r.name)}</b> <span class="small">(${r.i + 1} of ${RANKS.length})</span></p>
             <div class="bar" role="img" aria-label="${Math.round(r.frac * 100)} percent of the way to ${esc(r.next || r.name)}"><i style="width:${Math.round(r.frac * 100)}%"></i></div>
@@ -419,15 +431,44 @@ export function createScreens(root, app) {
             <h3>Daily table</h3>
             <p class="small">${todayRec ? 'Today: best ' + fmt(todayRec.best) + ' in ' + todayRec.plays + (todayRec.plays === 1 ? ' game' : ' games') : 'Not played today.'} · ${P.streak} ${P.streak === 1 ? 'day' : 'days'} running · longest ${d.longest}</p>
             <ol class="cal" aria-label="The last 28 days of the daily table">${cells.join('')}</ol>
+            </div>
           </div>
           <div>
+            <div class="rp rp-b" id="rp-b"${portrait ? ' role="tabpanel" aria-labelledby="rt-b"' : ''}>
             <h3>Goals (${nGoals} of ${GOALS.length})</h3>
             <ul class="goals">${GOALS.map((g) => `<li class="${have(g.id) ? 'got' : 'todo'}"><b>${esc(g.name)}</b> <span class="small">${have(g.id) ? 'earned ' + niceDate(have(g.id)) : 'not yet'}</span><br><span class="small">${esc(g.text)}</span></li>`).join('')}</ul>
             <p class="small">Practice games are not recorded. Records stay in this browser.</p>
+            </div>
+            <div class="rp rp-c" id="rp-c"${portrait ? ' role="tabpanel" aria-labelledby="rt-c"' : ''}>
+            <h3>Hot Springs Scrapbook (${nFacts} of ${factKeys.length})</h3>
+            <p class="small">Sourced town facts spotted on the display during ranked games.</p>
+            <ul class="scrapbook" id="r-scrapbook">${factKeys.map((k, i) => seenFacts.has(k) ? `<li class="got"><b>${esc(FACTS[k].text)}</b></li>` : `<li class="todo">Fact #${i + 1} · not yet discovered</li>`).join('')}</ul>
+            </div>
           </div>
         </div>
         <div class="menu"><button type="button" id="b-back" class="btn primary" autofocus>Back</button></div>
       </section>`);
+      const sec = root.querySelector('.screen'), body = root.querySelector('.cols');
+      const fits = () => sec.classList.toggle('fits', body.scrollHeight <= body.clientHeight + 1);
+      if (window.ResizeObserver) { const ro = new ResizeObserver(fits); ro.observe(body); onClean(() => ro.disconnect()); }
+      const onMq = () => { if (current === 'records') S.records(back); };
+      mq.addEventListener('change', onMq);
+      onClean(() => mq.removeEventListener('change', onMq));
+      if (portrait) {
+        const tabs = [...root.querySelectorAll('.rec-tabs [role=tab]')];
+        const showTab = (id, focus = false) => {
+          sec.dataset.tab = id;
+          for (const b of tabs) { const active = b.dataset.tab === id; b.setAttribute('aria-selected', String(active)); b.tabIndex = active ? 0 : -1; b.classList.toggle('primary', active); if (active && focus) b.focus(); }
+          body.scrollTop = 0; fits();
+        };
+        for (const b of tabs) b.addEventListener('click', () => { app.sfx('ui'); showTab(b.dataset.tab); });
+        root.querySelector('.rec-tabs').addEventListener('keydown', (e) => {
+          const k = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+          if (!k) return;
+          e.preventDefault(); showTab(tabs[(tabs.findIndex((b) => b.dataset.tab === sec.dataset.tab) + k + tabs.length) % tabs.length].dataset.tab, true);
+        });
+      }
+      fits();
       on('#b-back', () => S.title());
     },
     over(score, match, won, res, practice, did) {

@@ -1,8 +1,11 @@
 // localStorage wrapper (pattern from hsg-property-game main.js `store`): every access in try/catch so the game runs
 // with storage blocked, in private windows and in previews.
 import { DIFFICULTIES } from './sim/rules.js';
+import { FACTS } from './sim/facts.js';
 import { REBIND, RESERVED, KEYS } from './ui/input.js';
 import { emptyTally, GOALS, pruneDays, streakOf, todayKey } from './progress.js';
+
+const FACT_SET = new Set(Object.keys(FACTS));
 
 const PREFIX = 'hsg-pinball:';
 
@@ -161,12 +164,13 @@ const cntArr = (v, len) => Array.from({ length: len }, (_, i) => (Array.isArray(
 const dateKey = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 export function loadStats() {
   const s = store.get('stats', null), d = emptyTally();
-  if (!isObj(s) || s.v !== 1) return { v: 1, ...d, seed: 2, started: 0, best: { easy: 0, standard: 0, expert: 0 }, earned: {} };
+  if (!isObj(s) || s.v !== 1) return { v: 1, ...d, seed: 2, started: 0, best: { easy: 0, standard: 0, expert: 0 }, earned: {}, facts: [] };
   const earned = {};
   if (isObj(s.earned)) for (const g of GOALS) { const when = dateKey(s.earned[g.id]); if (when) earned[g.id] = when; }
+  const facts = Array.isArray(s.facts) ? [...new Set(s.facts.filter((k) => typeof k === 'string' && FACT_SET.has(k)))] : [];
   const b = isObj(s.best) ? s.best : {};
   return { v: 1, seed: s.seed === 2 ? 2 : 1, games: cnt(s.games), matches: cnt(s.matches), score: cnt(s.score), skillShots: cnt(s.skillShots), baths: cnt(s.baths), rows: cnt(s.rows), boils: cnt(s.boils), jackpots: cnt(s.jackpots), wizards: cnt(s.wizards),
-    extraBalls: cnt(s.extraBalls), started: cnt(s.started), mbs: cntArr(s.mbs, 3), modeWins: cntArr(s.modeWins, 6), best: { easy: cnt(b.easy), standard: cnt(b.standard), expert: cnt(b.expert) }, earned };
+    extraBalls: cnt(s.extraBalls), started: cnt(s.started), mbs: cntArr(s.mbs, 3), modeWins: cntArr(s.modeWins, 6), best: { easy: cnt(b.easy), standard: cnt(b.standard), expert: cnt(b.expert) }, earned, facts };
 }
 export function saveStats(s) { return store.set('stats', s); }
 

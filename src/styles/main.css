@@ -318,12 +318,15 @@ body.closeup .glass, body.closeup .side { display: none; }
 body.closeup .stage { grid-template-columns: 1fr; }
 body.closeup .table { width: 100vw; }
 /* help on a phone in portrait: one section at a time, picked by tabs; About opens from the footer. Wider screens show everything, as before. */
-.help-tabs, .help-about-link { display: none; }
+.help-tabs, .help-about-link, .rec-tabs { display: none; }
 @media (max-aspect-ratio: 4 / 5) {
   .help-tabs { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; margin: 0 0 10px; }
-  .help-tabs .btn { min-height: 44px; }
+  .rec-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 0 10px; }
+  .help-tabs .btn, .rec-tabs .btn { min-height: 44px; }
+  .rec-tabs .btn { padding: 4px 6px; font-size: 0.86em; }
   .help-about-link { display: block; margin: 0 auto 8px; min-height: 44px; background: none; border: 0; box-shadow: none; color: var(--gold-2); text-decoration: underline; text-underline-offset: 3px; }
-  .screen[data-tab="a"] .hp-b, .screen[data-tab="a"] .hp-c, .screen[data-tab="b"] .hp-a, .screen[data-tab="b"] .hp-c, .screen[data-tab="c"] .hp-a, .screen[data-tab="c"] .hp-b { display: none; }
+  .screen[data-tab="a"] .hp-b, .screen[data-tab="a"] .hp-c, .screen[data-tab="b"] .hp-a, .screen[data-tab="b"] .hp-c, .screen[data-tab="c"] .hp-a, .screen[data-tab="c"] .hp-b,
+  .screen[data-tab="a"] .rp-b, .screen[data-tab="a"] .rp-c, .screen[data-tab="b"] .rp-a, .screen[data-tab="b"] .rp-c, .screen[data-tab="c"] .rp-a, .screen[data-tab="c"] .rp-b { display: none; }
   .screen.dialog.wide .cols { grid-template-columns: 1fr; }
 }
 /* help: the body is its own scroll area, ending above the Back button */
@@ -350,6 +353,12 @@ body.closeup .table { width: 100vw; }
 .goals li::before { content: '○'; position: absolute; left: 2px; color: var(--muted); }
 .goals li.got::before { content: '●'; color: var(--gold-2); }
 .goals li.todo { color: var(--muted); }
+.records-screen .keys td { text-align: right; font-variant-numeric: tabular-nums; }
+.scrapbook { list-style: none; padding: 0 !important; }
+.scrapbook li { padding: 4px 0 4px 20px; border-bottom: 1px solid #3a3358; position: relative; font-size: 0.88em; }
+.scrapbook li::before { content: '○'; position: absolute; left: 2px; color: var(--muted); }
+.scrapbook li.got::before { content: '●'; color: var(--gold-2); }
+.scrapbook li.todo { color: var(--muted); }
 .cal { list-style: none; padding: 0 !important; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; max-width: 280px; }
 .cal li { aspect-ratio: 1; border-radius: 6px; background: #231e38; border: 1px solid #3a3358; display: flex; align-items: center; justify-content: center; font-size: 0.72em; color: var(--muted); line-height: 1; }
 .cal li.on { background: linear-gradient(#e8c25a, #b8892a); color: #1d1405; border-color: #ffe7a0; font-weight: 700; }
