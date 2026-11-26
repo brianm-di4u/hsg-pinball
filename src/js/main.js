@@ -611,10 +611,11 @@ function dmdBase(d) {
 // the Valley: the score, the clock and multiplier, and the shots toward the collect (VAPORS! once it is lit) with the pot it pays
 function valleyScreen(d, s) {
   const mb = G.mb, pot = 'POT ' + fmt(mb.total), eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1));
+  const tag = mb.superCollect ? 'SUPER! ' : mb.shots >= 6 ? 'VAPORS! ' : mb.shots + '/6 · ';
   d.center(s, 0, 1, 3);
   d.center('VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 'S · ' + eff + 'X', 11, 1, 3);
-  const last = (mb.shots >= 6 ? 'VAPORS! ' : mb.shots + '/6 · ') + pot;
-  d.center(last.length <= 21 ? last : mb.shots >= 6 ? 'VAPORS! ' + fmt(mb.total) : pot, 22, 1, mb.shots >= 6 ? 3 : 2);
+  const last = tag + pot;
+  d.center(last.length <= 21 ? last : (mb.superCollect ? 'SUPER! ' : mb.shots >= 6 ? 'VAPORS! ' : '') + fmt(mb.total), 22, 1, mb.shots >= 6 || mb.superCollect ? 3 : 2);
 }
 // Derby Day: the score and your place on top, the four horses on their track, and the mode line under them. A rival in its surge runs
 // bright with a trail behind it; nothing blinks
@@ -686,7 +687,7 @@ function modeStatus(m) {
 }
 function mbStatus(mb) {
   if (mb.cooldown) return 'THE VAPORS CLEAR';
-  if (mb.kind === 'valley') { const eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return 'VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + (mb.shots >= 6 ? 'VAPORS!' : eff + 'X · ' + mb.shots + '/6'); }
+  if (mb.kind === 'valley') { const eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return 'VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + (mb.superCollect ? 'SUPER!' : mb.shots >= 6 ? 'VAPORS!' : eff + 'X · ' + mb.shots + '/6'); }
   if (mb.kind === 'arlington') return mb.jackpotLit ? 'RAMP JP LIT' : 'ORBIT LIGHTS JP';
   if (mb.kind === 'soak') return mb.superLit ? 'SUPER AT VAPORS' : 'GRAND SOAK ' + mb.hit.filter(Boolean).length + '/8';
   return MB_LINE[mb.kind];
@@ -694,7 +695,7 @@ function mbStatus(mb) {
 // the side line's words for the same (the Arlington and a multiball under a mode keep their names, which the line has room for)
 function mbWords(mb, short) {
   if (mb.cooldown) return 'The Vapors Clear';
-  if (mb.kind === 'valley') { const eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return (short ? 'Valley ' : 'Valley of the Vapors · ') + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + eff + 'x · ' + (mb.shots >= 6 ? 'Vapors!' : mb.shots + '/6') + (!short && mb.total ? ' · pot ' + fmt(mb.total) : ''); }
+  if (mb.kind === 'valley') { const eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return (short ? 'Valley ' : 'Valley of the Vapors · ') + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + eff + 'x · ' + (mb.superCollect ? 'Super Vapors!' : mb.shots >= 6 ? 'Vapors!' : mb.shots + '/6') + (!short && mb.total ? ' · pot ' + fmt(mb.total) : ''); }
   if (G.mode) return MB_SHORT[mb.kind];
   if (mb.kind === 'soak') return 'Grand Soak Multiball · ' + (mb.superLit ? 'super at the Vapors' : mb.hit.filter(Boolean).length + '/8');
   return { arlington: 'Arlington Multiball' }[mb.kind];

@@ -5,8 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
-import { createGame, newGame, tick, api, mystery, MODES, HEAT, isBoiling, WIZARD } from '../src/js/sim/rules.js';
-import { buildLamps, lampStates, COACH_SPOT } from '../src/js/sim/lamps.js';
+import { createGame, newGame, tick, api, mystery, MODES, HEAT, isBoiling, WIZARD, ROUND_REMIX, roundRemix, modeLeft } from '../src/js/sim/rules.js';
+import { buildLamps, lampStates, COACH_SPOT, CALM } from '../src/js/sim/lamps.js';
+import { textWidth, DW } from '../src/js/ui/dmd.js';
 import { STEPS, CONTEXT_TIPS, TIP_MAX_WORDS, KINDS, tipText, contextTipText, createCoach } from '../src/js/ui/coach.js';
 import { simulate } from '../tools/balance.mjs';
 
@@ -371,6 +372,167 @@ export const tests = [
       t.expect(/Arlington/i.test(c.text) && c.shown, 'first lock lit fires Arlington center-shot tip: ' + c.text);
       await shot(t, 'w1-s4-03-coach-lock');
       await t.checkLayout();
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W1-S4-04
+  {
+    name: 'W1-S4-04 Valley of the Vapors recombines Bathhouse Row, Lock, and Boil: Row targets feed valleyShot, Boil doubles Valley shot (capped at 8x), and completing a Row lights immediate 2x Super Collect',
+    node: true,
+    async run(t) {
+      // 1. Bathhouse Row targets feed valleyShot and pre-set Row setup (6/8 lit) lets 2 bathhouses trigger immediate Row Super Collect even under 6 shots
+      const G = inPlay(501);
+      G.f.row = [1, 1, 1, 1, 1, 1, 0, 0];
+      api.startValley(G); run(G, 0.2); holdAll(G);
+      G.lampShow = null; G.cues.length = 0;
+
+      // Lamps light unhit Bathhouse Row inserts during active Valley (steady under reduced motion)
+      const sRed = lampStates(G, L, 0.1, true);
+      t.equal([sRed.bhBuckstaff, sRed.bhLamar, sRed.bhSuperior], [CALM.next, CALM.next, 1], 'Valley lights unhit Row targets clearly under reduced motion');
+
+      // Hit Buckstaff -> feeds valleyShot (1 shot, 50k)
+      const sc0 = G.player.score;
+      hit(G, 'bhBuckstaff', 'target');
+      t.equal([G.mb.shots, G.mb.total, G.player.score - sc0, G.mb.superCollect], [1, WIZARD.shot, WIZARD.shot, false], 'Bathhouse Row target feeds valleyShot');
+
+      // Turn on 143 F Boil -> Lamar doubles to 100k AND completes the Row -> lights immediate 2x Super Collect!
+      G.f.springTemp = 143; G.f.boilUntil = G.t + 30;
+      G.cues.length = 0;
+      const sc1 = G.player.score;
+      hit(G, 'bhLamar', 'target');
+      t.equal(G.player.score - sc1, WIZARD.shot * 2, 'boiling Valley bathhouse shot pays 2x (100,000)');
+      t.equal([G.mb.superCollect, G.mb.shots >= 6, G.mb.total], [true, true, WIZARD.shot * 3], 'completing Row lights immediate Super Collect with 150,000 pot');
+      t.expect(dmds(G).includes('ROW SUPER COLLECT'), 'ROW SUPER COLLECT announced on DMD');
+
+      // Super Collect elevates arrowVapors & wizard star immediately
+      G.lampShow = null;
+      const sSup = lampStates(G, L, 0.1, true);
+      t.equal([sSup.arrowVapors, sSup.wizard, sSup.arrowRamp], [1, 1, CALM.next], 'Super Collect elevates arrowVapors & wizard star above other arrows');
+
+      // Collect at The Vapors -> pays 2x pot (300,000) + 5,000 scoop entry
+      const pot = G.mb.total, sc2 = G.player.score;
+      G.cues.length = 0;
+      sink(G, 'vapors');
+      t.equal(G.player.score - sc2, 5000 + pot * 2, 'VALLEY SUPER COLLECT pays 2x pot (300,000)');
+      t.expect(dmds(G).includes('VALLEY SUPER COLLECT'), 'VALLEY SUPER COLLECT announced');
+      t.equal([G.mb.superCollect, G.mb.total, G.mb.shots], [false, 0, 0], 'Super Collect resets pot, shots, and flag cleanly');
+
+      // Lock hole still feeds valleyShot and doubles while boiling
+      const sc3 = G.player.score;
+      sink(G, 'lock');
+      t.equal([G.mb.shots, G.mb.total, G.player.score - sc3], [1, WIZARD.shot * 2, WIZARD.shot * 2], 'Lock hole feeds boiling valleyShot');
+    },
+  },
+  {
+    name: 'W1-S4-04 Rounds 1-4 apply distinct mechanical remixes (moving Raid targets, Boil-slowed timers/extension, reversing Soak, double-surge Derby, Hot Tower, 2x Boil Coaster drops, Tub Boil bonus) while Round 0 stays untouched',
+    node: true,
+    async run(t) {
+      // Every round remix label fits 128 px DMD without scrolling
+      for (const r of [1, 2, 3, 4]) {
+        t.expect(ROUND_REMIX[r] && textWidth(ROUND_REMIX[r].label) <= DW - 2, `Round ${r + 1} label fits DMD: "${ROUND_REMIX[r].label}" (${textWidth(ROUND_REMIX[r].label)} px)`);
+      }
+
+      // 0. Round 0 stays untouched (no Raid shift, no Boil clock slow)
+      let G = inPlay(600);
+      t.equal(roundRemix(G), null, 'Round 0 has no remix');
+      api.startMode(G, MODE.raid); run(G, 2.4);
+      const r0Lit = [...G.mode.lit];
+      run(G, 8);
+      t.equal(G.mode.lit, r0Lit, 'Round 0 Raid targets stay stationary');
+
+      // 1. Round 1 (player Round 2): Raid Phase 1 targets shift deterministically south every 7 s; Boil slows mode clock and mode hits extend Boil
+      G = inPlay(601); G.f.round = 1;
+      api.startMode(G, MODE.raid); run(G, 2.4);
+      const r1Lit = [...G.mode.lit];
+      run(G, 7.2);
+      t.equal(G.mode.lit, r1Lit.map((idx) => (idx + 1) % 8), 'Round 1 Raid targets shift 1 house south after 7 s preserving count');
+      // Boil slows mode clock (~half speed) and hitting a mode target extends Boil by +2 s
+      G.f.springTemp = 143; G.f.boilUntil = G.t + 10;
+      const left0 = modeLeft(G);
+      run(G, 4);
+      const elapsed = left0 - modeLeft(G);
+      t.expect(elapsed > 1.8 && elapsed < 2.3, 'Round 1+ boiling slows mode timer to half speed (~2 s lost in 4 s): ' + elapsed.toFixed(2));
+      const boilBefore = G.f.boilUntil;
+      hit(G, 'bh' + BATHHOUSES[G.mode.lit[0]], 'target');
+      t.expect(G.f.boilUntil > boilBefore + 1.9, 'Round 1+ mode hit while boiling extends Boil by +2 s');
+
+      // 2. Round 2 (player Round 3): Bathhouse Soak reverses direction on each hit; Derby Day adds 2nd surge and Boil-boosted +24% shots
+      G = inPlay(602); G.f.round = 2;
+      api.startMode(G, MODE.soak); run(G, 2.4);
+      t.equal(G.mode.data.dir, 1, 'Soak starts sweeping south (+1)');
+      hit(G, 'bh' + BATHHOUSES[G.mode.lit[0]], 'target');
+      t.equal(G.mode.data.dir, -1, 'Round 2+ Soak reverses sweep direction (-1) on bath hit');
+      hit(G, 'bh' + BATHHOUSES[G.mode.lit[0]], 'target');
+      t.equal(G.mode.data.dir, 1, 'next bath flips direction back (+1)');
+
+      G = inPlay(603); G.f.round = 2;
+      api.startMode(G, MODE.derby); run(G, 2.4);
+      t.expect(Array.isArray(G.mode.data.surge2) && G.mode.data.surge2.length === 3, 'Round 2+ Derby arms second rival surges');
+      G.f.springTemp = 143; G.f.boilUntil = G.t + 20;
+      hit(G, 'rampMade');
+      t.equal(G.mode.progress, 24, 'Round 2+ boiling Derby shot advances +24% (vs +18% base)');
+
+      // 3. Round 3 (player Round 4): Tower Climb ramps heat springs +6 F; Coaster Hill boiling ramp drops count for 2 laps
+      G = inPlay(604); G.f.round = 3;
+      api.startMode(G, MODE.tower); run(G, 2.4);
+      const t0 = G.f.springTemp;
+      hit(G, 'rampMade');
+      t.equal(G.f.springTemp - t0, 6, 'Round 3+ Hot Tower ramp heats springs +6 F');
+
+      G = inPlay(605); G.f.round = 3;
+      G.f.springTemp = 143; G.f.boilUntil = G.t + 20;
+      api.startMode(G, MODE.coaster); run(G, 2.4);
+      hit(G, 'rampMade');
+      t.equal(G.mode.progress, 2, 'Round 3+ boiling Coaster ramp drop counts as 2 laps');
+
+      // 4. Round 4 (player Round 5): Tub Race boiling leg pays +50% extra bonus & Raid shifts every 4.5 s
+      G = inPlay(606); G.f.round = 4;
+      G.f.springTemp = 143; G.f.boilUntil = G.t + 20;
+      api.startMode(G, MODE.tub); run(G, 2.4);
+      const ts0 = G.player.score;
+      hit(G, 'orbitTop');
+      // Base 30k * Round 4 (2x) * Boil (2x) * Tub Round-4 Boil bonus (1.5x) = 180,000 + 7,500 orbit
+      t.equal(G.player.score - ts0, 7500 + 180000, 'Round 4 boiling Tub Race leg pays +50% extra remix bonus');
+      api.endMode(G, false);
+      api.startMode(G, MODE.raid); run(G, 2.4);
+      const r4Lit = [...G.mode.lit];
+      run(G, 4.7);
+      t.equal(G.mode.lit, r4Lit.map((idx) => (idx + 1) % 8), 'Round 4 Raid shifts every 4.5 s');
+
+      // Round-up callout announces the remix label
+      G = inPlay(607);
+      api.startValley(G); G.cues.length = 0; api.endMultiball(G); run(G, 2);
+      const r2 = G.cues.find((c) => c.k === 'dmd' && c.text === 'ROUND 2');
+      t.equal(r2 && r2.sub, ROUND_REMIX[1].label, 'ROUND 2 callout names remix: ' + (r2 && r2.sub));
+    },
+  },
+  {
+    name: 'W1-S4-04 in the game: Valley Row Super Collect shows SUPER! on DMD/HUD and pays 2x pot at The Vapors',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true, callouts: true });
+      await t.game('newGame', { balls: 3, seed: 701 });
+      await t.game('pause'); await t.game('step', 241);
+      await t.game('setState', { features: { row: [1, 1, 1, 1, 1, 1, 1, 0], springTemp: 143, boilUntil: 999 } });
+      await t.game('act', 'multiball', 'valley');
+      await t.game('step', 2);
+      await t.game('act', 'switch', 'bhLamar', 'target');
+      await t.game('step', 2);
+      await t.game('act', 'dmdClear');
+      await t.game('step', 1);
+      const s = await t.state();
+      t.equal([s.mb && s.mb.superCollect, s.mb && s.mb.total], [true, WIZARD.shot * 2], 'boiling final Row hit lights Super Collect with 100,000 pot');
+      t.expect(/SUPER!/.test(s.dmd.line), 'DMD status shows SUPER!: ' + s.dmd.line);
+      const side = await t.page.evaluate(() => document.querySelector('#modeline').textContent);
+      t.expect(/Super Vapors!/.test(side), 'HUD side/pill shows Super Vapors!: ' + side);
+      await t.waitFrames(2);
+      await shot(t, 'w1-s4-04-valley-super');
+      await t.checkLayout();
+      const sBefore = s.player.score;
+      await t.game('act', 'switch', 'vapors', 'hole');
+      await t.game('step', 2);
+      const sAfter = await t.state();
+      t.equal(sAfter.player.score - sBefore, 5000 + WIZARD.shot * 4, 'Vapors collects 2x pot (200,000 + 5,000 scoop)');
     },
   },
 ];

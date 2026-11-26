@@ -45,7 +45,15 @@ export const ROUND = {
   time: 5,         // seconds added to a mode's clock per round, so the longer goal can still be made
   rivals: 0.15,    // Derby rivals run this much faster per round
 };
+// W1-S4-04: distinct mechanical remixes for Rounds 1-4 (player-facing Rounds 2-5) so late-game loops recombine systems rather than only adding +1 shot.
+export const ROUND_REMIX = {
+  1: { label: 'MOVING RAID · BOIL+', raidShift: 7, boilSlow: 0.5, boilExtend: 2 },
+  2: { label: 'FLIP SOAK · 2X SURGE', raidShift: 5.5, soakReverse: true, soakDwell: 4.2, derbyDoubleSurge: true, derbyBoilBoost: 24, boilSlow: 0.5, boilExtend: 2 },
+  3: { label: 'HOT TOWER · BOIL+2', raidShift: 5, soakReverse: true, soakDwell: 4.2, derbyDoubleSurge: true, derbyBoilBoost: 24, towerHeat: 6, coasterBoilDouble: true, boilSlow: 0.5, boilExtend: 2 },
+  4: { label: 'MASTER REMIX ACTIVE', raidShift: 4.5, soakReverse: true, soakDwell: 4.2, derbyDoubleSurge: true, derbyBoilBoost: 24, towerHeat: 6, coasterBoilDouble: true, tubBoilBonus: 0.5, boilSlow: 0.5, boilExtend: 2 },
+};
 const roundOf = (G) => Math.min(ROUND.max, G.f.round || 0);
+export const roundRemix = (G) => ROUND_REMIX[roundOf(G)] || null;
 const worth = (G, n) => Math.round(n * (1 + ROUND.value * roundOf(G)));   // a mode's score for round 0 is n itself
 const goalFor = (G, id, base) => Math.min(Math.max(base, ROUND.goalMax[id] || base), base + ROUND.goal * roundOf(G));
 // The Raid's hurry-up (W1-P-N03): the mode's clock has at least this many seconds left when its third target starts Phase 2 (the
@@ -62,7 +70,7 @@ export const DERBY = { base: 1.5, spread: 1.2, surgeRate: 4, surgeSecs: 3, surge
 // to the houses south of the one hit. It used to light one house picked at random every 3 s, with 6 baths to make.
 export const SOAK = { lit: 2, dwell: 4.75, warn: 1, goal: 5 };
 const soakPair = (at) => Array.from({ length: SOAK.lit }, (_, k) => at + k);
-const soakNext = (at) => (at + 1 > 8 - SOAK.lit ? 0 : at + 1);
+const soakNext = (at, dir = 1) => { const max = 8 - SOAK.lit; const n = at + dir; return n > max ? 0 : n < 0 ? max : n; };
 // The wizard (S3-09): modes WON light things, not modes started. Two wins light the extra ball and four light the Valley of
 // the Vapors (it was three modes played and all six played, so a mode lost at once counted). The end-of-ball bonus pays a
 // won mode 15,000 and a mode that was only played 5,000 (it was 15,000 for every one played); a tilt does not count a mode.
@@ -537,6 +545,19 @@ function bathhouse(G, i, e) {
     if (G.mode) modeEvent(G, 'bh', i);   // W1-S2-02: a mode running under Grand Soak (Bathhouse Soak, the Raid's lit targets) still counts the house
     return;
   }
+  // W1-S4-04: Valley of the Vapors recombines Bathhouse Row — every bathhouse target feeds valleyShot, and completing the Row lights an immediate 2x Super Collect
+  if (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) {
+    if (!f.row[i]) f.row[i] = 1;
+    valleyShot(G, 'bh' + name);
+    if (f.row.every(Boolean)) {
+      f.rowsDone++;
+      f.row = new Array(8).fill(0);
+      G.mb.superCollect = true;
+      G.mb.shots = Math.max(G.mb.shots, 6);
+      dmd(G, 'ROW SUPER COLLECT', '2X POT AT THE VAPORS', 2200, 3, 'row'); sound(G, 'complete'); show(G, 'row', 1600);
+    }
+    return;
+  }
   if (G.mode) modeEvent(G, 'bh', i);
   if (!f.row[i]) {
     f.row[i] = 1;
@@ -754,10 +775,22 @@ function startMode(G, forceIdx) {
   const i = forceIdx ?? nextModeIndex(f);
   const M = MODES[i];
   G.mode = { i, id: M.id, t0: G.t + 2.2, end: G.t + 2.2 + M.dur + ROUND.time * roundOf(G), progress: 0, need: 0, phase: 1, lit: [], data: {} };
-  const m = G.mode;
-  if (M.id === 'soak') { m.need = goalFor(G, 'soak', SOAK.goal); m.data.at = 0; m.lit = soakPair(0); m.data.nextMove = m.t0 + SOAK.dwell; }
-  if (M.id === 'derby') { m.need = 100; m.data.horses = [0, 0, 0, 0]; m.data.rank = 3; m.data.pace = [0, 1, 2].map(() => 1 + DERBY.paceVar * (2 * G.rng.next() - 1)); m.data.surge = [0, 1, 2].map(() => m.t0 + DERBY.surgeFrom + G.rng.next() * (DERBY.surgeTo - DERBY.surgeFrom)); m.data.names = ['YOU', 'SODA POP', 'MISS VAPOR', 'RED TILE']; }
-  if (M.id === 'raid') { m.need = goalFor(G, 'raid', 3); m.lit = pickN(G, 8, m.need); m.data.value = worth(G, 200000); }
+  const m = G.mode, rx = roundRemix(G);
+  if (M.id === 'soak') {
+    const dwell = (rx && rx.soakDwell) || SOAK.dwell;
+    m.need = goalFor(G, 'soak', SOAK.goal); m.data.at = 0; m.data.dir = 1; m.data.dwell = dwell; m.lit = soakPair(0); m.data.nextMove = m.t0 + dwell;
+  }
+  if (M.id === 'derby') {
+    m.need = 100; m.data.horses = [0, 0, 0, 0]; m.data.rank = 3;
+    m.data.pace = [0, 1, 2].map(() => 1 + DERBY.paceVar * (2 * G.rng.next() - 1));
+    m.data.surge = [0, 1, 2].map(() => m.t0 + DERBY.surgeFrom + G.rng.next() * (DERBY.surgeTo - DERBY.surgeFrom));
+    if (rx && rx.derbyDoubleSurge) m.data.surge2 = [0, 1, 2].map((_, k) => Math.min(m.end - 4, m.data.surge[k] + 10 + G.rng.next() * 8));
+    m.data.names = ['YOU', 'SODA POP', 'MISS VAPOR', 'RED TILE'];
+  }
+  if (M.id === 'raid') {
+    m.need = goalFor(G, 'raid', 3); m.lit = pickN(G, 8, m.need); m.data.value = worth(G, 200000);
+    if (rx && rx.raidShift) { m.data.shiftEvery = rx.raidShift; m.data.nextShift = m.t0 + rx.raidShift; }
+  }
   if (M.id === 'tower') m.need = goalFor(G, 'tower', 3);
   if (M.id === 'tub') { m.need = goalFor(G, 'tub', 5); m.data.want = ''; }
   if (M.id === 'coaster') { m.need = goalFor(G, 'coaster', 4); m.data.spins = 0; }
@@ -832,23 +865,32 @@ function modeCue(M, need) {
 
 function pickN(G, n, k) { const a = [...Array(n).keys()]; const out = []; while (out.length < k) out.push(a.splice(G.rng.int(a.length), 1)[0]); return out; }
 
+function boilSustain(G, rx) {
+  if (rx && rx.boilExtend && isBoiling(G)) G.f.boilUntil = Math.min(G.t + HEAT.boilSecs, G.f.boilUntil + rx.boilExtend);
+}
+
 function modeEvent(G, kind, arg) {
   const m = G.mode;
   if (!m || G.t < m.t0 || m.paused != null) return;
-  const M = MODES[m.i];
+  const M = MODES[m.i], rx = roundRemix(G);
   if (M.id === 'soak' && kind === 'bh' && m.lit.includes(arg)) {
     m.progress++; G.f.bathsTotal++;
-    score(G, modeWorth(G, 15000, true));
+    score(G, modeWorth(G, 15000, true)); boilSustain(G, rx);
     dmd(G, 'BATH ' + m.progress + ' OF ' + m.need, BATHHOUSES[arg].toUpperCase(), 1000, 2); modeHit(G, m.progress);
-    m.data.at = arg + 1 > 8 - SOAK.lit ? 0 : arg + 1; m.lit = soakPair(m.data.at); m.data.nextMove = G.t + SOAK.dwell;   // on to the houses south of this one
+    if (rx && rx.soakReverse) m.data.dir = -(m.data.dir || 1);
+    const dir = m.data.dir || 1, max = 8 - SOAK.lit;
+    m.data.at = dir > 0 ? (arg + 1 > max ? 0 : arg + 1) : (arg - SOAK.lit < 0 ? max : arg - SOAK.lit);
+    m.lit = soakPair(m.data.at); m.data.nextMove = G.t + (m.data.dwell || SOAK.dwell);
   } else if (M.id === 'derby' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve')) {
-    m.data.horses[0] = Math.min(100, m.data.horses[0] + 18); m.progress = m.data.horses[0];
-    score(G, modeWorth(G, 25000, true)); modeHit(G, Math.round(m.progress / 12.5));
+    const step = rx && rx.derbyBoilBoost && isBoiling(G) ? rx.derbyBoilBoost : 18;
+    m.data.horses[0] = Math.min(100, m.data.horses[0] + step); m.progress = m.data.horses[0];
+    score(G, modeWorth(G, 25000, true)); boilSustain(G, rx); modeHit(G, Math.round(m.progress / 12.5));
     dmd(G, 'DERBY DAY', 'YOU ' + placeOf(m) + ' · ' + Math.round(m.progress) + '%', 900, 2, { kind: 'derby', horses: [...m.data.horses] });
   } else if (M.id === 'raid') {
     if (m.phase === 1 && kind === 'bh' && m.lit.includes(arg)) {
       m.lit = m.lit.filter((q) => q !== arg); m.progress++;
-      score(G, modeWorth(G, 20000, true)); modeHit(G, m.progress);
+      score(G, modeWorth(G, 20000, true)); boilSustain(G, rx); modeHit(G, m.progress);
+      if (m.data.shiftEvery) m.data.nextShift = G.t + m.data.shiftEvery;
       dmd(G, 'CLUB LEAD FOUND', m.progress + ' OF ' + m.need, 1000, 2);
       if (m.progress >= m.need) {
         m.phase = 2; m.data.value = worth(G, 200000); m.data.nextTick = G.t + 1.5;
@@ -866,23 +908,26 @@ function modeEvent(G, kind, arg) {
     }
   } else if (M.id === 'tower' && kind === 'rampMade') {
     m.progress++;
-    const v = score(G, modeWorth(G, 40000 * m.progress, true));
+    if (rx && rx.towerHeat) addSpringHeat(G, rx.towerHeat);   // W1-S4-04 Round 3+: Hot Tower ramps warm the springs
+    const v = score(G, modeWorth(G, 40000 * m.progress, true)); boilSustain(G, rx);
     dmd(G, ['WOOLMAN TOWER', 'RIX TOWER', 'MOUNTAIN TOWER'][Math.min(2, m.progress - 1)], fmt(v), 1500, 2, 'tower'); sound(G, 'towerUp');
     if (m.progress >= m.need) { score(G, modeWorth(G, 100000, false)); dmd(G, 'TOP OF THE TOWER', fact('tower'), 2200, 3); endMode(G, true); }
   } else if (M.id === 'tub' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve')) {
     const side = MAJOR[kind];
     if (!m.data.want || side === m.data.want) {
       m.progress++; m.data.want = side === 'L' ? 'R' : 'L';
-      score(G, modeWorth(G, 30000, true)); modeHit(G, m.progress);
+      const extra = rx && rx.tubBoilBonus && isBoiling(G) ? 1 + rx.tubBoilBonus : 1;
+      score(G, Math.round(modeWorth(G, 30000, true) * extra)); boilSustain(G, rx); modeHit(G, m.progress);
       dmd(G, 'TUB RACE LEG ' + m.progress, 'NOW SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 1000, 2);
       if (m.progress >= m.need) { dmd(G, 'TUB RACE WON', fact('tubs'), 2200, 3); endMode(G, true); }
     } else { dmd(G, 'WRONG SIDE', 'SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 700, 1); sound(G, 'switch'); }
   } else if (M.id === 'coaster' && (kind === 'orbitTop' || kind === 'spin' || kind === 'rampMade')) {
     if (kind === 'spin') { m.data.spins += arg; if (m.data.spins < 25) return; m.data.spins = 0; }
-    m.progress++;
     const drop = kind === 'rampMade';
-    score(G, modeWorth(G, drop ? 45000 : 35000, true)); modeHit(G, m.progress);
-    dmd(G, (drop ? 'COASTER DROP ' : 'COASTER LAP ') + m.progress, (drop ? 'BONUS · ' : '') + 'OF ' + m.need, 900, 2);
+    const gain = drop && rx && rx.coasterBoilDouble && isBoiling(G) ? 2 : 1;
+    m.progress = Math.min(m.need, m.progress + gain);
+    score(G, modeWorth(G, drop ? 45000 : 35000, true)); boilSustain(G, rx); modeHit(G, m.progress);
+    dmd(G, (drop ? 'COASTER DROP ' : 'COASTER LAP ') + m.progress, (gain > 1 ? '2X BOIL · ' : drop ? 'BONUS · ' : '') + 'OF ' + m.need, 900, 2);
     if (m.progress >= m.need) { dmd(G, 'COASTER HILL DONE', fact('coaster'), 2200, 3); endMode(G, true); }
   }
   if (M.id === 'soak' && m.progress >= m.need) { score(G, modeWorth(G, 50000, false)); dmd(G, 'A FULL COURSE', fact('baths21'), 2200, 3); endMode(G, true); }
@@ -895,12 +940,21 @@ function placeOf(m) { const h = m.data.horses; const ahead = h.slice(1).filter((
 function tickMode(G) {
   const m = G.mode;
   if (G.t < m.t0 || m.paused != null) return;
-  const M = MODES[m.i];
-  if (M.id === 'soak' && G.t > m.data.nextMove) { m.data.at = soakNext(m.data.at); m.lit = soakPair(m.data.at); m.data.nextMove = G.t + SOAK.dwell; }
+  const M = MODES[m.i], rx = roundRemix(G);
+  // W1-S4-04 Round 1+: boiling springs slow the active mode clock (capped strictly under 60 s remaining)
+  if (rx && rx.boilSlow && isBoiling(G) && m.end - G.t < 58) m.end += rx.boilSlow * TICK;
+  if (M.id === 'soak' && G.t > m.data.nextMove) { m.data.at = soakNext(m.data.at, m.data.dir || 1); m.lit = soakPair(m.data.at); m.data.nextMove = G.t + (m.data.dwell || SOAK.dwell); }
+  if (M.id === 'raid' && m.phase === 1 && m.data.shiftEvery && G.t > m.data.nextShift) {
+    // W1-S4-04 Round 1+: Raid targets shift south along Bathhouse Row every shiftEvery seconds
+    m.lit = m.lit.map((idx) => (idx + 1) % 8);
+    m.data.nextShift = G.t + m.data.shiftEvery;
+  }
   if (M.id === 'derby') {
     const h = m.data.horses;
     for (let k = 1; k < 4; k++) {
-      const surging = G.t >= m.data.surge[k - 1] && G.t < m.data.surge[k - 1] + DERBY.surgeSecs;
+      const s1 = G.t >= m.data.surge[k - 1] && G.t < m.data.surge[k - 1] + DERBY.surgeSecs;
+      const s2 = m.data.surge2 && G.t >= m.data.surge2[k - 1] && G.t < m.data.surge2[k - 1] + DERBY.surgeSecs;
+      const surging = s1 || s2;
       h[k] = Math.min(100, h[k] + (DERBY.base + G.rng.next() * DERBY.spread + (surging ? DERBY.surgeRate : 0)) * m.data.pace[k - 1] * (1 + ROUND.rivals * roundOf(G)) * TICK);
     }
     const rank = h.slice(1).filter((x) => x > h[0]).length;
@@ -1022,8 +1076,9 @@ function resumeMode(G) {
   if (!m || m.paused == null) return;
   const d = G.t - m.paused;
   m.t0 += d; m.end += d;
-  for (const k of ['nextMove', 'nextTick']) if (m.data[k] != null) m.data[k] += d;
+  for (const k of ['nextMove', 'nextTick', 'nextShift']) if (m.data[k] != null) m.data[k] += d;
   if (m.data.surge) m.data.surge = m.data.surge.map((s) => s + d);
+  if (m.data.surge2) m.data.surge2 = m.data.surge2.map((s) => s + d);
   delete m.paused;
 }
 /** Seconds a mode has left: a paused mode's clock is stopped. */
@@ -1034,7 +1089,7 @@ function startValley(G) {
   G.ball.mbRestart = null;
   f.wizardLit = false;
   pauseMode(G);
-  G.mb = { kind: 'valley', t0: G.t, end: G.t + WIZARD.secs, mult: 1, total: 0, shots: 0 }; f.mbs[2]++;
+  G.mb = { kind: 'valley', t0: G.t, end: G.t + WIZARD.secs, mult: 1, total: 0, shots: 0, superCollect: false }; f.mbs[2]++;
   dmd(G, 'VALLEY OF THE VAPORS', 'ALL SHOTS LIT', 3000, 3, 'wizard'); sound(G, 'wizard'); show(G, 'wizard', 3000);
   startBallSave(G, tune(G).saveSecsMulti && tune(G).saveSecsMulti + 5, 1.6);   // the wizard's is 5 s longer
   addMultiballs(G, 2);
@@ -1043,17 +1098,18 @@ function startValley(G) {
 
 function valleyShot(G, name) {
   const mb = G.mb;
-  if (name === 'vapors' && mb.shots >= 6) {
-    const v = score(G, mb.total); G.f.jackpots++;
-    dmd(G, 'VALLEY COLLECTED', fmt(v), 3000, 3, 'jackpot'); sound(G, 'superJackpot'); show(G, 'wizard', 2500);
-    mb.total = 0; mb.shots = 0;
+  if (name === 'vapors' && (mb.shots >= 6 || mb.superCollect)) {
+    const superC = !!mb.superCollect;
+    const v = score(G, mb.total * (superC ? 2 : 1)); G.f.jackpots++;
+    dmd(G, superC ? 'VALLEY SUPER COLLECT' : 'VALLEY COLLECTED', fmt(v), 3000, 3, 'jackpot'); sound(G, 'superJackpot'); show(G, 'wizard', 2500);
+    mb.total = 0; mb.shots = 0; mb.superCollect = false;
     return;
   }
   const effMult = Math.min(WIZARD.maxMult, mb.mult * boilMult(G));
   const v = WIZARD.shot * effMult;
   mb.total += v; mb.shots++;
   score(G, v);
-  dmd(G, 'VALLEY OF THE VAPORS', fmt(mb.total) + (mb.shots >= 6 ? ' · VAPORS' : ''), 900, 2);
+  dmd(G, 'VALLEY OF THE VAPORS', fmt(mb.total) + (mb.superCollect ? ' · SUPER' : mb.shots >= 6 ? ' · VAPORS' : ''), 900, 2);
 }
 
 function tickMultiball(G) {
@@ -1091,7 +1147,7 @@ function endMultiball(G, lastBall = false) {
   dmd(G, mb.kind === 'valley' ? 'WIZARD MODE OVER' : 'MULTIBALL OVER', '', 1400, 2); sound(G, 'mbEnd', 1, null);
   if (mb.kind === 'valley') {
     G.f.modesPlayed = [0, 0, 0, 0, 0, 0]; G.f.modesWon = [0, 0, 0, 0, 0, 0]; G.f.modeCarry = [0, 0, 0, 0, 0, 0]; G.f.nextMode = 0; G.f.wizards++; G.f.held = null;
-    if (roundOf(G) < ROUND.max) { G.f.round = roundOf(G) + 1; after(G, 1.6, () => { dmd(G, 'ROUND ' + (G.f.round + 1), 'GOALS AND VALUES UP', 2000, 3); sound(G, 'lit', 1, null, { n: 2 }); }, { bonus: lastBall }); }   // ended by the last ball draining, it is said during the bonus count
+    if (roundOf(G) < ROUND.max) { G.f.round = roundOf(G) + 1; const rx = ROUND_REMIX[G.f.round]; after(G, 1.6, () => { dmd(G, 'ROUND ' + (G.f.round + 1), rx ? rx.label : 'GOALS AND VALUES UP', 2000, 3); sound(G, 'lit', 1, null, { n: 2 }); }, { bonus: lastBall }); }   // ended by the last ball draining, it is said during the bonus count
     resumeMode(G);   // W1-S2-02: a mode the wizard paused runs on with the time it had left
   }
 }
