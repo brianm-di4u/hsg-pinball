@@ -264,7 +264,7 @@ app.restart = () => app.start(null, { daily: !!G.daily });
 app.startDaily = () => app.start(null, { daily: true });
 // what the Records screen and the title show, read fresh from the saves
 app.progress = () => { const today = todayKey(), daily = loadDaily(today); return { stats: app.stats, rank: rankOf(app.stats.score), daily, today, streak: streakOf(daily.days, today) }; };
-app.resume = () => { resumeAudio(); paused = false; screens.close(); document.body.dataset.scene = demo ? 'title' : 'game'; lastNow = performance.now(); };
+app.resume = () => { resumeAudio(); paused = false; screens.close(); document.body.dataset.scene = demo ? 'title' : 'game'; lastNow = performance.now(); tableEl.focus({ preventScroll: true }); };
 app.quit = () => { resumeAudio(); paused = false; coach.disarm(); screens.title(); startDemo(); };
 // the speaker button and the M key: silence everything for this visit (nothing in the saved settings changes)
 const muteBtn = $('#b-mute');
@@ -338,7 +338,13 @@ applyKeys(app.settings.keys);   // the keys the player chose in Settings, if any
 const input = createInput(tableEl, {
   menuMode() { return !!screens.current && screens.current !== 'entry'; },   // the gamepad steers a menu, not the table
   menu(cmd) { if (cmd === 'back') this.action('pause', true, performance.now(), 'pad'); else screens.navigate(cmd); },
-  wantsKeys(a) { return a === 'mute' ? !screens.current || screens.current === 'pause' : !screens.current || screens.current === 'entry' || a === 'pause'; },
+  wantsKeys(a, e) {
+    if (screens.current && e && (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter')) {
+      const act = document.activeElement;
+      if (act && act.tagName === 'BUTTON' && $('#screens').contains(act)) return false;
+    }
+    return a === 'mute' ? !screens.current || screens.current === 'pause' : !screens.current || screens.current === 'entry' || a === 'pause';
+  },
   touchActive() { return !screens.current && !paused; },
   wingsActive() { return !touchChip(); },   // the cabinet panels stand beside the table, not over it
   action(a, down, ts, src) {

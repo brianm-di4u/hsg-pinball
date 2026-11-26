@@ -67,6 +67,40 @@ export function createScreens(root, app) {
   let unbind = null;   // set while Settings waits for a key to bind: takes the listener off again
   const cleanups = [];   // observers/listeners torn down whenever a screen closes or switches
   const onClean = (fn) => cleanups.push(fn);
+  const focusStack = [];   // trigger-focus restore stack across modal/submenu transitions (W5-S3-12)
+  const FOCUSABLE = 'button:not([disabled]), select:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
+  const isVisible = (n) => !!(n && !n.disabled && !n.closest('[hidden], [inert]') && n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
+  const focusables = () => [...root.querySelectorAll(FOCUSABLE)].filter((n) => n.tabIndex >= 0 && isVisible(n));
+  // W5-S3-12: Tab / Shift+Tab focus wrap inside #screens while any modal is open
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || !current || root.hidden) return;
+    const list = focusables();
+    if (!list.length) return;
+    const first = list[0], last = list[list.length - 1], active = document.activeElement;
+    if (!list.includes(active)) {
+      e.preventDefault();
+      if (e.shiftKey) { last.focus({ preventScroll: true }); return; }
+      const next = (active && root.contains(active) && list.find((n) => active.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) || first;
+      next.focus({ preventScroll: true });
+    } else if (e.shiftKey && active === first) {
+      e.preventDefault();
+      last.focus({ preventScroll: true });
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  });
+  const pushTrigger = (from) => {
+    const active = document.activeElement;
+    if (from && active && root.contains(active) && active.id) focusStack.push({ screen: from, id: active.id });
+    else if (!from && active && active !== document.body && !root.contains(active)) focusStack.push({ screen: null, el: active });
+  };
+  const popTrigger = (targetScreen) => {
+    for (let i = focusStack.length - 1; i >= 0; i--) {
+      if (focusStack[i].screen === targetScreen) return focusStack.splice(i)[0];
+    }
+    return null;
+  };
   // shared flex-body scroll cue + ResizeObserver helper for overflowing dialogs (Settings, Help, Records: W5-S3-05)
   const bindScrollCue = (sec, body) => {
     const sync = () => {
@@ -80,13 +114,23 @@ export function createScreens(root, app) {
     sync();
     return sync;
   };
-  const el = (html) => {
+  const el = (html, opts = {}) => {
     if (unbind) unbind();
     while (cleanups.length) { try { cleanups.pop()(); } catch { /* ignore */ } }
     root.innerHTML = html; root.hidden = !html;
     const st = document.getElementById('stage'); if (st) st.inert = !!html;
-    // CD-WF5-06: prioritize visible [autofocus] ahead of DOM-order earlier buttons (e.g., segmented tabs)
-    const f = [...root.querySelectorAll('[autofocus]')].find((n) => n.getClientRects().length) || [...root.querySelectorAll('button')].find((n) => n.getClientRects().length);
+    const co = document.getElementById('coach'); if (co) co.inert = !!html;
+    if (!html) {
+      const back = popTrigger(null);
+      focusStack.length = 0;
+      if (back && back.el && back.el.isConnected && isVisible(back.el)) back.el.focus({ preventScroll: true });
+      return;
+    }
+    // W5-S3-12 / CD-WF5-06: restore saved trigger focus when returning to a parent screen; otherwise prioritize visible [autofocus] before first visible focusable
+    const restored = opts.restoreId ? root.querySelector('#' + CSS.escape(opts.restoreId)) : null;
+    const f = (restored && isVisible(restored) ? restored : null)
+      || [...root.querySelectorAll('[autofocus]')].find(isVisible)
+      || focusables()[0];
     if (f) f.focus({ preventScroll: true });
   };
   // Back, Done and Resume sound lower than the forward click: the cue is named by the button unless the caller says otherwise (the game-over card's Continue is forward)
@@ -108,6 +152,10 @@ export function createScreens(root, app) {
     get current() { return current; },
     close() { current = null; el(''); },
     title() {
+      const prev = current;
+      const restore = prev && prev !== 'title' && prev !== 'pause' && prev !== 'over' && prev !== 'entry' ? popTrigger('title') : null;
+      if (!restore) focusStack.length = 0;
+      if (!prev) pushTrigger(null);
       current = 'title';
       const P = app.progress();
       const diff = app.settings.difficulty;
@@ -135,7 +183,7 @@ export function createScreens(root, app) {
         <p class="hint">${app.touch ? 'Tap the left or right side to flip · hold Launch to plunge' : customKeys() ? `${keyName(KEYS.flipL[0])} and ${keyName(KEYS.flipR[0])} to flip · hold ${keyName(KEYS.plunge[0])} to plunge` : 'Z and / (or Shift) to flip · hold Space to plunge'}</p>
         ${noSave('t-nosave', true)}
         <p class="hint" id="t-rank">Rank: ${esc(P.rank.name)}${P.daily.days[P.today] ? ' · daily played today' : ' · today\'s daily table is waiting'}</p>
-      </section>`);
+      </section>`, { restoreId: restore && restore.id });
       const diffBtns = [...root.querySelectorAll('[data-tdiff]')];
       const diffLive = root.querySelector('#t-diff-live');
       for (const b of diffBtns) b.addEventListener('click', () => {
@@ -162,6 +210,7 @@ export function createScreens(root, app) {
     },
     // who made it and where the facts come from: only what the game's own About text and the research notes already say (S4-04)
     credits(back) {
+      if (current === 'title' || current === 'pause') pushTrigger(current);
       current = 'credits';
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="c-h">
         <h2 id="c-h">Credits</h2>
@@ -178,6 +227,9 @@ export function createScreens(root, app) {
       on('#b-back', () => (back === 'pause' ? S.pause() : S.title()));
     },
     pause() {
+      const prev = current;
+      const restore = prev === 'settings' || prev === 'help' || prev === 'credits' ? popTrigger('pause') : null;
+      if (!prev) pushTrigger(null);
       current = 'pause';
       const r = app.runInfo ? app.runInfo() : { ball: 1, balls: 3, daily: false, practice: false, difficulty: 'standard', score: 0 };
       const hasRes = app.canContinue();
@@ -194,7 +246,7 @@ export function createScreens(root, app) {
           <button type="button" id="b-restart" class="btn">Restart game</button>
           <button type="button" id="b-quit" class="btn">Quit to title</button>
         </div>
-      </section>`);
+      </section>`, { restoreId: restore && restore.id });
       on('#b-resume', () => app.resume());
       on('#b-help', () => S.help('pause'));
       on('#b-settings', () => S.settings('pause'));
@@ -202,6 +254,7 @@ export function createScreens(root, app) {
       confirmOn('#b-quit', () => app.quit(), 'uiBack', quitPrompt);   // the second tap leaves the game: a back sound
     },
     settings(back, focusSel = null) {
+      if (current === 'title' || current === 'pause') pushTrigger(current);
       current = 'settings';
       const s = app.settings;
       const pct = (val) => Math.round(Number(val) * 100) + '%';
@@ -212,7 +265,7 @@ export function createScreens(root, app) {
       const opt = (id, label, vals, cur, desc = '') => `<label class="row"><span>${label}</span><select id="${id}"${desc ? ` aria-describedby="${desc}"` : ''}>${vals.map(([v, t]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
       const rangeRow = (id, label, val) => `<label class="row"><span>${label}</span><span class="range-wrap"><input id="${id}" type="range" min="0" max="1" step="0.05" value="${val}" style="--pct:${pct(val)}" aria-valuetext="${pct(val)}"><output for="${id}" id="${id}-out" class="range-out">${pct(val)}</output></span></label>`;
       el(`<section class="screen dialog scroll-dialog settings-screen" role="dialog" aria-modal="true" aria-labelledby="s-h">
-        <h2 id="s-h">Settings</h2>
+        <h2 id="s-h" tabindex="-1" autofocus>Settings</h2>
         ${noSave('s-nosave')}
         <div class="form">
           <h3 class="sub">Audio</h3>
@@ -316,6 +369,7 @@ export function createScreens(root, app) {
       n.focus({ preventScroll: false });
     },
     help(back) {
+      if (current === 'title' || current === 'pause') pushTrigger(current);
       current = 'help';
       el(`<section class="screen dialog wide" data-tab="a" role="dialog" aria-modal="true" aria-labelledby="h-h">
         <h2 id="h-h">How to play</h2>
@@ -324,7 +378,7 @@ export function createScreens(root, app) {
           <button type="button" role="tab" id="ht-a" class="btn sm primary" data-tab="a" aria-selected="true" aria-controls="hp-a">Controls</button>
           <button type="button" role="tab" id="ht-b" class="btn sm" data-tab="b" aria-selected="false" aria-controls="hp-b" tabindex="-1">Table and modes</button>
         </div>
-        <div class="cols">
+        <div class="cols" tabindex="0" role="region" aria-label="How to play">
           <div>
             <div class="hp hp-a" id="hp-a" role="tabpanel" aria-labelledby="ht-a">
             <h3>Controls</h3>
@@ -405,6 +459,7 @@ export function createScreens(root, app) {
       on('#b-back', () => (back === 'pause' ? S.pause() : S.title()));
     },
     scores(back, highlight = -1, balls = app.scoresBalls(), diff = app.scoresDiff(), did = null) {
+      if (back !== 'over' && (current === 'title' || current === 'pause')) pushTrigger(current);
       current = 'scores';
       let curBalls = balls, curDiff = diff;
       const againLabel = app.isDaily && app.isDaily() ? 'Play daily again' : 'Play again';
@@ -432,6 +487,7 @@ export function createScreens(root, app) {
       on('#b-back', () => (back === 'over' ? app.quit() : S.title()), back === 'over' ? 'ui' : 'uiBack');
     },
     records(back) {
+      if (current === 'title' || current === 'pause') pushTrigger(current);
       current = 'records';
       const P = app.progress(), st = P.stats, r = P.rank, d = P.daily;
       const have = (id) => st.earned[id];
@@ -452,7 +508,7 @@ export function createScreens(root, app) {
           <button type="button" role="tab" id="rt-b" class="btn sm" data-tab="b" aria-selected="false" aria-controls="rp-b" tabindex="-1">Goals</button>
           <button type="button" role="tab" id="rt-c" class="btn sm" data-tab="c" aria-selected="false" aria-controls="rp-c" tabindex="-1">Scrapbook</button>
         </div>` : ''}
-        <div class="cols">
+        <div class="cols" tabindex="0" role="region" aria-label="Records">
           <div>
             <div class="rp rp-a" id="rp-a"${portrait ? ' role="tabpanel" aria-labelledby="rt-a"' : ''}>
             <h3>Rank</h3>
@@ -508,6 +564,7 @@ export function createScreens(root, app) {
       on('#b-back', () => S.title());
     },
     over(score, match, won, res, practice, did) {
+      focusStack.length = 0;
       current = 'over';
       const againLabel = app.isDaily && app.isDaily() ? 'Play daily again' : 'Play again';
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="o-h">
@@ -529,6 +586,7 @@ export function createScreens(root, app) {
       on('#b-title', () => app.quit());
     },
     entry(score, done, res, did = null) {
+      focusStack.length = 0;
       // on a keyboard the letter keys type, so the hint names the flipper keys that still change the letter: Shift, / and ← → as shipped, or the player's own non-letter keys (K-07)
       const cycleKeys = () => {
         if (!customKeys()) return 'Shift, / or ← →';
@@ -539,25 +597,33 @@ export function createScreens(root, app) {
       const letters = ['A', 'A', 'A'];
       let pos = 0;
       const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ ';
-      const render = () => {
-        el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="e-h">
-          <div class="title-art" aria-hidden="true"></div>
-          <h2 id="e-h">High score!</h2>
-          <p class="big-score">${fmt(score)}</p>
-          ${didLine(did)}
-          ${summary(res, true)}
-          ${res ? matchStamp(score, res.matched, false) : ''}
-          <p>Enter your initials</p>
-          <div class="initials" role="group" aria-label="Initials">${letters.map((l, i) => `<div class="ini ${i === pos ? 'on' : ''}"><button type="button" class="btn sm" data-up="${i}" aria-label="Letter ${i + 1} next">▲</button><span aria-live="polite">${l === ' ' ? '_' : l}</span><button type="button" class="btn sm" data-down="${i}" aria-label="Letter ${i + 1} previous">▼</button></div>`).join('')}</div>
-          <p class="hint" id="e-hint">${app.touch ? 'Flippers change the letter · plunger confirms' : 'Type your initials' + (cycleKeys() ? ', or change the letter with ' + cycleKeys() : '') + ' · plunger confirms'}</p>
-          <div class="menu"><button type="button" id="b-ok" class="btn primary" autofocus>OK</button></div>
-        </section>`);
-        root.querySelectorAll('[data-up]').forEach((b) => b.addEventListener('click', () => { pos = +b.dataset.up; cycle(1); }));
-        root.querySelectorAll('[data-down]').forEach((b) => b.addEventListener('click', () => { pos = +b.dataset.down; cycle(-1); }));
-        on('#b-ok', () => finish());
+      // CD-WF5-06 / W5-S3-12: render Initials Entry once and patch letter text & .ini.on classes in place so focus and aria-live spans stay intact
+      el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="e-h">
+        <div class="title-art" aria-hidden="true"></div>
+        <h2 id="e-h">High score!</h2>
+        <p class="big-score">${fmt(score)}</p>
+        ${didLine(did)}
+        ${summary(res, true)}
+        ${res ? matchStamp(score, res.matched, false) : ''}
+        <p>Enter your initials</p>
+        <div class="initials" role="group" aria-label="Initials">${letters.map((l, i) => `<div class="ini ${i === pos ? 'on' : ''}"><button type="button" class="btn sm" data-up="${i}" aria-label="Letter ${i + 1} next">▲</button><span aria-live="polite">${l === ' ' ? '_' : l}</span><button type="button" class="btn sm" data-down="${i}" aria-label="Letter ${i + 1} previous">▼</button></div>`).join('')}</div>
+        <p class="hint" id="e-hint">${app.touch ? 'Flippers change the letter · plunger confirms' : 'Type your initials' + (cycleKeys() ? ', or change the letter with ' + cycleKeys() : '') + ' · plunger confirms'}</p>
+        <div class="menu"><button type="button" id="b-ok" class="btn primary" autofocus>OK</button></div>
+      </section>`);
+      const iniEls = [...root.querySelectorAll('.initials .ini')];
+      const spanEls = [...root.querySelectorAll('.initials .ini span')];
+      const sync = () => {
+        for (let i = 0; i < 3; i++) {
+          const ch = letters[i] === ' ' ? '_' : letters[i];
+          if (spanEls[i].textContent !== ch) spanEls[i].textContent = ch;
+          iniEls[i].classList.toggle('on', i === pos);
+        }
       };
-      const cycle = (d) => { letters[pos] = A[(A.indexOf(letters[pos]) + d + A.length) % A.length]; render(); };
+      const cycle = (d) => { letters[pos] = A[(A.indexOf(letters[pos]) + d + A.length) % A.length]; sync(); };
       const finish = () => done(letters.join('').replace(/ /g, '_'));
+      root.querySelectorAll('[data-up]').forEach((b) => b.addEventListener('click', () => { app.sfx('ui'); pos = +b.dataset.up; cycle(1); }));
+      root.querySelectorAll('[data-down]').forEach((b) => b.addEventListener('click', () => { app.sfx('ui'); pos = +b.dataset.down; cycle(-1); }));
+      on('#b-ok', () => finish());
       // a keyboard types the letters (P-N03): a letter fills the place under the cursor and moves on (the last place takes the next letter instead), Backspace takes one back.
       // The letter comes from the key as the player's layout reads it, and it is taken before the game's own keys, so Z types a Z here
       let typedLast = false;
@@ -573,14 +639,14 @@ export function createScreens(root, app) {
           if (pos < 2) pos++; else typedLast = true;
         } else return;
         e.preventDefault(); e.stopImmediatePropagation();
-        render();
+        sync();
       };
       window.addEventListener('keydown', S.entryType, true);
+      onClean(() => { if (S.entryType) { window.removeEventListener('keydown', S.entryType, true); S.entryType = null; } });
       S.entryKey = (a) => {
         if (a === 'flipL') cycle(-1); else if (a === 'flipR') cycle(1);
-        else if (a === 'plunge') { if (pos < 2) { pos++; render(); } else finish(); }
+        else if (a === 'plunge') { if (pos < 2) { pos++; sync(); } else finish(); }
       };
-      render();
     },
   };
   return S;

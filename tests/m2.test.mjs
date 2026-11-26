@@ -114,7 +114,7 @@ export const tests = [
       s = await t.state(); t.equal(s.screen, 'entry', 'initials entry for a top-10 score');
       t.expect(typeof s.player.match === 'number', 'match digits drawn');
       await t.shot('m2-06-entry');
-      await t.page.keyboard.press('ArrowRight'); await t.page.keyboard.press('Space'); await t.page.keyboard.press('Space'); await t.page.keyboard.press('Space');
+      await t.page.keyboard.press('ShiftRight'); await t.page.keyboard.press('Enter');
       await t.page.waitForTimeout(100);
       s = await t.state(); t.equal(s.screen, 'scores', 'scores shown after entry'); t.expect(s.scores[0].score >= 9999990, 'new score is first');
       await t.shot('m2-07-scores');
