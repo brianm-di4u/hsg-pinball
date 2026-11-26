@@ -256,7 +256,7 @@ export const tests = [
     },
   },
   {
-    name: 'S1-17 scores are stored with their table: old rows count as Standard, a new Expert score is tagged, in the saved table and on the High scores screen',
+    name: 'S1-17 scores are stored with their table: old rows count as Standard, a new Expert score goes on the Expert tab without touching Standard',
     async run(t) {
       await t.page.evaluate(() => localStorage.setItem('hsg-pinball:scores', JSON.stringify({ v: 1, table: [{ initials: 'OLD', score: 3000000, date: '2026-11-02' }, { initials: 'ODD', score: 2000000, date: '2026-11-02', difficulty: 'bogus' }] })));
       await t.reload();
@@ -272,8 +272,14 @@ export const tests = [
       const saved = await t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-pinball:scores')).table);
       t.expect(saved[0].score >= 9000000 && saved[0].difficulty === 'expert', 'the new score is saved with Expert: ' + JSON.stringify(saved[0]));
       t.equal(saved.find((r) => r.initials === 'OLD').difficulty, 'standard', 'and the old row is saved as Standard');
-      const cells = await t.page.locator('.scores tr').evaluateAll((rows) => rows.map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
-      t.expect(/Expert/.test(cells[0]) && !/Expert|Easy/.test(cells[1]), 'the High scores screen tags the Expert row and leaves Standard rows plain: ' + cells.slice(0, 3).join(' | '));
+      // W1-P-N05 / OQ-WF1-01: High scores partitions Easy / Standard / Expert into tabs
+      t.equal(await t.page.locator('[data-diff="expert"]').getAttribute('aria-pressed'), 'true', 'High scores opens on the Expert tab');
+      const expCells = await t.page.locator('.scores tr').evaluateAll((rows) => rows.map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
+      t.expect(/9,000,000/.test(expCells[0]) && !expCells.some((c) => /OLD/.test(c)), 'the Expert tab shows the new Expert score and not Standard rows: ' + expCells.slice(0, 3).join(' | '));
+      await t.page.click('[data-diff="standard"]');
+      const stdCells = await t.page.locator('.scores tr').evaluateAll((rows) => rows.map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
+      t.expect(/OLD/.test(stdCells[0]) && !stdCells.some((c) => /9,000,000/.test(c)), 'the Standard tab keeps the old Standard rows untouched: ' + stdCells.slice(0, 3).join(' | '));
+      await t.page.click('[data-diff="expert"]');
       await t.shot('S1-17-high-scores-expert');
       await t.checkLayout();
       await t.page.evaluate(() => localStorage.removeItem('hsg-pinball:scores'));

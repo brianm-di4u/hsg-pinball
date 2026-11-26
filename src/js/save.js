@@ -85,39 +85,47 @@ export function saveSettings(s) { store.set('settings', s); }
 // fictional default high scores (initials only). A profile made before S3-11 keeps the first table (its lowest was 100,000, which almost every first game beat);
 // a new profile gets the second, whose lowest is 250,000: about where the autoplay bot's games land on today's Standard table (median 216,580, average 329,502,
 // tools/balance.mjs, 30 games). Which one a profile has is its stats record's `seed`: 2 for a new one, 1 for one that already had stats.
-const seedRows = (rows) => rows.map(([initials, score]) => ({ initials, score, date: '2026-11-01', difficulty: 'standard' }));
-const DEFAULT_SCORES = seedRows([
+const seedRows = (rows, difficulty = 'standard') => rows.map(([initials, score]) => ({ initials, score, date: '2026-11-01', difficulty }));
+const DEFAULT_ROWS = [
   ['SPA', 2500000], ['ROW', 2000000], ['TUB', 1500000], ['HOT', 1200000], ['FDY', 1000000],
   ['QPW', 800000], ['OZK', 600000], ['LMR', 400000], ['HLE', 250000], ['SUP', 100000],
-]);
-const DEFAULT_SCORES_2 = seedRows([
+];
+const DEFAULT_ROWS_2 = [
   ['SPA', 2500000], ['ROW', 2000000], ['TUB', 1500000], ['HOT', 1200000], ['FDY', 1000000],
   ['QPW', 850000], ['OZK', 650000], ['LMR', 450000], ['HLE', 350000], ['SUP', 250000],
-]);
+];
 const seedKind = () => { const s = store.get('stats', null); return !s || typeof s !== 'object' || Array.isArray(s) || s.v !== 1 || s.seed === 2 ? 2 : 1; };
 
-// one table for each length of game, so a 5-ball score is never set against a 3-ball one: 'scores' stays the 3-ball table (every score saved before this
-// was kept there), 'scores5' is the 5-ball table
+// One storage key per length of game ('scores' for 3-ball, 'scores5' for 5-ball), partitioned inside by table difficulty
+// (Easy, Standard, Expert: up to 10 rows each, W1-P-N05 / OQ-WF1-01). Older v1 saves hold rows in `table` (rows without
+// a difficulty, or with an unknown one, count as Standard), so no saved score is lost and older builds still read `table`.
 const scoreKey = (balls) => (balls === 5 ? 'scores5' : 'scores');
-export function loadScores(balls = 3) {
+function cleanScoreRows(balls = 3) {
   const s = store.get(scoreKey(balls), null);
-  if (s && s.v === 1 && Array.isArray(s.table)) {
-    const rows = s.table
-      .filter((r) => r && typeof r.initials === 'string' && typeof r.score === 'number' && Number.isFinite(r.score))
-      .map((r) => ({ ...r, initials: r.initials.slice(0, 3), difficulty: pick(r.difficulty, DIFFICULTIES, 'standard') }))   // scores from before the setting count as Standard
-      .sort((a, b) => b.score - a.score).slice(0, 10);
-    if (rows.length) return rows;
-  }
-  return (seedKind() === 2 ? DEFAULT_SCORES_2 : DEFAULT_SCORES).map((r) => ({ ...r }));
+  if (!s || s.v !== 1 || !Array.isArray(s.table)) return [];
+  return s.table
+    .filter((r) => r && typeof r.initials === 'string' && typeof r.score === 'number' && Number.isFinite(r.score))
+    .map((r) => ({ ...r, initials: r.initials.slice(0, 3), difficulty: pick(r.difficulty, DIFFICULTIES, 'standard') }));
+}
+export function loadScores(balls = 3, difficulty = 'standard') {
+  const diff = pick(difficulty, DIFFICULTIES, 'standard');
+  const rows = cleanScoreRows(balls).filter((r) => r.difficulty === diff).sort((a, b) => b.score - a.score).slice(0, 10);
+  if (rows.length) return rows;
+  return seedRows(seedKind() === 2 ? DEFAULT_ROWS_2 : DEFAULT_ROWS, diff);
 }
 export function qualifies(score, table = loadScores(3)) { return score > 0 && (table.length < 10 || score > table[table.length - 1].score); }
 export function addScore(initials, score, difficulty = 'standard', balls = 3) {
-  const table = loadScores(balls);
-  table.push({ initials, score, date: new Date().toISOString().slice(0, 10), difficulty: pick(difficulty, DIFFICULTIES, 'standard') });
-  table.sort((a, b) => b.score - a.score);
-  const out = table.slice(0, 10);
-  store.set(scoreKey(balls), { v: 1, table: out });
-  return out.findIndex((r) => r.initials === initials && r.score === score);
+  const diff = pick(difficulty, DIFFICULTIES, 'standard');
+  const existing = cleanScoreRows(balls);
+  const mine = loadScores(balls, diff);
+  const entry = { initials, score, date: new Date().toISOString().slice(0, 10), difficulty: diff };
+  mine.push(entry);
+  mine.sort((a, b) => b.score - a.score);
+  const out = mine.slice(0, 10);
+  const others = DIFFICULTIES.filter((d) => d !== diff).flatMap((d) => existing.filter((r) => r.difficulty === d).sort((a, b) => b.score - a.score).slice(0, 10));
+  const combined = [...out, ...others].sort((a, b) => b.score - a.score);
+  store.set(scoreKey(balls), { v: 1, table: combined });
+  return out.indexOf(entry);
 }
 
 // the game in progress, written at each ball start so a reload or crash can offer Continue

@@ -30,9 +30,10 @@ const app = {
   settings: loadSettings(),
   touch: matchMedia('(pointer: coarse)').matches,
   sfx: (n) => sfx(n),
-  scores: (balls = app.scoresBalls()) => loadScores(balls),
+  scores: (balls = app.scoresBalls(), difficulty = app.scoresDiff()) => loadScores(balls, difficulty),
   // the table the High scores screen opens on: the length the player plays, unless they have only ever saved scores on the other table (an older save keeps its scores on the 3-ball one)
   scoresBalls: () => { const b = app.settings.balls; return b === 5 && store.get('scores5', null) == null && store.get('scores', null) != null ? 3 : b; },
+  scoresDiff: () => app.settings.difficulty,
   stats: loadStats(),
   storageOk: () => storageWritable(),
   newerSave: () => newerSave(),
@@ -242,7 +243,7 @@ app.start = (resume = null, o = {}) => {
     G.cues = G.cues.filter((c) => c.k !== 'dmd');
     G.cues.push({ t: G.t, k: 'dmd', text: 'BALL ' + G.player.ball, sub: fmt(G.player.score), ms: 1600, prio: 2, anim: null });
   }
-  beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame);   // a practice game is not ranked, so it has nothing to beat
+  beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty);   // a practice game is not ranked, so it has nothing to beat (W1-P-N05: by balls and difficulty)
   coach.stop();
   dmd.queue.length = 0; dmd.cur = null;   // a new game starts with a clean display
   screens.close();
@@ -520,7 +521,7 @@ function gameOverFlow(c) {
   overTimer = setTimeout(() => {
     overTimer = 0;
     // a practice game (an endless ball save) is not ranked: no entry on the table, and the game-over card says so
-    if (!G.settings.practice && qualifies(c.score, loadScores(c.balls))) screens.entry(c.score, (ini) => { const i = addScore(ini, c.score, c.difficulty, c.balls); screens.scores('over', i, c.balls); }, res);
+    if (!G.settings.practice && qualifies(c.score, loadScores(c.balls, c.difficulty))) screens.entry(c.score, (ini) => { const i = addScore(ini, c.score, c.difficulty, c.balls); screens.scores('over', i, c.balls, c.difficulty); }, res);
     else screens.over(c.score, c.match, c.won, res, G.settings.practice, did);
   }, window.__game.overDelay ?? (TEST ? 50 : 2600));
 }
@@ -547,7 +548,7 @@ function dmdBase(d) {
   if (demo) {
     const k = Math.floor(now() / 4) % (ATTRACT_FACTS.length + 2);
     if (k === 0) { d.center('SPA CITY', 2, 2, 3); d.center('PRESS START', 22, 1, d.still || Math.floor(now() * 2) % 2 ? 3 : 1); return; }
-    if (k === 1) { const s = loadScores()[0]; d.center('HIGH SCORE', 3, 1, 2); d.center(s.initials + ' ' + fmt(s.score), 14, 1, 3); return; }
+    if (k === 1) { const s = loadScores(app.scoresBalls(), app.scoresDiff())[0]; d.center('HIGH SCORE', 3, 1, 2); d.center(s.initials + ' ' + fmt(s.score), 14, 1, 3); return; }
     const lines = DMD.wrap(FACTS[ATTRACT_FACTS[k - 2]].text, 21);
     lines.forEach((l, i) => d.center(l, 16 - lines.length * 4 + i * 9, 1, 3));
     return;
@@ -764,13 +765,14 @@ window.__game = {
     const s = gameState(G);
     s.paused = paused || this.paused; s.demo = demo; s.view = view ? view.kind : null; s.tier = view && view.tier ? view.tier : null; s.gfx = view && view.info ? view.info() : null;
     s.lamps = lampStates(G, LAMPS, now(), reducedMotion()); s.lampShow = G.lampShow ? G.lampShow.name : null; s.dmd = { text: dmd.cur ? dmd.cur.text : null, sub: dmd.cur ? dmd.cur.sub : null, queue: dmd.queue.map((q) => q.text), line: demo ? null : statusLine() };
-    s.newerSave = newerSave(); s.screen = screens.current; s.settings = { ...app.settings }; s.reduced = reducedMotion(); s.timeScale = timeScale; s.scores = loadScores(app.scoresBalls()); s.frame = frameNo; s.drawn = drawn; s.resting = demoResting(performance.now());
+    s.newerSave = newerSave(); s.screen = screens.current; s.settings = { ...app.settings }; s.reduced = reducedMotion(); s.timeScale = timeScale; s.scores = loadScores(demo ? app.scoresBalls() : G.player.ballsPerGame, demo ? app.scoresDiff() : G.difficulty); s.frame = frameNo; s.drawn = drawn; s.resting = demoResting(performance.now());
     s.audio = { dips: audio.dips, ctx: !!audio.ctx, state: audio.ctx ? audio.ctx.state : null, hold: audio.hold, played: [...audio.played], audible: [...audio.audible], demoPlayed: [...audio.demoPlayed], pans: { ...audio.pans }, roll: { ...audio.roll }, charge: { ...audio.charge }, ...audioNow() };
     return s;
   },
   setState(s) { setGameState(G, s); return true; },
   dmdRows() { return Array.from({ length: 32 }, (_, y) => Array.from(dmd.buf.slice(y * 128, y * 128 + 128)).join('')); },   // tests: the display's dots, a row of 0-3 levels each (W1-S3-01)
   progress() { return app.progress(); },
+  scores(balls, difficulty) { return loadScores(balls ?? app.scoresBalls(), difficulty ?? app.scoresDiff()); },
   applySettings(o) { app.applySettings(o); return { ...app.settings }; },
   modeInfo() { return view && view.modeInfo ? view.modeInfo() : null; },
   glowInfo() { return view && view.glowInfo ? view.glowInfo() : null; },
@@ -811,7 +813,7 @@ window.__game = {
     else if (name === 'over') { if (demo) app.start(); api.endMode(G, false); G.scene = 'over'; screens.over(G.player.score, 0, false, null, false, didOf()); }
     return screens.current || G.scene;
   },
-  newGame(o = {}) { if (o.balls) app.settings.balls = o.balls; if (o.difficulty) app.settings.difficulty = o.difficulty; app.start(); if (o.seed != null) { G = createGame(T, { seed: o.seed }); newGame(G, { balls: o.balls || 3, practice: !!o.practice, difficulty: app.settings.difficulty, seed: o.seed }); dmd.queue.length = 0; dmd.cur = null; } return true; },
+  newGame(o = {}) { if (o.balls) app.settings.balls = o.balls; if (o.difficulty) app.settings.difficulty = o.difficulty; app.start(); if (o.seed != null) { G = createGame(T, { seed: o.seed }); newGame(G, { balls: o.balls || 3, practice: o.practice != null ? !!o.practice : app.settings.practice, difficulty: app.settings.difficulty, seed: o.seed }); beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty); dmd.queue.length = 0; dmd.cur = null; } return true; },
   act(name, ...a) {
     const w = G.w;
     switch (name) {

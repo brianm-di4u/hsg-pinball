@@ -325,16 +325,28 @@ export function createScreens(root, app) {
       fits();
       on('#b-back', () => (back === 'pause' ? S.pause() : S.title()));
     },
-    scores(back, highlight = -1, balls = app.scoresBalls()) {
+    scores(back, highlight = -1, balls = app.scoresBalls(), diff = app.scoresDiff()) {
       current = 'scores';
-      const rows = app.scores(balls).map((r, i) => `<tr class="${i === highlight ? 'hl' : ''}"><td>${i + 1}</td><td>${esc(r.initials)}</td><td class="num">${fmt(r.score)}</td><td class="diff">${r.difficulty && r.difficulty !== 'standard' ? DIFF_NAME[r.difficulty] : ''}</td></tr>`).join('');
+      let curBalls = balls, curDiff = diff;
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="hs-h">
         <h2 id="hs-h">High scores</h2>
-        <div class="pair seg" role="group" aria-label="Length of game">${[3, 5].map((n) => `<button type="button" class="btn sm${n === balls ? ' primary' : ''}" data-balls="${n}" aria-pressed="${n === balls}">${n}-ball games</button>`).join('')}</div>
-        <table class="scores"><tbody>${rows}</tbody></table>
+        <div class="pair seg" role="group" aria-label="Length of game">${[3, 5].map((n) => `<button type="button" class="btn sm${n === curBalls ? ' primary' : ''}" data-balls="${n}" aria-pressed="${n === curBalls}">${n}-ball games</button>`).join('')}</div>
+        <div class="seg seg3" role="group" aria-label="Table difficulty">${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm${k === curDiff ? ' primary' : ''}" data-diff="${k}" aria-pressed="${k === curDiff}">${name}</button>`).join('')}</div>
+        <table class="scores" aria-label="High scores"><tbody></tbody></table>
         <div class="menu"><button type="button" id="b-back" class="btn primary" autofocus>${back === 'over' ? 'Continue' : 'Back'}</button></div>
       </section>`);
-      root.querySelectorAll('[data-balls]').forEach((b) => b.addEventListener('click', () => { app.sfx('ui'); S.scores(back, +b.dataset.balls === balls ? highlight : -1, +b.dataset.balls); const n = root.querySelector('[data-balls="' + b.dataset.balls + '"]'); if (n) n.focus({ preventScroll: true }); }));
+      const tbody = root.querySelector('.scores tbody');
+      const ballBtns = [...root.querySelectorAll('[data-balls]')];
+      const diffBtns = [...root.querySelectorAll('[data-diff]')];
+      const paint = () => {
+        const hl = curBalls === balls && curDiff === diff ? highlight : -1;
+        tbody.innerHTML = app.scores(curBalls, curDiff).map((r, i) => `<tr class="${i === hl ? 'hl' : ''}"><td>${i + 1}</td><td>${esc(r.initials)}</td><td class="num">${fmt(r.score)}</td></tr>`).join('');
+        for (const b of ballBtns) { const on = +b.dataset.balls === curBalls; b.classList.toggle('primary', on); b.setAttribute('aria-pressed', String(on)); }
+        for (const b of diffBtns) { const on = b.dataset.diff === curDiff; b.classList.toggle('primary', on); b.setAttribute('aria-pressed', String(on)); }
+      };
+      paint();
+      for (const b of ballBtns) b.addEventListener('click', () => { app.sfx('ui'); curBalls = +b.dataset.balls; paint(); });
+      for (const b of diffBtns) b.addEventListener('click', () => { app.sfx('ui'); curDiff = b.dataset.diff; paint(); });
       on('#b-back', () => (back === 'over' ? app.quit() : S.title()), back === 'over' ? 'ui' : 'uiBack');
     },
     records(back) {

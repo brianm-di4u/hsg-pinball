@@ -373,7 +373,8 @@ export const tests = [
       await t.reload(); await t.game('setToday', '2026-11-14');
       let s = await t.state();
       t.equal([s.settings.sound, s.settings.volume, s.settings.balls, s.settings.difficulty, s.settings.tier], [false, 0.35, 5, 'expert', 'low'], 'settings are as they were (sound stays off)');
-      t.equal(s.scores[0].score, 3100000, 'high scores are as they were');
+      t.equal(s.scores[0].score, 90000, 'Expert high score (active difficulty) is as it was');
+      t.equal((await t.game('scores', 3, 'standard'))[0].score, 3100000, 'Standard high score is as it was (W1-P-N05: partitioned by difficulty)');
       const p = await t.game('progress');
       t.equal([p.stats.games, p.stats.score, Object.keys(p.stats.earned).length, p.rank.name, Object.keys(p.daily.days).length], [0, 0, 0, 'Bellhop', 0], 'records start at zero');
       await t.page.click('#b-continue');
