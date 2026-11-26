@@ -1,0 +1,98 @@
+// Pipeline wave 2, batch W2-B13: visual hierarchy. W2-P-N01: the Low tier keeps its metals, a glow for big hits and lamps that do not clip;
+// W2-S1-01: an idle shot arrow steps back; W2-S1-02: the mode paintings lie in the floor's light, framed, and settle after their reveal;
+// W2-S4-05: the goal toast keeps off the table, the callout, the tips and the dialogs, and the bathhouse name fits its words and its place.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TAG = process.env.B13_TAG || 'after';
+const shot = async (t, name) => { const d = path.resolve(GAME, 'screenshots', 'w2-b13', t.viewport); fs.mkdirSync(d, { recursive: true }); await t.page.screenshot({ path: path.join(d, name + '-' + TAG + '.png') }); };
+
+// a game in the page held still, its ball waiting in the shooter lane (a loose one would drain), the opening over
+async function still(t, seed = 5) {
+  await t.waitIdle(30000);
+  await t.game('applySettings', { motion: 'full', tipsSeen: true });
+  await t.game('newGame', { seed }); await t.game('pause'); await t.game('step', 241);
+}
+// run the game and the picture together: `n` frames of `ms` each on the render clock, `ticks` of the game a frame
+const play = (t, from, n, ms = 100, ticks = 12) => t.page.evaluate(([a, b, c, d]) => { const g = window.__game; for (let i = 1; i <= b; i++) { g.act('clock', a + i * c); g.step(d); } return a + b * c; }, [from, n, ms, ticks]);
+
+export const tests = [
+  // ------------------------------------------------------------------------------------------------------ W2-P-N01
+  {
+    name: 'W2-P-N01 on Low every metal is a brushed finish (no black rails without the room reflection), and back to chrome on High',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      await t.game('act', 'tier', 'low'); await t.waitFrames(4);
+      let m = (await t.state()).gfx.metal;
+      t.expect(m.count >= 10, "the table's metals are found, the toys' among them: " + m.count);
+      t.expect(m.most <= 0.35, 'on Low none is more metal than 0.35: ' + m.most);
+      await t.game('act', 'tier', 'high'); await t.waitFrames(4);
+      m = (await t.state()).gfx.metal;
+      t.equal(m.most, 1, 'on High the chrome is chrome again');
+      await t.game('act', 'tier', s0.tier); await t.waitFrames(4);
+    },
+  },
+  {
+    name: 'W2-P-N01 without bloom (Low) no insert is drawn over 1, a lit arrow is 0.95 and far over an idle one, and a hit flares the glow; with bloom a lit arrow is HDR as before',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      const ARROWS = ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock'];
+      const levels = () => t.page.evaluate((ns) => { const g = window.__game; g.act('clock', 600400); g.step(0); return Object.fromEntries(ns.map((n) => [n, g.act('lampLevel', n)])); }, ARROWS);
+      const all = () => t.page.evaluate(() => { const g = window.__game; return Math.max(...Object.keys(g.getState().lamps).map((n) => g.act('lampLevel', n))); });
+      await t.game('setState', { features: { lockLit: true } });
+      await t.game('act', 'tier', 'low'); await t.waitFrames(4);
+      let d = await levels();
+      t.expect(Math.abs(d.arrowLock - 0.95) < 0.01, 'the lit lock arrow is 0.95, under the 8-bit ceiling: ' + d.arrowLock);
+      t.expect(d.arrowLock >= 2 * d.arrowOrbit, 'and at least twice an idle arrow (' + d.arrowOrbit.toFixed(3) + ')');
+      t.expect((await all()) <= 1 + 1e-6, 'no insert on Low is drawn over 1 (it would clip): ' + (await all()));
+      const flash = () => t.page.evaluate(() => { const g = window.__game; g.act('switch', 'slingL'); g.step(1); return g.getState().gfx; });
+      const hit = await flash();
+      t.expect(hit.glow > 0.3 && hit.pointLights === 0, 'a sling hit on Low flares the glow, with no light: ' + JSON.stringify({ glow: hit.glow, lights: hit.pointLights }));
+      await t.game('act', 'tier', 'high'); await t.waitFrames(4);
+      d = await levels();
+      t.expect(d.arrowLock > 2, 'with bloom the lit arrow is HDR as before: ' + d.arrowLock);
+      await t.game('act', 'tier', s0.tier); await t.waitFrames(4);
+    },
+  },
+  {
+    name: 'W2-B13 pictures: the table on High and Low, a mode painting, the Valley, a bathhouse name and a goal toast (for the owner; nothing asserted but that each was taken)',
+    slow: true,
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      for (const tier of ['high', 'low']) {
+        await t.game('act', 'tier', tier); await t.waitFrames(4);
+        await t.game('setState', { features: { lockLit: true } });
+        await t.page.evaluate(() => { const g = window.__game; g.act('clock', 600000); g.step(0); });
+        await shot(t, 'open-' + tier);
+      }
+      await t.game('act', 'tier', s0.tier); await t.waitFrames(4);
+      await t.game('setState', { features: { lockLit: false } });
+      await t.game('act', 'mode', 1);
+      await play(t, 600000, 6, 100, 12); await shot(t, 'derby-intro');
+      await play(t, 600600, 30, 100, 12); await shot(t, 'derby');
+      await t.game('act', 'endMode', false); await play(t, 603600, 15, 100, 12);
+      await t.game('act', 'multiball', 'valley');
+      await play(t, 605100, 40, 100, 12); await shot(t, 'valley');
+      await t.game('newGame', { seed: 5 }); await t.game('pause'); await t.game('step', 241);
+      for (const house of ['bhHale', 'bhOzark', 'bhBuckstaff']) {
+        await t.page.evaluate((h) => { const g = window.__game; g.act('clock', 700000); g.act('placeBall', 300, 400, 0, 0); g.act('switch', h); g.step(2); g.act('clock', 700200); g.step(0); }, house);
+        await shot(t, 'name-' + house.slice(2).toLowerCase());
+        await t.page.evaluate(() => { const g = window.__game; g.act('clock', 705000); g.step(0); });
+      }
+      await t.game('act', 'clock', null);
+      await t.game('newGame', { seed: 5 }); await t.game('pause'); await t.game('step', 241);
+      await t.game('act', 'mode', 1); await t.game('step', 1);
+      await t.game('setState', { player: { skillShots: 1 } }); await t.game('step', 1);
+      await t.waitFrames(30);
+      await shot(t, 'toast');
+      await t.game('scene', 'pause'); await t.waitFrames(4);
+      await shot(t, 'toast-pause');
+      t.expect(true, 'pictures taken');
+    },
+  },
+];

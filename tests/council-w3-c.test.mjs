@@ -137,7 +137,7 @@ export const tests = [
   },
   // ---------------------------------------------------------------------------------------------- S4-22
   {
-    name: 'S4-22 the medium tier flares a glow at a sling or bumper hit with no extra light, high keeps its flashers, and low has neither',
+    name: 'S4-22 the medium tier flares a glow at a sling or bumper hit with no extra light, high keeps its flashers, and low has the glow and no light (W2-P-N01; it had neither)',
     async run(t) {
       await t.waitIdle(30000);
       await t.game('newGame', { balls: 3, seed: 5 });
@@ -164,7 +164,7 @@ export const tests = [
       const high = await read('high');
       t.expect(high.hit.pointLights >= 6 && high.hit.glow === 0, 'high keeps its two flasher lights and no sprite: ' + JSON.stringify(high.hit));
       const low = await read('low');
-      t.expect(low.hit.pointLights === 0 && low.hit.glow === 0, 'low has neither: ' + JSON.stringify(low.hit));
+      t.expect(low.hit.pointLights === 0 && low.hit.glow > 0.3, 'low flares the glow with no light at all (W2-P-N01: it had neither): ' + JSON.stringify(low.hit));
     },
   },
   // ---------------------------------------------------------------------------------------------- S6-08, S1-27

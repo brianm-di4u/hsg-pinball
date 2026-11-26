@@ -13,14 +13,23 @@ import { mulberry32 } from '../sim/rng.js';
 
 // flashers: point lights that flare on big hits (they cost every lit pixel). glow (S4-22): one additive sprite that flares in the same
 // place instead, which costs a few pixels and no lighting; the medium tier, the phone tier, has it where it had no flash at all.
-// The governor steps medium down to low, and low has neither.
+// The governor steps medium down to low, which has the glow too (W2-P-N01: it had neither, so a big hit on Low gave no flash).
 // pf, lbl: the pixels a mm of the painting and of the lettering over it (W3-S4-03: the painting was 3.7 on high, three times the picture it is made of,
 // and 2.2 on medium; the lettering was 3). cube: how many frames the ball's reflection stands when the lights do not change (20 on high and for ever on medium before).
 const TIERS = {
   high: { ratio: 2, msaa: 4, shadow: 2048, bloom: 1, pf: 2, lbl: 2, steam: 220, gi: 4, flashers: 2, glow: 0, cube: 120 },
   medium: { ratio: 1.5, msaa: 0, shadow: 1024, bloom: 0.5, pf: 2, lbl: 1.8, steam: 120, gi: 2, flashers: 0, glow: 1, cube: 120 },   // glow was 0
-  low: { ratio: 0.75, msaa: 0, shadow: 0, bloom: 0, pf: 1.6, lbl: 1.3, steam: 24, gi: 0, flashers: 0, glow: 0, cube: 0 },
+  low: { ratio: 0.75, msaa: 0, shadow: 0, bloom: 0, pf: 1.6, lbl: 1.3, steam: 24, gi: 0, flashers: 0, glow: 1, cube: 0 },   // glow was 0 (W2-P-N01)
 };
+
+// Low draws without the room's reflection (scene.environment), and a metal (metalness near 1) with nothing to mirror draws black: rails,
+// wireforms, guides and posts went to dark shapes on the dark floor (W2-P-N01). On Low each metal of `at` or more is a brushed finish
+// instead, `metalness`, its colour lifted `lift` in lightness (sRGB) toward its own light silver or brass. Every other tier keeps the metals as built.
+export const LOW_METAL = { at: 0.5, metalness: 0.3, lift: 0.14, max: 0.9 };
+// The inserts' brightness rides in their instance colour, drawn without tone mapping: with bloom (High, Medium) a lit insert is HDR,
+// `floor` + v * `shot` (or `row` for the Row's inserts and the wizard star) and the bloom spreads it; without bloom (Low) the frame is 8-bit
+// and anything over 1 clips, so an idle and a lit arrow looked alike there. Without bloom the gain is `ldr`: idle to lit, all under 1.
+export const LAMP_GAIN = { floor: 0.1, shot: 2.9, row: 1.5, ldr: [0.08, 0.95] };
 
 // The quality governor (S6-08): it watches the frame time and steps the tier down when the median of the last 60 frames is slow
 // (twice running), and says so when even Low is too slow. It now also steps back up: when the frames have held at 18 ms or
@@ -242,7 +251,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   };
   pfMat.customProgramCacheKey = pfLow.customProgramCacheKey = () => 'pf-dark';
   const pfMesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), pfMat);
-  function applyMaterials() { pfMesh.material = tierName === 'low' ? pfLow : pfMat; }
+  const metals = [];   // {m, metalness, color, low}: each metal of the table as built, and its Low finish (W2-P-N01); filled once the toys are in
+  function applyMaterials() {
+    pfMesh.material = tierName === 'low' ? pfLow : pfMat;
+    for (const e of metals) { const low = tierName === 'low'; e.m.metalness = low ? LOW_METAL.metalness : e.metalness; e.m.color.copy(low ? e.low : e.color); }
+  }
   applyMaterials();
   pfMesh.rotation.x = -Math.PI / 2; pfMesh.receiveShadow = true;
   scene.add(pfMesh);
@@ -584,6 +597,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // plunger
   const plungerRod = new THREE.Mesh(new THREE.CylinderGeometry(5, 5, 40, 16), M.chrome); plungerRod.rotation.x = Math.PI / 2; scene.add(plungerRod);
   const plungerTip = new THREE.Mesh(new THREE.CylinderGeometry(9, 9, 8, 20), M.blackRubber); plungerTip.rotation.x = Math.PI / 2; scene.add(plungerTip);
+  // every metal on the table, the toys' as well (the ball keeps its own reflection on every tier, so it is left as it is), and its Low finish
+  scene.traverse((o) => { if (o.isMesh) for (const m of [].concat(o.material)) if (m !== M.ball && m.metalness >= LOW_METAL.at && !metals.some((e) => e.m === m)) {
+    const hsl = m.color.getHSL({}, THREE.SRGBColorSpace), low = m.color.clone().setHSL(hsl.h, hsl.s, Math.max(hsl.l, Math.min(LOW_METAL.max, hsl.l + LOW_METAL.lift)), THREE.SRGBColorSpace);
+    metals.push({ m, metalness: m.metalness, color: m.color.clone(), low });
+  } });
+  applyMaterials();
 
   // ------------------------------------------------------------------------------------------- contact shadows
   {
@@ -909,8 +928,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const view = {
     kind: '3d',
     get tier() { return tierName; },
-    /** What a test can read of the picture's cost and the flash: point lights in the scene, and the glow sprite that stands in for a flasher. */
-    info: () => ({ tier: tierName, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size }, memory: { ...renderer.info.memory } }),
+    /** What a test can read of the picture's cost and the flash: point lights in the scene, the glow sprite that stands in for a flasher, and how metal the metals are. */
+    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size }, memory: { ...renderer.info.memory } }),
     maxRatio: () => Q.ratio,
     busy: () => false,
     resize(w, h, ratio) {
@@ -1051,7 +1070,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       // lamps
       lamps.forEach((l, i) => {
         const v = lampOn[l.name] || 0, li = lampInst[i];
-        li.mesh.setColorAt(li.k, tmpC.copy(lampBase[i]).multiplyScalar(0.1 + v * (l.group === 'row' || l.name === 'wizard' ? 1.5 : 2.9)));   // target inserts sit under their name plates: kept below bloom clip
+        const LG = LAMP_GAIN, gain = !Q.bloom ? LG.ldr[0] + v * (LG.ldr[1] - LG.ldr[0]) : LG.floor + v * (l.group === 'row' || l.name === 'wizard' ? LG.row : LG.shot);   // target inserts sit under their name plates: kept below bloom clip
+        li.mesh.setColorAt(li.k, tmpC.copy(lampBase[i]).multiplyScalar(gain));
         halos.setColorAt(i, tmpC.copy(lampBase[i]).multiplyScalar(v * (l.group === 'spa' ? 0.75 : 0.2)));
       });
       for (const m of lampMeshes) m.instanceColor.needsUpdate = true;
