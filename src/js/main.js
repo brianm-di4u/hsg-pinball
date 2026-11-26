@@ -414,17 +414,18 @@ function coachFrame() {
   }
   if (!coach.active && !coach.armed) return;
   if (demo) { coach.disarm(); return; }
-  // W1-S4-03: contextual event triggers across the newcomer's first game (survive early ball saves & drains)
-  if (!coachLastSpa && G.f.spa.some(Boolean)) { coachLastSpa = true; coach.trigger('lane', G.t); }
-  if (G.f.bathHits > coachLastBath) { coachLastBath = G.f.bathHits; coach.note('bathhouse'); coach.trigger('row', G.t); }
-  if (G.mode && !coachLastMode) { coachLastMode = true; coach.note('vapors'); if (!coach.active) coach.trigger('mode', G.t); }
-  else if (!G.mode && coachLastMode) { coachLastMode = false; }
+  // W1-S4-03: contextual event triggers across the newcomer's first game (survive early ball saves & drains; yield to live modes)
+  const inMode = !!G.mode;
+  if (!coachLastSpa && G.f.spa.some(Boolean)) { coachLastSpa = true; coach.trigger('lane', G.t, inMode); }
+  if (G.f.bathHits > coachLastBath) { coachLastBath = G.f.bathHits; coach.note('bathhouse'); coach.trigger('row', G.t, inMode); }
+  if (G.mode) { coach.note('vapors'); if (!coachLastMode) { coachLastMode = true; if (!coach.active) coach.trigger('mode', G.t); } }
+  else if (coachLastMode) { coachLastMode = false; }
   if (G.f.locks > coachLastLocks) { coachLastLocks = G.f.locks; coach.note('lock'); }
-  if (G.f.locksLit > 0) coach.trigger('lock', G.t);
+  if (G.f.locksLit > 0) coach.trigger('lock', G.t, inMode);
   if (!coachOutlaneSeen && G.w.balls.some((b) => !b.held && b.layer === LAYER.FIELD && b.y > 140 && b.y < 320 && (b.x < 75 || b.x > G.T.width - 75) && b.vy < -60)) {
-    coachOutlaneSeen = true; coach.trigger('nudge', G.t);
+    coachOutlaneSeen = true; coach.trigger('nudge', G.t, inMode);
   }
-  coach.poll({ t: G.t, lane: G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150), balls: G.w.balls.length, ball: G.player.ball });
+  coach.poll({ t: G.t, lane: G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150), balls: G.w.balls.length, ball: G.player.ball, inMode });
   const show = coach.active && !paused && !screens.current;
   if (show !== uiCache.coach) { uiCache.coach = show; coachEl.hidden = !show; document.body.classList.toggle('coaching', show); }
 }
@@ -451,8 +452,8 @@ function routeCues() {
   for (const c of G.cues) {
     switch (c.k) {
       case 'dmd': if (!demo || c.prio >= 3) dmd.push(c); if (!demo) announce(c.text + (c.sub ? '. ' + c.sub : '')); break;
-      case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); if (c.name !== 'flip') haptic(c.name); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by where it happened; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
-      case 'flash': case 'steam': case 'spin': case 'kick': case 'kickback': effects.push({ ...c, t: now() }); if (c.k === 'kickback' && !demo && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t); } break;   // kickback: its solenoid's flash (W3-S4-09)
+      case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); if (c.name !== 'flip') haptic(c.name); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by where it happened; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
+      case 'flash': case 'steam': case 'spin': case 'kick': case 'kickback': effects.push({ ...c, t: now() }); if (c.k === 'kickback' && !demo && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } break;   // kickback: its solenoid's flash (W3-S4-09)
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowUntil = performance.now() + 500; if (!demo) slowmoDip(c.ms || 500); } break;
       case 'mode': if (!demo) { startMusic(G.mb ? mbScene(G.mb.kind) : c.on ? 'mode' : 'main', c.on ? c.id : null); mixState(); } break;
       case 'mb': if (!demo) { startMusic(c.on ? mbScene(c.kind) : (G.mode ? 'mode' : 'main'), !c.on && G.mode ? G.mode.id : null); mixState(); } break;

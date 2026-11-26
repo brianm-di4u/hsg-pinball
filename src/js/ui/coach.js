@@ -83,10 +83,10 @@ export function createCoach(host) {
       host.show(c.text, c.stepId);
     }
   };
-  c.trigger = (id, t = 0) => {
+  c.trigger = (id, t = 0, defer = false) => {
     if (!c.armed || c.skipped || !CONTEXT_TIPS[id] || c.shownIds.has(id)) return false;
-    if (c.active) {
-      if (c.step >= 0) {
+    if (c.active || defer) {
+      if (c.active && c.step >= 0) {
         if (id === 'row' && c.stepId === 'goal') { c.shownIds.add('row'); c.note('bathhouse'); return false; }
         if (id === 'mode' && c.stepId === 'vapors') { c.shownIds.add('mode'); c.note('vapors'); return false; }
       }
@@ -107,13 +107,11 @@ export function createCoach(host) {
     const ctx = CONTEXT_TIPS[c.stepId];
     if (ctx && what === ctx.clearOn) c.acted = true;
   };
-  c.poll = ({ t, lane, balls, ball }) => {
+  c.poll = ({ t, lane, balls, ball, inMode = false }) => {
     if (!c.active) {
       if (c.armed && !c.skipped && c.pending.length && !lane && balls > 0) {
-        while (c.pending.length) {
-          const nextId = c.pending.shift();
-          if (!c.shownIds.has(nextId)) { enterContext(nextId, t); break; }
-        }
+        const idx = c.pending.findIndex((id) => !c.shownIds.has(id) && (!inMode || id === 'mode'));
+        if (idx >= 0) enterContext(c.pending.splice(idx, 1)[0], t);
       }
       return;
     }
@@ -125,10 +123,8 @@ export function createCoach(host) {
       if ((c.acted && age > 0.7) || age > ctx.until) {
         c.stop();
         if (c.pending.length && balls > 0) {
-          while (c.pending.length) {
-            const nextId = c.pending.shift();
-            if (!c.shownIds.has(nextId)) { enterContext(nextId, t); break; }
-          }
+          const idx = c.pending.findIndex((id) => !c.shownIds.has(id) && (!inMode || id === 'mode'));
+          if (idx >= 0) enterContext(c.pending.splice(idx, 1)[0], t);
         }
       }
       return;
