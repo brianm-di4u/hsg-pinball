@@ -125,6 +125,9 @@ export const MODE_ART = {
   // W2-P-N03: the painting a multiball shows, by its kind (its own key in `map`); '' = none of its own, so a mode it is stacked on keeps its
   // painting. The Arlington has no painting in the pack (OQ-WF2-01 pruned the promenade); its show is the lit hotel and the gold wash (W2-S2-10).
   multiball: { valley: 'valley', soak: 'soak', arlington: '' },
+  // W2-S5-07: every mode painting is night-graded toward the cabinet's midnight violet (a multiply over the picture, in code: the files are
+  // untouched), the Derby's daylight track and stands the most. By painting; `all` for the rest.
+  night: { all: '#d9d0f0', 'pf-derby': '#c2b7e4' },
 };
 
 // W2-P-N03: the square at the middle of a picture `w` x `h` ('cover'), as drawImage's source rectangle, so a painting that is not square is
@@ -313,6 +316,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), r = px(MODE_ART.ring / 2) - 6;
       const crop = artCrop[key] = coverCrop(img.naturalWidth || img.width, img.naturalHeight || img.height);   // W2-P-N03: cover, never squeezed
       g.drawImage(img, ...crop, 0, 0, 256, 256);
+      // W2-S5-07: the night grade, a multiply toward midnight violet
+      g.globalCompositeOperation = 'multiply'; g.fillStyle = MODE_ART.night[key] || MODE_ART.night.all; g.fillRect(0, 0, 256, 256);
       // a soft dark rest under the 2X-5X and mode inserts (only where there is painting)
       g.globalCompositeOperation = 'source-atop';
       for (const l of restAt) {

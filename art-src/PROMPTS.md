@@ -5,7 +5,8 @@ starting 2026-11-01. Raw PNGs in this folder are git-ignored. The packed picture
 copy of the paintings, do not delete them) and ship as data URLs in `assets/art.js` (`art.json` → `tools/build-art.mjs`, which
 takes a raw PNG from this folder if it is there and the archived picture if it is not; after packing a new PNG, copy
 `tools/out/art/<name>.webp` over the archived one). `pf-mountain` and `pf-row` ship as 512 px squares, archived at that size too
-(`<name>-512x512.webp`); `pf-promenade` is archived and no longer ships. 3D toys are our own Blender models (`blender/toys.py`). Everything else (playfield base,
+(`<name>-512x512.webp`); `pf-promenade` is archived and no longer ships. In game every mode painting is cover-cropped to its square middle and
+night-graded toward midnight violet in code (`MODE_ART.night` in `src/js/gfx/view3d.js`, the Derby's daylight the most); the files are untouched. 3D toys are our own Blender models (`blender/toys.py`). Everything else (playfield base,
 inserts, lettering, DMD, plastics patterns) is drawn in code.
 
 Every prompt carries the same constraints:

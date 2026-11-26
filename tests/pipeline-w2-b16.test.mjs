@@ -127,5 +127,22 @@ export const tests = [
       await t.game('act', 'clock', null);
     },
   },
+  // ------------------------------------------------------------------------------------------------------ W2-S5-07
+  {
+    name: 'W2-S5-07 every mode painting is night-graded toward midnight violet, subtly (70 to 92% of its light, cooler), the Derby the most',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      const a = await t.game('artInfo'), lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], blue = (c) => c[2] / Math.max(1, c[0] + c[1] + c[2]);
+      t.equal(Object.keys(a).sort(), [...new Set(Object.values(MODE_ART.map))].sort(), 'every painting the modes use is checked');
+      const k = {};
+      for (const [key, v] of Object.entries(a)) {
+        k[key] = lum(v.mid) / lum(v.src);
+        t.expect(k[key] >= 0.6 && k[key] <= 0.92, key + ' keeps ' + (100 * k[key]).toFixed(0) + '% of its light in the middle (60 to 92%): ' + v.src + ' to ' + v.mid);
+        t.expect(blue(v.mid) >= blue(v.src) + 0.01, key + ' is cooler: blue share ' + blue(v.src).toFixed(3) + ' to ' + blue(v.mid).toFixed(3));
+      }
+      t.expect(Object.entries(k).every(([key, v]) => key === 'pf-derby' || k['pf-derby'] < v - 0.05), 'the Derby is graded the most: ' + JSON.stringify(Object.fromEntries(Object.entries(k).map(([q, v]) => [q, +v.toFixed(3)]))));
+    },
+  },
   ...(process.env.B16_PICTURES ? pictures : []),
 ];
