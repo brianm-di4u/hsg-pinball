@@ -7,7 +7,7 @@ import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE } from './playf
 import { allLabels, labelScale } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
-import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs } from './hardware.js';
+import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
 
@@ -615,6 +615,37 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // the curb: one stone slab along each bank, under its houses, between the targets and the painted Promenade behind them
   const curbMat = new THREE.MeshStandardMaterial({ color: '#b5a685', roughness: 0.85, metalness: 0 });
   const curbs = rowCurbs(T).map((c) => { const m = new THREE.Mesh(new THREE.BoxGeometry(c.len, ROW_CURB.h, c.depth), curbMat); m.name = 'row-curb'; m.position.copy(P(c.x, c.y, ROW_CURB.h / 2)); m.rotation.y = c.angle; m.castShadow = m.receiveShadow = true; scene.add(m); return m; });
+  // W3-S3-02: the hero toys' seats (hardware.js): the tower's mossy rock and the Peak Trail, the Arlington's stone terrace, a tufa terrace round
+  // each bumper. Low slabs with a soft edge, coloured by vertex (stone on the sides, moss, limestone or tufa on top), no pictures.
+  const seats = (() => {
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 }), cA = new THREE.Color(), cB = new THREE.Color(), moss = new THREE.Color('#4f6a33');
+    const shape = (pts, at = P) => { const s = new THREE.Shape(); pts.forEach(([x, y], i) => { const v = at(x, y); i ? s.lineTo(v.x, -v.z) : s.moveTo(v.x, -v.z); }); s.closePath(); return s; };
+    const slab = (shp, h, z0 = 0, bv = 0.45) => { bv = Math.min(bv, h / 3); const g = new THREE.ExtrudeGeometry(shp, { depth: h - 2 * bv, bevelEnabled: bv > 0, bevelSize: bv, bevelThickness: bv, bevelOffset: -bv, bevelSegments: 1, curveSegments: 4 }); g.rotateX(-Math.PI / 2); g.translate(0, z0 + bv, 0); return g; };
+    const paint = (g, top, side, mossy = 0) => {   // sides `side`, faces looking up `top`, with patches of moss where `mossy`
+      const p = g.attributes.position, n = g.attributes.normal, c = new Float32Array(p.count * 3); cA.set(top); cB.set(side);
+      for (let i = 0; i < p.count; i++) {
+        const q = cB.clone().lerp(cA, Math.max(0, Math.min(1, (n.getY(i) - 0.3) / 0.5))), x = p.getX(i), z = p.getZ(i);
+        if (mossy && n.getY(i) > 0.5) q.lerp(moss, mossy * (0.5 + 0.5 * Math.sin(x * 0.83 + 1.3) * Math.cos(z * 0.61)));
+        c.set([q.r, q.g, q.b], i * 3);
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g;
+    };
+    const mesh = (geos, name) => { const m = new THREE.Mesh(merge(geos), mat); m.name = name; m.castShadow = m.receiveShadow = true; scene.add(m); return m; };
+    const R = TOWER_ROCK, [t0] = R.tiers;
+    const rock = mesh([...R.tiers.map((t, i) => paint(slab(shape(t.pts), t.h - (i ? R.tiers[i - 1].h : 0), i ? R.tiers[i - 1].h : 0, 0.6), '#8b8577', '#6d685f', 0.5)),
+      paint(slab(shape(trailOutline()), R.trail.h, t0.h, 0), '#c9b38a', '#c9b38a'),
+      ...R.boulders.map(([x, y, r]) => { const g = new THREE.SphereGeometry(r, 7, 4).toNonIndexed(); g.scale(1, 0.75, 1); g.computeVertexNormals(); const m = P(x, y, t0.h + r * 0.3); g.translate(m.x, m.y, m.z); g.deleteAttribute('uv'); return paint(g, '#938d80', '#6c675f'); })].map((g) => { if (g.attributes.uv) g.deleteAttribute('uv'); return g; }), 'seat-tower');
+    const A = ARL_TERRACE, terrace = mesh([paint(slab(shape(A.pts), A.h, 0, 0.35), '#c4b999', '#9d927c')], 'seat-arlington');
+    const C = BUMPER_COLLAR, ring = (r, n = 72) => Array.from({ length: n }, (_, i) => { const a = (i / n) * Math.PI * 2; return [Math.cos(a) * r(a), Math.sin(a) * r(a)]; });
+    const flat = (x, y) => new THREE.Vector3(x, 0, -y);   // a collar is drawn round its own middle
+    const collars = bumpers.map((b, k) => {
+      const lo = shape(ring((a) => collarEdge(a, k)), flat), hi = shape(ring(() => C.step), flat);
+      for (const s of [lo, hi]) s.holes.push(new THREE.Path(ring(() => C.inner).map(([x, y]) => new THREE.Vector2(x, y)).reverse()));
+      const m = mesh([paint(slab(lo, C.low, 0, 0.35), '#a29d90', '#8c877b', 0.35), paint(slab(hi, C.h, 0, 0.35), '#cdc7b8', '#a7a191')].map((g) => { g.deleteAttribute('uv'); return g; }), 'seat-bumper');
+      m.position.copy(P(b.x, b.y, 0)); return m;
+    });
+    return { rock, terrace, collars };
+  })();
   // landmarks sized to read from the player's camera: the tower stands in the dead area right of the ramp mouth,
   // the Arlington's twin towers rise twice as tall behind the lock, the Vapors sign is enlarged over its scoop
   const TW = TOYS.tower, tw = place('tower', TW.x, TW.y, 0, 0, TW.scale[0]);
@@ -642,7 +673,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   for (const b of bumperObjs) {
     b.mats = []; b.skirt = b.o.getObjectByName('bumper_skirt');
     const ring = new THREE.Mesh(new THREE.PlaneGeometry(b.c.r * 3.4, b.c.r * 3.4), new THREE.MeshBasicMaterial({ map: soft, color: new THREE.Color('#ffd090').multiplyScalar(1.4), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-    ring.rotation.x = -Math.PI / 2; ring.position.copy(P(b.c.x, b.c.y, 0.6)); scene.add(ring); b.ring = ring;
+    ring.rotation.x = -Math.PI / 2; ring.position.copy(P(b.c.x, b.c.y, BUMPER_COLLAR.h + 0.3)); scene.add(ring); b.ring = ring;   // over its tufa collar (W3-S3-02), which would hide the flare's brightest ring
   } bumperObjs.forEach((b) => b.o.traverse((n) => { if (n.isMesh) (Array.isArray(n.material) ? n.material : [n.material]).forEach((m) => { if (m.emissive && m.emissive.getHex() && m.emissiveIntensity > 0) b.mats.push(m); }); }));   // its lit body, and not what it shares with the others
   // flippers
   const flipperObjs = T.flippers.map((f) => {
@@ -1096,9 +1127,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     },
     /** For tests: where each steam particle is, how often they were sent to the GPU, and the level of every lit window and neon. */
     glowInfo() { const at = (l) => l.map((m) => m.emissiveIntensity); return { at: Array.from(sPos, Math.round), uploads: sGeo.attributes.position.version, windows: { row: at(glowMats.filter((m) => /glass_lit|neon|sign/.test(m.name || ''))), tower: at(towerGlass), arlington: at(arlGlass) } }; },
-    /** For tests: each bathhouse's window levels and roof glow, the Arlington's roof (its lanterns and wash), the chase's dots, where the plunger's scale lies, and how each house stands on the Row's curb (its scale, lowest and highest point, mm up). */
+    /** For tests: each bathhouse's window levels and roof glow, the Arlington's roof (its lanterns and wash), the chase's dots, where the plunger's scale lies, how each house stands on the Row's curb (its scale, lowest and highest point, mm up), and the boxes of the toys' seats and of the toys (W3-S3-02: [x0, y0, x1, y1] table mm, then low and high, mm up). */
     landmarkInfo() { const lv = (mesh, n) => Array.from({ length: n }, (_, i) => { const c = new THREE.Color(); mesh.getColorAt(i, c); return Math.max(c.r, c.g, c.b); }); return { houses: Object.fromEntries(houses.map((h) => [h.lamp, h.glass.map((m) => m.emissiveIntensity)])), roofs: Object.fromEntries(lv(roofs, houses.length).map((v, i) => [houses[i].lamp, v])), lanterns: lv(lanterns, LANDMARKS.lanterns.length), wash: wash.visible ? wash.material.opacity : 0, chase: chase.visible ? lv(chase, CHASE.dots) : null, pullScale: oz - pullMesh.position.z,
-      seats: (() => { scene.updateMatrixWorld(); return Object.fromEntries(houses.map((h) => { const b = new THREE.Box3().setFromObject(h.o); return [h.lamp, { scale: h.o.scale.toArray(), low: +b.min.y.toFixed(3), top: +b.max.y.toFixed(2) }]; })); })(), curbs: curbs.map((c) => { const b = new THREE.Box3().setFromObject(c); return [+b.min.y.toFixed(3), +b.max.y.toFixed(3)]; }) }; },
+      seats: (() => { scene.updateMatrixWorld(); return Object.fromEntries(houses.map((h) => { const b = new THREE.Box3().setFromObject(h.o); return [h.lamp, { scale: h.o.scale.toArray(), low: +b.min.y.toFixed(3), top: +b.max.y.toFixed(2) }]; })); })(), curbs: curbs.map((c) => { const b = new THREE.Box3().setFromObject(c); return [+b.min.y.toFixed(3), +b.max.y.toFixed(3)]; }),
+      plinths: (() => { const bx = (o) => { const b = new THREE.Box3().setFromObject(o), r = (v) => +v.toFixed(2); return [r(b.min.x + ox), r(oz - b.max.z), r(b.max.x + ox), r(oz - b.min.z), r(b.min.y), r(b.max.y)]; }; return { tower: bx(seats.rock), arlington: bx(seats.terrace), collars: seats.collars.map(bx), toys: { tower: tw ? bx(tw) : null, arlington: ar ? bx(ar) : null, bumpers: bumperObjs.map((b) => bx(b.o)) } }; })() }; },
     /** For tests: how many corner points of the solid meshes (no sprites, instances or light layers) lie inside a box in table mm, [x0, y0, z0] to [x1, y1, z1]. */
     solidPoints(lo, hi) {
       const v = new THREE.Vector3(); let n = 0;
@@ -1115,8 +1147,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       plunger: (() => { scene.updateMatrixWorld(); const y = (o) => { const b = new THREE.Box3().setFromObject(o); return [+(oz - b.max.z).toFixed(2), +(oz - b.min.z).toFixed(2)]; }; return { rod: y(plungerRod), spring: y(plungerSpring), tip: y(plungerTip), plate: y(plungerPlate), squeeze: +plungerSpring.scale.y.toFixed(2) }; })(),
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
       flash: { lights: flashers.filter((l) => l.intensity > 0).map((l) => [+(l.position.x + ox).toFixed(1), +(oz - l.position.z).toFixed(1), Math.round(l.intensity)]), glow: glowSprite.visible ? [+(glowSprite.position.x + ox).toFixed(1), +(oz - glowSprite.position.z).toFixed(1), +glowSprite.material.opacity.toFixed(2)] : null } }; },
-    /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, and the lowest point of it. */
-    bumperInfo() { scene.updateMatrixWorld(); return bumperObjs.map((b) => ({ toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y })); },
+    /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, the lowest point of it, and its flare on the floor (mm up, opacity). */
+    bumperInfo() { scene.updateMatrixWorld(); return bumperObjs.map((b) => ({ toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y, flare: [+b.ring.position.y.toFixed(2), +b.ring.material.opacity.toFixed(3)] })); },
     /** For tests: the bathhouse name showing, its size (mm), and where it and what it must keep off lie on the canvas (CSS px boxes [x0, y0, x1, y1]). */
     nameInfo() {
       camera.updateMatrixWorld(); scene.updateMatrixWorld();

@@ -170,6 +170,37 @@ export const kickerAt = (T) => chevronX(T).map((x, i) => ({ side: i ? 'R' : 'L',
 // from the bank's line) to past the backs of the houses (`back`); each house stands on it, unstretched (toys.py draws them tall), its front `house`
 // behind the line. Behind a bank a ball stops at the back rail, 12 mm off the line, and lower than `h` it comes no nearer than 17.7 mm.
 export const ROW_CURB = { h: 2.5, front: 2.0, back: 17.4, house: 2.5 };
+
+// W3-S3-02: the hero toys stand in pieces of their own places instead of on bare floor: the Mountain Tower on a mossy rock with the Peak Trail
+// round its foot, the Arlington on a stone terrace at its Y, each Thermal Springs bumper in a low tufa terrace. Table mm, `h` high. A seat lies
+// where no ball can touch it: a ball stops at a wall's capsule, and a seat `h` high may reach out of that capsule by no more than
+// BALL - seatReach(h); or it lies where no ball on the playfield goes (the tower's rock, in the corner the ramp's mouth closes, x > 476 is the
+// lane wall). The toys are not moved or stretched: the tower's legs and the hotel's own plinth go down into their seats.
+export const SEAT_BALL = 13.5;
+export const seatReach = (h) => Math.sqrt(SEAT_BALL ** 2 - (SEAT_BALL - Math.min(h, SEAT_BALL)) ** 2);   // how far from a ball's middle its side is, h up
+export const TOWER_ROCK = {
+  tiers: [
+    { h: 2.6, pts: [[430, 471], [439, 463.5], [455, 462.5], [469, 462.6], [476, 466], [476, 486], [475.6, 506], [469, 514], [455, 517], [444, 514], [438, 504], [432, 488]] },
+    { h: 5.0, pts: [[441, 473], [449, 468.8], [464, 468.8], [473.6, 472], [474.4, 489], [473, 503.5], [462, 507.5], [446, 507], [439.5, 496]] },
+    { h: 7.5, pts: [[450, 481], [458, 477.5], [466, 481], [467.5, 489], [463, 496], [454, 496.5], [448.5, 490]] },   // the summit, inside the legs
+  ],
+  trail: { w: 1.6, h: 0.1, pts: [[433, 474], [440, 466.5], [452, 465.2], [466, 465.3], [474, 468.5]] },   // the Peak Trail, along the foot of the summit
+  boulders: [[438.5, 497, 2.0], [473.5, 509, 1.8], [450, 513, 1.6]],   // x, y, radius
+};
+export const ARL_TERRACE = { h: 1.8, pts: [[210.5, 757], [274.5, 757], [274.5, 784], [264, 791.3], [242.5, 795.2], [221, 791.3], [210.5, 784]] };   // under the hotel's own 2.5 mm plinth
+// round each bumper: an inner step to `step` mm out, `h` high, and an outer one to a lobed edge (`out`), lower; the bumper's base is 26 mm round
+export const BUMPER_COLLAR = { inner: 25.8, step: 28.4, h: 2.2, out: [30.2, 31.2], lobes: 9, low: 1.2 };
+/** A bumper collar's outer edge (mm from the bumper's middle), at an angle. */
+export const collarEdge = (a, k = 0) => BUMPER_COLLAR.out[0] + (BUMPER_COLLAR.out[1] - BUMPER_COLLAR.out[0]) * (0.5 + 0.5 * Math.cos(BUMPER_COLLAR.lobes * a + k * 1.7));
+/** The Peak Trail as a flat strip: its outline (table mm). */
+export function trailOutline(t = TOWER_ROCK.trail) {
+  const L = [], R = [], p = t.pts;
+  p.forEach((q, i) => {
+    const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)], d = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = -(b[1] - a[1]) / d, ny = (b[0] - a[0]) / d;
+    L.push([q[0] + nx * t.w / 2, q[1] + ny * t.w / 2]); R.push([q[0] - nx * t.w / 2, q[1] - ny * t.w / 2]);
+  });
+  return [...L, ...R.reverse()];
+}
 /** The two curbs: middle (table mm), length, depth and turn (radians, as the targets'), from the first bathhouse target of a bank to its last. */
 export function rowCurbs(T) {
   const bh = T.segs.filter((s) => s.kind === K.TARGET && /^bh/.test(s.name || ''));
