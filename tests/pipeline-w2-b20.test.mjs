@@ -316,7 +316,8 @@ export const tests = [
       await t.waitIdle(30000);
       await t.page.evaluate(() => ['settings', 'stats', 'resume', 'scores', 'daily'].forEach((k) => localStorage.removeItem('hsg-pinball:' + k)));
       await t.reload(); await t.waitIdle(30000);
-      await t.game('newGame', { balls: 3, seed: 7 });
+      // a game starts with lock 1 lit (OQ-WF7-W2-01): this ladder lights it with a ramp on Ball 2 (pipeline-w2-b23 has the lit start). In one call, so no frame sees the lit start
+      await t.page.evaluate(() => { const g = window.__game; g.newGame({ balls: 3, seed: 7 }); g.setState({ features: { lockLit: false } }); });
       await t.game('pause'); await t.game('step', 30);
       await t.page.waitForFunction(() => window.__game.coach().stepId === 'plunge', null, { timeout: 6000 });
       let c = await t.game('coach');

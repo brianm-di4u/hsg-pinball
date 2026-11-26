@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, LOCK_RAMPS } from '../src/js/sim/rules.js';
-import { buildLamps, lampStates } from '../src/js/sim/lamps.js';
+import { buildLamps, lampStates, COACH_SPOT } from '../src/js/sim/lamps.js';
 import { allLabels, BATH_MAX_SCALE } from '../src/js/sim/labels.js';
 import { TOYS } from '../src/js/gfx/hardware.js';
 
@@ -118,6 +118,47 @@ export const tests = [
       M.f.locks = 1; M.f.locksLit = 0;
       api.startArlington(M); api.endMultiball(M);
       t.equal(lockState(M), [1, 0, 0], 'with a ball already locked, nothing is added');
+    },
+  },
+  {
+    name: 'OQ-WF7-W2-01 the first-game tips with lock 1 lit from the first serve: the opening runs plunge, flip, goal and vapors as before, the lock lamp lit through it, and the lock tip comes once, after it',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.evaluate(() => ['settings', 'stats', 'resume', 'scores', 'daily'].forEach((k) => localStorage.removeItem('hsg-pinball:' + k)));
+      await t.reload(); await t.waitIdle(30000);
+      await t.game('newGame', { balls: 3, seed: 7 });
+      await t.game('pause'); await t.game('step', 30);
+      await t.page.waitForFunction(() => window.__game.coach().shown && window.__game.coach().stepId === 'plunge', null, { timeout: 6000 });
+      let s = await t.state();
+      t.expect(s.features.lockLit && s.lamps.lockLamp0 > 0, 'lock 1 is lit on the first serve, and its lamp: ' + s.lamps.lockLamp0);
+      const seen = [];
+      const until = async (id) => { await t.page.waitForFunction((q) => window.__game.coach().stepId === q, id, { timeout: 6000 }); seen.push(id); };
+      await t.game('act', 'plunge', 0.9); await t.game('step', 100);
+      await until('flip');
+      await t.game('act', 'clearBalls'); await t.waitFrames(2);
+      if (t.viewport === 'mobile') await t.tap([100, 600]); else await t.page.keyboard.press('z');
+      await t.game('step', 100);
+      await until('goal');
+      await t.game('step', 100); await t.game('act', 'switch', 'bhSuperior'); await t.game('step', 4);
+      await until('vapors');
+      s = await t.state();
+      t.expect(s.lamps.arrowLock > COACH_SPOT.dimArrow, 'a lit lock is a shot to make: the spotlight does not dim its arrow (' + s.lamps.arrowLock + ')');
+      let c = await t.game('coach');
+      t.expect(!c.shownIds.includes('lock'), 'the opening was not broken off for the lock tip: ' + seen.join(' > '));
+      await t.game('act', 'clearBalls'); await t.game('step', 760);   // the vapors tip runs out (6 s); no ball on the table, so nothing more yet
+      await t.page.waitForFunction(() => { const q = window.__game.coach(); return !q.active && q.armed; }, null, { timeout: 6000 });
+      c = await t.game('coach');
+      t.equal([c.active, c.armed, c.shownIds.includes('lock')], [false, true, false], 'the opening is over, the tips still armed, the lock tip still to come');
+      await t.game('act', 'placeBall', 250, 500, 0, 0); await t.game('step', 2);
+      await until('lock');
+      c = await t.game('coach');
+      t.expect(/Arlington/.test(c.text) && c.shown, 'then the lock tip: ' + c.text);
+      await t.game('act', 'clearBalls'); await t.game('step', 700);   // it runs out (5 s)
+      await t.page.waitForFunction(() => !window.__game.coach().active, null, { timeout: 6000 });
+      await t.game('act', 'placeBall', 250, 500, 0, 0); await t.game('step', 2); await t.waitFrames(2);
+      c = await t.game('coach');
+      t.expect(c.stepId !== 'lock' && c.shownIds.filter((q) => q === 'lock').length === 1, 'and only once: ' + JSON.stringify([c.stepId, c.shownIds]));
     },
   },
   // ---------------------------------------------------------------------------------------------- OQ-WF7-W2-02 (W3-P-N02, W3-S3-02 part 5)
