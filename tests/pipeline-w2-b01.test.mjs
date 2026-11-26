@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, mystery, MODES, SHOW_SECS } from '../src/js/sim/rules.js';
-import { buildLamps, lampStates, showStates, SHOW, chaseStates, chasePath, CHASE, ROW_HINT } from '../src/js/sim/lamps.js';
+import { buildLamps, lampStates, showStates, SHOW, chaseStates, chasePath, CHASE, ROW_HINT, CALM } from '../src/js/sim/lamps.js';
 import { allLabels, labelBox, labelScale } from '../src/js/sim/labels.js';
 import { SKILL_LANES } from '../src/js/sim/physics.js';
 import { paintPlayfield, paintPullScale, PULL_SCALE } from '../src/js/gfx/playfield.js';
@@ -208,9 +208,16 @@ export const tests = [
         t.expect(ups >= 3 && ups <= 6, left + ' left: ' + ups + ' times in 4 s');
         t.equal(lampStates(G, L, 1, true)[last], 0.12, left + ' left: steady under reduced motion');
       }
-      for (const [what, go] of [['a mode', (G) => api.startMode(G, 3)], ['Arlington', (G) => api.startArlington(G)], ['Valley', (G) => api.startValley(G)]]) {
+      for (const [what, go] of [['a mode', (G) => api.startMode(G, 3)], ['Arlington', (G) => api.startArlington(G)]]) {
         const G = row(2); go(G); G.lampShow = null; t.equal([peaks(G)[name(6)], peaks(G)[last]], [0, 0], what + ': not open play, so dark');
       }
+      // W1-S4-04 (2173a10) makes the unhit Row houses Valley shots (each feeds the pot, the last one lights the Super Collect), and a lit insert
+      // marks a shot that counts, as in Grand Soak: so in the Valley they are lit like its other shots, not the open-play hint (W2-B22 follow-up)
+      const V = row(2); api.startValley(V); V.lampShow = null;
+      t.equal([peaks(V)[name(6)], peaks(V)[last], floors(V)[last], peaks(V)[name(0)]], [1, 1, 0.2, 1], 'Valley: the unhit houses blink as its shots, a hit house stays lit');
+      t.equal([lampStates(V, L, 0, true)[last], lampStates(V, L, 1.3, true)[last]], [CALM.next, CALM.next], 'Valley: steady under reduced motion');
+      V.mb.cooldown = true;
+      t.equal([peaks(V)[name(6)], peaks(V)[last]], [0, 0], 'Valley cooldown: no longer shots, so dark');
       t.equal([ROW_HINT.houses, ROW_HINT.level], [2, 0.12], 'the contract');
     },
   },
