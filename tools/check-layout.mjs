@@ -9,7 +9,7 @@ import { buildLamps } from '../src/js/sim/lamps.js';
 import { allLabels, labelBox, labelScale } from '../src/js/sim/labels.js';
 import { LAYER } from '../src/js/sim/physics.js';
 import { cameraFor, seenOnFloor } from '../src/js/gfx/camera.js';
-import { TOYS, pathZ, pathOf, entryPosts, wireTies, ENTRY } from '../src/js/gfx/hardware.js';
+import { TOYS, pathZ, pathOf, entryPosts, wireTies, ENTRY, FLANGE, BLADE, ROLL } from '../src/js/gfx/hardware.js';
 const T = compileTable(spec), L = buildLamps();
 const local = (b, x, y) => { const dx = x - b.x, dy = y - b.y, c = Math.cos(b.angle), s = Math.sin(b.angle); return [dx * c + dy * s, -dx * s + dy * c]; };
 const hitCircle = (b, x, y, r) => { const [u, v] = local(b, x, y); const cu = Math.max(-b.hw, Math.min(b.hw, u)), cv = Math.max(-b.hh, Math.min(b.hh, v)); return Math.hypot(u - cu, v - cv) < r; };
@@ -61,6 +61,22 @@ const TALL = {
   turnaround: ribbon(bend, 0, 17.4),
   'posts at the mouths': entryPosts(T).flatMap(({ ball: [x, y, z], rods: [, c] }) => [[c.r, c.b[2]], [ENTRY.ball, z + ENTRY.ball]].flatMap(([r, h]) => [...quad([x - r, y - r, h], [x + r, y - r, h], [x + r, y + r, h], [x - r, y + r, h]), ...quad([x - r, y, 0], [x + r, y, 0], [x + r, y, h], [x - r, y, h])])),
 };
+// W3-P-N02: the Vapors stands in the V of its own lane, behind its scoop: nothing of it within 1 mm of a guide (the flange, the blade and its rolled
+// top, as view3d.js builds them) and nothing over the hole under 30 mm. Points are checked across every triangle, not only at its corners.
+{
+  const hole = T.holes.find((h) => h.name === 'vapors'), lane = T.segs.filter((s) => s.name === 'vaporsLane');
+  const half = (s, z) => { const f = Math.min(FLANGE.w / 2, s.r - FLANGE.inset); return z < 0 ? -1 : z <= FLANGE.lip ? f : z <= FLANGE.top ? f - ((f - FLANGE.blade / 2) * (z - FLANGE.lip)) / (FLANGE.top - FLANGE.lip) : z <= BLADE ? FLANGE.blade / 2 : z <= BLADE + ROLL ? Math.sqrt(ROLL ** 2 - (z - BLADE) ** 2) : -1; };
+  const dseg = (x, y, s) => { const dx = s.bx - s.ax, dy = s.by - s.ay, t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (y - s.ay) * dy) / (dx * dx + dy * dy))); return Math.hypot(x - s.ax - dx * t, y - s.ay - dy * t); };
+  let near = Infinity, over = 0;
+  for (const [A, B, C] of TALL.Vapors) for (let a = 0; a <= 6; a++) for (let e = 0; e <= 6 - a; e++) {
+    const [x, y, z] = [0, 1, 2].map((k) => A[k] + ((B[k] - A[k]) * a) / 6 + ((C[k] - A[k]) * e) / 6);
+    for (const s of lane) { const h = half(s, z); if (h >= 0) near = Math.min(near, dseg(x, y, s) - h); }
+    if (z < 30 && Math.hypot(x - hole.x, y - hole.y) < hole.r) over++;
+  }
+  if (near < 1 - 0.01) problems.push(`the Vapors comes within ${near.toFixed(2)} mm of a guide of its lane (1 mm at least)`);
+  if (over) problems.push(`the Vapors stands over its hole: ${over} points under 30 mm`);
+  if (process.argv.includes('--vapors')) console.log(`the Vapors: ${near.toFixed(2)} mm from its lane's guides, ${over} points over its hole`);
+}
 const bounds = (t) => [Math.min(...t.map((p) => p[0])), Math.min(...t.map((p) => p[1])), Math.max(...t.map((p) => p[0])), Math.max(...t.map((p) => p[1]))];
 const meets = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
 // separating axes between two convex shapes given as points

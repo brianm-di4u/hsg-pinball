@@ -51,8 +51,10 @@ export function allLabels(lamps) {
     const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
     for (let i = 0; i < 4; i++) {
       const t = (i + 0.5) / 4;
-      const shift = off + i === 0 ? 0.1 : 0, o = (off + i === 0 ? 32 : 30) + (i % 2 ? BATH_ROW_GAP : 0);   // Superior sits clear of the Vapors marquee
-      out.push({ text: BATHHOUSES[off + i].toUpperCase(), x: a[0] + (b[0] - a[0]) * (t + shift) + nx * o, y: a[1] + (b[1] - a[1]) * (t + shift) + ny * o, size: 4.6, color: '#f4ecd8', angle, weight: 800, plate: true, spacing: 0, maxW: 22.5, cap: BATH_MAX_SCALE, grow: [nx, ny] });
+      // W3-P-N02 (OQ-WF7-W2-02): the Superior's name stands at the foot of its own target, between it and its insert (9.5 mm out, at its full phone size);
+      // in the row with the others (32 mm out, shifted along) the Vapors' marquee is seen over it from the play camera, now the Vapors stands 15 mm back
+      const o = (off + i === 0 ? 9.5 : 30) + (i % 2 ? BATH_ROW_GAP : 0);
+      out.push({ text: BATHHOUSES[off + i].toUpperCase(), x: a[0] + (b[0] - a[0]) * t + nx * o, y: a[1] + (b[1] - a[1]) * t + ny * o, size: 4.6, color: '#f4ecd8', angle, weight: 800, plate: true, spacing: 0, maxW: 22.5, cap: BATH_MAX_SCALE, grow: [nx, ny] });
     }
   }
   MODES.forEach((m, k) => { const l = lamps.find((q) => q.name === 'mode' + k); if (l) out.push({ text: m.short, x: l.x, y: l.y - 18, size: 8.6, color: '#ecd8ff', angle: 0, weight: 800, plate: true, spacing: 0.02, maxW: 34, cap: MODE_MAX_SCALE, grow: [0, -1] }); });

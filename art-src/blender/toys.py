@@ -74,7 +74,7 @@ M = {  # name: (hex, metallic, roughness, coat, emission, alpha)
     'arlington_brick': ('#E8D49C', 0, 0.8), 'shadow': ('#3A3A38', 0, 0.9),
     'tower_steel': ('#BFC4C9', 0.7, 0.35), 'deck_white': ('#EEF0EE', 0, 0.5), 'deck_floor': ('#6E7378', 0, 0.8),
     'concrete': ('#A9A49A', 0, 0.85), 'roof_dark': ('#4A4F55', 0, 0.6),
-    'vapors_stone': ('#D9CBB0', 0, 0.8), 'canopy_white': ('#F4F2EC', 0, 0.45), 'sign_body': ('#24434F', 0.2, 0.45),
+    'vapors_stone': ('#D9CBB0', 0, 0.8), 'vapors_stone_dark': ('#B5A385', 0, 0.82), 'hedge': ('#3F5E34', 0, 0.9), 'terrazzo': ('#D8D0C2', 0, 0.4), 'canopy_white': ('#F4F2EC', 0, 0.45), 'sign_body': ('#24434F', 0.2, 0.45),
     'sign_panel': ('#F2EEE4', 0, 0.4), 'starburst_gold': ('#D9B44A', 1, 0.3),
     'neon_turquoise': ('#40E0D0', 0, 0.3, 0, 1.0), 'neon_coral': ('#FF6F61', 0, 0.3, 0, 1.0),
     'bumper_base': ('#141414', 0, 0.4), 'chrome': ('#E6E8EA', 1, 0.12),
@@ -725,45 +725,46 @@ def arlington():
     for s in (-1, 1): strut((s * 0.0030, 0.0008, 0.0084), (s * 0.0032, 0.0002, 0.0057), 0.00006, mt('iron'), 4, caps=False)
 
 # ---------- 4. The Vapors (origin bottom-centre-front) ----------
+# W3-P-N02 (OQ-WF7-W2-02): the game stands it TOYS.vapors.back = 15 mm behind its scoop's middle at 1.25 times (hardware.js), in the V the
+# vaporsLane guides close behind the hole. Under the guides' rolled tops (13.75 mm on the table, VAP_TOP here) everything stands inside
+# VAP_SIDE, 1 mm clear of each guide's flange (2.75 mm either side of its line): a stone wedge, its lobby, a slim canopy and the forecourt.
+# Only the roof and the marquee over them reach out over the guides. tools/check-layout.mjs holds the placed model to this.
+VAP_TOP = 0.0110
+def VAP_SIDE(y): return 0.0107 - 0.875 * y   # the half width the V leaves at y (model metres from the front)
 def vapors():
-    """1960 supper club entrance: stacked-stone wing, breeze-block screen, glazed lobby under a thin cantilevered canopy
+    """1960 supper club entrance: a stacked-stone wedge (its rear and sides in courses over a hedge line), glazed lobby under a thin canopy
     that carries a wide horizontal marquee (sign_panel quad, UV 0..1 left-to-right / bottom-to-top seen from -Y) ringed
-    in coral and turquoise neon, an atomic starburst on top."""
+    in coral and turquoise neon, an atomic starburst on top; a terrazzo forecourt."""
     stn, wht, sb = mt('vapors_stone'), mt('canopy_white'), mt('sign_body')
     nt, nc, gd = mt('neon_turquoise'), mt('neon_coral'), mt('starburst_gold')
-    tb(-0.0200, 0.0200, 0.0, 0.0138, 0.0, 0.0004, mt('concrete'), 0.0001)          # forecourt slab
-    X, Y0, Y1 = 0.0190, 0.0052, 0.0134
-    body = blk(-X, X, Y0, Y1, 0.0004, 0.0098, stn, 0.00015)
-    cuts = [opening(0, 0.0004, 0.0108, 0.0066, Y0, mt('glass_lit'), wht, 0.0008)]                 # lobby glass wall
-    cuts += [opening(-0.0122, 0.0012 + k * 0.0009, 0.0128, 0.00012, Y0, stn, stn, 0.00012) for k in range(9)]   # stone coursing
-    carve(body, cuts)
-    for k in range(7): tb(-0.0054 + k * 0.0018 - 0.00006, -0.0054 + k * 0.0018 + 0.00006, Y0 + 0.00066, Y0 + 0.0008, 0.0004, 0.0070, wht, 0)
-    tb(-0.0054, 0.0054, Y0 + 0.00066, Y0 + 0.0008, 0.0050, 0.0052, wht, 0)       # transom bar
+    S = VAP_SIDE
+    trap = lambda ya, yb, z, e=0.0: [(-S(ya) + e, ya, z), (S(ya) - e, ya, z), (S(yb) - e, yb, z), (-S(yb) + e, yb, z)]
+    loft([trap(0.0, 0.0115, 0.0), trap(0.0, 0.0115, 0.0004)], mt('terrazzo'), 'forecourt')   # terrazzo forecourt, inside the V
+    Y0, YB = 0.0034, 0.0112
+    # the wedge: bands of colour all round, no footprint of their own. Front: stone. Rear and sides: a hedge line, then stone courses in two tones
+    zs = [0.0004, 0.0022] + [0.0022 + 0.0011 * k for k in range(1, 9)]
+    body = loft([trap(Y0, YB, z) for z in zs], [stn, mt('hedge'), mt('vapors_stone_dark')], 'wedge', caps=(False, False),
+                face_mat=lambda j, i: 0 if i == 0 else 1 if j == 0 else (0 if j % 2 else 2))
+    carve(body, [opening(0, 0.0004, 0.0080, 0.0066, Y0, mt('glass_lit'), wht, 0.0008)])                 # lobby glass wall
+    for k in range(5): tb(-0.0036 + k * 0.0018 - 0.00006, -0.0036 + k * 0.0018 + 0.00006, Y0 + 0.00066, Y0 + 0.0008, 0.0004, 0.0070, wht, 0)
+    tb(-0.0040, 0.0040, Y0 + 0.00066, Y0 + 0.0008, 0.0050, 0.0052, wht, 0)       # transom bar
     for s in (-1, 1): tb(s * 0.0009 - 0.0003, s * 0.0009 + 0.0003, Y0 + 0.0006, Y0 + 0.0007, 0.0024, 0.0027, mt('brass'), 0)   # door pulls
-    scr = blk(0.0068, 0.0182, Y0 - 0.0004, Y0 + 0.0001, 0.0010, 0.0088, wht, 0.0001)   # breeze-block screen
-    carve(scr, [opening(0.0080 + i * 0.0018, 0.0016 + j * 0.0018, 0.0012, 0.0012, Y0 - 0.0004, mt('shadow'), wht, 0.00035) for i in range(6) for j in range(4)])
-    tb(-0.0198, 0.0198, Y0 - 0.0006, Y1 + 0.0004, 0.0098, 0.0104, wht, 0.0001)    # roof slab
-    tube([(-0.0194, Y0 - 0.00078, 0.0101), (0.0194, Y0 - 0.00078, 0.0101)], 0.00016, nc, sides=6, normal=(0, 1, 0), name='neon')
-    # cantilevered canopy with rounded front corners, neon edge and downlights
-    X0, X1, CY0, rc = -0.0168, 0.0168, 0.0006, 0.0022
-    out = [((X0, Y0), (-1, 0))]
-    for i in range(7):
-        a = PI + (PI / 2) * i / 6; out.append(((X0 + rc + rc * math.cos(a), CY0 + rc + rc * math.sin(a)), (math.cos(a), math.sin(a))))
-    for i in range(7):
-        a = 1.5 * PI + (PI / 2) * i / 6; out.append(((X1 - rc + rc * math.cos(a), CY0 + rc + rc * math.sin(a)), (math.cos(a), math.sin(a))))
-    out.append(((X1, Y0), (1, 0)))
-    loft([[(p[0], p[1], 0.0072) for p, _ in out], [(p[0], p[1], 0.0078) for p, _ in out]], wht, 'canopy')
-    edge = [(p[0] + nn[0] * 0.00012, p[1] + nn[1] * 0.00012, 0.0075) for p, nn in out[1:-1]]
-    edge = [(X0 - 0.00012, Y0 - 0.0002, 0.0075)] + edge + [(X1 + 0.00012, Y0 - 0.0002, 0.0075)]
-    tube(edge, 0.00024, nt, sides=6, normal=(0, 0, 1), name='neon')
-    for k in range(6): lathe([(0.00032, 0.0), (0.00032, 0.00012)], mt('glass_lit'), 8, -0.0125 + k * 0.0050, 0.0030, 0.0071, name='downlight')
-    # marquee: dark box on the canopy, recessed sign face, coral neon round the face, turquoise neon round the box.
+    RZ0, RZ1 = VAP_TOP, VAP_TOP + 0.0006
+    tb(-0.0198, 0.0198, Y0 - 0.0006, 0.0138, RZ0, RZ1, wht, 0.0001)    # roof slab, over the guides' tops
+    tube([(-0.0194, Y0 - 0.00078, RZ0 + 0.0003), (0.0194, Y0 - 0.00078, RZ0 + 0.0003)], 0.00016, nc, sides=6, normal=(0, 1, 0), name='neon')
+    # slim canopy inside the V, chamfered front corners, neon edge along its front and downlights
+    CY0, e, c = 0.0006, 0.0005, 0.0010
+    out = [(-S(Y0) + e, Y0), (-S(CY0 + c) + e, CY0 + c), (-S(CY0 + c) + e + c, CY0), (S(CY0 + c) - e - c, CY0), (S(CY0 + c) - e, CY0 + c), (S(Y0) - e, Y0)]
+    loft([[(x, y, 0.0072) for x, y in out], [(x, y, 0.0078) for x, y in out]], wht, 'canopy')
+    tube([(x, y - 0.00012, 0.0075) for x, y in out[1:5]], 0.00024, nt, sides=6, normal=(0, 0, 1), name='neon')
+    for k in range(4): lathe([(0.00032, 0.0), (0.00032, 0.00012)], mt('glass_lit'), 8, -0.0045 + k * 0.0030, 0.0022, 0.0071, name='downlight')
+    # marquee: dark box over the roof, recessed sign face, coral neon round the face, turquoise neon round the box.
     # W2-S2-01 (CD-WF3-07): it leans back MARQUEE_CANT about the back of its foot (y = MY1, z = MZ0), sign and starburst with it, so its face
     # looks up toward the player's camera (which sees the table from about 72 deg) and reads from above; it was upright, an edge-on sliver.
-    MX, MY0, MY1, MZ0, MZ1 = 0.0188, 0.0010, 0.0032, 0.0104, 0.0236
-    PX, PZ0, PZ1 = 0.0172, 0.0119, 0.0221
+    MX, MY0, MY1, MZ0, MZ1 = 0.0188, 0.0010, 0.0032, RZ1, RZ1 + 0.0132
+    PX, PZ0, PZ1 = 0.0172, MZ0 + 0.0015, MZ0 + 0.0117
     under = lambda y: MZ0 + (MY1 - y) * math.tan(MARQUEE_CANT)                     # the leaning marquee's underside over the canopy
-    for x in (-0.0150, 0.0150):                                                    # tapered pylons: canopy to marquee
+    for x in (-0.0065, 0.0065):                                                    # tapered pylons: canopy to marquee, inside the V
         loft([[(x - 0.0007, 0.0012, 0.0078), (x + 0.0007, 0.0012, 0.0078), (x + 0.0007, 0.0030, 0.0078), (x - 0.0007, 0.0030, 0.0078)],
               [(x - 0.0004, 0.0014, under(0.0014) + 0.0002), (x + 0.0004, 0.0014, under(0.0014) + 0.0002), (x + 0.0004, 0.0028, under(0.0028) + 0.0002), (x - 0.0004, 0.0028, under(0.0028) + 0.0002)]], wht, 'pylon')
     for k in range(9): sphere((-0.0120 + k * 0.0030, 0.0021, under(0.0021) - 0.0002), 0.00024, mt('glass_lit'), 8, 4)   # bulbs under the marquee
@@ -786,7 +787,7 @@ def vapors():
     tube(rrect(-MX + 0.0003, MX - 0.0003, MZ0 + 0.0003, MZ1 - 0.0003, 0.0011, MY0 - 0.0002), 0.00022, nt, closed=True, sides=6, normal=(0, 1, 0), name='neon')
     tb(-MX - 0.0004, MX + 0.0004, MY0 - 0.0004, MY1 + 0.0002, MZ1, MZ1 + 0.0004, wht, 0.0001)   # eyebrow cap
     # atomic starburst on a mast
-    cx, cy, cz = 0.0, 0.0021, 0.0268
+    cx, cy, cz = 0.0, 0.0021, MZ1 + 0.0032
     strut((cx, cy, MZ1 + 0.0004), (cx, cy, cz), 0.00018, gd, 6)
     star = []
     for k in range(32):
@@ -811,7 +812,7 @@ def vapors():
         if o not in upright: o.matrix_world = lean @ o.matrix_world
     zb = 0.0080   # back braces: from the leaning back, a third of the way down from its top, straight down to the roof slab
     yb, zt = MY1 + zb * math.sin(MARQUEE_CANT), MZ0 + zb * math.cos(MARQUEE_CANT)
-    for s in (-1, 1): strut((s * 0.0120, yb, zt), (s * 0.0120, yb, 0.0104), 0.00016, wht, 6)
+    for s in (-1, 1): strut((s * 0.0120, yb, zt), (s * 0.0120, yb, MZ0), 0.00016, wht, 6)
 MARQUEE_CANT = math.radians(40)   # W2-S2-01: how far the Vapors marquee leans back from upright (CD-WF3-07: 35 to 45 deg)
 
 # ---------- 5. pop bumper (origin base centre; two nodes: what is bolted down, and the skirt the game pulls down on a hit) ----------

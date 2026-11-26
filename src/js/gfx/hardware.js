@@ -17,7 +17,7 @@ export function pathZ(r, x, y) {
 export const pathOf = (T, layer) => T.ramps.find((r) => r.layer === layer);
 
 // the tops of the walls the parts stand on: the lane wall's and ramp block's blades, and the cabinet rail
-const BLADE = 12, RAIL = 35.5;
+export const BLADE = 12, ROLL = 1.5, RAIL = 35.5;   // ROLL: the radius of a blade's rolled top (view3d.js)
 export const LANE_WALL = 479, RAIL_X = 518;
 
 // W2-S3-01: the wire over the shooter lane is carried by L brackets, a post on the lane wall and one on the cabinet rail, each with an arm in
@@ -90,7 +90,7 @@ export function rampPosts(T) {
 // mast is `sections` of `step` mm, one raised a level from 0 to 3 (W3-S5-01).
 export const TOYS = {
   tower: { x: 458, y: 487, scale: [1000, 1000, 1000], sections: 3, step: 16 },
-  vapors: { x: 138, y: 585, back: 8, scale: [1250, 1250, 1250] },
+  vapors: { x: 138, y: 585, back: 15, scale: [1250, 1250, 1250] },   // W3-P-N02 (OQ-WF7-W2-02): 15 mm behind its scoop's middle (8 before), in the V of its lane, clear of the guides and the hole
   spinner: { x: 36, y: 700, scale: [1000, 1000, 1000], swing: 14, axle: 28 },   // its pivot over a 27 mm ball (W3-S1-02: it was 18, under a ball's top)
 };
 
