@@ -36,6 +36,10 @@ export const LAMP_GAIN = { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0
 export const BLOOM = { strength: 0.48, radius: 0.3, threshold: 1.25 };
 // A slingshot's plastic (W3-S2-02): calm at rest, a quiet area of the table (it glowed at 0.25), and it flares by `kick` when it kicks.
 export const SLING_GLOW = { rest: 0.12, kick: 2.2 };
+// The lettering painted on the toys (the bats' name, the bumpers' 143°F) is in the game's display face, Rokkitt Bold (CD-WF0-03), as the headings are.
+export const DISPLAY = 'Rokkitt, Georgia, serif';
+// A flipper's body is the bat less this all round (mm): its crimson rubber stands that far out of it (toys.py FLIP_PROUD, W3-S1-01).
+export const FLIP_INSET = 1.7;
 // A ball's contact shadow (W3-S2-01): on the floor `field`; on the solid ramp a soft one on the ramp (`ramp`); on the wire ramp there is nothing
 // under the ball between its two rails, so the shadow lies on the floor below, `wire.at` faded with the height it rides (1 - z / `wire.fade`, at
 // least `wire.least` of it). It was drawn at 0.55 at the ball's own height whatever was under it, a black disc in the air between the wires.
@@ -1133,7 +1137,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     /** Free everything this view holds on the GPU (W3-P-N01). The canvas keeps its context, so a new view can be made on it; this one is not drawn again. */
     dispose() {
       freeCube();   // while the ball's material still knows its reflection
-      const geos = new Set(), mats = new Set([...Object.values(M), pfMat, pfLow]), texs = new Set([...Object.values(nameTex), ...Object.values(decals).flatMap((d) => (d.isTexture ? d : Object.values(d)))]);
+      const geos = new Set(), mats = new Set([...Object.values(M), pfMat, pfLow]), texs = new Set([...Object.values(nameTex), ...Object.values(decals).flatMap((d) => (d.isTexture ? d : Object.values(d))).filter((x) => x && x.isTexture)]);   // (decals also holds its painters and the font hook)
       for (const root of [scene, ...Object.values(models)]) if (root) root.traverse((o) => {
         if (o.geometry) geos.add(o.geometry);
         for (const m of [].concat(o.material || [])) mats.add(m);
@@ -1201,7 +1205,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       return n;
     },
     /** For tests: how far the lane gate's flap is open (radians), and which parts of the scoop and the saucer there are, which hole wears a picture, how bright the lock's lamps and their light are,, the colours of the wire and the ramp's mouth, where the plunger's parts lie (table y) and how bright the kickers are. */
-    hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])),
+    hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null, font: decals.font.used.bat, fontLoaded: decals.font.loaded }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])),
       plunger: (() => { scene.updateMatrixWorld(); const y = (o) => { const b = new THREE.Box3().setFromObject(o); return [+(oz - b.max.z).toFixed(2), +(oz - b.min.z).toFixed(2)]; }; return { rod: y(plungerRod), spring: y(plungerSpring), tip: y(plungerTip), plate: y(plungerPlate), squeeze: +plungerSpring.scale.y.toFixed(2) }; })(),
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
       flash: { lights: flashers.filter((l) => l.intensity > 0).map((l) => [+(l.position.x + ox).toFixed(1), +(oz - l.position.z).toFixed(1), Math.round(l.intensity)]), glow: glowSprite.visible ? [+(glowSprite.position.x + ox).toFixed(1), +(oz - glowSprite.position.z).toFixed(1), +glowSprite.material.opacity.toFixed(2)] : null } }; },
@@ -1480,6 +1484,15 @@ function cupTexture(THREE) {
 // code-drawn decals: bumper caps (spring motif), the Vapors sign panel, the spinner plate
 function makeDecals(THREE) {
   const tex = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+  // a picture with lettering in the display face: painted now, and again once the face has loaded if it had not (a canvas never waits for a font)
+  // (font, a test hook: the face each was last painted in, and whether it had loaded by then)
+  const fontReady = () => !document.fonts || document.fonts.check(`700 16px ${DISPLAY}`), letters = [], font = { used: {}, loaded: fontReady() };
+  const lettered = (w, h, draw) => {
+    const paint = (g) => { draw(g, w, h); font.loaded = fontReady(); }, t = tex(w, h, paint);
+    letters.push(() => { const g = t.image.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h); paint(g); t.needsUpdate = true; });
+    return t;
+  };
+  if (!font.loaded) document.fonts.load(`700 16px ${DISPLAY}`).then(() => { if (fontReady()) letters.forEach((f) => f()); }, () => {});
   // the cap's ground follows the springs' heat (W3-S2-02: lamps.js THERMAL cap, teal at 100 F as it always was); repaintCap draws it again in place
   const paintCap = (g, w, [c0, c1, c2]) => {
     const r = w / 2;
@@ -1512,15 +1525,18 @@ function makeDecals(THREE) {
     g.fillStyle = '#ffd877'; for (let i = 0; i < 7; i++) { const x = 18 + i * 37; g.beginPath(); g.moveTo(x, h / 2); g.lineTo(x + 16, 10); g.lineTo(x + 32, h / 2); g.lineTo(x + 16, h - 10); g.closePath(); g.fill(); }
     g.fillStyle = '#d4af37'; g.fillRect(0, 0, w, 6); g.fillRect(0, h - 6, w, 6);
   });
-  // the bat from above, pivot to the left, as its UVs lie: a gold line inside its own tapered edge, and the name between the pivot and the tip
+  // the bat from above, pivot to the left, as its UVs lie: they fill the body, which is the bat less FLIP_INSET all round (the rubber's ring is
+  // outside it, W3-S1-01). In the bat's own millimetres: a gold line inside its tapered edge, and SPA CITY in the game's display face, Rokkitt
+  // Bold (CD-WF0-03), between the pivot and the tip, turned on the right bat so both read upright
   const bat = (turn) => {
-    const t = tex(512, 128, (g, w, h) => {
-      const k = w / 106.5, at = (mm) => (mm + 13) * k;   // table mm along the bat, from its pivot
-      g.fillStyle = '#ece6da'; g.fillRect(0, 0, w, h);
-      const lean = Math.acos((13 - 6.5) / 87), edge = 3.4;
-      g.strokeStyle = '#c9a050'; g.lineWidth = 6; g.beginPath(); g.arc(at(0), h / 2, (13 - edge) * k, lean, -lean); g.arc(at(87), h / 2, (6.5 - edge) * k, -lean, lean); g.closePath(); g.stroke();
-      g.save(); g.translate(at(44), h / 2); if (turn) g.rotate(Math.PI);
-      g.fillStyle = '#a9432c'; g.font = '900 46px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('SPA CITY', 0, 3, 64 * k); g.restore();
+    const t = lettered(512, 128, (g, w, h) => {
+      const R = 13, r = 6.5, L = 87, I = FLIP_INSET, kx = w / (L + R + r - 2 * I), ky = h / (2 * (R - I));
+      g.setTransform(kx, 0, 0, ky, (R - I) * kx, h / 2);
+      g.fillStyle = '#ece6da'; g.fillRect(-R, -R, L + R + r, 2 * R);
+      const lean = Math.acos((R - r) / L), edge = I + 1.6;
+      g.strokeStyle = '#c9a050'; g.lineWidth = 1.2; g.beginPath(); g.arc(0, 0, R - edge, lean, -lean); g.arc(L, 0, r - edge, -lean, lean); g.closePath(); g.stroke();
+      g.translate(44, 0); if (turn) g.rotate(Math.PI);
+      g.fillStyle = '#a9432c'; g.font = `700 9.5px ${DISPLAY}`; font.used.bat = g.font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('SPA CITY', 0, 0.5, 58);
     });
     t.flipY = false; return t;
   };
@@ -1534,5 +1550,5 @@ function makeDecals(THREE) {
     g.strokeStyle = '#d4af37'; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10);
   });
   const sling = { L: slingArt('#ff7a5c', '#a02a1a'), R: slingArt('#3fbfb5', '#1a5f66') };
-  return { cap, sign, spinner, flipper, flipperR, sling, repaintCap };
+  return { cap, sign, spinner, flipper, flipperR, sling, repaintCap, font };
 }

@@ -31,6 +31,8 @@ export const PALETTE_2D = {
   scoopRim: '#b8634d',
   saucerRim: '#7c6538',
 };
+// W3-S1-01: a flat flipper is the 3D one seen from above: its crimson rubber (toys.py flipper_rubber), the cream body `inset` mm inside it, a gold line
+export const FLIPPER_2D = { rubber: '#c8202a', body: '#f4f1ea', gold: '#c9a050', inset: 1.7 };
 
 export function createView2D(canvas, T, lamps) {
   const ctx = canvas.getContext('2d');
@@ -180,11 +182,22 @@ export function createView2D(canvas, T, lamps) {
       // plunger
       const p = G.w.plunger;
       ctx.fillStyle = PALETTE_2D.plunger; ctx.fillRect(X(p.x0), Y(p.y - p.pull), (p.x1 - p.x0) * s, 40 * s);
-      // flippers
+      // flippers (W3-S1-01): the bat the ball meets, tapered from its pivot to its tip, in its crimson rubber, the body inside it with a gold line,
+      // as the 3D bats are (they were a capsule as wide at the tip as at the pivot, and wider than the bat)
       for (const f of interp.flippers) {
-        ctx.strokeStyle = '#f4f1ea'; ctx.lineWidth = f.r0 * 1.7 * s; ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(X(f.x), Y(f.y)); ctx.lineTo(X(f.x + Math.cos(f.angle) * f.len), Y(f.y + Math.sin(f.angle) * f.len)); ctx.stroke();
-        ctx.strokeStyle = '#d23a2a'; ctx.lineWidth = 2 * s; ctx.stroke();
+        const c = Math.cos(f.angle), sn = Math.sin(f.angle), b = Math.PI / 2 - Math.asin((f.r0 - f.r1) / f.len);
+        const outline = (off) => {
+          ctx.beginPath();
+          for (let i = 0; i <= 26; i++) {
+            const tip = i <= 8, a = tip ? -b + (2 * b * i) / 8 : b + ((2 * Math.PI - 2 * b) * (i - 9)) / 17, rr = (tip ? f.r1 : f.r0) + off, u = (tip ? f.len : 0) + rr * Math.cos(a), v = rr * Math.sin(a);
+            const x = X(f.x + u * c - v * sn), y = Y(f.y + u * sn + v * c);
+            i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+          }
+          ctx.closePath();
+        };
+        outline(0); ctx.fillStyle = FLIPPER_2D.rubber; ctx.fill();
+        outline(-FLIPPER_2D.inset); ctx.fillStyle = FLIPPER_2D.body; ctx.fill();
+        outline(-FLIPPER_2D.inset - 1.6); ctx.strokeStyle = FLIPPER_2D.gold; ctx.lineWidth = Math.max(1, 0.9 * s); ctx.stroke();
       }
       // balls
       let rims = 0, ghosts = 0;

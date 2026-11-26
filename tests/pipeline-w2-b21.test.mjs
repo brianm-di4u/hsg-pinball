@@ -1,6 +1,7 @@
 // Pipeline wave 2, batch W2-B21: the hero toys' character. W3-S1-01: the flippers' crimson rubber stands 1.7 mm out of the body, so the play camera
 // sees it all round. W3-S1-02: the spinner has no crossbar over the lane, its posts stand on the lane's edges and its pivot over a ball's top,
-// so a 27 mm ball and the plate's whole turn clear the bracket (toys.py and tools/pack-models.mjs check it).
+// so a 27 mm ball and the plate's whole turn clear the bracket (toys.py and tools/pack-models.mjs check it). W3-S1-01 too: the bats' SPA CITY is in
+// the game's Rokkitt Bold, fitted to the narrower body, and the flat table's bats taper as the ball meets them, in their rubber round a cream body.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -56,6 +57,16 @@ function reGlb(dir, name, edit) {
   fs.writeFileSync(f, Buffer.concat([head, s, b.subarray(20 + n)]));
 }
 
+// a game in the page held still, its ball waiting in the shooter lane, the opening over
+async function still(t, seed = 5) {
+  await t.waitIdle(30000);
+  await t.game('applySettings', { motion: 'full', tipsSeen: true });
+  await t.game('newGame', { seed }); await t.game('pause'); await t.game('step', 241);
+}
+// the colours of the flat table's canvas at table points [x, y] (mm)
+const flatAt = (t, pts) => t.page.evaluate((list) => { const c = document.getElementById('c2d'), r = c.getBoundingClientRect(), k = c.width / r.width, g = c.getContext('2d'); return list.map(([x, y]) => { const [sx, sy] = window.__game.viewScreen(x, y); return Array.from(g.getImageData(Math.round(sx * k), Math.round(sy * k), 1, 1).data.slice(0, 3)); }); }, pts);
+const red = ([r, g]) => r > 140 && g < 110 && r - g > 70, cream = ([r, g, b]) => r > 200 && g > 190 && b > 175;
+
 export const tests = [
   // ------------------------------------------------------------------------------------------------------ W3-S1-01
   {
@@ -72,6 +83,43 @@ export const tests = [
       t.expect(widest <= -1.6 + 0.02, 'and nothing of the body reaches further: ' + widest.toFixed(3));
       const rz = range(rubber.pts.map((p) => p[2])), bz = range(body.pts.map((p) => p[2]));
       t.expect(rz[0] > bz[0] && rz[1] < bz[1], 'the rubber sits in the body\'s groove, between its flanges: z ' + rz.map((v) => v.toFixed(1)) + ' in ' + bz.map((v) => v.toFixed(1)));
+    },
+  },
+  {
+    name: 'W3-S1-01 the bats\' SPA CITY is painted in the game\'s Rokkitt Bold once it has loaded, each bat with its own, turned to read upright',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      await t.page.waitForFunction(() => window.__game.hardwareInfo().flippers.every((f) => f.fontLoaded), null, { timeout: 15000 });
+      const f = (await t.game('hardwareInfo')).flippers;
+      t.equal(f.map((q) => q.decal), ['L', 'R'], 'each bat its own lettering, the right one turned');
+      t.expect(f.every((q) => /^(700|bold) .*Rokkitt/.test(q.font || '')), 'in Rokkitt Bold: ' + f.map((q) => q.font));
+    },
+  },
+  {
+    name: 'W3-S1-01 on the flat table a bat tapers from its pivot to its tip as the ball meets it, its crimson rubber round a cream body',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state();
+      await t.game('act', 'tier', '2d'); await t.waitFrames(4);
+      for (const F of T.flippers) {
+        const b = (F.r0 - F.r1) / F.len, a = Math.sqrt(1 - b * b), half = (u) => (F.r0 - b * u) / a;   // the bat's half width along its straight sides
+        const at = (u, v) => [F.x + u * Math.cos(F.rest) - v * Math.sin(F.rest), F.y + u * Math.sin(F.rest) + v * Math.cos(F.rest)];
+        const vs = Array.from({ length: 81 }, (_, i) => -16 + i * 0.4);
+        const mid = await flatAt(t, vs.map((v) => at(44, v))), tip = await flatAt(t, vs.map((v) => at(F.len, v)));
+        t.expect(cream(mid[40]), `${F.side}: the middle of the bat is its cream body: ${mid[40]}`);
+        for (const sgn of [-1, 1]) {
+          const edge = vs.map((v, i) => [v * sgn, mid[i]]).filter(([v, c]) => v > half(44) - 2.4 && v < half(44) + 0.6 && red(c));
+          t.expect(edge.length > 0, `${F.side}: its crimson rubber along the ${sgn < 0 ? 'right' : 'left'} edge, ${half(44).toFixed(1)} mm out`);
+        }
+        // the tip: what the bat covers at rest and not raised, across the line through its tip's middle
+        await t.game('act', 'flip', F.side, true); await t.game('step', 12); await t.waitFrames(3);
+        const up = await flatAt(t, vs.map((v) => at(F.len, v)));
+        await t.game('act', 'flip', F.side, false); await t.game('step', 24); await t.waitFrames(3);
+        const covered = vs.filter((v, i) => Math.abs(tip[i][0] - up[i][0]) + Math.abs(tip[i][1] - up[i][1]) + Math.abs(tip[i][2] - up[i][2]) > 60).map(Math.abs);
+        t.expect(covered.length > 0 && Math.max(...covered) <= F.r1 + 1, `${F.side}: at its tip the bat is ${F.r1} mm either side, as it plays: it covers ${covered.length ? Math.max(...covered).toFixed(1) : 'nothing'} mm`);
+      }
+      await t.game('act', 'tier', s0.tier); await t.waitFrames(4);
     },
   },
   // ------------------------------------------------------------------------------------------------------ W3-S1-02
