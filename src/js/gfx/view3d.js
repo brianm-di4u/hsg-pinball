@@ -40,6 +40,8 @@ export const SLING_GLOW = { rest: 0.12, kick: 2.2 };
 export const DISPLAY = 'Rokkitt, Georgia, serif';
 // A flipper's body is the bat less this all round (mm): its crimson rubber stands that far out of it (toys.py FLIP_PROUD, W3-S1-01).
 export const FLIP_INSET = 1.7;
+// Each Thermal Springs bumper's cap has a sign of its own round the shared 143°F (W3-S1-04), the first bumper the first.
+export const CAP_EMBLEMS = ['springs', 'mountain', 'bathhouse'];
 // A ball's contact shadow (W3-S2-01): on the floor `field`; on the solid ramp a soft one on the ramp (`ramp`); on the wire ramp there is nothing
 // under the ball between its two rails, so the shadow lies on the floor below, `wire.at` faded with the height it rides (1 - z / `wire.fade`, at
 // least `wire.least` of it). It was drawn at 0.55 at the ball's own height whatever was under it, a black disc in the air between the wires.
@@ -582,7 +584,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   for (const [i, [k, b64]] of modelPacks.entries()) { models[k] = await parseGLB(THREE, b64); await step(0.4 + 0.45 * (i + 1) / modelPacks.length); }
   const glowMats = [];
   // the toys' materials: one of each for the whole table, except those the game lights or paints part by part. Chrome is a finish of its own on each toy.
-  const DYNAMIC = /glass_lit|neon|^(bumper_body|sign_panel|flipper_body|beacon)$/, sharedMats = new Map(), toys = { parts: 0, mats: new Set() };
+  const DYNAMIC = /glass_lit|neon|^(bumper_body|bumper_cap|sign_panel|flipper_body|beacon)$/, sharedMats = new Map(), toys = { parts: 0, mats: new Set() };
   const matFor = (model, m) => {
     const own = DYNAMIC.test(m.name), key = `${m.name === 'chrome' ? model : ''} ${m.name} ${m.vertexColors}`;
     if (own || !sharedMats.has(key)) { const c = own ? m.clone() : m; finish(c); toys.mats.add(c); if (own) return c; sharedMats.set(key, c); }
@@ -694,7 +696,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   });
   for (const b of bumperObjs) b.o.traverse((n) => { if (n.isMesh) for (const m of (Array.isArray(n.material) ? n.material : [n.material])) if (m.name === 'chrome' || m.name === 'bumper_base') { m.roughness = 0.45; m.envMapIntensity = 0.2; } });
   for (const b of bumperObjs) {
-    b.mats = []; b.skirt = b.o.getObjectByName('bumper_skirt'); b.body = [];
+    b.mats = []; b.skirt = b.o.getObjectByName('bumper_skirt'); b.body = []; b.emblem = CAP_EMBLEMS[bumperObjs.indexOf(b) % CAP_EMBLEMS.length];
+    b.o.traverse((n) => { if (n.isMesh && n.material.name === 'bumper_cap') { n.material.map = decals.caps[CAP_EMBLEMS.indexOf(b.emblem)]; b.cap = n.material; } });   // its own cap (W3-S1-04)
     b.o.traverse((n) => { if (n.isMesh) for (const m of [].concat(n.material)) if (m.name === 'bumper_body') b.body.push(m); });   // its own (DYNAMIC): the springs' colour (W3-S2-02)
     const ring = new THREE.Mesh(new THREE.PlaneGeometry(b.c.r * 3.4, b.c.r * 3.4), new THREE.MeshBasicMaterial({ map: soft, color: new THREE.Color('#ffd090').multiplyScalar(1.4), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
     ring.rotation.x = -Math.PI / 2; ring.position.copy(P(b.c.x, b.c.y, BUMPER_COLLAR.h + 0.3)); scene.add(ring); b.ring = ring;   // over its tufa collar (W3-S3-02), which would hide the flare's brightest ring
@@ -1210,7 +1213,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
       flash: { lights: flashers.filter((l) => l.intensity > 0).map((l) => [+(l.position.x + ox).toFixed(1), +(oz - l.position.z).toFixed(1), Math.round(l.intensity)]), glow: glowSprite.visible ? [+(glowSprite.position.x + ox).toFixed(1), +(oz - glowSprite.position.z).toFixed(1), +glowSprite.material.opacity.toFixed(2)] : null } }; },
     /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, the lowest point of it, and its flare on the floor (mm up, opacity). */
-    bumperInfo() { scene.updateMatrixWorld(); const capAt = '#' + Array.from(decals.cap.image.getContext('2d').getImageData(60, 128, 1, 1).data.slice(0, 3), (v) => v.toString(16).padStart(2, '0')).join(''); return bumperObjs.map((b) => ({ body: b.body.length ? '#' + b.body[0].emissive.getHexString() : null, cap: capAt, capStep: capShown, toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y, flare: [+b.ring.position.y.toFixed(2), +b.ring.material.opacity.toFixed(3)] })); },
+    bumperInfo() { scene.updateMatrixWorld(); const capAt = '#' + Array.from(decals.cap.image.getContext('2d').getImageData(60, 128, 1, 1).data.slice(0, 3), (v) => v.toString(16).padStart(2, '0')).join(''); return bumperObjs.map((b) => ({ emblem: b.emblem, capOwn: !!b.cap && b.cap.map === decals.caps[CAP_EMBLEMS.indexOf(b.emblem)] && bumperObjs.filter((q) => q.cap === b.cap).length === 1, capFont: decals.font.used.cap, capFontLoaded: decals.font.loaded, body: b.body.length ? '#' + b.body[0].emissive.getHexString() : null, cap: capAt, capStep: capShown, toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y, flare: [+b.ring.position.y.toFixed(2), +b.ring.material.opacity.toFixed(3)] })); },
     /** For tests: the bathhouse name showing, its size (mm), and where it and what it must keep off lie on the canvas (CSS px boxes [x0, y0, x1, y1]). */
     nameInfo() {
       camera.updateMatrixWorld(); scene.updateMatrixWorld();
@@ -1489,25 +1492,40 @@ function makeDecals(THREE) {
   const fontReady = () => !document.fonts || document.fonts.check(`700 16px ${DISPLAY}`), letters = [], font = { used: {}, loaded: fontReady() };
   const lettered = (w, h, draw) => {
     const paint = (g) => { draw(g, w, h); font.loaded = fontReady(); }, t = tex(w, h, paint);
-    letters.push(() => { const g = t.image.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h); paint(g); t.needsUpdate = true; });
+    t.userData.paint = () => { const g = t.image.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, h); paint(g); t.needsUpdate = true; };
+    letters.push(t.userData.paint);
     return t;
   };
   if (!font.loaded) document.fonts.load(`700 16px ${DISPLAY}`).then(() => { if (fontReady()) letters.forEach((f) => f()); }, () => {});
-  // the cap's ground follows the springs' heat (W3-S2-02: lamps.js THERMAL cap, teal at 100 F as it always was); repaintCap draws it again in place
-  const paintCap = (g, w, [c0, c1, c2]) => {
+  // the caps (W3-S1-04): the same 143°F core on each, in the display face, and over it a sign of each bumper's own (CAP_EMBLEMS), so the three
+  // Thermal Springs bumpers are three: the springs' steam, the mountain with its tower, a bathhouse's dome. The ground follows the springs' heat
+  // (W3-S2-02: lamps.js THERMAL cap, teal at 100 F as it always was); repaintCap draws them again in place
+  const emblem = (g, kind, r, back) => {   // as the player sees the cap, over its middle
+    const x = r, y = r - 46;
+    g.strokeStyle = g.fillStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = 7; g.lineCap = 'round'; g.lineJoin = 'round';
+    if (kind === 'springs') for (const dx of [-26, 0, 26]) { g.beginPath(); for (let k = 0; k <= 56; k += 4) g.lineTo(x + dx + Math.sin(k / 9 + dx) * 7, y + 28 - k); g.stroke(); }
+    else if (kind === 'mountain') {   // the ridge, and the tower on its summit
+      g.beginPath(); g.moveTo(x - 52, y + 28); g.lineTo(x - 18, y - 4); g.lineTo(x - 4, y + 8); g.lineTo(x + 20, y - 16); g.lineTo(x + 52, y + 28); g.closePath(); g.fill();
+      g.lineWidth = 5; g.beginPath(); g.moveTo(x + 20, y - 16); g.lineTo(x + 20, y - 36); g.stroke(); g.fillRect(x + 11, y - 44, 18, 9);
+    } else {   // a bathhouse front under its dome and lantern, three arched doors
+      g.fillRect(x - 40, y + 2, 80, 26); g.beginPath(); g.arc(x, y + 2, 22, Math.PI, 0); g.fill(); g.fillRect(x - 3, y - 30, 6, 12);
+      g.fillStyle = back; for (const dx of [-24, 0, 24]) { g.beginPath(); g.arc(x + dx, y + 17, 6, Math.PI, 0); g.lineTo(x + dx + 6, y + 28); g.lineTo(x + dx - 6, y + 28); g.fill(); }
+    }
+  };
+  let capCols = ['#2fbfae', '#1f7f78', '#0f3f44'];
+  const paintCap = (g, w, [c0, c1, c2], kind) => {
     const r = w / 2;
     const gr = g.createRadialGradient(r, r, 10, r, r, r); gr.addColorStop(0, c0); gr.addColorStop(0.7, c1); gr.addColorStop(1, c2);
     g.fillStyle = gr; g.fillRect(0, 0, w, w);
     g.strokeStyle = '#ffd877'; g.lineWidth = 8; g.beginPath(); g.arc(r, r, r - 10, 0, Math.PI * 2); g.stroke();
     g.lineWidth = 3; g.beginPath(); g.arc(r, r, r - 26, 0, Math.PI * 2); g.stroke();
-    g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 7; g.lineCap = 'round';
-    for (const dx of [-30, 0, 30]) { g.beginPath(); for (let y = 0; y <= 80; y += 4) g.lineTo(r + dx + Math.sin(y / 11 + dx) * 9, r + 40 - y); g.stroke(); }
     g.save(); g.translate(0, w); g.scale(1, -1);   // the cap top's UVs run upside down in V
-    g.fillStyle = '#ffd877'; g.font = '900 34px "Arial Black", "Segoe UI", sans-serif'; g.textAlign = 'center'; g.fillText('143°F', r, r + 80);
+    emblem(g, kind, r, c1);
+    g.fillStyle = '#ffd877'; g.font = `700 50px ${DISPLAY}`; font.used.cap = g.font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('143°F', r, r + 44, 150);
     g.restore();
   };
-  const cap = tex(256, 256, (g, w) => paintCap(g, w, ['#2fbfae', '#1f7f78', '#0f3f44']));
-  const repaintCap = (cols) => { const g = cap.image.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 256, 256); paintCap(g, 256, cols); cap.needsUpdate = true; };
+  const caps = CAP_EMBLEMS.map((kind) => lettered(256, 256, (g, w) => paintCap(g, w, capCols, kind))), cap = caps[0];
+  const repaintCap = (cols) => { capCols = cols; caps.forEach((t) => t.userData.paint()); };
   // the Vapors marquee: a wide horizontal panel facing the player
   const sign = tex(512, 150, (g, w, h) => {
     g.fillStyle = '#1a0f22'; g.fillRect(0, 0, w, h);
@@ -1550,5 +1568,5 @@ function makeDecals(THREE) {
     g.strokeStyle = '#d4af37'; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10);
   });
   const sling = { L: slingArt('#ff7a5c', '#a02a1a'), R: slingArt('#3fbfb5', '#1a5f66') };
-  return { cap, sign, spinner, flipper, flipperR, sling, repaintCap, font };
+  return { cap, caps, sign, spinner, flipper, flipperR, sling, repaintCap, font };
 }

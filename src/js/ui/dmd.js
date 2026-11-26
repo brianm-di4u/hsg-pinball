@@ -24,6 +24,10 @@ const G5 = {
 
 export function textWidth(s, scale = 1) { return s.length * 6 * scale - scale; }
 
+// Derby Day's horses (W3-S1-04: they were 5×5 squares): 7×5 dots facing the finish, head up, in two steps of a gallop (the first under reduced
+// motion); each row 7 bits, the left column the high bit
+export const HORSE = [[3, 70, 60, 34, 65], [3, 70, 60, 20, 36]];
+
 export class DMD {
   constructor() {
     this.buf = new Uint8Array(DW * DH);
@@ -184,7 +188,8 @@ export class DMD {
       this.text(names[i], 0, y, 1, i === 0 ? 3 : 1);
       const len = Math.round((h[i] / 100) * 100);
       for (let x = 0; x < 100; x += 4) this.px(22 + x, y + 6, 1);
-      this.rect(22 + len - 4, y + 1, 5, 5, i === 0 ? 3 : 2, true);
+      const rows = HORSE[this.still ? 0 : Math.floor(age / 120 + i) % 2], x0 = Math.max(18, 22 + len - 6);   // its nose at its place on the track
+      for (let r = 0; r < 5; r++) for (let k = 0; k < 7; k++) if (rows[r] & (64 >> k)) this.px(x0 + k, y + 1 + r, i === 0 ? 3 : 2);
     }
     this.px(125, 0); for (let y = 0; y < 32; y += 2) this.px(125, y, 2);
   }
@@ -246,11 +251,12 @@ export function makeSilhouettes() {
     g.beginPath(); g.arc(21, 8, 2.2, 0, Math.PI * 2); g.fill(); poly(g, [[18, 13], [20, 9], [23, 10], [24, 13]]);
     g.lineWidth = 1; g.beginPath(); g.moveTo(2, 29); g.lineTo(38, 29); g.stroke();
   });
-  draw('raid', (g) => {    // a three-reel slot machine
-    poly(g, [[8, 6], [28, 6], [30, 9], [30, 28], [6, 28], [6, 9]], false);
-    g.fillRect(8, 24, 20, 2);
-    for (let r = 0; r < 3; r++) { g.strokeRect(9 + r * 6.5, 12, 5, 7); g.fillRect(10.5 + r * 6.5, 14.5, 2, 2); }
-    g.beginPath(); g.moveTo(31, 18); g.lineTo(35, 18); g.lineTo(35, 8); g.stroke(); g.beginPath(); g.arc(35, 6.5, 2, 0, Math.PI * 2); g.fill();
+  draw('raid', (g) => {    // a club's front on the Row at night, its arched door shut, a searchlight's beam over it (W3-S1-04: it was a slot machine)
+    g.fillRect(3, 12, 22, 17); poly(g, [[1, 12], [14, 6], [27, 12]]);
+    g.fillStyle = '#000'; g.beginPath(); g.moveTo(10, 29); g.lineTo(10, 21); g.arc(14, 21, 4, Math.PI, 0); g.lineTo(18, 29); g.closePath(); g.fill();
+    g.fillRect(5, 15, 3, 3); g.fillRect(20, 15, 3, 3);
+    g.fillStyle = '#fff'; g.globalAlpha = 0.5; poly(g, [[35, 26], [22, 0], [31, 0]]); g.globalAlpha = 1;
+    g.fillRect(33, 26, 5, 3); g.lineWidth = 1; g.beginPath(); g.moveTo(0, 30.5); g.lineTo(40, 30.5); g.stroke();
   });
   draw('tower', (g) => {   // a lattice observation tower on a ridge
     g.lineWidth = 1.2; g.beginPath(); g.moveTo(14, 29); g.lineTo(19, 9); g.moveTo(26, 29); g.lineTo(21, 9); g.stroke();

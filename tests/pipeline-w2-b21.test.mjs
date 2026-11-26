@@ -2,6 +2,8 @@
 // sees it all round. W3-S1-02: the spinner has no crossbar over the lane, its posts stand on the lane's edges and its pivot over a ball's top,
 // so a 27 mm ball and the plate's whole turn clear the bracket (toys.py and tools/pack-models.mjs check it). W3-S1-01 too: the bats' SPA CITY is in
 // the game's Rokkitt Bold, fitted to the narrower body, and the flat table's bats taper as the ball meets them, in their rubber round a cream body.
+// W3-S1-04: each Thermal Springs bumper's cap has a sign of its own round the shared Rokkitt Bold 143°F; Derby Day's horses gallop as 7×5 horses,
+// and the Raid's picture is a club's door under a searchlight, not a slot machine. B21_PICTURES=1 adds the before and after pictures (B21_TAG).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,8 +13,11 @@ import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { BALL_R } from '../src/js/sim/physics.js';
 import { TOYS } from '../src/js/gfx/hardware.js';
+import { DMD, DW } from '../src/js/ui/dmd.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TAG = process.env.B21_TAG || 'after';
+const BUMPERS = compileTable(spec).circles.filter((c) => /^bumper/.test(c.name || ''));
 const T = compileTable(spec);
 
 /** A model in art-src/models: its nodes, each with its parts (material, points [x, y, z] in mm with z up and the node's offset added, and `fill`:
@@ -66,6 +71,53 @@ async function still(t, seed = 5) {
 // the colours of the flat table's canvas at table points [x, y] (mm)
 const flatAt = (t, pts) => t.page.evaluate((list) => { const c = document.getElementById('c2d'), r = c.getBoundingClientRect(), k = c.width / r.width, g = c.getContext('2d'); return list.map(([x, y]) => { const [sx, sy] = window.__game.viewScreen(x, y); return Array.from(g.getImageData(Math.round(sx * k), Math.round(sy * k), 1, 1).data.slice(0, 3)); }); }, pts);
 const red = ([r, g]) => r > 140 && g < 110 && r - g > 70, cream = ([r, g, b]) => r > 200 && g > 190 && b > 175;
+
+const DIR = (t) => { const d = path.resolve(GAME, 'screenshots', 'w2-b21', t.viewport); fs.mkdirSync(d, { recursive: true }); return d; };
+// a close crop of the page round a point of the table (mm, height mm) at the play camera, `w` x `h` CSS px
+async function crop(t, name, [x, y, z], w, h) {
+  const c = await t.page.evaluate(([a, b, q]) => { const r = document.getElementById('gl').getBoundingClientRect(), p = window.__game.viewScreen(a, b, q); return [r.left + p[0], r.top + p[1]]; }, [x, y, z]);
+  const vw = t.page.viewportSize(), x0 = Math.max(0, Math.min(vw.width - w, c[0] - w / 2)), y0 = Math.max(0, Math.min(vw.height - h, c[1] - h / 2));
+  await t.page.screenshot({ path: path.join(DIR(t), name + '-' + TAG + '.png'), clip: { x: x0, y: y0, width: w, height: h } });
+}
+const play = (t, from, n, ms = 100, ticks = 12) => t.page.evaluate(([a, b, c, d]) => { const g = window.__game; for (let i = 1; i <= b; i++) { g.act('clock', a + i * c); g.step(d); } return a + b * c; }, [from, n, ms, ticks]);
+// Before and after pictures (ruling 15): the play camera, the bats at rest and up, the spinner still and turning, the bumpers' caps, the flat bats and the
+// Raid's picture on the display (the Derby's horses are tested on the display's dots, below)
+export const pictures = [
+  {
+    name: 'W2-B21 pictures: the table, the flippers, the spinner, the bumpers, the flat table\'s flippers and the display',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      await t.page.waitForTimeout(1500);   // the display face, if it was still loading
+      const mob = t.viewport === 'mobile', FL = mob ? [300, 150] : [460, 220], SP = mob ? [120, 150] : [200, 220], BU = mob ? [190, 150] : [300, 230];
+      const bx = BUMPERS.reduce((q, b) => q + b.x, 0) / BUMPERS.length, by = BUMPERS.reduce((q, b) => q + b.y, 0) / BUMPERS.length;
+      let at = await play(t, 900000, 4); await t.waitFrames(6);
+      await t.page.screenshot({ path: path.join(DIR(t), 'serve-' + TAG + '.png') });
+      await crop(t, 'flippers', [242.5, 150, 0], ...FL);
+      await crop(t, 'spinner', [TOYS.spinner.x, TOYS.spinner.y, 15], ...SP);
+      await crop(t, 'bumpers', [bx, by, 10], ...BU);
+      await t.game('act', 'camera', { x: 150, y: 140, dist: 190, pitch: 0.32, yaw: 0 }); at = await play(t, at, 2); await t.waitFrames(4);
+      await t.page.screenshot({ path: path.join(DIR(t), 'close-flipper-' + TAG + '.png') });
+      await t.game('act', 'camera', { x: 36, y: 690, dist: 170, pitch: 0.9, yaw: 0 }); at = await play(t, at, 2); await t.waitFrames(4);
+      await t.page.screenshot({ path: path.join(DIR(t), 'close-spinner-' + TAG + '.png') });
+      await t.game('act', 'camera', { x: bx, y: by, dist: 260, pitch: 0.32, yaw: 0 }); at = await play(t, at, 2); await t.waitFrames(4);
+      await t.page.screenshot({ path: path.join(DIR(t), 'close-bumpers-' + TAG + '.png') });
+      await t.game('act', 'camera', null); at = await play(t, at, 2); await t.waitFrames(4);
+      await t.game('act', 'flip', 'L', true); await t.game('act', 'flip', 'R', true); at = await play(t, at, 3, 50, 6); await t.waitFrames(4);
+      await crop(t, 'flippers-up', [242.5, 150, 0], ...FL);
+      await t.game('act', 'flip', 'L', false); await t.game('act', 'flip', 'R', false);
+      await t.game('act', 'switch', 'spinner'); at = await play(t, at, 1, 40, 4); await t.waitFrames(3);
+      await crop(t, 'spinner-turning', [TOYS.spinner.x, TOYS.spinner.y, 15], ...SP);
+      await t.game('act', 'tier', '2d'); await t.waitFrames(4);
+      await crop(t, 'flat-flippers', [242.5, 150, 0], ...FL);
+      await t.game('act', 'tier', s0.tier); await t.waitFrames(4);
+      await t.game('newGame', { seed: 5 }); await t.game('pause'); await t.game('step', 241);
+      await t.game('applySettings', { motion: 'reduced' }); await t.game('act', 'mode', 2); await t.game('step', 2); await t.waitFrames(3);
+      await t.page.locator('#dmd').screenshot({ path: path.join(DIR(t), 'dmd-raid-' + TAG + '.png') });
+      await t.game('applySettings', { motion: 'full' }); await t.game('act', 'clock', null);
+    },
+  },
+];
 
 export const tests = [
   // ------------------------------------------------------------------------------------------------------ W3-S1-01
@@ -122,6 +174,60 @@ export const tests = [
       await t.game('act', 'tier', s0.tier); await t.waitFrames(4);
     },
   },
+  // ------------------------------------------------------------------------------------------------------ W3-S1-04
+  {
+    name: 'W3-S1-04 each Thermal Springs bumper wears its own cap, a sign of its own (the springs, the mountain, a bathhouse) round the shared 143°F in Rokkitt Bold',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      await t.page.waitForFunction(() => window.__game.bumperInfo().every((b) => b.capFontLoaded), null, { timeout: 15000 });
+      const b = await t.game('bumperInfo');
+      t.equal(b.map((q) => q.emblem), ['springs', 'mountain', 'bathhouse'], 'three signs, one each');
+      t.expect(b.every((q) => q.capOwn), 'each cap its own material and picture: ' + b.map((q) => q.capOwn));
+      t.expect(b.every((q) => /^(700|bold) .*Rokkitt/.test(q.capFont || '')), 'the 143°F in Rokkitt Bold: ' + b[0].capFont);
+      // the caps still warm with the springs, all three (W3-S2-02)
+      await t.game('setState', { features: { springTemp: 143, boilUntil: 0 } }); await t.game('step', 1);
+      const hot = await t.game('bumperInfo');
+      t.expect(hot.every((q) => q.capStep === 12) && hot[0].cap !== b[0].cap, 'and they warm with the springs: ' + b[0].cap + ' to ' + hot[0].cap);
+      await t.game('setState', { features: { springTemp: 100, boilUntil: 0 } }); await t.game('step', 1);
+    },
+  },
+  {
+    name: 'W3-S1-04 Derby Day\'s race runs four 7×5 horses, their noses at their places, galloping in full motion and still under reduced motion',
+    node: true,
+    async run(t) {
+      const horses = [40, 63, 20, 0], c = { text: 'DERBY DAY', sub: 'YOU 2ND · 40%', ms: 900, prio: 2, anim: { kind: 'derby', horses } };
+      const at = (still, age) => { const d = new DMD(); d.push(c); d.frame(0, () => {}, still); d.frame(age, () => {}, still); return d.buf; };
+      const lane = (buf, i) => { const y = 1 + i * 8, pts = []; for (let r = y + 1; r <= y + 5; r++) for (let x = 18; x < 125; x++) if (buf[r * DW + x] >= 2) pts.push([x, r]); return pts; };
+      for (let i = 0; i < 4; i++) {
+        const p = lane(at(true, 300), i), xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
+        const box = [Math.max(...xs) - Math.min(...xs) + 1, Math.max(...ys) - Math.min(...ys) + 1];
+        t.equal(box, [7, 5], `horse ${i + 1} is 7 by 5 dots`);
+        t.equal(Math.max(...xs), Math.max(18 + 6, 22 + Math.round(horses[i])), `horse ${i + 1}: its nose at its place`);
+        t.expect(p.length < 20, `and a horse's shape, not a block: ${p.length} dots`);
+      }
+      const key = (b) => Array.from(b).join('');
+      t.expect(key(at(false, 0)) !== key(at(false, 120)), 'they gallop in full motion');
+      t.expect(key(at(true, 0)) === key(at(true, 120)) && key(at(true, 0)) === key(at(true, 600)), 'and hold still under reduced motion');
+    },
+  },
+  {
+    name: 'W3-S1-04 the Raid\'s picture on the display is a club\'s shut door on the Row under a searchlight\'s beam, not a slot machine',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'reduced', tipsSeen: true });
+      await t.game('newGame', { seed: 5 }); await t.game('pause'); await t.game('step', 241);
+      await t.game('act', 'mode', 2); await t.game('step', 2);
+      await t.page.waitForFunction(() => { window.__game.step(0); return /RAID/.test(window.__game.getState().dmd.text || ''); }, null, { timeout: 8000 });
+      const rows = await t.game('dmdRows'), dot = (x, y) => +rows[y][x];
+      t.expect(dot(6, 26) === 3 && dot(22, 26) === 3, 'the club\'s front either side of its door: ' + [dot(6, 26), dot(22, 26)]);
+      t.expect(dot(14, 24) === 0 && dot(14, 27) === 0, 'its door shut and dark: ' + [dot(14, 24), dot(14, 27)]);
+      let beam = 0; for (let y = 2; y < 14; y++) for (let x = 25; x < 36; x++) if (dot(x, y) > 0) beam++;
+      t.expect(beam > 12, 'a searchlight\'s beam over it: ' + beam + ' dots');
+      await t.game('applySettings', { motion: 'full' });
+    },
+  },
   // ------------------------------------------------------------------------------------------------------ W3-S1-02
   {
     name: 'W3-S1-02 a 27 mm ball anywhere across Central Avenue meets nothing of the spinner but its plate, and the plate turns all the way round clear of the bracket and the floor',
@@ -157,4 +263,5 @@ export const tests = [
       t.expect(/if name == 'spinner': i\['fail'\] \+= spinner_clear\(p\)/.test(toys), 'toys.py checks it too, and an export that fails it ends with exit 1');
     },
   },
+  ...(process.env.B21_PICTURES ? pictures : []),
 ];
