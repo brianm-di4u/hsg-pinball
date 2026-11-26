@@ -9,8 +9,25 @@ import { spec, VAP, CX } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, api, MODES } from '../src/js/sim/rules.js';
 import { TOYS } from '../src/js/gfx/hardware.js';
 import { MODE_ART, coverCrop, modeArtFor } from '../src/js/gfx/view3d.js';
+import { cameraFor } from '../src/js/gfx/camera.js';
 
 const T = compileTable(spec);
+const sub = (a, b) => a.map((q, k) => q - b[k]), norm = (a) => { const l = Math.hypot(...a); return a.map((q) => q / l); };
+/** The triangles of a model in art-src/models (of one material, or all), [x, y, z] in its own mm: x right, y back from its front, z up. */
+function glbTris(name, material) {
+  const b = fs.readFileSync(path.join(GAME, 'art-src', 'models', name + '.glb')), n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n)), bin = b.subarray(28 + n), out = [];
+  const read = (i) => {
+    const a = j.accessors[i], v = j.bufferViews[a.bufferView], k = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type];
+    const [size, get] = { 5121: [1, 'readUInt8'], 5123: [2, 'readUInt16LE'], 5125: [4, 'readUInt32LE'], 5126: [4, 'readFloatLE'] }[a.componentType];
+    return Array.from({ length: a.count }, (_, q) => Array.from({ length: k }, (_, c) => bin[get]((v.byteOffset || 0) + (a.byteOffset || 0) + q * (v.byteStride || k * size) + c * size)));
+  };
+  for (const nd of j.nodes) if (nd.mesh != null) for (const p of j.meshes[nd.mesh].primitives) {
+    if (material && j.materials[p.material].name !== material) continue;
+    const tr = nd.translation || [0, 0, 0], at = read(p.attributes.POSITION).map(([x, y, z]) => [(x + tr[0]) * 1000, -(z + tr[2]) * 1000, (y + tr[1]) * 1000]), ids = p.indices == null ? at.map((_, i) => i) : read(p.indices).map((q) => q[0]);
+    for (let i = 0; i < ids.length; i += 3) out.push([at[ids[i]], at[ids[i + 1]], at[ids[i + 2]]]);
+  }
+  return out;
+}
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = process.env.B16_TAG || 'after';
@@ -142,6 +159,32 @@ export const tests = [
         t.expect(blue(v.mid) >= blue(v.src) + 0.01, key + ' is cooler: blue share ' + blue(v.src).toFixed(3) + ' to ' + blue(v.mid).toFixed(3));
       }
       t.expect(Object.entries(k).every(([key, v]) => key === 'pf-derby' || k['pf-derby'] < v - 0.05), 'the Derby is graded the most: ' + JSON.stringify(Object.fromEntries(Object.entries(k).map(([q, v]) => [q, +v.toFixed(3)]))));
+    },
+  },
+  // ------------------------------------------------------------------------------------------------------ W2-S2-01
+  {
+    name: 'W2-S2-01 the Vapors marquee leans back 35 to 45 deg, high on its building (over 13.5 mm), and its sign faces the play camera on a desktop and a phone',
+    node: true,
+    async run(t) {
+      const panel = glbTris('vapors', 'sign_panel'), all = glbTris('vapors');
+      t.expect(panel.length === 2, 'the sign is one quad: ' + panel.length + ' triangles');
+      const [a, b, c] = panel[0], u = sub(b, a), v = sub(c, a), n = norm([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]);
+      const face = n[1] > 0 ? n.map((q) => -q) : n;   // the side that looks out the front (-y)
+      const cant = (Math.atan2(face[2], -face[1]) * 180) / Math.PI;
+      t.expect(cant >= 35 && cant <= 45, 'it leans back ' + cant.toFixed(1) + ' deg (it stood upright)');
+      const S = TOYS.vapors.scale[0] / 1000, low = Math.min(...panel.flat().map((p) => p[2])) * S;
+      t.expect(low > 13.5, 'its sign starts ' + low.toFixed(1) + ' mm over the table (CD-WF3-07: over 13.5)');
+      const box = [0, 1, 2].map((k) => [Math.min(...all.flat().map((p) => p[k])), Math.max(...all.flat().map((p) => p[k]))]);
+      t.expect(box[0][0] >= -20.01 && box[0][1] <= 20.01 && box[1][0] >= -0.01 && box[1][1] <= 15 && box[2][1] <= 29.6, 'the model is no wider, and no taller, than it was (40 x 15 x 29.6 mm before scale): ' + JSON.stringify(box.map((q) => q.map((x) => +x.toFixed(2)))));
+      // seen from the play camera: how squarely the sign faces it (1 = full on; upright it was edge-on from above)
+      const vx = 2 * CX - 177.5 - VAP.x, vy = 110 - VAP.y, turn = Math.atan2(vy, vx) + Math.PI / 2, co = Math.cos(turn), si = Math.sin(turn);
+      const mid = [0, 1, 2].map((k) => panel.flat().reduce((s, p) => s + p[k], 0) / 6), at = [VAPORS[0] + (mid[0] * co - mid[1] * si) * S, VAPORS[1] + (mid[0] * si + mid[1] * co) * S, mid[2] * S];
+      const nt = [face[0] * co - face[1] * si, face[0] * si + face[1] * co, face[2]];
+      for (const [what, aspect] of [['desktop', 0.62], ['phone', 0.46]]) {
+        const cam = cameraFor(aspect, T.width, T.height), to = norm(sub([cam.x, cam.y, cam.z], at)), dot = nt[0] * to[0] + nt[1] * to[1] + nt[2] * to[2];
+        t.expect(dot > 0.6, what + ': the sign faces the camera at ' + dot.toFixed(2) + ' (cosine; over 0.6)');
+        t.log(what + ': cant ' + cant.toFixed(1) + ' deg, facing ' + dot.toFixed(2) + ', sign from ' + low.toFixed(1) + ' mm');
+      }
     },
   },
   ...(process.env.B16_PICTURES ? pictures : []),

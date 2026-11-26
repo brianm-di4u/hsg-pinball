@@ -16,7 +16,7 @@
 import math, os, sys, json, struct, random, traceback
 try:
     import bpy, bmesh
-    from mathutils import Vector
+    from mathutils import Vector, Matrix
 except ImportError:   # plain Python: hand this file to Blender and end as it ends
     import shutil, subprocess
     exe = os.environ.get('BLENDER_BIN') or shutil.which('blender')
@@ -739,13 +739,17 @@ def vapors():
     edge = [(X0 - 0.00012, Y0 - 0.0002, 0.0075)] + edge + [(X1 + 0.00012, Y0 - 0.0002, 0.0075)]
     tube(edge, 0.00024, nt, sides=6, normal=(0, 0, 1), name='neon')
     for k in range(6): lathe([(0.00032, 0.0), (0.00032, 0.00012)], mt('glass_lit'), 8, -0.0125 + k * 0.0050, 0.0030, 0.0071, name='downlight')
-    # marquee: dark box on the canopy, recessed sign face, coral neon round the face, turquoise neon round the box
+    # marquee: dark box on the canopy, recessed sign face, coral neon round the face, turquoise neon round the box.
+    # W2-S2-01 (CD-WF3-07): it leans back MARQUEE_CANT about the back of its foot (y = MY1, z = MZ0), sign and starburst with it, so its face
+    # looks up toward the player's camera (which sees the table from about 72 deg) and reads from above; it was upright, an edge-on sliver.
     MX, MY0, MY1, MZ0, MZ1 = 0.0188, 0.0010, 0.0032, 0.0104, 0.0236
     PX, PZ0, PZ1 = 0.0172, 0.0119, 0.0221
+    under = lambda y: MZ0 + (MY1 - y) * math.tan(MARQUEE_CANT)                     # the leaning marquee's underside over the canopy
     for x in (-0.0150, 0.0150):                                                    # tapered pylons: canopy to marquee
         loft([[(x - 0.0007, 0.0012, 0.0078), (x + 0.0007, 0.0012, 0.0078), (x + 0.0007, 0.0030, 0.0078), (x - 0.0007, 0.0030, 0.0078)],
-              [(x - 0.0004, 0.0014, MZ0 + 0.0002), (x + 0.0004, 0.0014, MZ0 + 0.0002), (x + 0.0004, 0.0028, MZ0 + 0.0002), (x - 0.0004, 0.0028, MZ0 + 0.0002)]], wht, 'pylon')
-    for k in range(9): sphere((-0.0120 + k * 0.0030, 0.0021, MZ0 - 0.0002), 0.00024, mt('glass_lit'), 8, 4)   # bulbs under the marquee
+              [(x - 0.0004, 0.0014, under(0.0014) + 0.0002), (x + 0.0004, 0.0014, under(0.0014) + 0.0002), (x + 0.0004, 0.0028, under(0.0028) + 0.0002), (x - 0.0004, 0.0028, under(0.0028) + 0.0002)]], wht, 'pylon')
+    for k in range(9): sphere((-0.0120 + k * 0.0030, 0.0021, under(0.0021) - 0.0002), 0.00024, mt('glass_lit'), 8, 4)   # bulbs under the marquee
+    upright = set(bpy.context.scene.objects)                                       # what is made from here to the starburst leans
     box = blk(-MX, MX, MY0, MY1, MZ0, MZ1, sb, 0.00025)
     carve(box, [opening(0, PZ0 - 0.0002, 2 * PX + 0.0004, PZ1 - PZ0 + 0.0004, MY0, sb, sb, 0.0003)])
     bm = bmesh.new(); lay = bm.loops.layers.uv.new('UVMap'); yp = MY0 + 0.00027
@@ -763,7 +767,6 @@ def vapors():
     tube(rrect(-PX - 0.0006, PX + 0.0006, PZ0 - 0.0006, PZ1 + 0.0006, 0.0008, MY0 - 0.0002), 0.00022, nc, closed=True, sides=6, normal=(0, 1, 0), name='neon')
     tube(rrect(-MX + 0.0003, MX - 0.0003, MZ0 + 0.0003, MZ1 - 0.0003, 0.0011, MY0 - 0.0002), 0.00022, nt, closed=True, sides=6, normal=(0, 1, 0), name='neon')
     tb(-MX - 0.0004, MX + 0.0004, MY0 - 0.0004, MY1 + 0.0002, MZ1, MZ1 + 0.0004, wht, 0.0001)   # eyebrow cap
-    for s in (-1, 1): strut((s * 0.0120, MY1, 0.0210), (s * 0.0120, Y0 + 0.0020, 0.0104), 0.00016, wht, 6)   # back braces
     # atomic starburst on a mast
     cx, cy, cz = 0.0, 0.0021, 0.0268
     strut((cx, cy, MZ1 + 0.0004), (cx, cy, cz), 0.00018, gd, 6)
@@ -785,6 +788,13 @@ def vapors():
     for k in range(4):
         a = PI / 2 + 2 * PI * k / 4
         sphere((cx + 0.0026 * math.cos(a), cy, cz + 0.0026 * math.sin(a)), 0.00016, gd, 8, 4)
+    lean = Matrix.Translation((0, MY1, MZ0)) @ Matrix.Rotation(-MARQUEE_CANT, 4, 'X') @ Matrix.Translation((0, -MY1, -MZ0))
+    for o in bpy.context.scene.objects:
+        if o not in upright: o.matrix_world = lean @ o.matrix_world
+    zb = 0.0080   # back braces: from the leaning back, a third of the way down from its top, straight down to the roof slab
+    yb, zt = MY1 + zb * math.sin(MARQUEE_CANT), MZ0 + zb * math.cos(MARQUEE_CANT)
+    for s in (-1, 1): strut((s * 0.0120, yb, zt), (s * 0.0120, yb, 0.0104), 0.00016, wht, 6)
+MARQUEE_CANT = math.radians(40)   # W2-S2-01: how far the Vapors marquee leans back from upright (CD-WF3-07: 35 to 45 deg)
 
 # ---------- 5. pop bumper (origin base centre; two nodes: what is bolted down, and the skirt the game pulls down on a hit) ----------
 def bumper():
