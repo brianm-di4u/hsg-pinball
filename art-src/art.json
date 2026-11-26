@@ -30,13 +30,6 @@
       "quality": 0.75
     },
     {
-      "name": "pf-vapors",
-      "src": "pf-vapors.png",
-      "w": 256,
-      "h": 256,
-      "quality": 0.75
-    },
-    {
       "name": "pf-raid",
       "src": "pf-raid.png",
       "w": 256,
