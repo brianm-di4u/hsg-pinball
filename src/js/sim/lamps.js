@@ -114,7 +114,12 @@ function liveStates(G, lamps, t, reduced, hold = false) {
   const modeShots = m ? { derby: ['arrowRamp', 'arrowOrbit', 'arrowReserve'], tower: ['arrowRamp'], tub: m.data.want === 'L' ? ['arrowOrbit'] : m.data.want === 'R' ? ['arrowRamp', 'arrowReserve'] : ['arrowRamp', 'arrowOrbit', 'arrowReserve'], coaster: ['arrowOrbit'], raid: m.phase === 2 ? ['arrowVapors'] : [], soak: [] }[m.id] : [];
   for (const n of modeShots) lift(n, fast);
   if (mb && mb.kind === 'arlington') { lift('arrowRamp', mb.jackpotLit ? fast : 0.2); if (!mb.jackpotLit) { lift('arrowOrbit', slow); lift('arrowReserve', slow); } }
-  if (mb && mb.kind === 'valley' && !mb.cooldown) for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock']) lift(n, fast);
+  if (mb && mb.kind === 'valley' && !mb.cooldown) {
+    // W1-S5-02: once 6 wizard shots arm the Vapors finale collect, visually elevate arrowVapors above the other 4 arrows
+    const armed = mb.shots >= 6;
+    for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowLock']) lift(n, armed ? (reduced ? CALM.next : slow * 0.65) : fast);
+    lift('arrowVapors', fast);
+  }
   if (mb && mb.kind === 'soak' && mb.superLit) lift('arrowVapors', fast);
   const mr = !mb && G.ball.mbRestart && G.t <= G.ball.mbRestart.until ? G.ball.mbRestart : null;   // W1-S4-07: 10 s Restart Multiball hurry-up at Arlington or The Vapors
   if (mr) { lift('arrowLock', fast); lift('arrowVapors', fast); }
@@ -150,7 +155,7 @@ function liveStates(G, lamps, t, reduced, hold = false) {
   for (const s of ['L', 'R']) set('kick' + s, !G.player.tilted && kickbacksLeft(G, 'out' + s) > 0 ? KICK : 0);   // a tilted table gives nothing back
   set('shootAgain', G.player.extraBalls > 0 ? 1 : (G.t < G.ball.saveUntil ? slow : 0));
   MODES.forEach((_, i) => set('mode' + i, mb && mb.kind === 'valley' && !mb.cooldown ? (reduced || Math.floor(t * 2.5 + i * 0.5) % 2 ? 1 : 0.3) : m && m.i === i ? fast : paused && paused.i === i ? CALM.next : f.modesWon[i] ? (reduced && m ? CALM.won : 1) : f.modesPlayed[i] ? (reduced ? CALM.done : 0.45) : (!m && !mb && i === nextModeIndex(f)) ? slow * 0.5 : 0));
-  set('wizard', f.wizardLit ? fast : (mb && mb.kind === 'valley' && !mb.cooldown) ? 1 : 0);
+  set('wizard', f.wizardLit || (mb && mb.kind === 'valley' && !mb.cooldown && mb.shots >= 6) ? fast : (mb && mb.kind === 'valley' && !mb.cooldown) ? 1 : 0);
   set('extraBall', f.ebLit ? fast : 0);
   set('grandSoak', f.grandSoakLit ? fast : (mb && mb.kind === 'soak') ? 1 : 0);
   const temp = Math.round(((f.springTemp - 100) / 43) * 5);

@@ -702,6 +702,12 @@ function lockHole(G, e) {
   const f = G.f, h = G.T.holes.find((q) => q.name === 'lock');
   sound(G, 'saucer');
   if (G.mode) modeEvent(G, 'lock');
+  // W1-S5-02: Valley of the Vapors flashes arrowLock during ALL SHOTS LIT, so Arlington lock hole scores a wizard shot too
+  if (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) {
+    valleyShot(G, 'lock');
+    holdThen(G, e.ball, 0.6, h.kickAngle, h.kickSpeed);
+    return;
+  }
   if (restartMultiball(G, e.ball, h)) return;
   if (f.locksLit > 0 && singleBall(G)) {
     f.locks++; f.locksLit--;
