@@ -237,13 +237,13 @@ function startBallSave(G, secs, delay = 0.2) {
 
 const inShooter = (b) => !b.held && b.x > 480 && b.y < 160;
 const FED_REST = 1.5;   // a ball the table fed that rests in the lane this long fell back, and is plunged again: longer than the longest wait for a feed's own launch (1.2 s, after a lock)
-function autoLaunch(G, delay = 0.7, strength = 0.82) {
+function autoLaunch(G, delay = 0.7, strength = 0.82, tag) {
   // a new ball into the shooter lane, plunged for the player (saves, locks, multiball); waits while the lane is busy
   if (G.scene !== 'game' || G.player.tilted) return null;   // never into the bonus count, a finished game or a tilted table
   if (G.w.balls.some(inShooter)) {
-    // the lane is busy: plunge whatever is resting there, then feed this ball
+    // the lane is busy: plunge whatever is resting there, then feed this ball (a multiball's feed keeps its tag while it waits, W2-B22)
     if (G.w.plunger.vel === 0 && !G.w.plunger.holding && G.w.balls.some((b) => inShooter(b) && b.still > 0.3)) autoPlunge(G.w, strength);
-    after(G, 0.8, () => autoLaunch(G, delay, strength));
+    after(G, 0.8, () => autoLaunch(G, delay, strength, tag), tag);
     return null;
   }
   const b = addBall(G.w, SHOOTER.x, SHOOTER.y);
@@ -1012,7 +1012,7 @@ function endMode(G, won, tilted = false) {
 
 // ------------------------------------------------------------------------------------------------- multiballs
 function addMultiballs(G, n) {
-  for (let k = 0; k < n; k++) after(G, 0.5 + k * 1.1, () => autoLaunch(G, 0.4), { mb: true });
+  for (let k = 0; k < n; k++) after(G, 0.5 + k * 1.1, () => autoLaunch(G, 0.4, undefined, { mb: true }), { mb: true });
 }
 
 function startArlington(G, heldBallId) {
@@ -1043,6 +1043,7 @@ function offerMultiballRestart(G) {
   const mb = G.mb;
   if (!mb) return;
   G.mb = null;
+  dropTimers(G, (q) => !q.mb);   // the multiball is over: its balls still to be fed are not launched (W2-B22, W1-P-N01's single-ball rule)
   cue(G, { k: 'mb', kind: mb.kind, on: false });
   G.ball.mbRestart = { kind: mb.kind, until: G.t + MB_RESTART_SECS, jackpot: mb.jackpot || 0, hit: mb.hit ? [...mb.hit] : null, superLit: !!mb.superLit, mult: mb.mult || 1, tickSec: null };
   dmd(G, 'RESTART MULTIBALL', 'ARLINGTON OR VAPORS', 2000, 3);
@@ -1143,6 +1144,7 @@ function endMultiball(G, lastBall = false) {
   const mb = G.mb;
   if (!mb) return;
   G.mb = null;
+  dropTimers(G, (q) => !q.mb);   // an ended multiball feeds no more balls (W2-B22, W1-P-N01's single-ball rule)
   cue(G, { k: 'mb', kind: mb.kind, on: false });
   dmd(G, mb.kind === 'valley' ? 'WIZARD MODE OVER' : 'MULTIBALL OVER', '', 1400, 2); sound(G, 'mbEnd', 1, null);
   if (mb.kind === 'valley') {
