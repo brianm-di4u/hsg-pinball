@@ -719,13 +719,18 @@ function mbStatus(mb) {
   if (mb.kind === 'soak') return mb.superLit ? 'SUPER AT VAPORS' : 'GRAND SOAK ' + mb.hit.filter(Boolean).length + '/8';
   return MB_LINE[mb.kind];
 }
-// the side line's words for the same (the Arlington and a multiball under a mode keep their names, which the line has room for)
+// the side line's words for the same (W5-S1-04: desktop surfaces Arlington jackpot readiness and stacked mode+MB state; portrait stays compact)
 function mbWords(mb, short) {
   if (mb.cooldown) return 'The Vapors Clear';
-  if (mb.kind === 'valley') { const eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return (short ? 'Valley ' : 'Valley of the Vapors · ') + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + eff + 'x · ' + (mb.superCollect ? 'Super Vapors!' : mb.shots >= 6 ? 'Vapors!' : mb.shots + '/6') + (!short && mb.total ? ' · pot ' + fmt(mb.total) : ''); }
-  if (G.mode) return MB_SHORT[mb.kind];
-  if (mb.kind === 'soak') return 'Grand Soak Multiball · ' + (mb.superLit ? 'super at the Vapors' : mb.hit.filter(Boolean).length + '/8');
-  return { arlington: 'Arlington Multiball' }[mb.kind];
+  if (mb.kind === 'valley') { const compact = short || !!G.mode, eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return (compact ? 'Valley ' : 'Valley of the Vapors · ') + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + eff + 'x · ' + (mb.superCollect ? 'Super Vapors!' : mb.shots >= 6 ? 'Vapors!' : mb.shots + '/6') + (!compact && mb.total ? ' · pot ' + fmt(mb.total) : ''); }
+  if (short) {
+    if (G.mode) return MB_SHORT[mb.kind];
+    if (mb.kind === 'soak') return 'Grand Soak Multiball · ' + (mb.superLit ? 'super at the Vapors' : mb.hit.filter(Boolean).length + '/8');
+    return { arlington: 'Arlington Multiball' }[mb.kind];
+  }
+  if (mb.kind === 'soak') return (G.mode ? 'Grand Soak' : 'Grand Soak Multiball') + ' · ' + (mb.superLit ? 'super at the Vapors' : mb.hit.filter(Boolean).length + '/8');
+  if (mb.kind === 'arlington') return (G.mode ? 'Arlington' : 'Arlington Multiball') + ' · ' + (mb.jackpotLit ? 'Ramp JP lit' : 'Orbit lights JP');
+  return MB_SHORT[mb.kind] || '';
 }
 // the status line on a phone in portrait (W5-S3-01): the ball save first, then the mode and its clock and the multiball; with neither, the wins and tower, and what the Vapors serves next
 const MB_SHORT = { arlington: 'Arlington', soak: 'Grand Soak', valley: 'Valley' };
@@ -832,7 +837,7 @@ function render(alpha, still = false) {
   }
   const modeOnly = G.mode ? `${G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : G.mode.id === 'raid' && G.mode.phase === 2 && G.mode.paused == null ? 'Hurry up ' + hurry(G.mode) : (G.mode.progress | 0) + '/' + G.mode.need} · ${G.mode.paused != null ? 'paused' : Math.ceil(modeLeft(G)) + 's'}` : '';   // fact: raid
   const mr = !G.mb && G.ball.mbRestart && G.t <= G.ball.mbRestart.until ? G.ball.mbRestart : null;
-  const mbText = G.mb ? mbWords(G.mb, !!G.mode || touchChip()) : mr ? 'Restart MB · ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's' : '';   // W1-S3-01 / W1-S4-07: live multiball or restart hurry-up state
+  const mbText = G.mb ? mbWords(G.mb, touchChip()) : mr ? 'Restart MB · ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's' : '';   // W1-S3-01 / W1-S4-07 / W5-S1-04: live multiball or restart hurry-up state
   const boilTag = !demo && G.scene === 'game' && !p.tilted && isBoiling(G) ? ' · 2X BOIL' : '';   // W1-S4-01: active 143 F Boil 2x playfield indicator
   const modeText = [modeOnly, mbText].filter(Boolean).join(' · ');   // W1-S2-02: a multiball under a mode is named beside it, not hidden
   setLine('#modeline', demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder) : (modeText || ladder) + boilTag + saveLeft);
@@ -842,7 +847,20 @@ function render(alpha, still = false) {
   if (showCo !== uiCache.callout) { uiCache.callout = showCo; $('#callout').hidden = !showCo; }
   const showLaunch = !demo && !paused && launchReady(G);   // only for a served ball: never over the right flipper's thumb while the table plunges a saved, kicked back or multiball ball (W5-S3-01)
   const mg = demo ? '' : G.f.modesPlayed.map((p, i) => ((G.mode && G.mode.i === i) || (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) ? 'on' : G.f.modesWon[i] ? 'won' : p ? 'played' : !G.mode && !G.mb && i === nextModeIndex(G.f) ? 'next' : '')).join(',');
-  if (mg !== uiCache.mg) { uiCache.mg = mg; const cls = mg.split(','); document.querySelectorAll('#modegrid li').forEach((li, i) => { li.className = cls[i] || ''; }); }
+  if (mg !== uiCache.mg) {
+    uiCache.mg = mg;
+    const cls = mg.split(',');
+    const STATE_WORD = { on: 'active', won: 'won', played: 'played', next: 'next' };
+    document.querySelectorAll('#modegrid li').forEach((li, i) => {
+      const c = cls[i] || '';
+      li.className = c;
+      const lbl = demo ? li.textContent : `${li.textContent}: ${STATE_WORD[c] || 'unplayed'}`;
+      li.setAttribute('aria-label', lbl);
+      li.title = lbl;
+      if (c === 'on') li.setAttribute('aria-current', 'true');
+      else li.removeAttribute('aria-current');
+    });
+  }
   // the wins bar under the modes, with a notch at the win that lights the extra ball: filled once that has been given, or the game's extra balls are used up (W5-S3-01)
   const eb = !demo && (G.f.ebLitByModes || p.eb >= EB_CAP), won = demo ? 0 : Math.min(wins, LADDER.wizardWins), wb = demo ? '' : won + (eb ? 'e' : '');
   if (wb !== uiCache.wb) {
