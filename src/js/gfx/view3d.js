@@ -122,7 +122,19 @@ export const MODE_ART = {
   arlGlass: [0.3, 0.55, 0.8], arlMulti: 1.6, arlLockLit: 0.14,     // [0.1, 0.4, 0.7] before S4-10; the Arlington's windows by locks held (0 to 2), in multiball, and the pulse added while the lock is lit
   arlSize: [1050, 2100, 1150],   // the Arlington's width, height and depth scale: [820, 1640, 900] before S4-10, so its twin towers read from the player's camera
   easeS: 0.5,                  // seconds the tower and windows take to settle
+  // W2-P-N03: the painting a multiball shows, by its kind (its own key in `map`); '' = none of its own, so a mode it is stacked on keeps its
+  // painting. The Arlington has no painting in the pack (OQ-WF2-01 pruned the promenade); its show is the lit hotel and the gold wash (W2-S2-10).
+  multiball: { valley: 'valley', soak: 'soak', arlington: '' },
 };
+
+// W2-P-N03: the square at the middle of a picture `w` x `h` ('cover'), as drawImage's source rectangle, so a painting that is not square is
+// cropped to the medallion and never squeezed into it.
+export function coverCrop(w, h) { const s = Math.min(w, h); return [(w - s) / 2, (h - s) / 2, s, s]; }
+// W2-P-N03: the painting the floor shows for a game: a multiball's own (by its kind), else the mode's, else none
+export function modeArtFor(G) {
+  const own = G.mb && !G.mb.cooldown ? MODE_ART.multiball[G.mb.kind] || '' : '';
+  return own || (G.mode ? G.mode.id : '');
+}
 
 // World first (W2-S2-10): each bathhouse's windows follow its own insert (`standby` until it is hit, `lit` once it is, pulsing with it while
 // it is the target), and so does a warm glow over its roof, because the play camera sees the roofs and little of the windows. The Arlington
@@ -283,7 +295,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   scene.add(lblMesh);
   // the mode paintings: one plane each, sharing a canvas texture when two modes use the same painting. Each is drawn in the floor's light: the
   // mood's dimming (artTint, set each frame) and the same darkening toward the foot of the table as the painting under it (W2-S1-02).
-  const artPlanes = {}, artTex = {}, artTint = { value: 1 }, AS = MODE_ART.size, px = (mm) => mm * 256 / AS;
+  const artPlanes = {}, artTex = {}, artCrop = {}, artTint = { value: 1 }, AS = MODE_ART.size, px = (mm) => mm * 256 / AS;
   const inFloorLight = (m) => {
     const v0 = ((MODE_ART.at[1] - AS / 2) / H).toFixed(5), vk = (AS / H).toFixed(5);
     m.onBeforeCompile = (sh) => {
@@ -299,7 +311,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     let tex = artTex[key];
     if (!tex) {
       const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'), r = px(MODE_ART.ring / 2) - 6;
-      g.drawImage(img, 0, 0, 256, 256);
+      const crop = artCrop[key] = coverCrop(img.naturalWidth || img.width, img.naturalHeight || img.height);   // W2-P-N03: cover, never squeezed
+      g.drawImage(img, ...crop, 0, 0, 256, 256);
       // a soft dark rest under the 2X-5X and mode inserts (only where there is painting)
       g.globalCompositeOperation = 'source-atop';
       for (const l of restAt) {
@@ -1043,6 +1056,16 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     labelInfo() { return labelList.map((l, i) => ({ text: l.text, size: l.size, scale: lblScales[i] || 1, px: l.size * (lblScales[i] || 1) * cssPerMm(l.x, l.y, canvas.getBoundingClientRect().width) })); },
     /** For tests: how much of each mode painting shows (art: its fade, 0 to 1; opacity: as drawn), its ring and its tint, the tower's height factor and the Arlington's window glow. */
     modeInfo() { return { art: Object.fromEntries(Object.entries(artPlanes).map(([id, e]) => [id, +e.a.toFixed(3)])), opacity: Object.fromEntries(Object.entries(artPlanes).map(([id, e]) => [id, +e.plane.material.opacity.toFixed(3)])), ring: artRing.visible ? +artRing.material.opacity.toFixed(3) : 0, tint: +artTint.value.toFixed(3), tower: tw ? towerInfo() : null, arlington: { glow: +prog.arl.toFixed(3), windows: arlGlass.length, scale: ar ? [ar.scale.x, ar.scale.y, ar.scale.z] : null } }; },
+    /** For tests (W2-P-N03): each mode painting's canvas as drawn: the source square it took, the colour at its left and right (x 40 and 216
+     *  of 256, inside the medallion) and the mean colour of its middle 16 px square, beside the same square of the picture itself. */
+    artInfo() {
+      const mean = (g, x, y, n) => { const d = g.getImageData(x, y, n, n).data, s = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) s[k] += d[i + k]; return s.map((v) => +(v / (n * n)).toFixed(1)); };
+      return Object.fromEntries(Object.entries(artTex).map(([key, tex]) => {
+        const g = tex.image.getContext('2d'), img = packs.art[key], c = document.createElement('canvas'); c.width = c.height = 256;
+        const sg = c.getContext('2d'); sg.drawImage(img, ...coverCrop(img.naturalWidth || img.width, img.naturalHeight || img.height), 0, 0, 256, 256);
+        return [key, { crop: artCrop[key], size: [img.naturalWidth || img.width, img.naturalHeight || img.height], left: mean(g, 38, 126, 4), right: mean(g, 214, 126, 4), mid: mean(g, 120, 120, 16), src: mean(sg, 120, 120, 16) }];
+      }));
+    },
     /** For tests: where each steam particle is, how often they were sent to the GPU, and the level of every lit window and neon. */
     glowInfo() { const at = (l) => l.map((m) => m.emissiveIntensity); return { at: Array.from(sPos, Math.round), uploads: sGeo.attributes.position.version, windows: { row: at(glowMats.filter((m) => /glass_lit|neon|sign/.test(m.name || ''))), tower: at(towerGlass), arlington: at(arlGlass) } }; },
     /** For tests: each bathhouse's window levels and roof glow, the Arlington's roof (its lanterns and wash), the chase's dots and where the plunger's scale lies. */
@@ -1227,7 +1250,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       scene.environmentIntensity = 0.32 * moodScale;   // the room reflections dim with the lights
       // camera shake (nudge, tilt, a small kick on bumper hits); none with reduced motion
       // mode art, the tower and the Arlington's windows
-      { const want = G.mb && !G.mb.cooldown ? (G.mb.kind === 'valley' ? 'valley' : G.mb.kind === 'soak' ? 'soak' : G.mode ? G.mode.id : '') : G.mode ? G.mode.id : '', k = o.reduced ? 1 : Math.min(1, dt / MODE_ART.fadeS), ke = o.reduced ? 1 : Math.min(1, dt / MODE_ART.easeS);
+      { const want = modeArtFor(G), k =o.reduced ? 1 : Math.min(1, dt / MODE_ART.fadeS), ke = o.reduced ? 1 : Math.min(1, dt / MODE_ART.easeS);
         // its strength: the reveal while the mode opens, then steady (W2-S1-02); none of it eases under reduced motion
         const shown = want && !o.demo ? want : '';
         if (shown !== artState.id || G.t < artState.t0) { artState.id = shown; artState.t0 = G.t; }

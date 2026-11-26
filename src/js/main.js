@@ -829,6 +829,7 @@ window.__game = {
   scores(balls, difficulty) { return loadScores(balls ?? app.scoresBalls(), difficulty ?? app.scoresDiff()); },
   applySettings(o) { app.applySettings(o); return { ...app.settings }; },
   modeInfo() { return view && view.modeInfo ? view.modeInfo() : null; },
+  artInfo() { return view && view.artInfo ? view.artInfo() : null; },
   glowInfo() { return view && view.glowInfo ? view.glowInfo() : null; },
   landmarkInfo() { return view && view.landmarkInfo ? view.landmarkInfo() : null; },
   solidPoints(lo, hi) { return view && view.solidPoints ? view.solidPoints(lo, hi) : null; },   // tests: corner points of the 3D table's solid parts inside a box (table mm)
