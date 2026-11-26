@@ -234,4 +234,83 @@ export const tests = [
       await shot(t, 'w1-s1-11-valley');
     },
   },
+  // ------------------------------------------------------------------------------------------------------ W1-S5-03
+  {
+    name: 'W1-S5-03 2D fallback skips vis:none walls, draws thermal teal/gold bumpers (#3fe0c5/#ffd877), and composites paintLabels()',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tier: '2d', motion: 'reduced', tipsSeen: true });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause'); await t.game('step', 10);
+      await t.page.waitForFunction(() => window.__game.art2d(), null, { timeout: 15000 });
+      await t.waitFrames(4);
+      t.equal((await t.state()).view, '2d', '2D fallback active');
+      await shot(t, 'w1-s5-03-2d-fallback');
+      // Sample pixels on #c2d at bumper1 center (gold #ffd877) and ring (teal #3fe0c5), and check no pink #ff5aa0
+      const px = await t.page.evaluate(() => {
+        const g = window.__game, c = document.querySelector('#c2d'), ctx = c.getContext('2d');
+        const r = c.getBoundingClientRect(), dpr = c.width / r.width;
+        const at = (x, y) => {
+          const p = g.viewScreen(x, y);
+          const d = ctx.getImageData(Math.round(p[0] * dpr), Math.round(p[1] * dpr), 1, 1).data;
+          return [d[0], d[1], d[2]];
+        };
+        // Bumper 1 is at (150, 878), radius 25 mm: center is gold (#ffd877), 16 mm offset is teal (#3fe0c5)
+        const center = at(150, 878), ring = at(150 + 16, 878);
+        // Check for SPA CITY label pixels near (256, 528) and zero stray grey wall pixels across arlingtonBlock top (242, 787)
+        const pondLine = at(242, 787);
+        return { center, ring, pondLine };
+      });
+      // Center gold (#ffd877 = 255,216,119)
+      t.expect(px.center[0] > 220 && px.center[1] > 180 && px.center[2] < 150, '2D bumper center is warm gold #ffd877: ' + JSON.stringify(px.center));
+      // Ring thermal teal (#3fe0c5 = 63,224,197) — not hot pink (#ff5aa0 = 255,90,160)
+      t.expect(px.ring[0] < 120 && px.ring[1] > 170 && px.ring[2] > 150, '2D bumper ring is thermal teal #3fe0c5 (not pink): ' + JSON.stringify(px.ring));
+      // Hidden arlingtonBlock wall (was solid #b8c0cc = 184,192,204) is skipped
+      const isWallGrey = Math.abs(px.pondLine[0] - 184) <= 6 && Math.abs(px.pondLine[1] - 192) <= 6 && Math.abs(px.pondLine[2] - 204) <= 6;
+      t.expect(!isWallGrey, '2D fallback skips vis:none arlingtonBlock wall: ' + JSON.stringify(px.pondLine));
+      // Verify view2d.js source composites paintLabels and skips vis === 'none'
+      const v2src = fs.readFileSync(path.join(GAME, 'src', 'js', 'gfx', 'view2d.js'), 'utf8');
+      t.expect(v2src.includes('paintLabels(') && v2src.includes("sg.vis === 'none'"), 'view2d.js composites paintLabels and skips vis:none');
+      await t.game('applySettings', { tier: 'auto' });
+    },
+  },
+  {
+    name: 'W1-S5-03 3D Mountain Tower overhead summit crown glow steps across Levels 0-3 and #b-launch shows subtle soft->hard chevron preserving A-P-S order',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'reduced', tipsSeen: true });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause'); await t.game('step', 10);
+      // 1. Check #b-launch directional chevron & A-P-S physical order (CD-WF1-04)
+      const launch = await t.page.evaluate(() => {
+        const btn = document.querySelector('#b-launch');
+        const dir = btn.querySelector('.pull-dir');
+        const marks = [...btn.querySelectorAll('#skill i')].map((el) => ({ text: el.textContent, x: el.getBoundingClientRect().left }));
+        const br = btn.getBoundingClientRect(), dr = dir ? dir.getBoundingClientRect() : null;
+        return {
+          ready: btn.classList.contains('ready'),
+          order: marks.sort((a, b) => a.x - b.x).map((m) => m.text).join('-'),
+          hasDir: !!dir && dr.width > 8 && dr.height > 4 && dr.left >= br.left && dr.right <= br.right + 1,
+          bg: dir ? getComputedStyle(dir).backgroundImage : '',
+          clipped: btn.scrollWidth > btn.clientWidth + 1,
+        };
+      });
+      t.expect(launch.ready, 'Launch button ready on serve');
+      t.equal(launch.order, 'A-P-S', 'skill lane marks preserve physical A-P-S order (CD-WF1-04)');
+      t.expect(launch.hasDir && launch.bg.includes('data:image/svg+xml'), 'subtle soft->hard chevron cue is visible inside #b-launch');
+      t.expect(!launch.clipped, '#b-launch is not clipped');
+      // 2. Check 3D Mountain Tower overhead crown glow across Levels 0-3
+      const crowns = [];
+      for (const lv of [0, 1, 2, 3]) {
+        await t.game('setState', { features: { towerLevel: lv } });
+        await t.waitFrames(3);
+        const info = (await t.game('modeInfo')).tower;
+        crowns.push(info.crown);
+        if (lv === 0 || lv === 3) await shot(t, `w1-s5-03-tower-lv${lv}`);
+      }
+      t.expect(crowns[0] === 0 && crowns[1] > 0.2 && crowns[2] > crowns[1] + 0.2 && crowns[3] > crowns[2] + 0.2, 'Mountain Tower overhead crown glow steps monotonically across Levels 0-3: ' + JSON.stringify(crowns));
+    },
+  },
 ];

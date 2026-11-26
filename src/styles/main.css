@@ -100,6 +100,9 @@ kbd { font: 600 0.82em var(--font); background: var(--surface-2); color: var(--t
 .skill i { position: absolute; bottom: 0; height: 100%; box-sizing: border-box; border: 1px solid rgba(212, 175, 55, 0.4); border-bottom: 0; border-radius: 3px 3px 0 0; background: rgba(212, 175, 55, 0.12);
   font: 700 9px/12px var(--font); font-style: normal; text-align: center; color: var(--muted); }
 .skill i.lit { color: #1d1405; background: var(--gold-2); border-color: #ffe7a0; }
+/* W1-S5-03: subtle soft -> hard directional chevrons in the open right zone of the skill band (preserving A-P-S physical order, CD-WF1-04) */
+.skill .pull-dir { position: absolute; left: 63%; right: 4px; top: 0; bottom: 0; pointer-events: none; opacity: 0.78;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 10'%3E%3Cpath d='M2 2l3 3-3 3' fill='none' stroke='%233fbfb5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' opacity='.6'/%3E%3Cpath d='M10 2l3 3-3 3' fill='none' stroke='%23ffd877' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' opacity='.82'/%3E%3Cpath d='M18 2l3 3-3 3M25 2l3 3-3 3' fill='none' stroke='%23f26b5b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right center / auto 9px no-repeat; }
 .btn.launch .lbl { position: relative; top: -6px; }   /* the label sits above the skill marks */
 .power { position: absolute; left: 0; bottom: 0; height: 5px; width: calc(var(--p, 0) * 100%); background: linear-gradient(90deg, var(--teal), var(--gold-2), var(--neon-red)); }
 

@@ -2,6 +2,10 @@
 // Draws the same sim and lamp states as the 3D view, top-down.
 import { K, BALL_R } from '../sim/physics.js';
 import { chaseStates, chasePath } from '../sim/lamps.js';
+import { allLabels, labelScale } from '../sim/labels.js';
+import { shape, paintLabels } from './playfield.js';
+
+export { shape };
 
 const RIM_LIT = 0.55;   // S2-10: a lamp at this brightness or more counts as lit for the white rim
 export function createView2D(canvas, T, lamps) {
@@ -10,6 +14,18 @@ export function createView2D(canvas, T, lamps) {
   // The playfield painting the 3D table wears, drawn under the flat parts so the light tier is the same place (S4-09). It is
   // painted once into a canvas at the current size, with the 3D table's night grade, and that canvas is what each frame draws.
   let paint = null, paintImg = null, paintFor = '';
+  const labelList = allLabels(lamps);
+  let labels = null, labelsFor = '';
+  // W1-S5-03: composite the shared playfield labels layer in 2D so bathhouse/feature callouts match 3D
+  const ensureLabels = () => {
+    const w = Math.round(T.width * s), h = Math.round(T.height * s), key = w + 'x' + h + '@' + dpr;
+    if (w < 2 || h < 2) return null;
+    if (labels && labelsFor === key) return labels;
+    const cssPerMm = s / dpr;
+    labels = paintLabels(T, lamps, s, (l) => labelScale(cssPerMm, l.size, l.cap), labelList);
+    labelsFor = key;
+    return labels;
+  };
   const ensurePaint = () => {
     const uri = typeof window !== 'undefined' && window.__PB_ART && window.__PB_ART['pf-full'];
     if (!uri) return null;
@@ -65,6 +81,8 @@ export function createView2D(canvas, T, lamps) {
       const run = chaseStates(G, opts.reduced);   // the light from the tower to the lock a ramp lit
       if (run) chasePath(lamps).forEach(([x, y], i) => { if (!run[i]) return; ctx.globalAlpha = run[i]; ctx.fillStyle = '#ffc94a'; ctx.beginPath(); ctx.arc(X(x), Y(y), 5 * s, 0, Math.PI * 2); ctx.fill(); });
       ctx.globalAlpha = 1;
+      const lbl = ensureLabels();
+      if (lbl) ctx.drawImage(lbl, ox, oy);
       // ramps (translucent)
       for (const r of T.ramps) {
         ctx.strokeStyle = r.layer === 2 ? 'rgba(140,200,255,0.18)' : 'rgba(220,220,240,0.12)';
@@ -75,16 +93,19 @@ export function createView2D(canvas, T, lamps) {
       ctx.lineCap = 'round';
       for (let i = 0; i < T.segs.length; i++) {
         const sg = T.segs[i];
-        if (G.w.drops[i]) continue;
+        if (sg.vis === 'none' || G.w.drops[i]) continue;   // W1-S5-03: skip invisible collision walls (arlingtonBlock)
         const col = sg.mask === 1 ? ({ [K.RUBBER]: '#e8d9a0', [K.SLING]: '#ff7a5c', [K.TARGET]: '#fff4dc', [K.GATE]: '#9ad' }[sg.kind] || '#b8c0cc')
           : sg.mask === 2 ? 'rgba(170,215,255,0.8)' : sg.mask === 4 ? 'rgba(220,220,235,0.9)' : '#b8c0cc';
         ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, sg.r * 2 * s);
         ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.lineTo(X(sg.bx), Y(sg.by)); ctx.stroke();
       }
       for (const c of T.circles) {
-        ctx.fillStyle = c.kind === K.BUMPER ? '#ff5aa0' : '#e8d9a0';
+        ctx.fillStyle = c.kind === K.BUMPER ? '#3fe0c5' : '#e8d9a0';   // W1-S5-03: thermal spring teal & gold bumper caps
         ctx.beginPath(); ctx.arc(X(c.x), Y(c.y), c.r * s, 0, Math.PI * 2); ctx.fill();
-        if (c.kind === K.BUMPER) { ctx.fillStyle = '#fff4dc'; ctx.beginPath(); ctx.arc(X(c.x), Y(c.y), c.r * 0.5 * s, 0, Math.PI * 2); ctx.fill(); }
+        if (c.kind === K.BUMPER) {
+          ctx.strokeStyle = '#ffd877'; ctx.lineWidth = Math.max(1.5, 2.5 * s); ctx.stroke();
+          ctx.fillStyle = '#ffd877'; ctx.beginPath(); ctx.arc(X(c.x), Y(c.y), c.r * 0.45 * s, 0, Math.PI * 2); ctx.fill();
+        }
       }
       for (const h of T.holes) { ctx.fillStyle = '#05040a'; ctx.beginPath(); ctx.arc(X(h.x), Y(h.y), h.r * s, 0, Math.PI * 2); ctx.fill(); }
       if (opts.debug) for (const t of T.triggers) { ctx.strokeStyle = t.layer ? '#fff' : '#2ec4b6'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(X(t.ax), Y(t.ay)); ctx.lineTo(X(t.bx), Y(t.by)); ctx.stroke(); ctx.setLineDash([]); }
@@ -112,14 +133,4 @@ export function createView2D(canvas, T, lamps) {
     },
   };
   return view;
-}
-
-export function shape(ctx, kind, r) {
-  ctx.beginPath();
-  if (kind === 'arrow') { ctx.moveTo(r, 0); ctx.lineTo(-r * 0.6, r * 0.65); ctx.lineTo(-r * 0.25, 0); ctx.lineTo(-r * 0.6, -r * 0.65); }
-  else if (kind === 'rect') ctx.rect(-r, -r * 0.45, r * 2, r * 0.9);
-  else if (kind === 'triangle') { ctx.moveTo(0, -r); ctx.lineTo(r * 0.9, r * 0.7); ctx.lineTo(-r * 0.9, r * 0.7); }
-  else if (kind === 'star') { for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? r * 0.45 : r; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } }
-  else ctx.arc(0, 0, r, 0, Math.PI * 2);
-  ctx.closePath(); ctx.fill();
 }

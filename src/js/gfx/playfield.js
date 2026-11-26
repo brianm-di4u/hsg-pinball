@@ -2,7 +2,6 @@
 // base, the painted Codex vignettes masked into their zones, gold pinstripes along the walls and unlit insert plastics.
 // Returns the canvas. The lettering is a layer of its own
 // (paintLabels), sized for the screen it is shown on.
-import { shape } from './view2d.js';
 import { CX } from '../sim/table-spa-city.js';
 import { SKILL_LANES } from '../sim/physics.js';
 import { allLabels, grownCentre } from '../sim/labels.js';
@@ -196,4 +195,14 @@ export function paintLabels(T, lamps, pxPerMm = 2, scaleOf = () => 1, list = all
 function shade(hex, f) {
   const n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, gg = (n >> 8) & 255, b = n & 255;
   return `rgb(${Math.round(r * f)},${Math.round(gg * f)},${Math.round(b * f)})`;
+}
+
+export function shape(ctx, kind, r) {
+  ctx.beginPath();
+  if (kind === 'arrow') { ctx.moveTo(r, 0); ctx.lineTo(-r * 0.6, r * 0.65); ctx.lineTo(-r * 0.25, 0); ctx.lineTo(-r * 0.6, -r * 0.65); }
+  else if (kind === 'rect') ctx.rect(-r, -r * 0.45, r * 2, r * 0.9);
+  else if (kind === 'triangle') { ctx.moveTo(0, -r); ctx.lineTo(r * 0.9, r * 0.7); ctx.lineTo(-r * 0.9, r * 0.7); }
+  else if (kind === 'star') { for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? r * 0.45 : r; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } }
+  else ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.closePath(); ctx.fill();
 }
