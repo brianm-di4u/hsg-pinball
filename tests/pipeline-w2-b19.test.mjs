@@ -101,6 +101,17 @@ const modelTests = [
       t.equal(TOWER_ROCK.tiers[0].h, 2.6, 'the step the shade starts at is the rock\'s first');
     },
   },
+  {
+    name: 'W3-S2-03 each pop bumper carries the ground\'s shade from the top of its tufa collar (2.2 mm): its base\'s rim and the foot of its body; the skirt none',
+    node: true,
+    async run(t) {
+      aoCheck(t, 'bumper', 'bumper_static', 2.2, 'BUMPER_COLLAR.h');
+      const { BUMPER_COLLAR } = await import('../src/js/gfx/hardware.js');
+      t.equal(BUMPER_COLLAR.h, 2.2, 'the collar the shade starts at');
+      const body = parts('bumper').find((p) => p.mat === 'bumper_body');
+      t.expect(body.colors && Math.min(...body.colors) < 0.85, 'the body is darker at its foot: ' + (body.colors ? Math.min(...body.colors).toFixed(3) : 'no shade'));
+    },
+  },
 ];
 const shadows = async (t) => (await t.state()).gfx.shadows;
 

@@ -878,10 +878,11 @@ MODELS = [('bh_superior', bh_superior, 800, 24), ('bh_hale', bh_hale, 800, 20), 
           ('bh_buckstaff', bh_buckstaff, 800, 30), ('bh_lamar', bh_lamar, 800, 22), ('tower', tower, 4000, 110),
           ('arlington', arlington, 1300, 60), ('vapors', vapors, 6000, 160), ('bumper', bumper, 2000, 48),
           ('flipper', flipper, 2000, 52), ('spinner', spinner, 1000, 14)]
-AO_MODELS = {'bh_superior', 'bh_hale', 'bh_maurice', 'bh_fordyce', 'bh_quapaw', 'bh_ozark', 'bh_buckstaff', 'bh_lamar', 'arlington', 'vapors', 'tower'}
+AO_MODELS = {'bh_superior', 'bh_hale', 'bh_maurice', 'bh_fordyce', 'bh_quapaw', 'bh_ozark', 'bh_buckstaff', 'bh_lamar', 'arlington', 'vapors', 'tower', 'bumper'}
 # W3-S2-03: a toy the game stands in a seat of its own (src/js/gfx/hardware.js) takes the ground's shade from the seat's top, where its foot comes out of
-# it, not from its own foot under the stone: the tower's legs from the first step of its rock (TOWER_ROCK, 2.6 mm)
-AO_GROUND = {'tower': 0.0026}
+# it, not from its own foot under the stone: the tower's legs from the first step of its rock (TOWER_ROCK, 2.6 mm), a bumper from its tufa collar
+# (BUMPER_COLLAR, 2.2 mm), so its base's rim and the foot of its body take it; the skirt, which a hit pulls down, takes none
+AO_GROUND = {'tower': 0.0026, 'bumper': 0.0022}
 ROW = {m[0] for m in MODELS if m[0].startswith('bh_')}   # these get bake() in place of add_ao()
 UV_PARTS = {'bumper': 'bumper_cap', 'spinner': 'spinner_plate', 'vapors': 'sign_panel', 'flipper': 'flipper_body'}   # the game's code puts a picture on these: they must carry UVs that fill 0..1
 NO_AO = {'glass_lit', 'glass_dark', 'neon_turquoise', 'neon_coral', 'sign_panel', 'skylight_cobalt', 'skylight_amber'}
