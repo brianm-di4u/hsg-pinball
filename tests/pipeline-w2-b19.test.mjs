@@ -71,6 +71,37 @@ export const pictures = [
 
 const near = (a, b, e = 0.05) => Math.abs(a - b) <= e;
 
+/** A model's parts as committed: node, material, points [x, y, z] in mm with z up (node offsets added) and their colours (0..1, or null). */
+function parts(name) {
+  const b = fs.readFileSync(path.join(GAME, 'art-src', 'models', name + '.glb')), n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n)), bin = b.subarray(28 + n);
+  const num = (i) => {
+    const a = j.accessors[i], v = j.bufferViews[a.bufferView], k = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type], [size, get, one] = { 5120: [1, 'readInt8', 127], 5121: [1, 'readUInt8', 255], 5122: [2, 'readInt16LE', 32767], 5123: [2, 'readUInt16LE', 65535], 5126: [4, 'readFloatLE', 1] }[a.componentType];
+    return Array.from({ length: a.count }, (_, q) => Array.from({ length: k }, (_, c) => bin[get]((v.byteOffset || 0) + (a.byteOffset || 0) + q * (v.byteStride || k * size) + c * size) / (a.normalized ? one : 1)));
+  };
+  return j.nodes.filter((q) => q.mesh != null).flatMap((q) => j.meshes[q.mesh].primitives.map((p) => { const tr = q.translation || [0, 0, 0]; return { node: q.name, mat: j.materials[p.material].name, pts: num(p.attributes.POSITION).map(([x, y, z]) => [(x + tr[0]) * 1000, -(z + tr[2]) * 1000, (y + tr[1]) * 1000]), colors: p.attributes.COLOR_0 == null ? null : num(p.attributes.COLOR_0).map((c) => c[0]) }; }));
+}
+// the ground's shade toys.py bakes (add_ao): `floor` at and under the seat's top `ground`, white `h` above it, a smoothstep between (mm)
+const shade = (z, ground, h = 3.2, floor = 0.5) => { const u = Math.max(0, Math.min(1, (z - ground) / h)); return floor + (1 - floor) * u * u * (3 - 2 * u); };
+function aoCheck(t, name, node, ground, why) {
+  const ps = parts(name), mine = ps.filter((p) => p.node === node), rest = ps.filter((p) => p.node !== node);
+  t.expect(mine.length > 0 && mine.some((p) => p.colors), `${name}: ${node} carries the ground's shade in its vertices (${why})`);
+  let worst = 0, low = 0;
+  for (const p of mine) if (p.colors) p.pts.forEach(([, , z], i) => { if (!/glass|neon|sign/.test(p.mat)) { worst = Math.max(worst, Math.abs(p.colors[i] - shade(z, ground))); if (z <= ground) low++; } });
+  t.expect(worst < 0.01, `${name}: every corner of ${node} as the shade from ${ground} mm says (worst ${worst.toFixed(4)})`);
+  t.expect(low > 0, `${name}: and its foot, under the seat, is the darkest (${low} corners)`);
+  t.equal(rest.filter((p) => p.colors).map((p) => p.node), [], `${name}: the parts the game moves carry none`);
+}
+const modelTests = [
+  {
+    name: 'W3-S2-03 the Mountain Tower carries the ground\'s shade from the top of its rock\'s first step (2.6 mm), as the other buildings carry theirs',
+    node: true,
+    async run(t) {
+      aoCheck(t, 'tower', 'tower_base', 2.6, 'TOWER_ROCK\'s first step');
+      const { TOWER_ROCK } = await import('../src/js/gfx/hardware.js');
+      t.equal(TOWER_ROCK.tiers[0].h, 2.6, 'the step the shade starts at is the rock\'s first');
+    },
+  },
+];
 const shadows = async (t) => (await t.state()).gfx.shadows;
 
 export const tests = [
@@ -114,5 +145,6 @@ export const tests = [
       await check('down again');
     },
   },
+  ...modelTests,
   ...(process.env.B19_PICTURES ? pictures : []),
 ];

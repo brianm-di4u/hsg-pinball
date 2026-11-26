@@ -878,13 +878,16 @@ MODELS = [('bh_superior', bh_superior, 800, 24), ('bh_hale', bh_hale, 800, 20), 
           ('bh_buckstaff', bh_buckstaff, 800, 30), ('bh_lamar', bh_lamar, 800, 22), ('tower', tower, 4000, 110),
           ('arlington', arlington, 1300, 60), ('vapors', vapors, 6000, 160), ('bumper', bumper, 2000, 48),
           ('flipper', flipper, 2000, 52), ('spinner', spinner, 1000, 14)]
-AO_MODELS = {'bh_superior', 'bh_hale', 'bh_maurice', 'bh_fordyce', 'bh_quapaw', 'bh_ozark', 'bh_buckstaff', 'bh_lamar', 'arlington', 'vapors'}
+AO_MODELS = {'bh_superior', 'bh_hale', 'bh_maurice', 'bh_fordyce', 'bh_quapaw', 'bh_ozark', 'bh_buckstaff', 'bh_lamar', 'arlington', 'vapors', 'tower'}
+# W3-S2-03: a toy the game stands in a seat of its own (src/js/gfx/hardware.js) takes the ground's shade from the seat's top, where its foot comes out of
+# it, not from its own foot under the stone: the tower's legs from the first step of its rock (TOWER_ROCK, 2.6 mm)
+AO_GROUND = {'tower': 0.0026}
 ROW = {m[0] for m in MODELS if m[0].startswith('bh_')}   # these get bake() in place of add_ao()
 UV_PARTS = {'bumper': 'bumper_cap', 'spinner': 'spinner_plate', 'vapors': 'sign_panel', 'flipper': 'flipper_body'}   # the game's code puts a picture on these: they must carry UVs that fill 0..1
 NO_AO = {'glass_lit', 'glass_dark', 'neon_turquoise', 'neon_coral', 'sign_panel', 'skylight_cobalt', 'skylight_amber'}
 
-def add_ao(ob, h=0.0032, floor=0.5):
-    """Vertex-colour ground occlusion (COLOR_0): darken toward the base; glass, neon and the sign stay white."""
+def add_ao(ob, h=0.0032, floor=0.5, ground=0.0):
+    """Vertex-colour ground occlusion (COLOR_0): darken toward the base, from `ground` over its foot; glass, neon and the sign stay white."""
     me = ob.data
     ca = me.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
     me.color_attributes.active_color = ca
@@ -894,7 +897,7 @@ def add_ao(ob, h=0.0032, floor=0.5):
         for li in p.loop_indices:
             if p.material_index in skip: c = 1.0
             else:
-                t = min(1.0, (me.vertices[me.loops[li].vertex_index].co.z - zmin) / h); c = floor + (1 - floor) * t * t * (3 - 2 * t)
+                t = max(0.0, min(1.0, (me.vertices[me.loops[li].vertex_index].co.z - zmin - ground) / h)); c = floor + (1 - floor) * t * t * (3 - 2 * t)
             ca.data[li].color = (c, c, c, 1.0)
 
 def export(name, objs):
@@ -970,7 +973,7 @@ def build():
         EAVE = None
         objs = res if res else [finalize(name)]
         if name in ROW: bake(objs[0])
-        elif name in AO_MODELS: add_ao(objs[0])
+        elif name in AO_MODELS: add_ao(objs[0], ground=AO_GROUND.get(name, 0.0))
         tris = 0
         for o in objs: o.data.calc_loop_triangles(); tris += len(o.data.loop_triangles)
         print('built %-14s %5d tris' % (name, tris))
