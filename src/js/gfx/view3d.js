@@ -815,17 +815,18 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     mesh.renderOrder = 1; mesh.frustumCulled = false; scene.add(mesh);
   }
   const lampMeshes = [...new Set(lampInst.map((l) => l.mesh))];
-  // S2-10: the high-contrast option gives every lit insert a white rim (a thin outline of its own shape just outside it), so lit and unlit differ by a pattern and not only by brightness.
-  // Drawn only while the option is on; the rims sit at zero brightness the rest of the time.
-  const RIM_LIT = 0.55, rimInst = [], rimMeshes = [];
+  // S2-10 / W5-S5-03: the high-contrast option gives every lit/active insert a steady NormalBlending white rim (zero 3 Hz additive strobe).
+  // Hidden instances scale to zero so NormalBlending never leaves dark outlines on unlit inserts.
+  const RIM_LIT = 0.55, rimInst = [], rimBase = [], rimMeshes = [], ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0);
   for (const [shp, idx] of Object.entries(byShape)) {
     const outer = shapeOf(THREE, shp, 1.5); outer.holes.push(new THREE.Path(shapeOf(THREE, shp, 1.2).getPoints()));
     const g = new THREE.ShapeGeometry(outer); g.rotateX(-Math.PI / 2);
-    const mesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), idx.length);
+    const mesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.94, blending: THREE.NormalBlending, depthWrite: false, toneMapped: false }), idx.length);
     idx.forEach((li, k) => {
       const l = lamps[li];
       tmpQ.setFromEuler(tmpE.set(0, l.angle, 0)); tmpS.set(l.size, 1, l.size);
-      mesh.setMatrixAt(k, tmpM.compose(P(l.x, l.y, 0.36), tmpQ, tmpS));
+      rimBase[li] = tmpM.compose(P(l.x, l.y, 0.36), tmpQ, tmpS).clone();
+      mesh.setMatrixAt(k, ZERO_M);
       mesh.setColorAt(k, tmpC.setRGB(0, 0, 0));
       rimInst[li] = { mesh, k };
     });
@@ -1230,6 +1231,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     /** 'full' (default framing) or a close view {x, y, z, dist, pitch, yaw} in table mm and radians (review captures, attract). */
     /** The rendered (uploaded) brightness of a lamp's insert, for tests. */
     rimLevel(name) { const i = lamps.findIndex((l) => l.name === name); if (i < 0) return null; const ri = rimInst[i], c = new THREE.Color(); ri.mesh.getColorAt(ri.k, c); return ri.mesh.visible ? Math.max(c.r, c.g, c.b) : 0; },
+    rimInfo() { return { blending: rimMeshes[0] ? (rimMeshes[0].material.blending === THREE.NormalBlending ? 'normal' : 'additive') : null }; },
     lampLevel(name) { const i = lamps.findIndex((l) => l.name === name); if (i < 0) return null; const li = lampInst[i], c = new THREE.Color(); li.mesh.getColorAt(li.k, c); return li.mesh.instanceColor.version > 0 ? Math.max(c.r, c.g, c.b) : 0; },
     setCamera(m) {
       camMode = m || 'full';
@@ -1290,8 +1292,13 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (const m of lampMeshes) m.instanceColor.needsUpdate = true;
       for (const m of rimMeshes) m.visible = !!o.rim;
       if (o.rim) {
-        lamps.forEach((l, i) => { const ri = rimInst[i]; ri.mesh.setColorAt(ri.k, tmpC.setRGB(1, 1, 1).multiplyScalar((lampOn[l.name] || 0) > RIM_LIT ? 1 : 0)); });
-        for (const m of rimMeshes) m.instanceColor.needsUpdate = true;
+        const rSrc = o.rimOn || lampOn;
+        lamps.forEach((l, i) => {
+          const ri = rimInst[i], on = (rSrc[l.name] || 0) > RIM_LIT;
+          ri.mesh.setMatrixAt(ri.k, on ? rimBase[i] : ZERO_M);
+          ri.mesh.setColorAt(ri.k, tmpC.setRGB(on ? 1 : 0, on ? 1 : 0, on ? 1 : 0));
+        });
+        for (const m of rimMeshes) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
       }
       halos.instanceColor.needsUpdate = true;
       const run = chaseStates(G, o.reduced);

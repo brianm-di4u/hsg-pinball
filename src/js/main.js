@@ -637,7 +637,7 @@ function pumpLive() { if (!liveQ.length) { liveTimer = 0; return; } live.textCon
 function dmdBase(d) {
   if (demo) {
     const k = Math.floor(now() / 4) % (ATTRACT_FACTS.length + 2);
-    if (k === 0) { d.center('SPA CITY', 2, 2, 3); d.center('PRESS START', 22, 1, d.still || Math.floor(now() * 2) % 2 ? 3 : 1); return; }
+    if (k === 0) { d.center('SPA CITY', 2, 2, 3); d.center('PRESS START', 22, 1, d.still || Math.floor(now() * 2) % 2 ? 3 : 2); return; }
     if (k === 1) { const s = loadScores(app.scoresBalls(), app.scoresDiff())[0]; d.center('HIGH SCORE', 3, 1, 2); d.center(s.initials + ' ' + fmt(s.score), 14, 1, 3); return; }
     const lines = DMD.wrap(FACTS[ATTRACT_FACTS[k - 2]].text, 21);
     lines.forEach((l, i) => d.center(l, 16 - lines.length * 4 + i * 9, 1, 3));
@@ -819,12 +819,21 @@ function frame(ts) {
   }
 }
 
+// W5-S5-03 / WF-4: steady litRim brightness mask independent of blink clock t (t=0.5 puts fast/slow peaks at 1.0; calm covers steady states; zero 3 Hz white-rim strobe)
+function steadyRimStates(G, lamps, step) {
+  if (G.scene !== 'game') return {};
+  const a = lampStates(G, lamps, 0.5, false, step), b = lampStates(G, lamps, 0, true, step), out = {};
+  for (const l of lamps) out[l.name] = Math.max(a[l.name] || 0, b[l.name] || 0);
+  return out;
+}
+
 function render(alpha, still = false) {
   const t = now();
-  const reduced = reducedMotion(), lampOn = lampStates(G, LAMPS, t, reduced, coachStep());
+  const reduced = reducedMotion(), step = coachStep(), lampOn = lampStates(G, LAMPS, t, reduced, step);
+  const rimOn = app.settings.litRim ? steadyRimStates(G, LAMPS, step) : null;
   const interp = interpolated(alpha);
   if (view && !still) drawn++;
-  if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, highlight: app.settings.ballGlow, rim: app.settings.litRim, debug: qs.get('debug') === 'physics' });
+  if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
   while (effects.length && t - effects[0].t > 2) effects.shift();
   dmd.frame(t * 1000, dmdBase, reduced);
   // repaint the dot canvas only when a dot changed (4,096 dots is real work on a phone)
@@ -948,6 +957,7 @@ window.__game = {
   rollRender(seconds, wantWav) { return rollRender(seconds, wantWav); },
   chargeRender(seconds, wantWav) { return chargeRender(seconds, wantWav); },
   rimLevel(name) { return view && view.rimLevel ? view.rimLevel(name) : null; },   // tests: how bright the white rim of a lamp is drawn (3D view)
+  rimInfo() { return view && view.rimInfo ? view.rimInfo() : null; },
   drawnFlippers(alpha) { return interpolated(alpha).flippers.map((f) => f.angle); },   // tests: the angles the picture would draw at this fraction of a tick
   isIdle() { return !loading && (!view || !view.busy || !view.busy()); },
   step(n = 1) { for (let i = 0; i < n; i++) { capturePrev(); if (bot) bot(); tick(G); routeCues(); } mixState(); render(1); return G.w.tick; },

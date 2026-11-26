@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DMD, DMD_COLORS, DW } from '../src/js/ui/dmd.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shot = async (t, name) => {
@@ -327,6 +328,106 @@ export const tests = [
       t.equal((await t.state()).audio.muted, false, 'M on Initials Entry does not mute');
       t.equal(await t.page.evaluate(() => [...document.querySelectorAll('.initials .ini span')].map((n) => n.textContent).join('')), 'MAA', 'M types M into Initials Entry');
       await t.page.click('#b-ok');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W5-S5-03
+  {
+    name: 'W5-S5-03 DMD level-2 amber exceeds WCAG AA (>= 5.8:1 on #0c0704) and Derby rival tags / MYSTERY render at level >= 2',
+    node: true,
+    async run(t) {
+      const hexToLum = (hex) => {
+        const ch = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+      };
+      const ratio = (a, b) => { const l1 = hexToLum(a), l2 = hexToLum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+      const cr = ratio(DMD_COLORS[2], '#0c0704');
+      t.expect(cr >= 5.8, `DMD level-2 amber (${DMD_COLORS[2]}) contrast on #0c0704 is ${cr.toFixed(2)}:1 (must be >= 5.8:1)`);
+
+      // Derby rival names (rows 1..3, x 0..16) must render at level 2 (never level 1)
+      const d = new DMD();
+      d.push({ text: 'DERBY DAY', sub: '', ms: 2000, prio: 2, anim: { kind: 'derby', horses: [20, 35, 50, 65] } });
+      d.frame(0, () => {}, true);
+      for (let i = 1; i < 4; i++) {
+        const y0 = 1 + i * 8, lvls = new Set();
+        for (let y = y0; y < y0 + 7; y++) for (let x = 0; x < 17; x++) if (d.buf[y * DW + x] > 0) lvls.add(d.buf[y * DW + x]);
+        t.equal([...lvls], [2], `Derby rival ${i} label renders at level 2 (not dim level 1)`);
+      }
+
+      // Mystery reels 'MYSTERY' subtitle (y 23..29, x 60..102) must render at level 2 (never level 1)
+      const m = new DMD();
+      m.push({ text: 'THE VAPORS', sub: 'BONUS X UP', ms: 2000, prio: 2, anim: { kind: 'reels', reels: ['STAR', 'STAR', 'STAR'] } });
+      m.frame(0, () => {}, true);
+      const mysLvls = new Set();
+      for (let y = 23; y < 30; y++) for (let x = 60; x < 102; x++) if (m.buf[y * DW + x] > 0) mysLvls.add(m.buf[y * DW + x]);
+      t.equal([...mysLvls], [2], 'MYSTERY label renders at level 2 (not dim level 1)');
+    },
+  },
+  {
+    name: 'W5-S5-03 #modegrid displays distinct non-color-only state markers across desktop and enlarged portrait pips, litRim uses steady NormalBlending without 3 Hz strobing, and high-contrast / forced-colors media rules are present',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t);
+      await t.game('applySettings', { tipsSeen: true, motion: 'full', litRim: true });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('setState', { features: { modesWon: [1, 0, 0, 0, 0, 0], modesPlayed: [1, 1, 0, 0, 0, 0], nextMode: 2 }, ball: { inLane: false, saveUntil: 0 } });
+      await t.game('step', 1);
+
+      // 1. Non-color-only state markers on #modegrid (won, played, next) + dynamic accessible status + enlarged portrait pips
+      let grid = await t.page.evaluate(() => [...document.querySelectorAll('#modegrid li')].map((li) => {
+        const b = li.getBoundingClientRect(), before = getComputedStyle(li, '::before').content;
+        return { cls: li.className, w: Math.round(b.width), h: Math.round(b.height), before, label: li.getAttribute('aria-label'), cur: li.getAttribute('aria-current'), over: li.scrollWidth > li.clientWidth + 1 };
+      }));
+      t.equal(grid.map((g) => g.cls), ['won', 'played', 'next', '', '', ''], 'won, played, next, unplayed classes set');
+      t.equal(grid.map((g) => g.label), ['Soak: won', 'Derby: played', 'Raid: next', 'Tower: unplayed', 'Tubs: unplayed', 'Coaster: unplayed'], 'accessible per-item labels synced');
+      t.expect(/✓/.test(grid[0].before), 'won carries check glyph: ' + grid[0].before);
+      t.expect(/○/.test(grid[1].before), 'played carries hollow dot glyph: ' + grid[1].before);
+      t.expect(/▸/.test(grid[2].before), 'next carries solid triangle glyph: ' + grid[2].before);
+      t.expect(grid.every((g) => !g.over), 'no mode chip overflows its box: ' + JSON.stringify(grid));
+      if (t.viewport === 'mobile') {
+        t.expect(grid.every((g) => g.w >= 17 && g.h >= 17), 'portrait mode pips enlarged to >= 17px: ' + JSON.stringify(grid.map((g) => [g.w, g.h])));
+      }
+      await shot(t, 'w5-s5-03-modegrid-open');
+
+      // Active mode state marker + aria-current="true" (step past the 0.7 s mode-start light show so arrowRamp blinks at 3 Hz)
+      await t.game('act', 'mode', 3);   // Tower Climb active (blinking arrowRamp in full motion!)
+      await t.game('step', 100);
+      grid = await t.page.evaluate(() => [...document.querySelectorAll('#modegrid li')].map((li) => ({
+        cls: li.className, before: getComputedStyle(li, '::before').content, label: li.getAttribute('aria-label'), cur: li.getAttribute('aria-current'),
+      })));
+      t.equal([grid[3].cls, grid[3].label, grid[3].cur], ['on', 'Tower: active', 'true'], 'active mode marked on with aria-current="true"');
+      t.expect(/◉|●/.test(grid[3].before), 'active mode carries non-color-only badge glyph: ' + grid[3].before);
+      await shot(t, 'w5-s5-03-modegrid-active');
+      await t.checkLayout();
+
+      // 2. litRim in 3D uses NormalBlending and stays steady (zero 3 Hz strobe) while blinking target arrowRamp cycles
+      t.equal((await t.state()).view, '3d', '3D view active');
+      t.equal(await t.game('rimInfo'), { blending: 'normal' }, '3D litRim uses NormalBlending (not AdditiveBlending)');
+      const rimSamples = [], lampSamples = [];
+      for (const ms of [0, 80, 160, 240, 320, 400]) {
+        await t.game('act', 'clock', ms);
+        await t.game('step', 0);
+        rimSamples.push(await t.game('rimLevel', 'arrowRamp'));
+        lampSamples.push(await t.game('act', 'lampLevel', 'arrowRamp'));
+      }
+      await t.game('act', 'clock', null);
+      t.expect(rimSamples.every((v) => v > 0.9), 'litRim stays steady on blinking active arrowRamp across all timestamps: ' + JSON.stringify(rimSamples));
+      t.expect(Math.max(...lampSamples) > Math.min(...lampSamples) * 1.5, 'while the underlying arrowRamp lamp still blinks in full motion: ' + JSON.stringify(lampSamples.map((v) => +v.toFixed(2))));
+      t.equal(await t.game('rimLevel', 'bonus5x'), 0, 'unlit bonus5x has zero rim');
+
+      // 3. CSS includes @media (prefers-contrast: more) and @media (forced-colors: active) rules strengthening borders & focus outlines
+      const mediaFound = await t.page.evaluate(() => {
+        const texts = [];
+        for (const sheet of document.styleSheets) {
+          try { for (const r of sheet.cssRules) if (r.conditionText) texts.push(r.conditionText); } catch { /* ignore */ }
+        }
+        return {
+          moreContrast: texts.some((c) => /prefers-contrast:\s*more/.test(c)),
+          forcedColors: texts.some((c) => /forced-colors:\s*active/.test(c)),
+        };
+      });
+      t.equal(mediaFound, { moreContrast: true, forcedColors: true }, 'stylesheet defines both prefers-contrast:more and forced-colors:active media rules');
+      await t.game('applySettings', { litRim: false });
     },
   },
 ];

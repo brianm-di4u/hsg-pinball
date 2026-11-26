@@ -178,14 +178,14 @@ export class DMD {
     }
     if (this.still || age > 1000) { const lines = DMD.wrap(c.sub || '', 11); lines.slice(0, 2).forEach((l, i) => this.text(l, 60, 3 + i * 9, 1, 3)); }
     else this.text('THE VAPORS', 60, 7, 1, 2);
-    this.text(c.text === 'THE VAPORS' ? 'MYSTERY' : '', 60, 23, 1, 1);
+    this.text(c.text === 'THE VAPORS' ? 'MYSTERY' : '', 60, 23, 1, 2);
   }
   derby(c, age) {
     const h = (c.anim && c.anim.horses) || [0, 0, 0, 0];
     const names = ['YOU', 'POP', 'MSV', 'RED'];
     for (let i = 0; i < 4; i++) {
       const y = 1 + i * 8;
-      this.text(names[i], 0, y, 1, i === 0 ? 3 : 1);
+      this.text(names[i], 0, y, 1, i === 0 ? 3 : 2);
       const len = Math.round((h[i] / 100) * 100);
       for (let x = 0; x < 100; x += 4) this.px(22 + x, y + 6, 1);
       const rows = HORSE[this.still ? 0 : Math.floor(age / 120 + i) % 2], x0 = Math.max(18, 22 + len - 6);   // its nose at its place on the track
@@ -195,8 +195,10 @@ export class DMD {
   }
 }
 
+// W5-S5-03: level-2 amber lifted from #b45a12 (4.21:1) to #d47b1e (6.35:1 solid on #0c0704) for WCAG AA compliance
+export const DMD_COLORS = ['#1b0f06', '#5a2a08', '#d47b1e', '#ffa63a'];
 /** Paint the buffer as glowing dots on a 2D canvas. */
-export function paintDMD(ctx, dmd, w, h, colors = ['#1b0f06', '#5a2a08', '#b45a12', '#ffa63a']) {
+export function paintDMD(ctx, dmd, w, h, colors = DMD_COLORS) {
   const sx = w / DW, sy = h / DH, r = Math.min(sx, sy) * 0.42;
   ctx.fillStyle = '#0c0704';
   ctx.fillRect(0, 0, w, h);

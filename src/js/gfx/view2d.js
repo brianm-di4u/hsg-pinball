@@ -128,7 +128,8 @@ export function createView2D(canvas, T, lamps) {
         ctx.fillStyle = v > 0.05 ? l.color : '#3a3442';
         if (v > 0.5) { ctx.shadowColor = l.color; ctx.shadowBlur = 10 * s; }
         shape(ctx, l.shape, l.size * s);
-        if (opts.rim && v > RIM_LIT) { ctx.globalAlpha = 1; ctx.lineWidth = Math.max(1.5, 2 * s); ctx.strokeStyle = '#ffffff'; ctx.shadowBlur = 0; ctx.stroke(); }   // S2-10: a lit insert gets a white rim too
+        const rv = opts.rimOn ? (opts.rimOn[l.name] || 0) : v;
+        if (opts.rim && rv > RIM_LIT) { ctx.globalAlpha = 1; ctx.lineWidth = Math.max(1.5, 2 * s); ctx.strokeStyle = '#ffffff'; ctx.shadowBlur = 0; ctx.stroke(); }   // S2-10 / W5-S5-03: steady white rim on active/lit inserts
         ctx.restore();
       }
       ctx.shadowBlur = 0;
