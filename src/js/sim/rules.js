@@ -124,7 +124,7 @@ function ballInShotFlight(G) {
   });
 }
 export const EB_CAP = 2;   // extra balls a game can pay out, from the Fifth Season meter, the Vapors reel and the mode count together (S3-06: there was no limit)
-export const LOCK_RAMPS = [1, 2, 3];   // progressive ramps to light Lock 1, 2, 3 (W1-S2-01): 1+2+3 = 6 total instead of 9 non-bankable
+export const LOCK_RAMPS = [1, 1, 1];   // ramps to light Lock 1, 2, 3: each ramp lights a lock, banked up to 3 (W2-B22 retune, ruling 30; W1-S2-01's 1/2/3 left the Arlington at 10% of games, 1/1/1 is 17%)
 export const rampsForLock = (f) => LOCK_RAMPS[Math.min(LOCK_RAMPS.length - 1, (f.locks || 0) + (f.locksLit || 0))];
 const ebOpen = (G) => G.player.eb < EB_CAP;
 export const SPRINGS = ['DISPLAY SPRING', 'SPRING NO. 46', 'HOT WATER CASCADE'];

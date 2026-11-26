@@ -225,7 +225,7 @@ export const tests = [
     name: 'W2-S2-10 a ramp that lights a lock runs a light from the tower to the lock arrow, once, in 0.7 s; nothing else does, and not under reduced motion',
     node: true,
     async run(t) {
-      // W1-S2-01 progressive 1/2/3 stackable locks: ramp 1 lights lock 1, ramp 2 does not light lock 2, ramp 3 lights lock 2, ramps 4-5 do not, ramp 6 lights lock 3
+      // stackable locks, one ramp each since W2-B22 (ruling 30; W1-S2-01's ladder was 1/2/3): ramps 1, 2 and 3 light locks 1, 2 and 3, later ramps none
       let G = game();
       hit(G, 'rampMade'); tick(G);
       t.equal([G.f.locksLit, G.f.lockLit], [1, true], 'first ramp lights lock 1');
@@ -245,10 +245,10 @@ export const tests = [
       t.expect(best.every((v) => v > 0.9) && when.every((v, i) => !i || v > when[i - 1]), 'each dot lights in turn: ' + when);
       t.expect(tower > 0 && lock > tower + 30, 'from the tower insert (' + tower + ') to the lock arrow (' + lock + ')');
       hit(G, 'rampMade'); tick(G);
-      t.equal([G.f.locksLit, chaseStates(G)], [1, null], 'second ramp (1 of 2 for lock 2): no lock, no chase');
-      ramp(G, 4);   // ramp 3 lights lock 2, ramp 6 lights lock 3; let chase expire
+      t.expect(G.f.locksLit === 2 && chaseStates(G) !== null, 'second ramp lights lock 2, with its own chase');
+      ramp(G, 1);   // ramp 3 lights lock 3; let the chase expire
       for (let i = 0; i < 120; i++) tick(G);
-      t.equal(G.f.locksLit, 3, 'six ramps bank all three locks');
+      t.equal(G.f.locksLit, 3, 'three ramps bank all three locks');
       ramp(G, 3);
       t.expect(chaseStates(G) === null && G.f.locksLit === 3, 'three more ramps with all three locks already banked: none');
       const path = chasePath(L), at = (q) => { const l = L.find((w) => w.name === q); return [l.x, l.y]; };

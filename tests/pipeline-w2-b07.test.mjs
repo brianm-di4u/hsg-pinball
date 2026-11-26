@@ -139,31 +139,27 @@ export const tests = [
   },
   // ---------------------------------------------------------------------------------------------- W1-S2-01
   {
-    name: 'W1-S2-01 progressive 1/2/3 ramp lock qualification, stackable locksLit (max 3 - locks), Mystery banking, lamp display, and Tower-scaled Arlington jackpot',
+    name: 'W1-S2-01 ramp lock qualification (one ramp a lock since the W2-B22 retune, was 1/2/3), stackable locksLit (max 3 - locks), Mystery banking, lamp display, and Tower-scaled Arlington jackpot',
     node: true,
     async run(t) {
-      t.equal(LOCK_RAMPS, [1, 2, 3], 'progressive 1/2/3 ramps per lock');
+      // W2-B22 (ruling 30) retuned the ladder from W1-S2-01's 1/2/3 to 1/1/1: each ramp lights a lock (Arlington reach 10% -> 17% in balance --check)
+      t.equal(LOCK_RAMPS, [1, 1, 1], 'one ramp per lock (W2-B22 retune of the 1/2/3 ladder)');
       const G = inPlay(201);
       // Ramp 1 -> Lock 1 lit
       hit(G, 'rampMade', { t: 'roll' });
       t.equal([G.f.locksLit, G.f.lockLit, G.f.towerLevel], [1, true, 0], '1st ramp lights Lock 1');
-      // Ramp 2 -> 1 of 2 toward Lock 2
+      // Ramp 2 -> Lock 2 banked
       hit(G, 'rampMade', { t: 'roll' });
-      t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [1, 1, 0], '2nd ramp builds toward Lock 2');
-      // Ramp 3 -> Lock 2 banked + Tower Level 1
-      hit(G, 'rampMade', { t: 'roll' });
-      t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [2, 0, 1], '3rd ramp banks Lock 2 and raises Tower Level 1');
+      t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [2, 0, 0], '2nd ramp banks Lock 2');
       // Lamps reflect both banked locks
       const lamps = lampStates(G, L, 0, true);
       t.equal([lamps.lockLamp0, lamps.lockLamp1, lamps.lockLamp2], [CALM.next, CALM.next, 0], 'two banked locks show on lockLamp0 and lockLamp1');
-      // Ramps 4 & 5 -> 2 of 3 toward Lock 3; Ramp 6 -> Lock 3 banked + Tower Level 2
-      hit(G, 'rampMade', { t: 'roll' }); hit(G, 'rampMade', { t: 'roll' });
-      t.equal(G.f.locksLit, 2, 'ramps 4-5 build toward Lock 3');
+      // Ramp 3 -> Lock 3 banked + Tower Level 1
       hit(G, 'rampMade', { t: 'roll' });
-      t.equal([G.f.locksLit, G.f.towerLevel], [3, 2], '6th ramp banks Lock 3 and raises Tower Level 2');
-      // Excess ramps cap at 3 - locks
-      hit(G, 'rampMade', { t: 'roll' }); hit(G, 'rampMade', { t: 'roll' });
-      t.equal(G.f.locksLit, 3, 'locksLit capped at 3 - locks');
+      t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [3, 0, 1], '3rd ramp banks Lock 3 and raises Tower Level 1');
+      // Excess ramps cap at 3 - locks, and build nothing toward a fourth
+      hit(G, 'rampMade', { t: 'roll' }); hit(G, 'rampMade', { t: 'roll' }); hit(G, 'rampMade', { t: 'roll' });
+      t.equal([G.f.locksLit, G.f.lockRamps, G.f.towerLevel], [3, 0, 2], 'locksLit capped at 3 - locks; the 6th ramp raises Tower Level 2');
 
       // Lock all 3 banked balls in succession without needing extra ramps between them
       sink(G, 'lock');
