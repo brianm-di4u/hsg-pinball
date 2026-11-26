@@ -304,7 +304,19 @@ body.closeup .table { width: 100vw; }
 .toast span { color: var(--text); font-weight: 700; }
 body:not(.reduced) .toast { animation: toast-in 0.35s ease-out; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, -10px); } to { opacity: 1; transform: translate(-50%, 0); } }
-@media (max-aspect-ratio: 4 / 5) { .toast { top: calc(152px + var(--sat)); } }   /* phone portrait: below the display, so a callout is never covered */
+/* W2-S4-05: on a desktop and a phone in landscape the toast is in the side column (main.js dockToast), over the key hints or the mode list, never on the table */
+.info { position: relative; }
+.info > .toast { position: absolute; z-index: 4; top: auto; bottom: 0; left: 0; right: 0; transform: none; max-width: none; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 12px; background: #16132a; }
+.info:has(> .toast:not([hidden])) .controls-hint { visibility: hidden; }   /* the key hints step aside while it shows; they come back with it gone */
+body:not(.reduced) .info > .toast { animation: toast-dock-in 0.35s ease-out; }
+@keyframes toast-dock-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+/* phone portrait: one line under the display, so a callout or the arch is never covered; a long name ends in an ellipsis */
+@media (max-aspect-ratio: 4 / 5) {
+  .toast { top: calc(152px + 40px * (var(--text-scale) - 1) + var(--sat)); left: calc(10px + var(--sal)); right: calc(10px + var(--sar)); transform: none; max-width: none; padding: 3px 10px; gap: 8px; border-width: 1px; border-radius: 8px; font-size: 0.82em; white-space: nowrap; overflow: hidden; }
+  .toast span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  body:not(.reduced) .toast { animation: toast-strip-in 0.35s ease-out; }
+}
+@keyframes toast-strip-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 
 /* ---------------------------------------------------------------- first-game tips (S2-01) */
 .goal-line { margin: 0 0 10px; color: var(--cream); }

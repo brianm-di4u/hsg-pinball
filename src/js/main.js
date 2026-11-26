@@ -171,7 +171,7 @@ function resize() {
   view2d.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2));
   sizeDMD();
   FIT.forEach(fitLine);
-  dockCoach();
+  dockCoach(); dockToast();
 }
 window.addEventListener('resize', resize);
 
@@ -467,20 +467,40 @@ function mixState() {
 }
 
 // ------------------------------------------------------------------------------------------------- records and goals
-const toastQ = []; let toastTimer = 0;
+// W2-S4-05: a goal reached in play is saved at once, but its toast, cue and spoken line wait for the ball to be over: no ball loose on the
+// table (the bonus count, a ball waiting in the shooter lane, game over) and no dialog open (a toast a dialog interrupts shows again after
+// it). On a phone in portrait it is a line under the display, or under the first-game tip while one shows. The game-over card lists the
+// game's goals, so a toast still waiting then is dropped. On a desktop and a phone in landscape the toast lives in the side column, off the table (dockToast).
+const toastQ = []; let toastTimer = 0, toastNow = null;
+const toastEl = $('#toast');
+const ballOver = () => demo || G.scene !== 'game' || G.w.balls.every((b) => b.x > 480 && b.y < 150);
+const toastHeld = () => !!screens.current || !ballOver();
 function pumpToast() {
-  const el = $('#toast'), id = toastQ.shift();
-  if (!id) { el.hidden = true; toastTimer = 0; return; }
-  const g = goalById(id);
-  el.innerHTML = '<b>Goal reached</b><span></span>'; el.lastChild.textContent = g.name; el.hidden = false;
+  clearTimeout(toastTimer); toastTimer = 0; toastNow = null;
+  if (!toastQ.length || toastHeld()) { toastEl.hidden = true; return; }   // toastFrame shows it once nothing holds it
+  const id = toastNow = toastQ.shift(), g = goalById(id);
+  toastEl.innerHTML = '<b>Goal reached</b><span></span>'; toastEl.lastChild.textContent = g.name; toastEl.hidden = false;
   sfx('achieve'); announce('Goal reached: ' + g.name + '. ' + g.text);
   toastTimer = setTimeout(pumpToast, 3400);
+}
+function toastFrame() {
+  if (toastNow && screens.current) { toastQ.unshift(toastNow); pumpToast(); return; }   // a dialog came over it: it waits, and shows whole again after
+  if (!toastNow && toastQ.length && !toastHeld()) pumpToast();
+  if (!toastNow) return;
+  const top = touchChip() && !coachEl.hidden ? Math.round(coachEl.getBoundingClientRect().bottom + 6) + 'px' : '';   // portrait: under the tip, not over it
+  if (toastEl.style.top !== top) toastEl.style.top = top;
+}
+function dropToasts() { toastQ.length = 0; pumpToast(); }
+// on a desktop and a phone in landscape the toast sits in the side column, over the key hints (or the mode list), never on the table
+function dockToast() {
+  const home = touchChip() ? document.body : $('#side .info');
+  if (toastEl.parentNode !== home) home.appendChild(toastEl);
 }
 function earn(ids) {
   const st = app.stats, when = todayKey();
   for (const id of ids) { st.earned[id] = when; (G.earnedNow ||= []).push(id); toastQ.push(id); }
   saveStats(st);
-  if (!toastTimer) pumpToast();
+  if (!toastNow) pumpToast();
 }
 // goals the game in progress has just earned (the totals so far are the saved ones plus this game's tally); not in practice
 function checkGoals() {
@@ -506,7 +526,7 @@ function recordGame(c) {
   saveStats(st);
   const rank = rankOf(st.score);
   const res = { score: c.score, matched: !!c.won, diff, newBest: prevBest > 0 && c.score > prevBest, best: st.best[diff], rank, rankUp: rank.i > before.i, daily, earned: [...(G.earnedNow || []), ...ids] };
-  if (ids.length && !toastTimer) pumpToast();
+  if (ids.length && !toastNow) pumpToast();
   return res;
 }
 
@@ -520,6 +540,7 @@ function gameOverFlow(c) {
   const res = recordGame(c);
   overTimer = setTimeout(() => {
     overTimer = 0;
+    dropToasts();   // the card lists every goal the game earned
     // a practice game (an endless ball save) is not ranked: no entry on the table, and the game-over card says so
     if (!G.settings.practice && qualifies(c.score, loadScores(c.balls, c.difficulty))) screens.entry(c.score, (ini) => { const i = addScore(ini, c.score, c.difficulty, c.balls); screens.scores('over', i, c.balls, c.difficulty); }, res);
     else screens.over(c.score, c.match, c.won, res, G.settings.practice, did);
@@ -711,6 +732,7 @@ function frame(ts) {
   setCharge(G.w.plunger.pull / G.w.plunger.maxPull, running && !demo && G.scene === 'game' && G.w.plunger.holding);
   if (frameNo % 20 === 0) mixState();
   coachFrame();
+  toastFrame();
   // a resting demo keeps its last picture: the view is drawn once when it starts to rest (and again after a swap of view)
   const still = resting && restView === view;
   if (resting) restView = view; else restView = null;
@@ -816,6 +838,7 @@ window.__game = {
   viewScreen(x, y, h = 0) { return view.toScreen(x, y, h); },
   viewScale(x, y) { const a = view.toScreen(x, y), b = view.toScreen(x + 100, y); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 100; },
   coach() { return { active: coach.active, step: coach.step, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen }; },
+  toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode !== document.body }; },   // tests: the goal toast (W2-S4-05)
   setToday(d) { setToday(d); if (screens.current === 'title') screens.title(); return todayKey(); },
   startDaily() { app.startDaily(); return G.daily; },
   audioList() { return audioList(); },

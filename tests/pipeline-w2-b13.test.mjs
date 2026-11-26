@@ -8,6 +8,7 @@ import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, MODES } from '../src/js/sim/rules.js';
 import { buildLamps, lampStates, IDLE_ARROW, CALM } from '../src/js/sim/lamps.js';
+import { NAME_FLASH } from '../src/js/gfx/view3d.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TAG = process.env.B13_TAG || 'after';
@@ -30,6 +31,15 @@ const run = (G, secs) => { for (let i = 0; i < Math.round(secs * 120); i++) tick
 const TIMES = Array.from({ length: 480 }, (_, i) => i / 120);
 const least = (G, n, reduced = false) => Math.min(...TIMES.map((tt) => lampStates(G, L, tt, reduced)[n]));
 const peak = (G, n, reduced = false) => Math.max(...TIMES.map((tt) => lampStates(G, L, tt, reduced)[n]));
+
+// boxes [x0, y0, x1, y1] in CSS px: do they overlap (by more than a pixel)?
+const meets = (a, b) => !!a && !!b && a[0] < b[2] - 1 && b[0] < a[2] - 1 && a[1] < b[3] - 1 && b[1] < a[3] - 1;
+const boxOf = (t, sel) => t.page.evaluate((q) => { const n = document.querySelector(q); if (!n || n.hidden) return null; const r = n.getBoundingClientRect(); return r.width && r.height ? [r.left, r.top, r.right, r.bottom] : null; }, sel);
+// a fresh profile (no goal earned yet), in a game held still
+async function freshGame(t) {
+  await t.page.evaluate(() => localStorage.removeItem('hsg-pinball:stats')); await t.reload();
+  await still(t);
+}
 
 // a game in the page held still, its ball waiting in the shooter lane (a loose one would drain), the opening over
 async function still(t, seed = 5) {
@@ -153,6 +163,101 @@ export const tests = [
       t.expect(m.art.tower === 1 && Math.abs(m.opacity.tower - 0.3) < 0.005, 'under reduced motion the Tower Climb painting is at 0.30 at once: ' + JSON.stringify({ a: m.art.tower, opacity: m.opacity.tower }));
       await t.game('act', 'clock', null);
       await t.game('applySettings', { motion: 'full' });
+    },
+  },
+  // ------------------------------------------------------------------------------------------------------ W2-S4-05
+  {
+    name: 'W2-S4-05 a goal reached in a rally is saved at once and its toast waits for the ball to be over; a dialog holds it, and it shows whole after',
+    async run(t) {
+      await freshGame(t);
+      await t.game('act', 'placeBall', 250, 500, 0, 0);   // a ball loose in play
+      await t.game('setState', { player: { skillShots: 1 } }); await t.game('step', 1); await t.waitFrames(4);
+      let s = await t.game('toast');
+      t.expect(!s.shown && s.waiting.includes('skill'), 'mid-rally the toast waits: ' + JSON.stringify(s));
+      t.equal(Object.keys((await t.game('progress')).stats.earned), ['skill'], 'the goal is saved the moment it is reached');
+      t.expect(!(await t.state()).audio.played.includes('achieve'), 'and its cue waits with it');
+      await t.game('act', 'placeBall', 500, 100, 0, 0); await t.waitFrames(4);   // the ball back in the shooter lane: the ball is over
+      s = await t.game('toast');
+      t.expect(s.shown && s.goal === 'skill' && !s.waiting.length, 'with the ball over the toast shows: ' + JSON.stringify(s));
+      t.expect((await t.state()).audio.played.includes('achieve'), 'with its cue');
+      await t.game('scene', 'pause'); await t.waitFrames(4);
+      s = await t.game('toast');
+      t.expect(!s.shown && s.waiting[0] === 'skill', 'a dialog over it holds it: ' + JSON.stringify(s));
+      await t.page.click('#b-settings'); await t.waitFrames(4);
+      t.expect(!(await t.game('toast')).shown, 'Settings too');
+      await t.page.click('#b-back'); await t.page.click('#b-resume'); await t.waitFrames(4);
+      s = await t.game('toast');
+      t.expect(s.shown && s.goal === 'skill', 'closed, it shows again, whole: ' + JSON.stringify(s));
+    },
+  },
+  {
+    name: 'W2-S4-05 the toast keeps off the table, the display, the score and the buttons: in the side column on a desktop and a phone in landscape, one line under the display in portrait',
+    async run(t) {
+      await freshGame(t);
+      await t.game('act', 'mode', MODE.derby); await t.game('step', 1);   // a mode running: the callout banner is up on the table
+      await t.game('setState', { player: { skillShots: 1 } }); await t.game('step', 1);
+      await t.page.waitForFunction(() => window.__game.toast().shown);
+      await t.waitForAnimations();
+      const check = async (where) => {
+        const s = await t.game('toast'), toast = await boxOf(t, '#toast');
+        const keep = { table: await boxOf(t, '#table'), display: await boxOf(t, '.dmd-frame'), score: await boxOf(t, '#score'), buttons: await boxOf(t, '.buttons'), callout: await boxOf(t, '#callout'), tip: await boxOf(t, '#coach') };
+        const portrait = t.page.viewportSize().width < t.page.viewportSize().height;
+        if (portrait) {
+          delete keep.table; delete keep.buttons;   // in portrait the header sits over the top of the table, as the display does
+          const line = await t.page.evaluate(() => parseFloat(getComputedStyle(document.getElementById('toast')).fontSize));
+          t.expect(!s.docked && toast[3] - toast[1] <= 2.2 * line, where + ': one line, ' + (toast[3] - toast[1]).toFixed(0) + ' px tall');
+          t.expect(toast[0] >= 0 && toast[2] <= t.page.viewportSize().width, where + ': inside the window');
+        } else {
+          const side = await boxOf(t, '#side');
+          t.expect(s.docked && toast[0] >= side[0] - 1 && toast[2] <= side[2] + 1 && toast[1] >= side[1] - 1 && toast[3] <= side[3] + 1, where + ': in the side column: ' + JSON.stringify({ toast, side }));
+        }
+        for (const [k, b] of Object.entries(keep)) t.expect(!meets(toast, b), where + ': clear of the ' + k + ': ' + JSON.stringify({ toast, [k]: b }));
+      };
+      await check(t.viewport);
+      await shot(t, 'toast-mode');
+      if (t.viewport === 'mobile') {
+        await t.page.setViewportSize({ width: 844, height: 390 }); await t.waitFrames(6); await t.waitForAnimations();
+        await check('phone landscape');
+        await shot(t, 'toast-landscape');
+        await t.page.setViewportSize({ width: 390, height: 844 }); await t.waitFrames(6);
+        t.expect(!(await t.game('toast')).docked, 'and back in portrait it is the header line again');
+      }
+    },
+  },
+  {
+    name: 'W2-S4-05 during the first-game tips a goal toast still shows, beside the tip and never over it',
+    async run(t) {
+      await t.page.evaluate(() => ['settings', 'stats'].forEach((k) => localStorage.removeItem('hsg-pinball:' + k))); await t.reload(); await t.waitIdle(30000);
+      await t.game('newGame', { balls: 3, seed: 7 }); await t.game('pause'); await t.game('step', 40);
+      await t.page.waitForFunction(() => window.__game.coach().shown, null, { timeout: 6000 });
+      await t.game('setState', { player: { skillShots: 1 } }); await t.game('step', 1);
+      await t.page.waitForFunction(() => window.__game.toast().shown, null, { timeout: 6000 });
+      await t.waitForAnimations();
+      const toast = await boxOf(t, '#toast'), tip = await boxOf(t, '#coach');
+      t.expect(!!tip && !meets(toast, tip), 'the toast and the tip do not overlap: ' + JSON.stringify({ toast, tip }));
+      await shot(t, 'toast-tip');
+    },
+  },
+  {
+    name: 'W2-S4-05 a bathhouse name is as wide as its word, held 0.55 s, and keeps off the Arlington, its lock and Reserve Street for every house',
+    async run(t) {
+      t.equal(NAME_FLASH.holdS, 0.55, 'held 0.55 s (0.9 before)');
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      const N = NAME_FLASH, at = (ms) => t.page.evaluate((m) => { const g = window.__game; g.act('clock', m); g.step(0); return g.nameInfo(); }, ms);
+      let clock = 800000;
+      for (const b of BATHHOUSES) {
+        await t.page.evaluate(([h, c]) => { const g = window.__game; g.act('clock', c); g.act('placeBall', 300, 400, 0, 0); g.act('switch', 'bh' + h); g.step(2); }, [b, clock]);
+        const n = await at(clock + 1000 * (N.inS + N.holdS - 0.03));
+        t.expect(n.visible && n.name === b.toUpperCase() && n.opacity > 0.99, b + ': its name at full to the end of its hold: ' + JSON.stringify({ name: n.name, opacity: n.opacity }));
+        for (const [k, box] of Object.entries(n.clear)) t.expect(!meets(n.rect, box), b + ': clear of the ' + k + ': ' + JSON.stringify({ name: n.rect.map(Math.round), [k]: box && box.map(Math.round) }));
+        t.expect(n.width / n.height < 0.9 * b.length + 1.2, b + ': as wide as its name, ' + (n.width / n.height).toFixed(2) + ' to 1 (4 to 1 for every name before)');
+        if (b === 'Hale') t.expect(n.width / n.height < 3.2, 'a short name is a short plaque: ' + (n.width / n.height).toFixed(2));
+        const gone = await at(clock + 1000 * (N.inS + N.holdS + N.outS + 0.02));
+        t.expect(!gone.visible, b + ': gone after its fade');
+        clock += 5000;
+      }
+      await t.game('act', 'clock', null);
     },
   },
   {

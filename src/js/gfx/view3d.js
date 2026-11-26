@@ -93,9 +93,13 @@ export const AMBIENT = {
   steam: { cold: 0.05, hot: 0.095, boil: 0.11, countCold: 0.55 },   // opacity at 100 F, at 143 F and while boiling; the share of the particles shown at 100 F (all of them when hot)
 };
 
-// The bathhouse name that floats above the bank when a target is hit (S4-11): the painted plates are a few pixels tall on a
+// The bathhouse name that floats by the bank when a target is hit (S4-11): the painted plates are a few pixels tall on a
 // phone, so the hit says which house it was in type that can be read. Seconds in, held and out; the type's height on screen.
-export const NAME_FLASH = { inS: 0.08, holdS: 0.9, outS: 0.4, px: 15, lift: 105, rise: 14 };
+// W2-S4-05 (CD-WF0-11): the plaque is as wide as its name and `pad` px each side of it (it was a 4:1 plaque for every name), it is held
+// 0.55 s (0.9), and it keeps off the Arlington, its lock and Reserve Street: a left-bank name stands above its bank at table y `at.L`, its
+// right edge `clear` mm left of the middle; a right-bank name lies under its bank at `at.R`, below Reserve Street's arrow, its left edge
+// `clear` mm right of the middle. Inside the field (`edge`, mm) where it fits; the clearance of the middle wins where it does not.
+export const NAME_FLASH = { inS: 0.08, holdS: 0.55, outS: 0.4, px: 15, lift: 30, rise: 14, pad: 34, clear: 50, at: { L: 735, R: 600 }, edge: [14, 472] };
 
 // Mode art (S4-02): the game's own paintings fade into the lower playfield for the length of a mode (a feathered square,
 // drawn under the lettering and the lamps), the Mountain Tower grows with its level and the Arlington's windows light one
@@ -908,15 +912,15 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
 
   // the bathhouse name flash: one sprite, its picture swapped for the house that was hit
   const nameTex = {};
+  const nameFont = '800 84px Futura, "Century Gothic", "Trebuchet MS", sans-serif';
   const nameTexture = (name) => nameTex[name] || (nameTex[name] = (() => {
-    const c = document.createElement('canvas'); c.width = 512; c.height = 128; const g = c.getContext('2d');
-    g.fillStyle = 'rgba(10,8,18,0.86)'; g.beginPath(); g.roundRect ? g.roundRect(6, 6, 500, 116, 26) : g.rect(6, 6, 500, 116); g.fill();
+    const c = document.createElement('canvas'), g = c.getContext('2d'); g.font = nameFont;
+    c.width = Math.ceil(g.measureText(name).width) + 2 * NAME_FLASH.pad + 12; c.height = 128;   // as wide as the name (W2-S4-05)
+    g.fillStyle = 'rgba(10,8,18,0.86)'; g.beginPath(); g.roundRect ? g.roundRect(6, 6, c.width - 12, 116, 26) : g.rect(6, 6, c.width - 12, 116); g.fill();
     g.lineWidth = 6; g.strokeStyle = '#d4af37'; g.stroke();
-    g.fillStyle = '#fff3cf'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    let size = 84; g.font = '800 ' + size + 'px Futura, "Century Gothic", "Trebuchet MS", sans-serif';
-    while (g.measureText(name).width > 440 && size > 30) { size -= 4; g.font = '800 ' + size + 'px Futura, "Century Gothic", "Trebuchet MS", sans-serif'; }
-    g.fillText(name, 256, 68);
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+    g.fillStyle = '#fff3cf'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = nameFont;
+    g.fillText(name, c.width / 2, 68);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.userData.aspect = c.width / c.height; return t;
   })());
   const nameSprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false }));
   nameSprite.renderOrder = 6; nameSprite.visible = false; scene.add(nameSprite);
@@ -929,9 +933,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const sg = T.segs[tg.seg], mx = (sg.ax + sg.bx) / 2, my = (sg.ay + sg.by) / 2;
     const house = e.name.slice(2).toUpperCase();
     if (house !== nameShown) { nameShown = house; nameSprite.material.map = nameTexture(house); nameSprite.material.needsUpdate = true; }
-    const hmm = Math.max(34, N.px / Math.max(0.2, cssPerMm(mx, my, w)) / 0.55);   // tall enough that the type is N.px CSS pixels high
-    nameSprite.scale.set(hmm * 4, hmm, 1);
-    P(mx, my + 20, N.lift + (reduced ? 0 : N.rise * Math.min(1, age / 0.5)), nameSprite.position);
+    const hmm = Math.max(34, N.px / Math.max(0.2, cssPerMm(mx, my, w)) / 0.55), hw = hmm * nameSprite.material.map.userData.aspect / 2;   // tall enough that the type is N.px CSS pixels high
+    nameSprite.scale.set(hw * 2, hmm, 1);
+    const right = mx > CX, x = Math.max(N.edge[0] + hw, Math.min(N.edge[1] - hw, mx));
+    P(right ? Math.max(x, CX + N.clear + hw) : Math.min(x, CX - N.clear - hw), right ? N.at.R : N.at.L, N.lift + (reduced ? 0 : N.rise * Math.min(1, age / 0.5)), nameSprite.position);
     nameSprite.material.opacity = Math.max(0, Math.min(1, a)); nameSprite.visible = true;
   }
 
@@ -1057,7 +1062,18 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])) }; },
     /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, and the lowest point of it. */
     bumperInfo() { scene.updateMatrixWorld(); return bumperObjs.map((b) => ({ toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y })); },
-    nameInfo() { return { visible: nameSprite.visible, name: nameShown, opacity: nameSprite.material.opacity, height: nameSprite.scale.y }; },
+    /** For tests: the bathhouse name showing, its size (mm), and where it and what it must keep off lie on the canvas (CSS px boxes [x0, y0, x1, y1]). */
+    nameInfo() {
+      camera.updateMatrixWorld(); scene.updateMatrixWorld();
+      const r = canvas.getBoundingClientRect(), box = (pts) => { const s = pts.map((v) => { const q = v.clone().project(camera); return [(q.x + 1) / 2 * r.width, (1 - q.y) / 2 * r.height]; }); return [Math.min(...s.map((q) => q[0])), Math.min(...s.map((q) => q[1])), Math.max(...s.map((q) => q[0])), Math.max(...s.map((q) => q[1]))]; };
+      const corners = (lo, hi) => { const out = []; for (const x of [lo.x, hi.x]) for (const y of [lo.y, hi.y]) for (const z of [lo.z, hi.z]) out.push(new THREE.Vector3(x, y, z)); return out; };
+      const inTable = (x0, y0, x1, y1, h = 2) => box(corners(P(x0, y1, 0), P(x1, y0, h)));
+      const R = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(nameSprite.scale.x / 2), U = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(nameSprite.scale.y / 2), c = nameSprite.position;
+      const arl = ar ? new THREE.Box3().setFromObject(ar) : null;
+      return { visible: nameSprite.visible, name: nameShown, opacity: nameSprite.material.opacity, height: nameSprite.scale.y, width: nameSprite.scale.x,
+        rect: box([c.clone().add(R).add(U), c.clone().add(R).sub(U), c.clone().sub(R).add(U), c.clone().sub(R).sub(U)]),
+        clear: { arlington: arl ? box(corners(arl.min, arl.max)) : null, lock: inTable(224, 600, 262, 662), reserve: inTable(383, 683, 428, 762) } };
+    },
     highlightInfo() { return { rims: ballPool.filter((B) => B.rim.visible).length, ghosts: ballPool.reduce((n, B) => n + B.ghosts.filter((g) => g.visible).length, 0), floorDark: pfDark.value }; },
     /** 'full' (default framing) or a close view {x, y, z, dist, pitch, yaw} in table mm and radians (review captures, attract). */
     /** The rendered (uploaded) brightness of a lamp's insert, for tests. */
