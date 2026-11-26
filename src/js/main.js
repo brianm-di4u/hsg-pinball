@@ -245,7 +245,8 @@ app.start = (resume = null, o = {}) => {
     G.cues.push({ t: G.t, k: 'dmd', text: 'BALL ' + G.player.ball, sub: fmt(G.player.score), ms: 1600, prio: 2, anim: null });
   }
   beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty);   // a practice game is not ranked, so it has nothing to beat (W1-P-N05: by balls and difficulty)
-  coach.stop();
+  coach.disarm();
+  coachLastBath = 0; coachLastLocks = 0; coachLastSpa = false; coachLastMode = false; coachOutlaneSeen = false;
   dmd.queue.length = 0; dmd.cur = null;   // a new game starts with a clean display
   screens.close();
   document.body.dataset.scene = 'game';
@@ -259,7 +260,7 @@ app.startDaily = () => app.start(null, { daily: true });
 // what the Records screen and the title show, read fresh from the saves
 app.progress = () => { const today = todayKey(), daily = loadDaily(today); return { stats: app.stats, rank: rankOf(app.stats.score), daily, today, streak: streakOf(daily.days, today) }; };
 app.resume = () => { resumeAudio(); paused = false; screens.close(); document.body.dataset.scene = demo ? 'title' : 'game'; lastNow = performance.now(); };
-app.quit = () => { resumeAudio(); paused = false; coach.stop(); screens.title(); startDemo(); };
+app.quit = () => { resumeAudio(); paused = false; coach.disarm(); screens.title(); startDemo(); };
 // the speaker button and the M key: silence everything for this visit (nothing in the saved settings changes)
 const muteBtn = $('#b-mute');
 app.toggleMute = () => {
@@ -361,7 +362,7 @@ const input = createInput(tableEl, {
       }
     }
     else if (a === 'plunge') { if (!down && src === 'blur') plungerCancel(G); else plunger(G, down); }
-    else if (down && a.startsWith('nudge')) { nudge(G, { nudgeL: 'left', nudgeR: 'right', nudgeU: 'up' }[a]); if (!reducedMotion()) effects.push({ k: 'shake', dir: a, t: now() }); }
+    else if (down && a.startsWith('nudge')) { coach.note('nudge'); nudge(G, { nudgeL: 'left', nudgeR: 'right', nudgeU: 'up' }[a]); if (!reducedMotion()) effects.push({ k: 'shake', dir: a, t: now() }); }
   },
 }, [$('#glass'), $('#side')]);
 // on-screen buttons
@@ -396,7 +397,7 @@ const screens = createScreens($('#screens'), app);
 // counts as seen. The line sits over the top of the table, never over the lane, the flippers or the HUD numbers.
 const coachEl = $('#coach'), coachSkip = $('#coach-skip');
 const coach = createCoach({
-  show(text, id) { $('#coach-text').textContent = text; coachEl.dataset.step = id; coachSkip.textContent = coach.kind === 'key' ? 'Skip tips (T)' : 'Skip tips'; $('#b-launch').classList.toggle('coached', id === 'plunge'); },
+  show(text, id) { $('#coach-text').textContent = text; coachEl.dataset.step = id; coachSkip.textContent = coach.kind === 'key' ? 'Skip tips (T)' : 'Skip tips'; $('#b-launch').classList.toggle('coached', id === 'plunge'); const vis = !paused && !screens.current; uiCache.coach = vis; coachEl.hidden = !vis; document.body.classList.toggle('coaching', vis); },
   hide() { coachEl.hidden = true; uiCache.coach = false; document.body.classList.remove('coaching'); $('#b-launch').classList.remove('coached'); },
   say(text) { announce(text); },
   done() { app.applySettings({ tipsSeen: true }); },
@@ -404,14 +405,25 @@ const coach = createCoach({
 coach.kind = app.touch ? 'touch' : 'key';
 coachSkip.addEventListener('click', () => { coach.skip(); tableEl.focus({ preventScroll: true }); });
 app.showTipsAgain = () => { app.applySettings({ tipsSeen: false }); };
-let coachLastBath = 0;
+let coachLastBath = 0, coachLastLocks = 0, coachLastSpa = false, coachLastMode = false, coachOutlaneSeen = false;
 function coachStep() { return coach.active && !paused && !screens.current ? coach.stepId : null; }
 function coachFrame() {
-  if (!coach.active && !app.settings.tipsSeen && !demo && !paused && G.scene === 'game' && !screens.current && launchReady(G)) { coachLastBath = G.f.bathHits; coach.start(G.t, G.player.ball); }
-  if (!coach.active) return;
-  if (demo) { coach.stop(); return; }
-  if (G.f.bathHits > coachLastBath) { coachLastBath = G.f.bathHits; coach.note('bathhouse'); }
-  if (G.mode) coach.note('vapors');
+  if (!coach.active && !coach.armed && !app.settings.tipsSeen && !demo && !paused && G.scene === 'game' && !screens.current && launchReady(G)) {
+    coachLastBath = G.f.bathHits; coachLastLocks = G.f.locks; coachLastSpa = G.f.spa.some(Boolean); coachLastMode = !!G.mode; coachOutlaneSeen = false;
+    coach.start(G.t, G.player.ball);
+  }
+  if (!coach.active && !coach.armed) return;
+  if (demo) { coach.disarm(); return; }
+  // W1-S4-03: contextual event triggers across the newcomer's first game (survive early ball saves & drains)
+  if (!coachLastSpa && G.f.spa.some(Boolean)) { coachLastSpa = true; coach.trigger('lane', G.t); }
+  if (G.f.bathHits > coachLastBath) { coachLastBath = G.f.bathHits; coach.note('bathhouse'); coach.trigger('row', G.t); }
+  if (G.mode && !coachLastMode) { coachLastMode = true; coach.note('vapors'); if (!coach.active) coach.trigger('mode', G.t); }
+  else if (!G.mode && coachLastMode) { coachLastMode = false; }
+  if (G.f.locks > coachLastLocks) { coachLastLocks = G.f.locks; coach.note('lock'); }
+  if (G.f.locksLit > 0) coach.trigger('lock', G.t);
+  if (!coachOutlaneSeen && G.w.balls.some((b) => !b.held && b.layer === LAYER.FIELD && b.y > 140 && b.y < 320 && (b.x < 75 || b.x > G.T.width - 75) && b.vy < -60)) {
+    coachOutlaneSeen = true; coach.trigger('nudge', G.t);
+  }
   coach.poll({ t: G.t, lane: G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150), balls: G.w.balls.length, ball: G.player.ball });
   const show = coach.active && !paused && !screens.current;
   if (show !== uiCache.coach) { uiCache.coach = show; coachEl.hidden = !show; document.body.classList.toggle('coaching', show); }
@@ -428,7 +440,7 @@ function paintKeyText() {
   const custom = customKeys(), k = (a) => keyName(KEYS[a][0]);
   hintEl.innerHTML = custom ? `<span><kbd>${k('flipL')}</kbd> <kbd>${k('flipR')}</kbd> flippers</span><span>hold <kbd>${k('plunge')}</kbd> plunge</span><span><kbd>${k('nudgeL')}</kbd> <kbd>${k('nudgeR')}</kbd> <kbd>${k('nudgeU')}</kbd> nudge · <kbd>Esc</kbd> pause</span>` : hintHTML;
   helpEl.textContent = custom ? `Pinball table. Keep the ball in play with the left and right flippers, hit targets to light bathhouses and start modes, and score as much as you can. Hold ${k('plunge')} or the Launch button to pull the plunger and release to fire. ${k('flipL')} and ${k('flipR')} flip; ${k('nudgeL')}, ${k('nudgeR')} and ${k('nudgeU')} nudge; Escape pauses. On a touch screen, tap the left or right half of the table to flip. Callouts, the ball number and your score at the end of each ball are announced.` : helpText;
-  setTipKeys(custom ? { plunge: k('plunge'), flip: `${k('flipL')} or ${k('flipR')}` } : { plunge: 'Space', flip: 'Z or /' });
+  setTipKeys(custom ? { plunge: k('plunge'), flip: `${k('flipL')} or ${k('flipR')}`, nudge: `${k('nudgeL')}, ${k('nudgeR')} or ${k('nudgeU')}` } : { plunge: 'Space', flip: 'Z or /', nudge: 'X, . or ↑' });
 }
 paintKeyText();
 
@@ -439,8 +451,8 @@ function routeCues() {
   for (const c of G.cues) {
     switch (c.k) {
       case 'dmd': if (!demo || c.prio >= 3) dmd.push(c); if (!demo) announce(c.text + (c.sub ? '. ' + c.sub : '')); break;
-      case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); if (c.name !== 'flip') haptic(c.name); } break;   // pan by where it happened; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
-      case 'flash': case 'steam': case 'spin': case 'kick': case 'kickback': effects.push({ ...c, t: now() }); break;   // kickback: its solenoid's flash (W3-S4-09)
+      case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); if (c.name !== 'flip') haptic(c.name); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by where it happened; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
+      case 'flash': case 'steam': case 'spin': case 'kick': case 'kickback': effects.push({ ...c, t: now() }); if (c.k === 'kickback' && !demo && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t); } break;   // kickback: its solenoid's flash (W3-S4-09)
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowUntil = performance.now() + 500; if (!demo) slowmoDip(c.ms || 500); } break;
       case 'mode': if (!demo) { startMusic(G.mb ? mbScene(G.mb.kind) : c.on ? 'mode' : 'main', c.on ? c.id : null); mixState(); } break;
       case 'mb': if (!demo) { startMusic(c.on ? mbScene(c.kind) : (G.mode ? 'mode' : 'main'), !c.on && G.mode ? G.mode.id : null); mixState(); } break;
@@ -844,7 +856,7 @@ window.__game = {
   highlight() { return view && view.highlightInfo ? view.highlightInfo() : null; },
   viewScreen(x, y, h = 0) { return view.toScreen(x, y, h); },
   viewScale(x, y) { const a = view.toScreen(x, y), b = view.toScreen(x + 100, y); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 100; },
-  coach() { return { active: coach.active, step: coach.step, stepId: coach.stepId, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen }; },
+  coach() { return { active: coach.active, armed: coach.armed, step: coach.step, stepId: coach.stepId, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen, shownIds: [...coach.shownIds] }; },
   toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode !== document.body }; },   // tests: the goal toast (W2-S4-05)
   setToday(d) { setToday(d); if (screens.current === 'title') screens.title(); return todayKey(); },
   startDaily() { app.startDaily(); return G.daily; },

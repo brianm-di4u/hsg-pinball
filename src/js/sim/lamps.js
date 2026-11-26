@@ -168,15 +168,15 @@ function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
   for (let i = 0; i < 5; i++) set('temp' + i, f.boilUntil > G.t ? fast : i < temp ? 1 : 0);
   const chase = chaseStates(G, reduced);
   if (chase) { set(CHASE.from, Math.max(out[CHASE.from], chase[0])); set(CHASE.to, Math.max(out[CHASE.to], chase[CHASE.dots - 1])); }
-  // W2-S4-01: first-game onboarding lamp spotlight in open play (never overrides active modes, multiballs, or earned awards)
-  if (!m && !mb && !mr && (coachStep === 'goal' || coachStep === 'vapors')) {
+  // W2-S4-01 / W1-S4-03: first-game onboarding lamp spotlight in open play (never overrides active modes, multiballs, or earned awards)
+  if (!m && !mb && !mr && (coachStep === 'goal' || coachStep === 'row' || coachStep === 'vapors' || coachStep === 'lock')) {
     const dimIdle = () => {
       for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowLock']) {
-        if (n === 'arrowLock' && f.lockLit) continue;
+        if (n === 'arrowLock' && (f.lockLit || coachStep === 'lock')) continue;
         out[n] = COACH_SPOT.dimArrow;
       }
     };
-    if (coachStep === 'goal') {
+    if (coachStep === 'goal' || coachStep === 'row') {
       const spot = reduced ? COACH_SPOT.rowCalm : hold ? COACH_SPOT.rowHi : COACH_SPOT.rowLo + (COACH_SPOT.rowHi - COACH_SPOT.rowLo) * (0.5 + 0.5 * Math.sin(t * 2 * Math.PI * COACH_SPOT.hz));
       BATHHOUSES.forEach((b) => lift('bh' + b, spot));
       dimIdle();
@@ -184,6 +184,10 @@ function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
     } else if (coachStep === 'vapors') {
       set('arrowVapors', fast);
       dimIdle();
+    } else if (coachStep === 'lock') {
+      set('arrowLock', fast);
+      dimIdle();
+      if (!(f.wizardLit || f.grandSoakLit || f.ebLit)) out.arrowVapors = COACH_SPOT.dimArrow;
     }
   }
   return out;

@@ -6,9 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, mystery, MODES, HEAT, isBoiling, WIZARD } from '../src/js/sim/rules.js';
+import { buildLamps, lampStates, COACH_SPOT } from '../src/js/sim/lamps.js';
+import { STEPS, CONTEXT_TIPS, TIP_MAX_WORDS, KINDS, tipText, contextTipText, createCoach } from '../src/js/ui/coach.js';
 import { simulate } from '../tools/balance.mjs';
 
 const T = compileTable(spec);
+const L = buildLamps();
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shot = async (t, name) => { const d = path.resolve(GAME, 'screenshots', 'w2-b20', t.viewport); fs.mkdirSync(d, { recursive: true }); await t.page.screenshot({ path: path.join(d, name + '.png') }); };
 const MODE = Object.fromEntries(MODES.map((m, i) => [m.id, i]));
@@ -237,6 +240,137 @@ export const tests = [
       await t.game('scene', 'help'); await t.waitFrames(2);
       await t.checkLayout();
       await t.page.evaluate(() => localStorage.clear());
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W1-S4-03
+  {
+    name: 'W1-S4-03 contextual onboarding ladder teaches all 7 core verbs (<=12 words each across key/touch/pad), survives early Ball-1 drain onto Ball 2, spotlights arrowLock, and respects Skip',
+    node: true,
+    async run(t) {
+      const words = (s) => s.trim().split(/\s+/).length;
+      // Plunge tip now teaches the gold skill-shot mark across all 3 inputs
+      for (const k of KINDS) {
+        const p = tipText(0, k);
+        t.expect(/gold mark/i.test(p) && words(p) <= TIP_MAX_WORDS && words(p) >= 4 && /[.]$/.test(p), `plunge/${k}: "${p}"`);
+      }
+      // All 5 contextual tips (lane, row, mode, nudge, lock) fit 4..12 words ending in '.' across all 3 inputs
+      const ctxIds = Object.keys(CONTEXT_TIPS);
+      t.equal(ctxIds.sort(), ['lane', 'lock', 'mode', 'nudge', 'row'], 'five contextual verbs wired');
+      for (const id of ctxIds) for (const k of KINDS) {
+        const x = contextTipText(id, k);
+        t.expect(words(x) <= TIP_MAX_WORDS && words(x) >= 4 && /[.]$/.test(x), `context ${id}/${k}: "${x}" (${words(x)} words)`);
+      }
+      t.expect(/S·P·A/.test(contextTipText('lane', 'key')), 'lane tip teaches S-P-A lane-change');
+      t.expect(/nudge/i.test(contextTipText('nudge', 'key')) && /two fingers/i.test(contextTipText('nudge', 'touch')) && /stick|Y/i.test(contextTipText('nudge', 'pad')), 'nudge tip adapts to key/touch/pad');
+      t.expect(/Arlington/i.test(contextTipText('lock', 'key')), 'lock tip names center Arlington shot');
+
+      // Early Ball-1 drain during flip -> opening sequence ends on Ball 2, but contextual ladder stays armed and fires every verb when triggered
+      const mkHost = () => { const log = []; return { log, show: (text, id) => log.push(['show', id, text]), hide: () => log.push(['hide']), say: (text) => log.push(['say', text]), done: (s) => log.push(['done', s]) }; };
+      let h = mkHost(), c = createCoach(h);
+      c.start(0, 1);
+      c.poll({ t: 1, lane: false, balls: 1, ball: 1 });
+      t.equal(c.stepId, 'flip', 'Ball 1 launched -> flip');
+      // Ball 1 drains early before bathhouse/Vapors -> Ball 2 serve
+      c.poll({ t: 3, lane: true, balls: 1, ball: 2 });
+      t.equal([c.active, c.armed], [false, true], 'Ball-2 serve hands off opening step while keeping contextual ladder armed');
+
+      // On Ball 2: top rollover -> lane tip, survives kickback in lane, clears on flip
+      c.poll({ t: 4, lane: false, balls: 1, ball: 2 });
+      t.equal(c.trigger('lane', 4), true, 'top rollover triggers lane tip');
+      t.equal([c.active, c.stepId], [true, 'lane'], 'lane tip active');
+      c.poll({ t: 4.5, lane: true, balls: 1, ball: 2 });
+      c.poll({ t: 10.5, lane: true, balls: 1, ball: 2 });
+      c.poll({ t: 10.6, lane: false, balls: 1, ball: 2 });
+      t.equal([c.active, c.stepId], [true, 'lane'], 'contextual tip survives ball save/kickback and pauses dwell in shooter lane');
+      c.note('flip'); c.poll({ t: 11.4, lane: false, balls: 1, ball: 2 });
+      t.equal(c.active, false, 'lane tip clears after flip');
+      t.equal(c.trigger('lane', 12), false, 'lane tip never repeats once shown');
+
+      // First bathhouse, Vapors mode, outlane nudge, and Arlington lock lit all fire contextually
+      for (const [id, clearEv, tAt] of [['row', 'bathhouse', 13], ['mode', 'modeHit', 16], ['nudge', 'nudge', 19], ['lock', 'lock', 22]]) {
+        t.equal(c.trigger(id, tAt), true, id + ' triggers contextually on Ball 2');
+        t.equal([c.active, c.stepId], [true, id], id + ' active');
+        c.note(clearEv); c.poll({ t: tAt + 0.9, lane: false, balls: 1, ball: 2 });
+        t.equal(c.active, false, id + ' clears after ' + clearEv);
+      }
+
+      // Skip disables both opening AND contextual tips permanently
+      h = mkHost(); c = createCoach(h);
+      c.start(0, 1); c.skip();
+      t.equal([c.active, c.armed, c.trigger('lock', 2)], [false, false, false], 'Skip permanently disables contextual triggers');
+
+      // lampStates spotlights arrowLock during 'lock' contextual tip in open play (steady under reduced motion)
+      const G = inPlay(410);
+      G.lampShow = null; G.f.locksLit = 1;
+      const times = Array.from({ length: 60 }, (_, i) => i / 60);
+      const peak = (n, red = false) => Math.max(...times.map((tt) => lampStates(G, L, tt, red, 'lock')[n]));
+      t.equal([peak('arrowLock'), peak('arrowLock', true), peak('arrowRamp'), peak('arrowOrbit')], [1, 1, COACH_SPOT.dimArrow, COACH_SPOT.dimArrow], 'lock tip spotlights arrowLock and dims unrelated arrows');
+    },
+  },
+  {
+    name: 'W1-S4-03 live page: contextual ladder survives early Ball-1 drain and fires lane, row, nudge, and lock tips on Ball 2',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.evaluate(() => ['settings', 'stats', 'resume', 'scores', 'daily'].forEach((k) => localStorage.removeItem('hsg-pinball:' + k)));
+      await t.reload(); await t.waitIdle(30000);
+      await t.game('newGame', { balls: 3, seed: 7 });
+      await t.game('pause'); await t.game('step', 30);
+      await t.page.waitForFunction(() => window.__game.coach().stepId === 'plunge', null, { timeout: 6000 });
+      let c = await t.game('coach');
+      t.expect(/gold mark/i.test(c.text), 'plunge tip mentions gold skill-shot mark: ' + c.text);
+
+      // Launch Ball 1 and drain immediately (no save) -> Ball 2 serves before goal/vapors ever ran
+      await t.game('act', 'plunge', 0.9);
+      await t.game('step', 90);
+      await t.page.waitForFunction(() => window.__game.coach().stepId === 'flip', null, { timeout: 6000 });
+      await t.game('setState', { ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 40, 0, -1600);
+      await t.game('step', 400);
+      await t.waitFrames(4);
+      let s = await t.state();
+      t.equal(s.player.ball, 2, 'Ball 2 served after early Ball-1 drain');
+      c = await t.game('coach');
+      t.equal([c.active, c.armed], [false, true], 'opening step closed cleanly on Ball 2 while contextual ladder stays armed');
+
+      // Launch Ball 2 -> trigger S-P-A rollover -> lane tip fires immediately
+      await t.game('act', 'plunge', 0.9);
+      await t.game('step', 90);
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.game('act', 'switch', 'laneP');
+      await t.game('step', 2);
+      await t.page.waitForFunction(() => window.__game.coach().stepId === 'lane', null, { timeout: 6000 });
+      c = await t.game('coach');
+      t.expect(/S·P·A/.test(c.text) && c.shown, 'top rollover fires lane-change tip on Ball 2: ' + c.text);
+      await shot(t, 'w1-s4-03-coach-lane');
+
+      // Wait out lane tip -> hit outlane -> nudge tip fires
+      await t.game('step', 600);
+      await t.waitFrames(2);
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.game('setState', { ball: { saveUntil: 0 } });
+      await t.game('act', 'switch', 'outL');
+      await t.game('step', 2);
+      await t.page.waitForFunction(() => window.__game.coach().stepId === 'nudge', null, { timeout: 6000 });
+      c = await t.game('coach');
+      t.expect(/nudge/i.test(c.text) && c.shown, 'outlane/kickback fires nudge tip: ' + c.text);
+      await shot(t, 'w1-s4-03-coach-nudge');
+
+      // Kickback puts the ball back in the shooter lane; let it clear the lane, then let nudge tip finish -> light Arlington lock -> lock tip fires
+      await t.game('step', 160);
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.waitFrames(2);
+      await t.game('step', 620);
+      await t.waitFrames(2);
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.game('act', 'switch', 'rampMade');
+      await t.game('step', 2);
+      await t.page.waitForFunction(() => window.__game.coach().stepId === 'lock', null, { timeout: 6000 });
+      c = await t.game('coach');
+      t.expect(/Arlington/i.test(c.text) && c.shown, 'first lock lit fires Arlington center-shot tip: ' + c.text);
+      await shot(t, 'w1-s4-03-coach-lock');
+      await t.checkLayout();
     },
   },
 ];
