@@ -7,7 +7,8 @@ const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const kb = (f) => fs.statSync(path.join(GAME, f)).size / 1024;
 
 // exports of tools/three-entry.js that nothing used when the check was made (W3-S5-03). The list only shrinks: pruning the entry (W3-S4-04) empties it.
-const UNUSED_YET = `OrthographicCamera Object3D LineSegments Line Uint16BufferAttribute InstancedBufferAttribute ConeGeometry RingGeometry LatheGeometry CurvePath
+// W3-S2-03 (W2-B19): InstancedBufferAttribute left it, the contact shadows' darkness per spot.
+const UNUSED_YET = `OrthographicCamera Object3D LineSegments Line Uint16BufferAttribute ConeGeometry RingGeometry LatheGeometry CurvePath
   QuadraticBezierCurve3 MeshLambertMaterial ShaderMaterial LineBasicMaterial MeshDepthMaterial Texture DataTexture DepthTexture AmbientLight SpotLight RectAreaLight
   Vector4 Matrix3 Sphere Plane Ray Raycaster MathUtils ColorManagement Clock LinearFilter NearestFilter LinearMipmapLinearFilter ClampToEdgeWrapping NoColorSpace
   LinearSRGBColorSpace FrontSide NoToneMapping ACESFilmicToneMapping AgXToneMapping PCFSoftShadowMap VSMShadowMap RGBAFormat UnsignedByteType FloatType NormalBlending
