@@ -206,8 +206,9 @@ export const tests = [
     node: true,
     async run(t) {
       const { THERMAL, thermal, springHeat } = await import('../src/js/sim/lamps.js');
-      t.equal(thermal(0), { glow: '#3fe0c5', body: '#1f7f78', edge: '#2a9d8f' }, 'at 100 F the colours they always had, 3D and 2D');
-      t.equal(thermal(1), { glow: THERMAL[THERMAL.length - 1].glow, body: THERMAL[THERMAL.length - 1].body, edge: THERMAL[THERMAL.length - 1].edge }, 'at 143 F the last');
+      t.equal(thermal(0), { glow: '#3fe0c5', body: '#1f7f78', edge: '#2a9d8f', cap: ['#2fbfae', '#1f7f78', '#0f3f44'] }, 'at 100 F the colours they always had: 3D light, body and cap, 2D rim');
+      const last = THERMAL[THERMAL.length - 1];
+      t.equal(thermal(1), { glow: last.glow, body: last.body, edge: last.edge, cap: last.cap }, 'at 143 F the last');
       const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), hue = (h) => { const [r, g, b] = rgb(h).map((v) => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; if (!d) return 0; const x = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (x * 60 + 360) % 360; };
       t.expect(hue(thermal(0).glow) > 160 && hue(thermal(0).glow) < 180, 'teal when cool: ' + hue(thermal(0).glow).toFixed(0));
       t.expect(hue(thermal(0.6).glow) > 25 && hue(thermal(0.6).glow) < 45, 'amber on the way: ' + thermal(0.6).glow);
@@ -249,6 +250,10 @@ export const tests = [
       t.equal(cool.b.map((b) => b.body), [thermal(0).glow, thermal(0).glow, thermal(0).glow], 'at 100 F the bumpers are the teal they were');
       t.equal(hot.b.map((b) => b.body), [thermal(1).glow, thermal(1).glow, thermal(1).glow], 'at 143 F white-gold');
       t.equal(warm.b[0].body, thermal(26 / 43).glow, 'at 126 F on the way, amber');
+      t.expect(cool.b[0].capStep === 0 && hot.b[0].capStep === 12, 'the caps are drawn again at each step of heat: ' + [cool.b[0].capStep, warm.b[0].capStep, hot.b[0].capStep]);
+      const ch = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+      const [cc, hc] = [ch(cool.b[0].cap), ch(hot.b[0].cap)];
+      t.expect(cc[1] > cc[0] + 50 && hc[0] > hc[2] + 50 && hc[0] > cc[0] + 80, `the caps, what the play camera sees most of a bumper, warm too: ${cool.b[0].cap} to ${hot.b[0].cap}`);
       t.expect(cool.pool[0] !== hot.pool[0], 'the pool\'s light warms with them: ' + cool.pool[0] + ' to ' + hot.pool[0]);
       t.equal(cool.pool[0], '#b9dcff', 'and is its own cool light at 100 F');
       // the flat table: its bumper caps paint in the same colours

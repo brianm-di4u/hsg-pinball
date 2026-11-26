@@ -715,6 +715,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const spinPlate = spinner ? spinner.getObjectByName('spinner_plate') : null;
   if (spinner) spinner.traverse((n) => { if (n.isMesh && n.material.name === 'chrome') { n.material.roughness = 0.5; n.material.envMapIntensity = 0.2; } });
   let spinAngle = 0, spinVel = 0;
+  const CAP_STEPS = 12; let capShown = 0;   // the bumper caps' heat, in twelfths from 100 F to 143 F; drawn cold at first
   // plunger (W3-S4-09): a brass strike plate across the lane at the cabinet's front, the rod from it to the tip, and a spring round the rod that the
   // pull squeezes against the plate; the rod is a unit long and stretched to its span each frame, the spring is made at its length at rest and
   // squeezed to its span (its coil's pitch shortens), so neither passes y 0
@@ -1205,7 +1206,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
       flash: { lights: flashers.filter((l) => l.intensity > 0).map((l) => [+(l.position.x + ox).toFixed(1), +(oz - l.position.z).toFixed(1), Math.round(l.intensity)]), glow: glowSprite.visible ? [+(glowSprite.position.x + ox).toFixed(1), +(oz - glowSprite.position.z).toFixed(1), +glowSprite.material.opacity.toFixed(2)] : null } }; },
     /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, the lowest point of it, and its flare on the floor (mm up, opacity). */
-    bumperInfo() { scene.updateMatrixWorld(); return bumperObjs.map((b) => ({ body: b.body.length ? '#' + b.body[0].emissive.getHexString() : null, toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y, flare: [+b.ring.position.y.toFixed(2), +b.ring.material.opacity.toFixed(3)] })); },
+    bumperInfo() { scene.updateMatrixWorld(); const capAt = '#' + Array.from(decals.cap.image.getContext('2d').getImageData(60, 128, 1, 1).data.slice(0, 3), (v) => v.toString(16).padStart(2, '0')).join(''); return bumperObjs.map((b) => ({ body: b.body.length ? '#' + b.body[0].emissive.getHexString() : null, cap: capAt, capStep: capShown, toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y, flare: [+b.ring.position.y.toFixed(2), +b.ring.material.opacity.toFixed(3)] })); },
     /** For tests: the bathhouse name showing, its size (mm), and where it and what it must keep off lie on the canvas (CSS px boxes [x0, y0, x1, y1]). */
     nameInfo() {
       camera.updateMatrixWorld(); scene.updateMatrixWorld();
@@ -1297,8 +1298,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         tg.mesh.material.emissiveIntensity = hit ? 1.4 * (1 - (t - hit.t) / 0.25) : 0;
       }
       // bumpers: lit from inside in the springs' colour, teal at 100 F to white-gold at 143 F (W3-S2-02), and the pool's light with them
-      const th = thermal(springHeat(G));
+      const th = thermal(springHeat(G)), capStep = Math.round(springHeat(G) * CAP_STEPS);
       for (const b of bumperObjs) for (const m of b.body) { m.emissive.set(th.glow); m.color.set(th.body); }
+      if (capStep !== capShown) { capShown = capStep; decals.repaintCap(thermal(capStep / CAP_STEPS).cap); }   // in steps: a picture is drawn again only when the heat moves a step
       for (const r of ripple) r.mesh.material.color.set(AMBIENT.lake.color).lerp(tmpC.set(th.glow), POOL_WARM * springHeat(G));
       bumperObjs.forEach((b, i) => {
         const hit = fx.find((e) => e.k === 'flash' && e.name === 'bumper' + (i + 1) && t - e.t < 0.18);
@@ -1478,9 +1480,10 @@ function cupTexture(THREE) {
 // code-drawn decals: bumper caps (spring motif), the Vapors sign panel, the spinner plate
 function makeDecals(THREE) {
   const tex = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
-  const cap = tex(256, 256, (g, w) => {
+  // the cap's ground follows the springs' heat (W3-S2-02: lamps.js THERMAL cap, teal at 100 F as it always was); repaintCap draws it again in place
+  const paintCap = (g, w, [c0, c1, c2]) => {
     const r = w / 2;
-    const gr = g.createRadialGradient(r, r, 10, r, r, r); gr.addColorStop(0, '#2fbfae'); gr.addColorStop(0.7, '#1f7f78'); gr.addColorStop(1, '#0f3f44');
+    const gr = g.createRadialGradient(r, r, 10, r, r, r); gr.addColorStop(0, c0); gr.addColorStop(0.7, c1); gr.addColorStop(1, c2);
     g.fillStyle = gr; g.fillRect(0, 0, w, w);
     g.strokeStyle = '#ffd877'; g.lineWidth = 8; g.beginPath(); g.arc(r, r, r - 10, 0, Math.PI * 2); g.stroke();
     g.lineWidth = 3; g.beginPath(); g.arc(r, r, r - 26, 0, Math.PI * 2); g.stroke();
@@ -1489,7 +1492,9 @@ function makeDecals(THREE) {
     g.save(); g.translate(0, w); g.scale(1, -1);   // the cap top's UVs run upside down in V
     g.fillStyle = '#ffd877'; g.font = '900 34px "Arial Black", "Segoe UI", sans-serif'; g.textAlign = 'center'; g.fillText('143°F', r, r + 80);
     g.restore();
-  });
+  };
+  const cap = tex(256, 256, (g, w) => paintCap(g, w, ['#2fbfae', '#1f7f78', '#0f3f44']));
+  const repaintCap = (cols) => { const g = cap.image.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 256, 256); paintCap(g, 256, cols); cap.needsUpdate = true; };
   // the Vapors marquee: a wide horizontal panel facing the player
   const sign = tex(512, 150, (g, w, h) => {
     g.fillStyle = '#1a0f22'; g.fillRect(0, 0, w, h);
@@ -1529,5 +1534,5 @@ function makeDecals(THREE) {
     g.strokeStyle = '#d4af37'; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10);
   });
   const sling = { L: slingArt('#ff7a5c', '#a02a1a'), R: slingArt('#3fbfb5', '#1a5f66') };
-  return { cap, sign, spinner, flipper, flipperR, sling };
+  return { cap, sign, spinner, flipper, flipperR, sling, repaintCap };
 }
