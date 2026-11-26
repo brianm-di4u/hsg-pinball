@@ -41,13 +41,14 @@ rules for high scores. Keyboard, touch and gamepad.
 ### 4.2 Modes (started at the Vapors, in order; one at a time, 40 s each unless stated)
 | # | Mode | Goal | Award |
 |---|---|---|---|
-| 1 | **Bathhouse Soak** | A lit target moves along the Row each 3 s; hit 6 lit bathhouses ("a course of baths") | 15,000 per bath, 50,000 completion |
+| 1 | **Bathhouse Soak** | Two neighbouring bathhouses are lit and the pair moves one house along the Row, north to south, every 4.75 s (blinking for the last second), and on past each one hit; hit 5 lit bathhouses ("a course of baths") | 15,000 per bath, 50,000 completion |
 | 2 | **Derby Day** | Ramps, orbits and Reserve shots advance your fictional horse against three rivals on the DMD; finish first | 25,000 per advance, 150,000 for a win |
 | 3 | **Raid! 1967** | Troopers search the clubs: bank targets light as "hidden slot machines"; hit 3, then the Vapors to collect a hurry-up counting down from 200,000 (the third target leaves at least 12 s on the clock) | hurry-up value |
 | 4 | **Tower Climb** | 3 ramp shots climb Woolman → Rix → Mountain Tower (216 ft) | 40,000 × level, 100,000 at the top |
 | 5 | **Tub Race** | Alternate left and right shots (orbit ↔ ramp/Reserve) 5 times | 30,000 per leg |
 | 6 | **Coaster Hill** | Spinner and orbit laps; 4 laps | 35,000 per lap |
-Finishing (or timing out of) a mode marks it played; completing it marks it **won**. Three played modes light
+Finishing (or timing out of) a mode marks it played; completing it marks it **won**. A mode the ball drains out of with
+something made is held over (W1-S2-06): it is the next one the Vapors serves, and it comes back with its count and a full clock. Three played modes light
 the extra ball at the Vapors once. All six played lights the wizard mode.
 
 ### 4.3 Multiballs

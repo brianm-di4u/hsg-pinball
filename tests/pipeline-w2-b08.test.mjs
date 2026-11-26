@@ -124,7 +124,7 @@ export const tests = [
       G = stacked('soak', 'startGrandSoak', 32);
       const i = G.mode.lit[0]; G.mb.hit[i] = 1;
       t.equal(peak(G, 'bh' + BATHHOUSES[i]), 1, 'the mode\'s house is lit at full');
-      const other = BATHHOUSES.findIndex((_, k) => k !== i); G.mb.hit[other] = 1;
+      const other = BATHHOUSES.findIndex((_, k) => !G.mode.lit.includes(k)); G.mb.hit[other] = 1;   // a house the mode does not want (two are lit since W1-S2-06)
       t.equal(peak(G, 'bh' + BATHHOUSES[other]), 0.25, 'a house only the multiball has taken steps back as before');
       // a mode alone: the Vapors gives a Mystery award, and its arrow breathes slowly under the mode's shots
       G = inPlay(33); api.startMode(G, MODE.coaster); run(G, 2.4); G.lampShow = null;

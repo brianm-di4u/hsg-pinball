@@ -306,8 +306,11 @@ export const tests = [
       const levels = {};
       for (let i = 0; i < 12; i++) { h = await houses(601000 + i * 83); for (const k in h) (levels[k] ||= []).push(h[k]); }
       const top = (a) => Math.max(...a.map((v) => Math.min(...v))), low = (a) => Math.min(...a.map((v) => Math.max(...v)));
-      const pulsing = Object.keys(levels).filter((k) => top(levels[k]) > 1.9 && low(levels[k]) < 0.6);   // every window and the roof together
-      t.equal(pulsing.length, 1, 'Bathhouse Soak: the one house wanted pulses: ' + pulsing);
+      // W1-S2-06: Soak lights two neighbouring houses, steady while they stay (they blink only in their last second); it was one house, pulsing
+      const wanted = (await t.state()).mode.lit.map((i) => 'bh' + BATHHOUSES[i]);
+      const pulsing = Object.keys(levels).filter((k) => top(levels[k]) > 1.9);   // every window and the roof together
+      t.equal(pulsing.sort(), [...wanted].sort(), 'Bathhouse Soak: the two houses wanted are lit: ' + pulsing);
+      t.expect(wanted.every((k) => low(levels[k]) > 1.9), 'and steady while the pair stays');
       for (const k of Object.keys(levels)) if (!pulsing.includes(k)) t.expect(Math.max(...levels[k].flat()) < 0.25, k + ' stands by');
       await t.game('applySettings', { motion: 'reduced' });
       const a = await houses(602000), b = await houses(602500), c = await houses(602790);

@@ -2,7 +2,7 @@
 // Shape carries meaning as well as colour (colourblind-safe): arrows = shots, circles = progress, stars = awards,
 // rectangles = targets, triangles = multiplier. Pure function of the game state, so tests can read lamp states.
 import { VAP, RAMP, CX, BATHHOUSES } from './table-spa-city.js';
-import { MODES, nextModeIndex, kickbacksLeft } from './rules.js';
+import { MODES, nextModeIndex, kickbacksLeft, SOAK } from './rules.js';
 
 const C = { gold: '#ffc94a', red: '#ff4a3d', blue: '#4fc3ff', teal: '#3fe0c5', coral: '#ff7a5c', white: '#fff4dc', green: '#7dde7a', violet: '#c48cff' };
 
@@ -131,11 +131,13 @@ function liveStates(G, lamps, t, reduced, hold = false) {
   for (let i = 0; i < 3; i++) set('tower' + i, i < f.towerLevel ? 1 : i === f.towerLevel ? ((f.ramps % 3) ? slow * 0.6 : 0) : 0);
   for (let i = 0; i < 3; i++) set('lockLamp' + i, i < f.locks ? 1 : (i < f.locks + (f.locksLit ?? (f.lockLit ? 1 : 0))) ? (reduced ? CALM.next : slow) : 0);
   for (let i = 0; i < 3; i++) set('fifth' + i, f.ebLit ? fast : (f.fifth >= (i + 1) * 100 ? 1 : 0));
+  // W1-S2-06: Bathhouse Soak's pair is steady while it stays and blinks for the last SOAK.warn seconds before it steps on (under reduced motion it steps back to CALM.next instead)
+  const soakWarn = m && m.id === 'soak' && G.t >= m.data.nextMove - SOAK.warn, soakLevel = soakWarn ? (reduced ? CALM.next : fast) : 1;
   const unhit = f.row.filter((v) => !v).length, hint = !m && !mb && unhit <= ROW_HINT.houses ? ROW_HINT.level * (reduced ? 1 : 0.5 + 0.5 * Math.sin(t * 2 * Math.PI * ROW_HINT.hz)) : 0;
   BATHHOUSES.forEach((b, i) => {
     let v = f.row[i] ? 1 : hint;
     const wanted = m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1)) && m.lit.includes(i);
-    if (m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1))) { if (wanted) v = fast; else if (reduced && v) v = CALM.done; }
+    if (m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1))) { if (wanted) v = m.id === 'soak' ? soakLevel : fast; else if (reduced && v) v = CALM.done; }
     if (mb && mb.kind === 'soak') v = Math.max(mb.hit[i] ? 0.25 : fast, wanted ? fast : 0);   // W1-S2-02: a house the mode wants stays lit under Grand Soak
     set('bh' + b, v);
   });

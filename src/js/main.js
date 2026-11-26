@@ -3,7 +3,7 @@
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
-import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP, modeLeft } from './sim/rules.js';
+import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP, modeLeft, heldFrom } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
@@ -227,6 +227,7 @@ app.start = (resume = null, o = {}) => {
     G.f.locks = Math.max(0, Math.min(2, Math.floor(G.f.locks || 0)));
     G.f.locksLit = Math.max(0, Math.min(3 - G.f.locks, Math.floor(G.f.locksLit || 0)));
     G.f.boilUntil = 0;   // a sim-clock time from the saved game: the clock starts again at 0
+    G.f.held = heldFrom(resume.features.held);   // W1-S2-06: a mode held over at the drain comes back with the game (an older save has none)
     // W1-P-N04: restore PRNG state + skillLane (or mix ball index for legacy resumes) so resumed balls never repeat Ball 1 RNG
     if (resume.rng != null) {
       G.rng = makeRng(resume.rng);

@@ -42,7 +42,7 @@ export const tests = [
       t.equal(wantedShots(G)[0], 'lock', 'with the lock lit it wants the lock');
       G.f.lockLit = false;
       api.startMode(G, 0); run(G, 2.4);
-      t.equal(wantedShots(G), [BATHHOUSES[G.mode.lit[0]]], 'in Soak it wants the lit bathhouse, by name');
+      t.equal(wantedShots(G), G.mode.lit.map((i) => BATHHOUSES[i]), 'in Soak it wants the lit bathhouses, by name (two since W1-S2-06)');
       api.endMode(G, false); api.startMode(G, 3); run(G, 2.4);
       t.equal(wantedShots(G), ['ramp'], 'in Tower Climb it wants the ramp');
       api.endMode(G, false); api.startMode(G, 5); run(G, 2.4);
@@ -308,7 +308,7 @@ export const tests = [
       t.equal(G.f.round, 0, 'a new game starts in round 0');
       const need = {}, dur = {};
       for (let i = 0; i < 6; i++) { api.startMode(G, i); need[G.mode.id] = G.mode.need; dur[G.mode.id] = Math.round(G.mode.end - G.mode.t0); api.endMode(G, false); G.cues.length = 0; }
-      t.equal(need, { soak: 6, derby: 100, raid: 3, tower: 3, tub: 5, coaster: 4 }, 'goals 6 baths, 100 percent, 3 slots, 3 ramps, 5 legs, 4 laps');
+      t.equal(need, { soak: 5, derby: 100, raid: 3, tower: 3, tub: 5, coaster: 4 }, 'goals 5 baths (6 before W1-S2-06 lit two houses at a time), 100 percent, 3 slots, 3 ramps, 5 legs, 4 laps');
       t.equal(dur, { soak: 40, derby: 45, raid: 45, tower: 40, tub: 40, coaster: 40 }, 'clocks 40 and 45 s');
       api.startMode(G, 0); run(G, 2.4);
       G.cues.length = 0; G.mode.lit = [3]; G.w.events.push({ t: 'target', sw: T.sw.bhFordyce, speed: 900, dir: 1, ball: G.w.balls[0].id, x: 190 }); tick(G);
@@ -340,8 +340,8 @@ export const tests = [
       const G = fresh(13);
       G.f.round = 2;
       const m = (i) => { api.startMode(G, i); const x = G.mode; return x; };
-      let x = m(0); t.equal([x.need, Math.round(x.end - x.t0)], [8, 50], 'Soak: 8 baths in 50 s');
-      t.expect(dmds(G, 'BATHHOUSE SOAK').some((c) => c.sub === 'HIT 8 BATHS'), 'the display says HIT 8 BATHS'); api.endMode(G, false);
+      let x = m(0); t.equal([x.need, Math.round(x.end - x.t0)], [7, 50], 'Soak: 7 baths in 50 s (8 before W1-S2-06 made round 0 ask 5)');
+      t.expect(dmds(G, 'BATHHOUSE SOAK').some((c) => c.sub === 'HIT 7 BATHS'), 'the display says HIT 7 BATHS'); api.endMode(G, false);
       x = m(2); t.equal([x.need, x.lit.length, x.data.value], [5, 5, 300000], 'Raid: 5 slots lit, a 300,000 hurry-up'); api.endMode(G, false);
       x = m(3); t.equal(x.need, 5, 'Tower: 5 ramps'); t.expect(dmds(G, 'TOWER CLIMB').some((c) => c.sub === 'RAMP 5 TIMES'), 'RAMP 5 TIMES'); api.endMode(G, false);
       x = m(4); t.equal(x.need, 7, 'Tub Race: 7 legs'); api.endMode(G, false);
@@ -423,7 +423,7 @@ export const tests = [
       await t.game('setState', { features: { round: 1 } });
       await t.game('act', 'mode', 0);
       await t.game('step', 30);
-      t.equal((await t.state()).mode.need, 7, 'round 1 Soak asks for 7 baths');
+      t.equal((await t.state()).mode.need, 6, 'round 1 Soak asks for 6 baths (7 before W1-S2-06 made round 0 ask 5)');
       t.expect((await t.state()).callouts.includes('BATHHOUSE SOAK'), 'the mode start callout is on the display');
       await t.shot('S3-04-mode-start-round-2');
       await t.game('newGame', { balls: 3, seed: 6 });

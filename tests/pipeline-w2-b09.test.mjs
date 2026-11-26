@@ -5,12 +5,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
-import { createGame, newGame, tick, api, MODES, modeLeft, RAID_HURRY_SECS } from '../src/js/sim/rules.js';
+import { createGame, newGame, tick, api, MODES, modeLeft, RAID_HURRY_SECS, SOAK, DERBY, nextModeIndex, heldFrom, ROUND } from '../src/js/sim/rules.js';
+import { buildLamps, lampStates, CALM } from '../src/js/sim/lamps.js';
 
 const T = compileTable(spec);
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shot = async (t, name) => { const d = path.resolve(GAME, 'screenshots', 'w2-b09', t.viewport); fs.mkdirSync(d, { recursive: true }); await t.page.screenshot({ path: path.join(d, name + '.png') }); };
 const MODE = Object.fromEntries(MODES.map((m, i) => [m.id, i]));
+const L = buildLamps();
+const TIMES = Array.from({ length: 240 }, (_, i) => i / 120);   // 2 s of render time
+const peak = (G, n, reduced = false) => Math.max(...TIMES.map((tt) => lampStates(G, L, tt, reduced)[n]));
+const least = (G, n, reduced = false) => Math.min(...TIMES.map((tt) => lampStates(G, L, tt, reduced)[n]));
 
 // a game in play with its one ball held still mid-table, so nothing drains while the rules are driven by hand
 function inPlay(seed = 11) {
@@ -34,6 +39,13 @@ function sink(G, hole) {
   tick(G);
 }
 const dmds = (G) => G.cues.filter((c) => c.k === 'dmd').map((c) => c.text);
+const subs = (G, text) => G.cues.filter((c) => c.k === 'dmd' && c.text === text).map((c) => c.sub);
+// the last ball drains with no save: the end-of-ball count, then the next ball in the shooter lane
+function drainLast(G) {
+  G.ball.saveUntil = 0;
+  G.w.events.push({ t: 'drain', ball: G.w.balls[0].id, x: 240 }); tick(G);
+}
+function nextBallUp(G) { while (G.scene === 'bonus') tick(G); G.ball.inLane = false; G.cues.length = 0; }
 // a Raid past its opening, its lit targets hit one by one; `left` seconds on its clock when the last one is hit
 function raidToPhase2(seed, left) {
   const G = inPlay(seed);
@@ -70,6 +82,148 @@ export const tests = [
       // with more than 12 s left the clock is not touched
       G = raidToPhase2(53, 30);
       t.expect(Math.abs(modeLeft(G) - 30) < 0.05, 'a third target with 30 s left keeps its 30 s: ' + modeLeft(G).toFixed(2));
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W1-S2-06
+  {
+    name: 'W1-S2-06 Bathhouse Soak lights two neighbouring houses that step north to south every 4.75 s, on past each bath, with no random jumps; 5 baths in round 0',
+    node: true,
+    async run(t) {
+      t.equal([SOAK.lit, SOAK.dwell, SOAK.warn, SOAK.goal], [2, 4.75, 1, 5], 'two houses, 4.75 s a step, a 1 s warning, 5 baths');
+      const seq = (seed) => {
+        const G = inPlay(seed); api.startMode(G, MODE.soak); G.mode.end = Infinity;   // past its 40 s, to see the whole sweep
+        const out = [G.mode.lit.join('')];
+        run(G, 2.2 + SOAK.dwell / 2);   // read each step in the middle of its dwell
+        for (let k = 0; k < 8; k++) { run(G, SOAK.dwell); out.push(G.mode.lit.join('')); }
+        return { G, out };
+      };
+      const a = seq(61), b = seq(62);
+      t.equal(a.out, ['01', '12', '23', '34', '45', '56', '67', '01', '12'], 'Superior and Hale first, one house south a step, back to the north end after Lamar');
+      t.equal(b.out, a.out, 'and the same in every game: no random jump');
+      t.equal(a.G.mode.need, 5, 'round 0 asks 5 baths');
+      // a bath moves the pair on past the house hit
+      const G = inPlay(63); api.startMode(G, MODE.soak); run(G, 2.4); run(G, SOAK.dwell * 2);
+      t.equal(G.mode.lit, [2, 3], 'the pair is at Maurice and Fordyce');
+      hit(G, 'bhFordyce');
+      t.equal([G.mode.progress, G.mode.lit], [1, [4, 5]], 'a bath at Fordyce: 1 made, the pair moves on to Quapaw and Ozark');
+      t.expect(Math.abs(G.mode.data.nextMove - (G.t + SOAK.dwell)) < 0.01, 'with a fresh 4.75 s');
+      hit(G, 'bhSuperior');
+      t.equal(G.mode.progress, 1, 'a house that is not lit is no bath');
+      hit(G, 'bhOzark'); t.equal(G.mode.lit, [6, 7], 'Ozark moves it to Buckstaff and Lamar');
+      hit(G, 'bhLamar'); t.equal(G.mode.lit, [0, 1], 'and a bath at Lamar starts it again at the north end');
+      hit(G, 'bhSuperior'); hit(G, 'bhMaurice');
+      t.expect(!G.mode && G.f.modesWon[MODE.soak] === 1, 'five baths win it');
+      // round 2 asks two more, up to the cap
+      const R = inPlay(64); R.f.round = 2; api.startMode(R, MODE.soak);
+      t.equal(R.mode.need, Math.min(ROUND.goalMax.soak, SOAK.goal + 2), 'round 2 asks 7');
+    },
+  },
+  {
+    name: 'W1-S2-06 the Soak pair is steady while it stays and blinks only in its last second (under reduced motion it steps back instead)',
+    node: true,
+    async run(t) {
+      const G = inPlay(65); G.f.row = new Array(8).fill(1);
+      api.startMode(G, MODE.soak); run(G, 2.4); G.lampShow = null;
+      const lit = G.mode.lit.map((i) => 'bh' + BATHHOUSES[i]);
+      t.equal(lit.map((n) => [peak(G, n), least(G, n)]), [[1, 1], [1, 1]], 'steady at full while it stays');
+      run(G, SOAK.dwell - SOAK.warn - 0.2 + 0.2); G.lampShow = null;   // into the last second
+      t.expect(G.t >= G.mode.data.nextMove - SOAK.warn && G.mode.lit.map((i) => 'bh' + BATHHOUSES[i]).join() === lit.join(), 'the same pair, in its last second');
+      t.expect(lit.every((n) => peak(G, n) === 1 && least(G, n) < 0.5), 'blinks: ' + lit.map((n) => least(G, n)).join());
+      t.equal(lit.map((n) => [peak(G, n, true), least(G, n, true)]), [[CALM.next, CALM.next], [CALM.next, CALM.next]], 'reduced motion: steady, a step down');
+    },
+  },
+  {
+    name: 'W1-S2-06 Derby Day: each rival\'s pace is within 0.19 of 1 (it was 0.4), the surges and the 2nd-place pay stay',
+    node: true,
+    async run(t) {
+      t.equal(DERBY.paceVar, 0.19, 'paceVar 0.19');
+      t.expect(DERBY.surgeRate > 0 && DERBY.surgeSecs > 0, 'the surges stay');
+      const paces = [];
+      let passes = 0, placed = 0;
+      const count = (G) => { passes += G.cues.filter((c) => c.k === 'sound' && c.name === 'rivalPass').length; placed += dmds(G).filter((x) => x === 'YOU PLACED 2ND').length; G.cues.length = 0; };
+      for (let seed = 1; seed <= 60; seed++) {
+        const G = inPlay(seed); api.startMode(G, MODE.derby); paces.push(...G.mode.data.pace); G.mode.end = Infinity;   // run until a horse is home
+        run(G, 2.4); count(G);
+        // the player makes five shots, 7 s apart (90%), and the race runs on until a rival is home
+        for (let k = 0; k < 5 && G.mode; k++) { hit(G, ['rampMade', 'orbitTop', 'reserve'][k % 3]); count(G); run(G, 7); count(G); }
+        run(G, 40); count(G);
+      }
+      t.expect(Math.min(...paces) >= 1 - DERBY.paceVar && Math.max(...paces) <= 1 + DERBY.paceVar, 'paces ' + Math.min(...paces).toFixed(3) + ' to ' + Math.max(...paces).toFixed(3));
+      t.expect(passes > 0 && placed > 0, 'rivals still pass the player (' + passes + ') and a 2nd place still pays (' + placed + ' of 60)');
+    },
+  },
+  {
+    name: 'W1-S2-06 a mode the ball drains out of with something made is held: not played, served next, and back with its count and a full clock',
+    node: true,
+    async run(t) {
+      // Tower Climb, one ramp made, then the ball drains
+      let G = inPlay(71); api.startMode(G, MODE.tower); run(G, 2.4);
+      hit(G, 'rampMade'); t.equal(G.mode.progress, 1, 'one ramp made');
+      drainLast(G);
+      t.equal([G.mode, G.f.held && G.f.held.i, G.f.held && G.f.held.progress, G.f.modesPlayed[MODE.tower]], [null, MODE.tower, 1, 0], 'held with its 1, not counted as played');
+      t.equal(G.bonus.parts.find((p) => p[0] === 'MODES')[1], 5000, 'the bonus pays it as a mode played, as before');
+      t.equal(nextModeIndex(G.f), MODE.tower, 'it is the mode the Vapors serves next');
+      nextBallUp(G);
+      sink(G, 'vapors');
+      t.equal([G.mode && G.mode.id, G.mode && G.mode.progress, G.f.held], ['tower', 1, null], 'the next ball\'s Vapors brings it back at 1 of 3');
+      t.equal(subs(G, 'TOWER CLIMB'), ['BACK AT 1 OF 3'], 'and the display says so');
+      t.expect(Math.abs(G.mode.end - G.mode.t0 - MODES[MODE.tower].dur) < 0.01, 'with a full clock');
+      t.equal(G.f.nextMode, (MODE.tower + 1) % 6, 'the ladder goes on after it as before');
+      // Derby: every horse where it was
+      G = inPlay(72); api.startMode(G, MODE.derby); run(G, 2.4); hit(G, 'rampMade'); run(G, 3);
+      const horses = [...G.mode.data.horses];
+      drainLast(G); nextBallUp(G); sink(G, 'vapors');
+      t.equal(G.mode && G.mode.data.horses.map((v) => +v.toFixed(6)), horses.map((v) => +v.toFixed(6)), 'Derby Day comes back with all four horses where they were');
+      // the Raid with its targets made comes back in its hurry-up
+      G = inPlay(73); api.startMode(G, MODE.raid); run(G, 2.4);
+      for (const i of [...G.mode.lit]) hit(G, 'bh' + BATHHOUSES[i]);
+      t.equal(G.mode.phase, 2, 'Raid in its hurry-up');
+      drainLast(G); nextBallUp(G); sink(G, 'vapors');
+      t.equal([G.mode && G.mode.id, G.mode && G.mode.phase, G.mode && G.mode.lit.length], ['raid', 2, 0], 'comes back in its hurry-up');
+      G = inPlay(74); api.startMode(G, MODE.raid); run(G, 2.4); hit(G, 'bh' + BATHHOUSES[G.mode.lit[0]]);
+      drainLast(G); nextBallUp(G); sink(G, 'vapors');
+      t.equal([G.mode.progress, G.mode.lit.length, G.mode.need], [1, 2, 3], 'a Raid with 1 made comes back with 2 targets lit');
+      // nothing made: ended and played, as before; a tilt ends it uncounted; the wizard clears a held mode
+      G = inPlay(75); api.startMode(G, MODE.coaster); run(G, 2.4); drainLast(G);
+      t.equal([G.f.held, G.f.modesPlayed[MODE.coaster]], [null, 1], 'a mode with nothing made ends with its ball and is played');
+      G = inPlay(76); api.startMode(G, MODE.tower); run(G, 2.4); hit(G, 'rampMade'); api.tilt(G); run(G, 1); drainLast(G);
+      t.equal([G.f.held, G.f.modesPlayed[MODE.tower]], [null, 0], 'a tilt ends it, held or counted neither');
+      G = inPlay(77); api.startMode(G, MODE.tower); run(G, 2.4); hit(G, 'rampMade'); drainLast(G); nextBallUp(G);
+      api.startValley(G); api.endMultiball(G);
+      t.equal(G.f.held, null, 'a new round after the wizard starts with nothing held');
+      // a held mode read back from a save
+      t.equal(heldFrom({ i: 1, progress: 54, phase: 1, horses: [54, 60, 20, 33], want: '', spins: 0 }), { i: 1, progress: 54, phase: 1, horses: [54, 60, 20, 33], want: '', spins: 0 }, 'a saved held mode reads back');
+      t.equal([heldFrom(null), heldFrom({ i: 9, progress: 1 }), heldFrom({ i: 2, progress: 0 }), heldFrom({ i: 2, progress: 'x' }), heldFrom('raid')], [null, null, null, null, null], 'and anything else is none');
+    },
+  },
+  {
+    name: 'W1-S2-06 in the game: a held mode is saved with the ball, and Continue brings it back',
+    viewports: ['desktop'],
+    async run(t) {
+      const readRes = () => t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-pinball:resume')));
+      await t.page.evaluate(() => localStorage.clear());
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true });
+      await t.game('newGame', { balls: 3, seed: 81 }); await t.game('pause'); await t.game('step', 241);
+      await t.game('act', 'mode', MODE.tower); await t.game('step', 300);
+      await t.game('act', 'switch', 'rampMade'); await t.game('step', 2);
+      t.equal((await t.state()).mode.progress, 1, 'one ramp made in Tower Climb');
+      await t.game('setState', { ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      const s = await t.state();
+      t.equal([s.scene, s.player.ball, s.features.held && s.features.held.i, s.features.held && s.features.held.progress], ['game', 2, MODE.tower, 1], 'Ball 2 is served with Tower Climb held at 1');
+      const saved = await readRes();
+      t.equal(saved && saved.features.held && [saved.features.held.i, saved.features.held.progress], [MODE.tower, 1], 'and the saved game holds it');
+      await t.reload();
+      await t.page.click('#b-continue');
+      await t.waitFrames(6); await t.game('pause'); await t.game('step', 10);
+      const r = await t.state();
+      t.equal([r.player.ball, r.features.held && r.features.held.i, r.features.held && r.features.held.progress], [2, MODE.tower, 1], 'Continue brings back Ball 2 with the held mode');
+      await t.game('act', 'switch', 'vapors', 'hole'); await t.game('step', 2);
+      const m = (await t.state()).mode;
+      t.equal(m && [m.id, m.progress], ['tower', 1], 'and the Vapors serves it at 1 of 3');
     },
   },
 ];

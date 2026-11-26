@@ -7,7 +7,7 @@ import { makeRng } from './rng.js';
 import { FACTS, fact } from './facts.js';
 
 export const MODES = [
-  { id: 'soak', name: 'BATHHOUSE SOAK', short: 'SOAK', goal: 'HIT 6 LIT BATHHOUSES', cue: 'HIT 6 BATHS', dur: 40 },
+  { id: 'soak', name: 'BATHHOUSE SOAK', short: 'SOAK', goal: 'HIT 5 LIT BATHHOUSES', cue: 'HIT 5 BATHS', dur: 40 },
   { id: 'derby', name: 'DERBY DAY', short: 'DERBY', goal: 'RAMPS AND ORBITS: WIN THE RACE', cue: 'RAMPS, ORBITS', dur: 45 },
   { id: 'raid', name: 'RAID! 1967', short: 'RAID', goal: 'HIT 3 LIT TARGETS, THEN THE VAPORS', cue: 'HIT 3 LIT TARGETS', dur: 45 }, // fact: raid, slots (S2-08: it said FIND 3 SLOTS, and nobody knew the slots were the lit bathhouse targets)
   { id: 'tower', name: 'TOWER CLIMB', short: 'TOWER', goal: 'SHOOT THE RAMP 3 TIMES', cue: 'RAMP 3 TIMES', dur: 40 },
@@ -48,13 +48,21 @@ export const ROUND = {
 const roundOf = (G) => Math.min(ROUND.max, G.f.round || 0);
 const worth = (G, n) => Math.round(n * (1 + ROUND.value * roundOf(G)));   // a mode's score for round 0 is n itself
 const goalFor = (G, id, base) => Math.min(Math.max(base, ROUND.goalMax[id] || base), base + ROUND.goal * roundOf(G));
-// Derby Day's rivals (S3-07). Each runs at base + spread x a fresh random number, in percent a second, and each has one
-// surge of surgeRate more for surgeSecs, starting somewhere in surgeFrom to surgeTo seconds after the flag drops, and runs
-// the whole race at its own pace: its speed is multiplied by 1 plus or minus paceVar, drawn once when the flag drops.
 // The Raid's hurry-up (W1-P-N03): the mode's clock has at least this many seconds left when its third target starts Phase 2 (the
 // value falls from 200,000 to its 50,000 floor in 9.4 s). Before, a target made with 1.5 s left gave a hurry-up the ball could not reach.
 export const RAID_HURRY_SECS = 12;
-export const DERBY = { base: 1.5, spread: 1.2, surgeRate: 4, surgeSecs: 3, surgeFrom: 6, surgeTo: 34, paceVar: 0.4 };   // base 1.25, surgeRate 0 and paceVar 0 were the values before S3-07
+// Derby Day's rivals (S3-07). Each runs at base + spread x a fresh random number, in percent a second, and each has one
+// surge of surgeRate more for surgeSecs, starting somewhere in surgeFrom to surgeTo seconds after the flag drops, and runs
+// the whole race at its own pace: its speed is multiplied by 1 plus or minus paceVar, drawn once when the flag drops.
+// W1-S2-06: paceVar was 0.4 (a rival anywhere from 0.6x to 1.4x, a finish time spread of 15 s and more that nothing on the table told);
+// at 0.19 the race is decided by the shots and the surges, which the display shows.
+export const DERBY = { base: 1.5, spread: 1.2, surgeRate: 4, surgeSecs: 3, surgeFrom: 6, surgeTo: 34, paceVar: 0.19 };   // base 1.25, surgeRate 0 and paceVar 0 were the values before S3-07
+// Bathhouse Soak (W1-S2-06): two neighbouring houses are lit and the pair steps one house along the Row, north to south (Superior to
+// Lamar, then back to Superior), every `dwell` seconds; for the last `warn` seconds before a step the pair blinks. A bath moves the pair on
+// to the houses south of the one hit. It used to light one house picked at random every 3 s, with 6 baths to make.
+export const SOAK = { lit: 2, dwell: 4.75, warn: 1, goal: 5 };
+const soakPair = (at) => Array.from({ length: SOAK.lit }, (_, k) => at + k);
+const soakNext = (at) => (at + 1 > 8 - SOAK.lit ? 0 : at + 1);
 // The wizard (S3-09): modes WON light things, not modes started. Two wins light the extra ball and four light the Valley of
 // the Vapors (it was three modes played and all six played, so a mode lost at once counted). The end-of-ball bonus pays a
 // won mode 15,000 and a mode that was only played 5,000 (it was 15,000 for every one played); a tilt does not count a mode.
@@ -102,7 +110,7 @@ function resetPlayer(G) {
   G.f = { spa: [0, 0, 0], springTemp: 100, boilUntil: 0, row: new Array(8).fill(0), rowsDone: 0, grandSoakLit: false,
     ramps: 0, towerLevel: 0, locksLit: 0, lockRamps: 0, locks: 0, fifth: 0, spins: 0, ebLit: false, modesPlayed: [0, 0, 0, 0, 0, 0],
     modesWon: [0, 0, 0, 0, 0, 0], nextMode: 0, wizardLit: false, ebLitByModes: false, bathsTotal: 0, orbits: 0, round: 0,
-    boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0] };   // this game's tallies, for the records and goals (progress.js)
+    boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0], held: null };   // this game's tallies, for the records and goals (progress.js)
   // lockLit mirrors locksLit > 0 as an enumerable boolean so older saves, hooks and tests stay compatible with stackable locksLit (W1-S2-01)
   Object.defineProperty(G.f, 'lockLit', { enumerable: true, configurable: true, get() { return this.locksLit > 0; }, set(v) { this.locksLit = v ? Math.max(1, this.locksLit) : 0; } });
   G.ball = { saveUntil: 0, saving: false, saveWarned: 0, launched: false, skillLane: -1, skillUntil: 0, inLane: false, fed: false, kicks: [],
@@ -214,12 +222,12 @@ function onDrain(G, ballId) {
 
 function endBall(G) {
   dropTimers(G, (q) => q.bonus);
-  if (G.mode) endMode(G, false);
+  if (G.mode) { if (!holdMode(G)) endMode(G, false); }
   const f = G.f, p = G.player;
   const parts = [
     ['BATHHOUSES', f.row.reduce((a, b) => a + b, 0) * 2000 + f.rowsDone * 16000],
     ['TOWER', f.towerLevel * 10000],
-    ['MODES', winsOf(f) * LADDER.bonusWon + (f.modesPlayed.reduce((a, b) => a + b, 0) - winsOf(f)) * LADDER.bonusPlayed],
+    ['MODES', winsOf(f) * LADDER.bonusWon + (f.modesPlayed.reduce((a, b) => a + b, 0) + (f.held ? 1 : 0) - winsOf(f)) * LADDER.bonusPlayed],   // a held mode pays as one played, as it did when the drain ended it
     ['SPINS', f.spins * 10],
   ];
   const sub = parts.reduce((a, [, v]) => a + v, 0);
@@ -661,16 +669,50 @@ function startMode(G, forceIdx) {
   const M = MODES[i];
   G.mode = { i, id: M.id, t0: G.t + 2.2, end: G.t + 2.2 + M.dur + ROUND.time * roundOf(G), progress: 0, need: 0, phase: 1, lit: [], data: {} };
   const m = G.mode;
-  if (M.id === 'soak') { m.need = goalFor(G, 'soak', 6); m.lit = [G.rng.int(8)]; m.data.nextMove = m.t0 + 3; }
+  if (M.id === 'soak') { m.need = goalFor(G, 'soak', SOAK.goal); m.data.at = 0; m.lit = soakPair(0); m.data.nextMove = m.t0 + SOAK.dwell; }
   if (M.id === 'derby') { m.need = 100; m.data.horses = [0, 0, 0, 0]; m.data.rank = 3; m.data.pace = [0, 1, 2].map(() => 1 + DERBY.paceVar * (2 * G.rng.next() - 1)); m.data.surge = [0, 1, 2].map(() => m.t0 + DERBY.surgeFrom + G.rng.next() * (DERBY.surgeTo - DERBY.surgeFrom)); m.data.names = ['YOU', 'SODA POP', 'MISS VAPOR', 'RED TILE']; }
   if (M.id === 'raid') { m.need = goalFor(G, 'raid', 3); m.lit = pickN(G, 8, m.need); m.data.value = worth(G, 200000); }
   if (M.id === 'tower') m.need = goalFor(G, 'tower', 3);
   if (M.id === 'tub') { m.need = goalFor(G, 'tub', 5); m.data.want = ''; }
   if (M.id === 'coaster') { m.need = goalFor(G, 'coaster', 4); m.data.spins = 0; }
+  const back = f.held && f.held.i === i ? takeHeld(G, m) : null;   // W1-S2-06: a mode a drain interrupted comes back with what was made of it
   f.nextMode = (i + 1) % 6;
   if (M.id === 'raid') after(G, 3.2, () => { if (G.mode && G.mode.id === 'raid' && G.mode.phase === 1) dmd(G, 'THE CLUBS', fact('ohio'), 1500, 1); });   // S4-05
-  dmd(G, M.name, modeCue(M, m.need), 2200, 3, { kind: 'mode', id: M.id }); sound(G, 'modeStart'); show(G, 'mode', 1800);
+  dmd(G, M.name, back || modeCue(M, m.need), 2200, 3, { kind: 'mode', id: M.id }); sound(G, 'modeStart'); show(G, 'mode', 1800);
   cue(G, { k: 'mode', id: M.id, on: true });
+}
+
+// W1-S2-06: a mode the ball drains out of with something made is held over, not lost: it is not counted as played, it is the next one the
+// Vapors serves, and it comes back with its count (the Derby with every horse where it was, the Raid in its hurry-up once its targets are
+// made) and a full clock. A mode with nothing made, a tilt and the end of the game end it as before; the wizard clears it for the new round.
+function holdMode(G) {
+  const m = G.mode, f = G.f;
+  if (!m || G.player.tilted || !(m.progress > 0)) return false;
+  f.held = { i: m.i, progress: m.progress, phase: m.phase, horses: m.data.horses ? [...m.data.horses] : null, want: m.data.want || '', spins: m.data.spins || 0 };
+  f.nextMode = m.i;
+  G.mode = null;
+  cue(G, { k: 'mode', id: m.id, on: false, won: false, held: true });
+  return true;
+}
+/** A held mode read back from a saved game, checked; null when there is none or it is not one. */
+export function heldFrom(h) {
+  const num = (v, max) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : 0);
+  if (!h || typeof h !== 'object' || !Number.isInteger(h.i) || h.i < 0 || h.i > 5 || !(num(h.progress, 100) > 0)) return null;
+  return { i: h.i, progress: num(h.progress, 100), phase: h.phase === 2 ? 2 : 1, horses: Array.isArray(h.horses) && h.horses.length === 4 ? h.horses.map((v) => num(v, 99)) : null,
+    want: h.want === 'L' || h.want === 'R' ? h.want : '', spins: num(h.spins, 1000) };
+}
+function takeHeld(G, m) {
+  const h = G.f.held;
+  G.f.held = null;
+  m.progress = Math.min(h.progress, m.need);
+  if (m.id === 'derby' && h.horses) { m.data.horses = h.horses.map((v) => Math.min(99, v)); m.progress = m.data.horses[0]; m.data.rank = m.data.horses.slice(1).filter((x) => x > m.data.horses[0]).length; }
+  if (m.id === 'raid') {
+    if (m.progress >= m.need) { m.phase = 2; m.lit = []; m.data.nextTick = m.t0; }
+    else m.lit = m.lit.slice(0, m.need - m.progress);
+  }
+  if (m.id === 'tub') m.data.want = h.want;
+  if (m.id === 'coaster') m.data.spins = h.spins;
+  return m.id === 'derby' ? 'BACK AT ' + Math.round(m.progress) + '%' : 'BACK AT ' + m.progress + ' OF ' + m.need;
 }
 
 // the mode the Vapors serves next: on from nextMode past the modes already played; with all six played and the wizard not
@@ -697,7 +739,7 @@ function modeEvent(G, kind, arg) {
     m.progress++; G.f.bathsTotal++;
     score(G, worth(G, 15000));
     dmd(G, 'BATH ' + m.progress + ' OF ' + m.need, BATHHOUSES[arg].toUpperCase(), 1000, 2); modeHit(G, m.progress);
-    m.lit = [nextLit(G, arg)]; m.data.nextMove = G.t + 3;
+    m.data.at = arg + 1 > 8 - SOAK.lit ? 0 : arg + 1; m.lit = soakPair(m.data.at); m.data.nextMove = G.t + SOAK.dwell;   // on to the houses south of this one
   } else if (M.id === 'derby' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve')) {
     m.data.horses[0] = Math.min(100, m.data.horses[0] + 18); m.progress = m.data.horses[0];
     score(G, worth(G, 25000)); modeHit(G, Math.round(m.progress / 12.5));
@@ -745,14 +787,13 @@ function modeEvent(G, kind, arg) {
 
 // a hit that moves a mode on: the voice is the mode's own and climbs a step with each one
 function modeHit(G, step) { sound(G, 'modeHit', 1, undefined, { n: Math.max(1, Math.min(8, step)), m: G.mode.i }); }
-function nextLit(G, prev) { let n; do n = G.rng.int(8); while (n === prev); return n; }
 function placeOf(m) { const h = m.data.horses; const ahead = h.slice(1).filter((x) => x > h[0]).length; return ['1ST', '2ND', '3RD', '4TH'][ahead]; }
 
 function tickMode(G) {
   const m = G.mode;
   if (G.t < m.t0 || m.paused != null) return;
   const M = MODES[m.i];
-  if (M.id === 'soak' && G.t > m.data.nextMove) { m.lit = [nextLit(G, m.lit[0])]; m.data.nextMove = G.t + 3; }
+  if (M.id === 'soak' && G.t > m.data.nextMove) { m.data.at = soakNext(m.data.at); m.lit = soakPair(m.data.at); m.data.nextMove = G.t + SOAK.dwell; }
   if (M.id === 'derby') {
     const h = m.data.horses;
     for (let k = 1; k < 4; k++) {
@@ -892,7 +933,7 @@ function endMultiball(G, lastBall = false) {
   cue(G, { k: 'mb', kind: mb.kind, on: false });
   dmd(G, mb.kind === 'valley' ? 'WIZARD MODE OVER' : 'MULTIBALL OVER', '', 1400, 2); sound(G, 'mbEnd', 1, null);
   if (mb.kind === 'valley') {
-    G.f.modesPlayed = [0, 0, 0, 0, 0, 0]; G.f.modesWon = [0, 0, 0, 0, 0, 0]; G.f.nextMode = 0; G.f.wizards++;
+    G.f.modesPlayed = [0, 0, 0, 0, 0, 0]; G.f.modesWon = [0, 0, 0, 0, 0, 0]; G.f.nextMode = 0; G.f.wizards++; G.f.held = null;
     if (roundOf(G) < ROUND.max) { G.f.round = roundOf(G) + 1; after(G, 1.6, () => { dmd(G, 'ROUND ' + (G.f.round + 1), 'GOALS AND VALUES UP', 2000, 3); sound(G, 'lit', 1, null, { n: 2 }); }, { bonus: lastBall }); }   // ended by the last ball draining, it is said during the bonus count
     resumeMode(G);   // W1-S2-02: a mode the wizard paused runs on with the time it had left
   }
@@ -954,7 +995,7 @@ export function gameState(G) {
   return {
     scene: G.scene, t: +G.t.toFixed(3), seed: G.seedValue, difficulty: G.difficulty,
     player: { ...G.player },
-    features: { ...G.f, spa: [...G.f.spa], row: [...G.f.row], modesPlayed: [...G.f.modesPlayed], modesWon: [...G.f.modesWon], mbs: [...G.f.mbs], modeWins: [...G.f.modeWins] },
+    features: { ...G.f, spa: [...G.f.spa], row: [...G.f.row], modesPlayed: [...G.f.modesPlayed], modesWon: [...G.f.modesWon], mbs: [...G.f.mbs], modeWins: [...G.f.modeWins], held: G.f.held && JSON.parse(JSON.stringify(G.f.held)) },
     ball: { ...G.ball, lastMajor: { ...G.ball.lastMajor } },
     mode: G.mode ? { id: G.mode.id, progress: G.mode.progress, need: G.mode.need, phase: G.mode.phase, lit: [...G.mode.lit], left: +modeLeft(G).toFixed(1), paused: G.mode.paused != null, data: JSON.parse(JSON.stringify(G.mode.data)) } : null,
     mb: G.mb ? { ...G.mb, hit: G.mb.hit ? [...G.mb.hit] : undefined } : null,
