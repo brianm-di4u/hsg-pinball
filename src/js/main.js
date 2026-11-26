@@ -42,7 +42,8 @@ const app = {
 let G = createGame(T, { seed: TEST ? 1 : (Date.now() & 0xffff) });
 let beat = [];   // the high-score table of the game being played, best first: the display shows the next score to pass (S3-13)
 let demo = true, bot = null, paused = false, acc = 0, lastNow = performance.now(), timeScale = 1, slowUntil = 0;
-let renderClock = null, clockBase = 0, view = null, view2d = null, view3d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0;
+let renderClock = null, clockBase = 0, view = null, view2d = null, view3d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0, overShow = null, overReadyAt = 0;
+const cancelOver = () => { clearTimeout(overTimer); overTimer = 0; overShow = null; overReadyAt = 0; };
 // The attract demo is a live game: it rests (no sim, no redraw, the last picture stays up) while the player reads a menu, under
 // reduced motion, and once nobody has touched the page for DEMO_REST_MS. Any key, tap or pointer movement wakes it. (S6-09)
 const DEMO_REST_MS = 30000;
@@ -189,7 +190,7 @@ function sizeDMD() {
 // ------------------------------------------------------------------------------------------------- game control
 function startDemo() {
   demo = true;
-  clearTimeout(overTimer); overTimer = 0;   // a finished game's entry or game-over card must not open over the title
+  cancelOver();   // a finished game's entry or game-over card must not open over the title
   G = createGame(T, { seed: TEST ? 3 : (Date.now() & 0xffff) });
   newGame(G, { balls: 3, practice: true });
   bot = createBot(G, { skill: 0.9, seed: 11 });
@@ -208,6 +209,7 @@ function mergeKnown(dst, src) {
 }
 
 app.canContinue = () => !!loadResume();
+app.isDaily = () => !!G.daily;
 app.start = (resume = null, o = {}) => {
   unlock(); resumeAudio();
   demo = false; bot = null; paused = false;
@@ -251,7 +253,7 @@ app.start = (resume = null, o = {}) => {
   screens.close();
   document.body.dataset.scene = 'game';
   startMusic('main', null, true); mixState();   // a new game's music does not wait for the title's bar to end
-  clearTimeout(overTimer); overTimer = 0;
+  cancelOver();
   tableEl.focus({ preventScroll: true });
 };
 app.continueGame = () => { const r = loadResume(); if (r) app.start(r); };
@@ -351,6 +353,11 @@ const input = createInput(tableEl, {
       return;
     }
     if (paused || demo || screens.current) return;
+    // W5-S1-01: after 0.65 s of the post-game wait, a flipper, Enter/Space or table tap skips straight to Game Over / Initials
+    if (overShow && G.scene === 'over') {
+      if (down && (a === 'flipL' || a === 'flipR' || a === 'plunge') && now() >= overReadyAt) overShow();
+      return;
+    }
     if (a === 'flipL' || a === 'flipR') {
       const n = G.cues.length;
       flipper(G, a === 'flipL' ? 'L' : 'R', down, simTimeFor(ts));
@@ -554,15 +561,23 @@ const didOf = () => { const f = G.f; return { wins: f.modeWins.reduce((a, b) => 
 function gameOverFlow(c) {
   clearResume();
   const did = didOf();
+  // W5-S1-01: clear stale non-Game-Over DMD callouts immediately on G.scene = 'over'
+  dmd.queue = dmd.queue.filter((q) => q.text === 'GAME OVER');
+  if (dmd.cur && dmd.cur.text !== 'GAME OVER') dmd.cur = null;
   startMusic('results'); musicIntensity(0);
   const res = recordGame(c);
-  overTimer = setTimeout(() => {
-    overTimer = 0;
+  const delay = window.__game.overDelay ?? (TEST ? 50 : 2600);
+  const open = () => {
+    if (!overShow) return;
+    cancelOver();
     dropToasts();   // the card lists every goal the game earned
     // a practice game (an endless ball save) is not ranked: no entry on the table, and the game-over card says so
-    if (!G.settings.practice && qualifies(c.score, loadScores(c.balls, c.difficulty))) screens.entry(c.score, (ini) => { const i = addScore(ini, c.score, c.difficulty, c.balls); screens.scores('over', i, c.balls, c.difficulty); }, res);
+    if (!G.settings.practice && qualifies(c.score, loadScores(c.balls, c.difficulty))) screens.entry(c.score, (ini) => { const i = addScore(ini, c.score, c.difficulty, c.balls); screens.scores('over', i, c.balls, c.difficulty, did); }, res, did);
     else screens.over(c.score, c.match, c.won, res, G.settings.practice, did);
-  }, window.__game.overDelay ?? (TEST ? 50 : 2600));
+  };
+  overShow = open;
+  overReadyAt = now() + Math.min(delay, 650) / 1000;
+  overTimer = setTimeout(open, delay);
 }
 
 let renderFails = 0, errorsLogged = 0;

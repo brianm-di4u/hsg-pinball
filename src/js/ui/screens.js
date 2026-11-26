@@ -65,7 +65,14 @@ export function createScreens(root, app) {
     return app.storageOk() ? '' : `<p class="hint warn" id="${id}" role="note">Progress cannot be saved in this browser: scores and settings will not be kept.</p>`;
   };
   let unbind = null;   // set while Settings waits for a key to bind: takes the listener off again
-  const el = (html) => { if (unbind) unbind(); root.innerHTML = html; root.hidden = !html; const st = document.getElementById('stage'); if (st) st.inert = !!html; const f = root.querySelector('[autofocus], button'); if (f) f.focus({ preventScroll: true }); };
+  const el = (html) => {
+    if (unbind) unbind();
+    root.innerHTML = html; root.hidden = !html;
+    const st = document.getElementById('stage'); if (st) st.inert = !!html;
+    // CD-WF5-06: prioritize visible [autofocus] ahead of DOM-order earlier buttons (e.g., segmented tabs)
+    const f = [...root.querySelectorAll('[autofocus]')].find((n) => n.getClientRects().length) || [...root.querySelectorAll('button')].find((n) => n.getClientRects().length);
+    if (f) f.focus({ preventScroll: true });
+  };
   // Back, Done and Resume sound lower than the forward click: the cue is named by the button unless the caller says otherwise (the game-over card's Continue is forward)
   const BACK = ['#b-back', '#b-resume'];
   const on = (sel, fn, cue = BACK.includes(sel) ? 'uiBack' : 'ui') => { const n = root.querySelector(sel); if (n) n.addEventListener('click', (e) => { app.sfx(cue); fn(e); }); };
@@ -336,15 +343,17 @@ export function createScreens(root, app) {
       fits();
       on('#b-back', () => (back === 'pause' ? S.pause() : S.title()));
     },
-    scores(back, highlight = -1, balls = app.scoresBalls(), diff = app.scoresDiff()) {
+    scores(back, highlight = -1, balls = app.scoresBalls(), diff = app.scoresDiff(), did = null) {
       current = 'scores';
       let curBalls = balls, curDiff = diff;
+      const againLabel = app.isDaily && app.isDaily() ? 'Play daily again' : 'Play again';
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="hs-h">
         <h2 id="hs-h">High scores</h2>
+        ${back === 'over' ? didLine(did) : ''}
         <div class="pair seg" role="group" aria-label="Length of game">${[3, 5].map((n) => `<button type="button" class="btn sm${n === curBalls ? ' primary' : ''}" data-balls="${n}" aria-pressed="${n === curBalls}">${n}-ball games</button>`).join('')}</div>
         <div class="seg seg3" role="group" aria-label="Table difficulty">${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm${k === curDiff ? ' primary' : ''}" data-diff="${k}" aria-pressed="${k === curDiff}">${name}</button>`).join('')}</div>
         <table class="scores" aria-label="High scores"><tbody></tbody></table>
-        <div class="menu"><button type="button" id="b-back" class="btn primary" autofocus>${back === 'over' ? 'Continue' : 'Back'}</button></div>
+        <div class="menu">${back === 'over' ? `<div class="pair"><button type="button" id="b-again" class="btn primary" autofocus>${againLabel}</button><button type="button" id="b-back" class="btn">Title</button></div>` : '<button type="button" id="b-back" class="btn primary" autofocus>Back</button>'}</div>
       </section>`);
       const tbody = root.querySelector('.scores tbody');
       const ballBtns = [...root.querySelectorAll('[data-balls]')];
@@ -358,6 +367,7 @@ export function createScreens(root, app) {
       paint();
       for (const b of ballBtns) b.addEventListener('click', () => { app.sfx('ui'); curBalls = +b.dataset.balls; paint(); });
       for (const b of diffBtns) b.addEventListener('click', () => { app.sfx('ui'); curDiff = b.dataset.diff; paint(); });
+      if (back === 'over') on('#b-again', () => app.restart());
       on('#b-back', () => (back === 'over' ? app.quit() : S.title()), back === 'over' ? 'ui' : 'uiBack');
     },
     records(back) {
@@ -401,6 +411,7 @@ export function createScreens(root, app) {
     },
     over(score, match, won, res, practice, did) {
       current = 'over';
+      const againLabel = app.isDaily && app.isDaily() ? 'Play daily again' : 'Play again';
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="o-h">
         <div class="title-art" aria-hidden="true"></div>
         <h2 id="o-h">Game over</h2>
@@ -412,14 +423,14 @@ export function createScreens(root, app) {
         ${summary(res, false)}
         ${practice ? '<p class="small">Practice game: not ranked</p>' : ''}
         <div class="menu">
-          <button type="button" id="b-again" class="btn primary" autofocus>Play again</button>
+          <button type="button" id="b-again" class="btn primary" autofocus>${againLabel}</button>
           <button type="button" id="b-title" class="btn">Title</button>
         </div>
       </section>`);
-      on('#b-again', () => app.start());
+      on('#b-again', () => app.restart());
       on('#b-title', () => app.quit());
     },
-    entry(score, done, res) {
+    entry(score, done, res, did = null) {
       // on a keyboard the letter keys type, so the hint names the flipper keys that still change the letter: Shift, / and ← → as shipped, or the player's own non-letter keys (K-07)
       const cycleKeys = () => {
         if (!customKeys()) return 'Shift, / or ← →';
@@ -435,6 +446,7 @@ export function createScreens(root, app) {
           <div class="title-art" aria-hidden="true"></div>
           <h2 id="e-h">High score!</h2>
           <p class="big-score">${fmt(score)}</p>
+          ${didLine(did)}
           ${summary(res, true)}
           ${res ? matchStamp(score, res.matched, false) : ''}
           <p>Enter your initials</p>
