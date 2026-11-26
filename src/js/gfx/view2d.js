@@ -1,7 +1,7 @@
 // 2D canvas renderer: the fallback when WebGL is missing or too slow (tier '2d'), and the `?debug=physics` overlay.
 // Draws the same sim and lamp states as the 3D view, top-down.
 import { K, BALL_R } from '../sim/physics.js';
-import { chaseStates, chasePath } from '../sim/lamps.js';
+import { chaseStates, chasePath, thermal, springHeat } from '../sim/lamps.js';
 import { allLabels, labelScale } from '../sim/labels.js';
 import { shape, paintLabels } from './playfield.js';
 
@@ -154,14 +154,15 @@ export function createView2D(canvas, T, lamps) {
         ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, sg.r * 2 * s);
         ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.lineTo(X(sg.bx), Y(sg.by)); ctx.stroke();
       }
+      const th = thermal(springHeat(G));   // W3-S2-02: the springs' colour, teal at 100 F to white-gold at 143 F, as on the 3D table
       for (const c of T.circles) {
         const cx = X(c.x), cy = Y(c.y), cr = c.r * s;
         if (c.kind === K.BUMPER) {
-          // W1-S5-03 / W2-S1-05: thermal spring teal (#3fe0c5 -> #2a9d8f) & brass (#ffd877) bumper caps
+          // W1-S5-03 / W2-S1-05: thermal spring teal (#3fe0c5 -> #2a9d8f) & brass (#ffd877) bumper caps; W3-S2-02: warming with the springs (at 100 F those colours)
           const bg = ctx.createRadialGradient(cx, cy, cr * 0.35, cx, cy, cr);
-          bg.addColorStop(0, PALETTE_2D.bumperInner);
-          bg.addColorStop(0.68, PALETTE_2D.bumperInner);
-          bg.addColorStop(1, PALETTE_2D.bumperOuter);
+          bg.addColorStop(0, th.glow);
+          bg.addColorStop(0.68, th.glow);
+          bg.addColorStop(1, th.edge);
           ctx.fillStyle = bg;
           ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.fill();
           ctx.strokeStyle = PALETTE_2D.bumperBrass; ctx.lineWidth = Math.max(1.5, 2.5 * s); ctx.stroke();

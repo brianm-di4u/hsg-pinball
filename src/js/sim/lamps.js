@@ -205,3 +205,35 @@ export function showStates(G, lamps, t) {
   }
   return out;
 }
+
+// W3-S2-02: the Thermal Springs warm with their water. A bumper's light (`glow`), its translucent body (`body`, 3D) and the flat table's bumper rim
+// (`edge`, 2D) run from the cool teal they always had at 100 F through amber to white-gold at 143 F and through a boil; `at` is how far from 100 F
+// to 143 F a stop is. The pool's light (view3d.js AMBIENT.lake) goes `POOL_WARM` of the way from its own colour to the bumpers' glow. Steam already
+// followed the heat (S4-08); the bumpers stayed teal from 100 F to the boil.
+export const THERMAL = [
+  { at: 0, glow: '#3fe0c5', body: '#1f7f78', edge: '#2a9d8f' },
+  { at: 0.35, glow: '#d9e08a', body: '#5f6a34', edge: '#9aa85a' },   // a pale gold between, so the way from teal to amber is never a grey mud
+  { at: 0.7, glow: '#ffb347', body: '#8a5418', edge: '#b8732a' },
+  { at: 1, glow: '#fff2c8', body: '#9a8650', edge: '#d6b25c' },
+];
+export const POOL_WARM = 0.6;
+/** How warm the springs are, 0 at 100 F to 1 at 143 F; 1 while they boil. */
+export function springHeat(G) {
+  const f = G && G.f;
+  if (!f) return 0;
+  if (f.boilUntil > G.t) return 1;
+  return Math.max(0, Math.min(1, ((f.springTemp || 100) - 100) / 43));
+}
+/** Two '#rrggbb' colours mixed, k of the way from a to b (sRGB). */
+export function mixHex(a, b, k) {
+  const c = [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) + (parseInt(b.slice(i, i + 2), 16) - parseInt(a.slice(i, i + 2), 16)) * k));
+  return '#' + c.map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
+}
+/** The springs' colours at heat k (0..1): { glow, body, edge }. */
+export function thermal(k) {
+  k = Math.max(0, Math.min(1, k || 0));
+  let i = 0;
+  while (i < THERMAL.length - 2 && k > THERMAL[i + 1].at) i++;
+  const a = THERMAL[i], b = THERMAL[i + 1], u = (k - a.at) / (b.at - a.at);
+  return { glow: mixHex(a.glow, b.glow, u), body: mixHex(a.body, b.body, u), edge: mixHex(a.edge, b.edge, u) };
+}

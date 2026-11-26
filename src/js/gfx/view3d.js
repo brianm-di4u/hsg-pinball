@@ -5,7 +5,7 @@
 import { K, BALL_R, LAYER } from '../sim/physics.js';
 import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE } from './playfield.js';
 import { allLabels, labelScale } from '../sim/labels.js';
-import { chaseStates, chasePath, CHASE } from '../sim/lamps.js';
+import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
@@ -31,6 +31,11 @@ export const LOW_METAL = { at: 0.5, metalness: 0.3, lift: 0.14, max: 0.9 };
 // and anything over 1 clips, so an idle and a lit arrow looked alike there. Without bloom the gain is `ldr`: idle to lit, all under 1.
 // W2-S1-01: a lit Row insert is 1.8 (1.5 before), so a house that is done reads beside its own windows; an idle arrow (lamps.js IDLE_ARROW) is 0.45.
 export const LAMP_GAIN = { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0.08, 0.95] };
+// The bloom (W3-S2-02, wf-2 CONTRACT tier 4): tighter and a little higher, so the lit shots are its peaks and it no longer spreads a wide haze
+// (it was strength 0.62, radius 0.42, threshold 1.18, just over an idle arrow's old 1.115).
+export const BLOOM = { strength: 0.48, radius: 0.3, threshold: 1.25 };
+// A slingshot's plastic (W3-S2-02): calm at rest, a quiet area of the table (it glowed at 0.25), and it flares by `kick` when it kicks.
+export const SLING_GLOW = { rest: 0.12, kick: 2.2 };
 // A ball's contact shadow (W3-S2-01): on the floor `field`; on the solid ramp a soft one on the ramp (`ramp`); on the wire ramp there is nothing
 // under the ball between its two rails, so the shadow lies on the floor below, `wire.at` faded with the height it rides (1 - z / `wire.fade`, at
 // least `wire.least` of it). It was drawn at 0.55 at the ball's own height whatever was under it, a black disc in the air between the wires.
@@ -527,7 +532,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     // planar UVs over the plastic's footprint so the printed art lands on it
     { const pa = g.attributes.position, uv = new Float32Array(pa.count * 2); const xs = pts.map((p) => P(p[0], p[1])); const minX = Math.min(...xs.map((v) => v.x)), maxX = Math.max(...xs.map((v) => v.x)), minZ = Math.min(...xs.map((v) => v.z)), maxZ = Math.max(...xs.map((v) => v.z));
       for (let k = 0; k < pa.count; k++) { uv[k * 2] = (pa.getX(k) - minX) / (maxX - minX); uv[k * 2 + 1] = 1 - (pa.getZ(k) - minZ) / (maxZ - minZ); } g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); }
-    const plastic = new THREE.Mesh(g, new THREE.MeshPhysicalMaterial({ map: decals.sling[side], roughness: 0.18, transparent: true, opacity: 0.9, clearcoat: 1, emissive: side === 'L' ? '#ff5a3c' : '#2fbfae', emissiveIntensity: 0.12 }));
+    const plastic = new THREE.Mesh(g, new THREE.MeshPhysicalMaterial({ map: decals.sling[side], roughness: 0.18, transparent: true, opacity: 0.9, clearcoat: 1, emissive: side === 'L' ? '#ff5a3c' : '#2fbfae', emissiveIntensity: SLING_GLOW.rest }));
     // a chrome post with a black rubber ring at each corner
     for (const p of pts) { cyl(p[0], p[1], 2.4, 23, 0, 'chrome', 12); const ring = new THREE.TorusGeometry(5.2, 2.2, 8, 20); ring.rotateX(Math.PI / 2); const m = P(p[0], p[1], 8); ring.translate(m.x, m.y, m.z); geo.blackRubber.push(ring); }
     plastic.castShadow = true; scene.add(plastic);
@@ -685,7 +690,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   });
   for (const b of bumperObjs) b.o.traverse((n) => { if (n.isMesh) for (const m of (Array.isArray(n.material) ? n.material : [n.material])) if (m.name === 'chrome' || m.name === 'bumper_base') { m.roughness = 0.45; m.envMapIntensity = 0.2; } });
   for (const b of bumperObjs) {
-    b.mats = []; b.skirt = b.o.getObjectByName('bumper_skirt');
+    b.mats = []; b.skirt = b.o.getObjectByName('bumper_skirt'); b.body = [];
+    b.o.traverse((n) => { if (n.isMesh) for (const m of [].concat(n.material)) if (m.name === 'bumper_body') b.body.push(m); });   // its own (DYNAMIC): the springs' colour (W3-S2-02)
     const ring = new THREE.Mesh(new THREE.PlaneGeometry(b.c.r * 3.4, b.c.r * 3.4), new THREE.MeshBasicMaterial({ map: soft, color: new THREE.Color('#ffd090').multiplyScalar(1.4), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
     ring.rotation.x = -Math.PI / 2; ring.position.copy(P(b.c.x, b.c.y, BUMPER_COLLAR.h + 0.3)); scene.add(ring); b.ring = ring;   // over its tufa collar (W3-S3-02), which would hide the flare's brightest ring
   } bumperObjs.forEach((b) => b.o.traverse((n) => { if (n.isMesh) (Array.isArray(n.material) ? n.material : [n.material]).forEach((m) => { if (m.emissive && m.emissive.getHex() && m.emissiveIntensity > 0) b.mats.push(m); }); }));   // its lit body, and not what it shares with the others
@@ -1077,7 +1083,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const rt = new THREE.WebGLRenderTarget(rtW, rtH, { type: THREE.HalfFloatType, samples: Q.msaa });
     composer = new THREE.EffectComposer(renderer, rt);
     composer.addPass(new THREE.RenderPass(scene, camera));
-    bloom = new THREE.UnrealBloomPass(new THREE.Vector2(rtW * Q.bloom, rtH * Q.bloom), 0.62, 0.42, 1.18);
+    bloom = new THREE.UnrealBloomPass(new THREE.Vector2(rtW * Q.bloom, rtH * Q.bloom), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
     composer.addPass(bloom);
     composer.addPass(new THREE.OutputPass());
     composer.setSize(rtW, rtH);
@@ -1100,7 +1106,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     kind: '3d',
     get tier() { return tierName; },
     /** What a test can read of the picture's cost and the flash: point lights in the scene, the glow sprite that stands in for a flasher, and how metal the metals are. */
-    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)), coats: coats.length, coat: Math.max(0, ...coats.map((e) => e.m.clearcoat)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y })), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
+    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)), coats: coats.length, coat: Math.max(0, ...coats.map((e) => e.m.clearcoat)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y, color: '#' + r.mesh.material.color.getHexString() })), bloom: bloom ? { strength: bloom.strength, radius: bloom.radius, threshold: bloom.threshold } : null, slings: ['L', 'R'].map((s) => +slings[s].material.emissiveIntensity.toFixed(3)), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
     maxRatio: () => Q.ratio,
     busy: () => false,
     resize(w, h, ratio) {
@@ -1199,7 +1205,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
       flash: { lights: flashers.filter((l) => l.intensity > 0).map((l) => [+(l.position.x + ox).toFixed(1), +(oz - l.position.z).toFixed(1), Math.round(l.intensity)]), glow: glowSprite.visible ? [+(glowSprite.position.x + ox).toFixed(1), +(oz - glowSprite.position.z).toFixed(1), +glowSprite.material.opacity.toFixed(2)] : null } }; },
     /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, the lowest point of it, and its flare on the floor (mm up, opacity). */
-    bumperInfo() { scene.updateMatrixWorld(); return bumperObjs.map((b) => ({ toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y, flare: [+b.ring.position.y.toFixed(2), +b.ring.material.opacity.toFixed(3)] })); },
+    bumperInfo() { scene.updateMatrixWorld(); return bumperObjs.map((b) => ({ body: b.body.length ? '#' + b.body[0].emissive.getHexString() : null, toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y, flare: [+b.ring.position.y.toFixed(2), +b.ring.material.opacity.toFixed(3)] })); },
     /** For tests: the bathhouse name showing, its size (mm), and where it and what it must keep off lie on the canvas (CSS px boxes [x0, y0, x1, y1]). */
     nameInfo() {
       camera.updateMatrixWorld(); scene.updateMatrixWorld();
@@ -1290,7 +1296,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const hit = fx.find((e) => e.k === 'flash' && e.name === tg.name && t - e.t < 0.25);
         tg.mesh.material.emissiveIntensity = hit ? 1.4 * (1 - (t - hit.t) / 0.25) : 0;
       }
-      // bumpers
+      // bumpers: lit from inside in the springs' colour, teal at 100 F to white-gold at 143 F (W3-S2-02), and the pool's light with them
+      const th = thermal(springHeat(G));
+      for (const b of bumperObjs) for (const m of b.body) { m.emissive.set(th.glow); m.color.set(th.body); }
+      for (const r of ripple) r.mesh.material.color.set(AMBIENT.lake.color).lerp(tmpC.set(th.glow), POOL_WARM * springHeat(G));
       bumperObjs.forEach((b, i) => {
         const hit = fx.find((e) => e.k === 'flash' && e.name === 'bumper' + (i + 1) && t - e.t < 0.18);
         const k = hit ? Math.min(1, 2 * (1 - (t - hit.t) / 0.18)) : 0;   // hold, then recover
@@ -1352,7 +1361,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (const side of ['L', 'R']) {
         const pl = slings[side];
         const hit = fx.find((e) => e.k === 'flash' && e.name === 'sling' + side && t - e.t < 0.2);
-        pl.material.emissiveIntensity = 0.25 + (hit ? 2.2 * (1 - (t - hit.t) / 0.2) : 0);
+        pl.material.emissiveIntensity = SLING_GLOW.rest + (hit ? SLING_GLOW.kick * (1 - (t - hit.t) / 0.2) : 0);
         pl.position.y = hit ? -1.5 * (1 - (t - hit.t) / 0.2) : 0;
         for (const sb of slingBands) if (sb.side === side) { const k = hit ? Math.sin(Math.min(1, (t - hit.t) / 0.12) * Math.PI) : 0; sb.mesh.position.set(sb.base.x + sb.n[0] * 4 * k, sb.base.y, sb.base.z - sb.n[1] * 4 * k); }
       }

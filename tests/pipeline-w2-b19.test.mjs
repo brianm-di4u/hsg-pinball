@@ -200,5 +200,65 @@ export const tests = [
       t.equal([fl.sh.y, fl.sh.opacity], [0.6, 0.55], 'on the floor as before');
     },
   },
+  // ------------------------------------------------------------------------------------------------------ W3-S2-02 (bloom, slings, the springs' heat)
+  {
+    name: 'W3-S2-02 the springs\' colour runs from the teal they had at 100 F through amber to white-gold at 143 F and in a boil',
+    node: true,
+    async run(t) {
+      const { THERMAL, thermal, springHeat } = await import('../src/js/sim/lamps.js');
+      t.equal(thermal(0), { glow: '#3fe0c5', body: '#1f7f78', edge: '#2a9d8f' }, 'at 100 F the colours they always had, 3D and 2D');
+      t.equal(thermal(1), { glow: THERMAL[THERMAL.length - 1].glow, body: THERMAL[THERMAL.length - 1].body, edge: THERMAL[THERMAL.length - 1].edge }, 'at 143 F the last');
+      const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), hue = (h) => { const [r, g, b] = rgb(h).map((v) => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; if (!d) return 0; const x = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (x * 60 + 360) % 360; };
+      t.expect(hue(thermal(0).glow) > 160 && hue(thermal(0).glow) < 180, 'teal when cool: ' + hue(thermal(0).glow).toFixed(0));
+      t.expect(hue(thermal(0.6).glow) > 25 && hue(thermal(0.6).glow) < 45, 'amber on the way: ' + thermal(0.6).glow);
+      const hot = rgb(thermal(1).glow);
+      t.expect(Math.min(...hot) > 190 && hot[0] >= hot[1] && hot[1] >= hot[2], 'white-gold when boiling: ' + thermal(1).glow);
+      const sat = (h) => { const c = rgb(h).map((v) => v / 255), mx = Math.max(...c), mn = Math.min(...c), l = (mx + mn) / 2; return mx === mn ? 0 : (mx - mn) / (1 - Math.abs(2 * l - 1)); };
+      for (let k = 0; k <= 1.0001; k += 0.05) t.expect(sat(thermal(k).glow) >= 0.45, `never a grey mud on the way (${k.toFixed(2)}: ${thermal(k).glow}, saturation ${sat(thermal(k).glow).toFixed(2)})`);
+      const G = (temp, boil = 0, now = 10) => ({ t: now, f: { springTemp: temp, boilUntil: boil } });
+      t.equal([springHeat(G(100)), springHeat(G(121.5)), springHeat(G(143)), springHeat(G(120, 30)), springHeat(G(120, 5)), springHeat({})], [0, 0.5, 1, 1, 20 / 43, 0], '100 F, half way, 143 F, a boil, a boil that is over, no game');
+    },
+  },
+  {
+    name: 'W3-S2-02 the bloom is tighter (strength 0.48, radius 0.30, threshold 1.25), and a resting slingshot is calm at 0.12 and flares when it kicks',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      await t.game('act', 'tier', 'high'); await t.waitFrames(4);
+      t.equal((await t.state()).gfx.bloom, { strength: 0.48, radius: 0.3, threshold: 1.25 }, 'High: the bloom of the contract (it was 0.62, 0.42, 1.18)');
+      await t.game('act', 'tier', 'medium'); await t.waitFrames(4);
+      t.equal((await t.state()).gfx.bloom, { strength: 0.48, radius: 0.3, threshold: 1.25 }, 'Medium the same');
+      await t.game('act', 'tier', 'low'); await t.waitFrames(4);
+      t.equal((await t.state()).gfx.bloom, null, 'Low has none, as before');
+      await t.game('act', 'tier', s0.tier); await t.waitFrames(4);
+      const slings = () => t.page.evaluate(() => { const g = window.__game; g.step(1); return g.getState().gfx.slings; });
+      t.equal(await slings(), [0.12, 0.12], 'at rest both are 0.12 (0.25 before)');
+      await t.game('act', 'switch', 'slingL');
+      const kick = await slings();
+      t.expect(kick[0] > 1.5 && kick[1] === 0.12, 'the left one flares when it kicks, the right one stays calm: ' + kick);
+    },
+  },
+  {
+    name: 'W3-S2-02 the Thermal Springs bumpers and the pool\'s light follow the springs: teal at 100 F, amber on the way, white-gold at 143 F; the flat table\'s bumpers too',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      const { thermal } = await import('../src/js/sim/lamps.js');
+      const read = (temp) => t.page.evaluate((v) => { const g = window.__game; g.setState({ features: { springTemp: v, boilUntil: 0 } }); g.step(1); return { b: g.bumperInfo(), pool: g.getState().gfx.ripple.map((r) => r.color) }; }, temp);
+      const cool = await read(100), warm = await read(126), hot = await read(143);
+      t.equal(cool.b.map((b) => b.body), [thermal(0).glow, thermal(0).glow, thermal(0).glow], 'at 100 F the bumpers are the teal they were');
+      t.equal(hot.b.map((b) => b.body), [thermal(1).glow, thermal(1).glow, thermal(1).glow], 'at 143 F white-gold');
+      t.equal(warm.b[0].body, thermal(26 / 43).glow, 'at 126 F on the way, amber');
+      t.expect(cool.pool[0] !== hot.pool[0], 'the pool\'s light warms with them: ' + cool.pool[0] + ' to ' + hot.pool[0]);
+      t.equal(cool.pool[0], '#b9dcff', 'and is its own cool light at 100 F');
+      // the flat table: its bumper caps paint in the same colours
+      await t.game('act', 'tier', '2d'); await t.waitFrames(4);
+      const px = async (temp) => { await t.game('setState', { features: { springTemp: temp, boilUntil: 0 } }); await t.game('step', 1); await t.waitFrames(2); return t.page.evaluate((b) => { const c = document.getElementById('c2d'); const [x, y] = window.__game.viewScreen(b.x + b.r * 0.6, b.y); const r = c.getBoundingClientRect(), k = c.width / r.width; return Array.from(c.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data.slice(0, 3)); }, { x: BUMPERS[0].x, y: BUMPERS[0].y, r: BUMPERS[0].r }); };
+      const c0 = await px(100), c1 = await px(143);
+      t.expect(c0[1] > c0[0] + 60, '2D at 100 F: teal ' + c0);
+      t.expect(c1[0] > c1[2] + 30 && c1[0] > 200, '2D at 143 F: white-gold ' + c1);
+      await t.game('act', 'tier', s0.tier); await t.waitFrames(4);
+    },
+  },
   ...(process.env.B19_PICTURES ? pictures : []),
 ];
