@@ -91,7 +91,7 @@ export function rampPosts(T) {
 export const TOYS = {
   tower: { x: 458, y: 487, scale: [1000, 1000, 1000], sections: 3, step: 16 },
   vapors: { x: 138, y: 585, back: 8, scale: [1250, 1250, 1250] },
-  spinner: { x: 36, y: 700, scale: [1000, 1000, 1000], swing: 14, axle: 18 },
+  spinner: { x: 36, y: 700, scale: [1000, 1000, 1000], swing: 14, axle: 28 },   // its pivot over a 27 mm ball (W3-S1-02: it was 18, under a ball's top)
 };
 
 // W2-S3-02: an inner metal guide is a 2.2 mm blade, and a ball stops at the wall's own capsule, 8 mm wide. Each blade stands on a bevelled flange:

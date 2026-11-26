@@ -7,7 +7,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BATHHOUSES } from '../src/js/sim/table-spa-city.js';
+import { BATHHOUSES, spec } from '../src/js/sim/table-spa-city.js';
+import { BALL_R } from '../src/js/sim/physics.js';
+import { TOYS } from '../src/js/gfx/hardware.js';
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = path.join(GAME, 'art-src', 'models'), PACK = path.join(GAME, 'assets', 'models.js');
 const MOST = { tris: 14000, prims: 68, kb: 760 };   // the whole pack: triangles, draw parts, KB of models.js. They only come down
@@ -31,6 +33,35 @@ for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.glb')).sort()) {
   if (!uv.length) bad(`${UV[name]} has no UVs`);
   else if ([0, 1].some((c) => Math.abs(Math.min(...uv.map((q) => q[c]))) > 0.02 || Math.abs(Math.max(...uv.map((q) => q[c])) - 1) > 0.02)) bad(`the UVs of ${UV[name]} do not fill 0..1`);
 }
+// W3-S1-02: a ball runs anywhere across Central Avenue under the spinner (its switch spans the lane): nothing of the spinner but its plate may stand
+// in a 27 mm ball's way, the plate's whole turn about its pivot meets nothing of the bracket and stays over the floor, and the pivot is where
+// hardware.js says (tools/check-layout.mjs projects the plate swung flat at that height). Points are checked across every triangle, not only at its corners.
+if (out.spinner) try {
+  const b = Buffer.from(out.spinner, 'base64'), n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n)), bin = b.subarray(28 + n), bad = (s) => problems.push('spinner: ' + s);
+  const parts = j.nodes.filter((q) => q.mesh != null).flatMap((q) => j.meshes[q.mesh].primitives.map((p) => {
+    const a = j.accessors[p.attributes.POSITION], v = j.bufferViews[a.bufferView], t = q.translation || [0, 0, 0];
+    const pt = (i) => [0, 1, 2].map((c) => bin.readFloatLE((v.byteOffset || 0) + (a.byteOffset || 0) + i * (v.byteStride || 12) + 4 * c) + t[c]);
+    const ia = j.accessors[p.indices], iv = j.bufferViews[ia.bufferView], [size, get] = { 5121: [1, 'readUInt8'], 5123: [2, 'readUInt16LE'], 5125: [4, 'readUInt32LE'] }[ia.componentType];
+    const pts = [];
+    for (let k = 0; k < ia.count; k += 3) {
+      const [A, B, C] = [0, 1, 2].map((e) => pt(bin[get]((iv.byteOffset || 0) + (ia.byteOffset || 0) + (k + e) * size)));
+      for (let s = 0; s <= 8; s++) for (let u = 0; u <= 8 - s; u++) { const q = [0, 1, 2].map((c) => A[c] + ((B[c] - A[c]) * s) / 8 + ((C[c] - A[c]) * u) / 8); pts.push([q[0] * 1000, -q[2] * 1000, q[1] * 1000]); }   // mm, z up
+    }
+    return { node: q.name, mat: j.materials[p.material].name, pts };
+  }));
+  const trig = spec.triggers.find((q) => q.name === 'spinner'), lane = Math.abs(trig.b[0] - trig.a[0]) / 2, c = lane - BALL_R;   // a ball's middle runs up to c either side
+  const plateNode = j.nodes.find((q) => q.name === 'spinner_plate'), pivot = plateNode ? (plateNode.translation || [0, 0, 0])[1] * 1000 : 0;
+  let deep = [-1, ''];
+  for (const p of parts) if (p.mat !== 'spinner_plate') for (const [x, , z] of p.pts) { const d = BALL_R - Math.hypot(Math.max(0, Math.abs(x) - c), z - BALL_R); if (d > deep[0]) deep = [d, `${p.node} (${p.mat})`]; }
+  if (deep[0] > 0) bad(`${deep[1]} reaches ${deep[0].toFixed(2)} mm into a ${2 * BALL_R} mm ball's way`);
+  const plate = parts.filter((p) => p.mat === 'spinner_plate').flatMap((p) => p.pts);
+  const R = plate.reduce((m, [, y, z]) => Math.max(m, Math.hypot(y, z - pivot)), 0), X = plate.reduce((m, [x]) => Math.max(m, Math.abs(x)), 0);
+  let hit = -1;
+  for (const p of parts) if (p.node === 'spinner_bracket') for (const [x, y, z] of p.pts) if (Math.abs(x) <= X) hit = Math.max(hit, R - Math.hypot(y, z - pivot));
+  if (hit > 0) bad(`the plate's turn (${R.toFixed(1)} mm about its pivot) meets the bracket by ${hit.toFixed(2)} mm`);
+  if (pivot - R < 0) bad(`the plate's turn goes ${(R - pivot).toFixed(2)} mm under the floor`);
+  if (Math.abs(pivot - TOYS.spinner.axle) > 0.05 || Math.abs(Math.round(R) - TOYS.spinner.swing) > 0.5) bad(`its pivot is at ${pivot.toFixed(2)} mm and its plate ${R.toFixed(1)} mm long; hardware.js TOYS.spinner says ${TOYS.spinner.axle} and ${TOYS.spinner.swing}`);
+} catch (e) { problems.push('spinner: its points could not be read: ' + e.message); }
 const view = fs.readFileSync(path.join(GAME, 'src', 'js', 'gfx', 'view3d.js'), 'utf8');
 const placed = [...view.matchAll(/place\('(\w+)'/g)].flatMap(([, n]) => (n === 'bh_' ? BATHHOUSES.map((h) => n + h.toLowerCase()) : [n]));
 for (const n of placed) if (!out[n]) problems.push(`${n}: the game places it and there is no ${n}.glb`);

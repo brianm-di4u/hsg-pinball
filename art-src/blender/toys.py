@@ -847,14 +847,17 @@ def flipper():
     lathe([(0.0043, 0.0098), (0.0043, 0.0104), (0.0037, 0.0110)], mt('chrome'), 32, name='pivot_cap')
 
 # ---------- 7. spinner (two nodes) ----------
+# W3-S1-02: no crossbar over the lane (it stood at 20 mm, 7 mm into a ball), the posts stand on the lane's edges, out of a ball's way, and the
+# pivot is over a ball's top, so a 27 mm ball and the plate's whole turn clear the bracket (SPIN_LANE, verify() and tools/pack-models.mjs check it)
+SPIN_PX, SPIN_PZ = 0.0228, 0.028   # the posts' middle either side, the pivot's height: hardware.js TOYS.spinner.axle
+SPIN_LANE, SPIN_BALL = 0.022, 0.0135   # half the lane (Central Avenue, x 14..58 about the spinner's 36) and a ball's radius (physics.js BALL_R)
 def spinner():
-    ch = mt('chrome'); PX = 0.0214; PZ = 0.018
+    ch = mt('chrome'); PX = SPIN_PX; PZ = SPIN_PZ
     for s in (-1, 1):
-        strut((s * PX, 0, 0.0004), (s * PX, 0, 0.0200), 0.0006, ch, 8)
+        strut((s * PX, 0, 0.0004), (s * PX, 0, PZ + 0.0010), 0.0006, ch, 8)
         blk(s * PX - 0.0006, s * PX + 0.0006, -0.0018, 0.0018, 0.0, 0.0004, ch, name='tab')
         tube([(s * (PX - 0.0007), 0.0005 * math.cos(2 * PI * k / 8), PZ + 0.0005 * math.sin(2 * PI * k / 8)) for k in range(8)],
              0.00015, ch, closed=True, sides=4, normal=(1, 0, 0), name='eye')
-    strut((-PX, 0, 0.0200), (PX, 0, 0.0200), 0.0005, ch, 8)
     bracket = finalize('spinner_bracket')
     # plate in local coordinates around its pivot, then placed at the pivot height
     X, T, H = 0.020, 0.00075, 0.014
@@ -870,7 +873,7 @@ def spinner():
             l[lay].uv = U(l.vert.co, kind == 'back') if kind != 'edge' else U(l.vert.co, False)
     me = bpy.data.meshes.new('spinner_plate'); bm.to_mesh(me); bm.free(); me.materials.append(mt('spinner_plate'))
     plate = link(bpy.data.objects.new('plate', me))
-    axle = strut((-0.0209, 0, 0), (0.0209, 0, 0), 0.00045, ch, 6)
+    axle = strut((-(PX - 0.0005), 0, 0), (PX - 0.0005, 0, 0), 0.00045, ch, 6)
     plate = finalize('spinner_plate', [plate, axle], origin=(0, 0, PZ))
     return [bracket, plate]
 
@@ -1014,6 +1017,32 @@ def glb_info(path):
     info['size'] = [round(info['bbox_max'][k] - info['bbox_min'][k], 4) for k in range(3)]
     return info
 
+def spinner_clear(path):
+    """W3-S1-02: a ball running anywhere across the lane (a 27 mm sphere, its middle up to SPIN_LANE - SPIN_BALL either side) meets no part but the
+    plate, and the plate's whole turn about its pivot meets nothing of the bracket and stays over the floor."""
+    js, binc = read_glb(path); acc, bvs = js['accessors'], js['bufferViews']; mats = [m.get('name') for m in js.get('materials', [])]
+    def pts(p, t):   # every triangle's points and 8 steps across it (a strut has points only at its ends), node offset added, z up
+        a = acc[p['attributes']['POSITION']]; bv = bvs[a['bufferView']]; st = bv.get('byteStride', 12); at = bv.get('byteOffset', 0) + a.get('byteOffset', 0)
+        v = [Vector(struct.unpack_from('<3f', binc, at + i * st)) + Vector(t) for i in range(a['count'])]
+        ia = acc[p['indices']]; ib = bvs[ia['bufferView']]; f = {5121: 'B', 5123: 'H', 5125: 'I'}[ia['componentType']]
+        ids = struct.unpack_from('<%d%s' % (ia['count'], f), binc, ib.get('byteOffset', 0) + ia.get('byteOffset', 0))
+        out = []
+        for k in range(0, len(ids), 3):
+            A, B, C = (v[i] for i in ids[k:k + 3])
+            out += [A + (B - A) * (i / 8) + (C - A) * (j / 8) for i in range(9) for j in range(9 - i)]
+        return [(q.x, -q.z, q.y) for q in out]
+    parts = [(n.get('name'), mats[p['material']], pts(p, n.get('translation', [0, 0, 0]))) for n in js['nodes'] if 'mesh' in n for p in js['meshes'][n['mesh']]['primitives']]
+    pivot = next(n.get('translation', [0, 0, 0])[1] for n in js['nodes'] if n.get('name') == 'spinner_plate')
+    c, fail = SPIN_LANE - SPIN_BALL, []
+    deep = max((SPIN_BALL - math.hypot(max(0.0, abs(x) - c), z - SPIN_BALL), n, m) for n, m, P in parts if m != 'spinner_plate' for x, _, z in P)
+    if deep[0] > 0: fail.append('%s (%s) reaches %.2f mm into a ball\'s way' % (deep[1], deep[2], deep[0] * 1000))
+    plate = [q for _, m, P in parts if m == 'spinner_plate' for q in P]
+    R, X = max(math.hypot(y, z - pivot) for _, y, z in plate), max(abs(x) for x, _, _ in plate)
+    hit = max([R - math.hypot(y, z - pivot) for n, _, P in parts if n == 'spinner_bracket' for x, y, z in P if abs(x) <= X] or [-1])
+    if hit > 0: fail.append('the plate\'s turn (%.1f mm about its pivot) meets the bracket by %.2f mm' % (R * 1000, hit * 1000))
+    if pivot - R < 0: fail.append('the plate\'s turn goes %.2f mm under the floor' % ((R - pivot) * 1000))
+    return fail
+
 def verify():
     rep = {}
     names = {'bumper': ['bumper_static', 'bumper_skirt'], 'spinner': ['spinner_bracket', 'spinner_plate'],
@@ -1032,6 +1061,7 @@ def verify():
         part = UV_PARTS.get(name)
         if part and part not in i['uv']: i['fail'].append('%s has no UVs' % part)
         elif part and any(abs(a - b) > 0.02 for a, b in zip(i['uv'][part], (0, 1, 0, 1))): i['fail'].append('%s: its UVs do not fill 0..1: %s' % (part, i['uv'][part]))
+        if name == 'spinner': i['fail'] += spinner_clear(p)
         print('VERIFY', name, json.dumps(i))
     return rep
 
