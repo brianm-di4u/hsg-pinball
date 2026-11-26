@@ -6,7 +6,7 @@
 import { makeAudioKit, measureAudio } from './audiokit.js';
 import { SCORES, SCENES, AMBIENCE_FOR, MUSIC_LEVEL, AMBIENCE_LEVEL } from './music.js';
 
-export const audio = { ctx: null, on: true, music: true, ambience: true, vol: 0.8, sfxVol: 1, musicVol: 1, muted: false, played: [], audible: [], demoPlayed: [], last: {}, scene: null, mode: null, hold: false, kit: null, intensity: 0, params: {}, pans: {}, roll: { n: 0, fs: 0, ts: 0, layer: 0, pan: 0 }, charge: { n: 0, p: 0, hz: 0 }, dips: 0 };
+export const audio = { ctx: null, on: true, music: true, ambience: true, vol: 0.8, sfxVol: 1, musicVol: 1, ambienceVol: 1, muted: false, played: [], audible: [], demoPlayed: [], last: {}, scene: null, mode: null, hold: false, kit: null, intensity: 0, params: {}, pans: {}, roll: { n: 0, fs: 0, ts: 0, layer: 0, pan: 0 }, charge: { n: 0, p: 0, hz: 0 }, dips: 0 };
 
 let master, sfxBus, verb, noiseBuf;
 // cx is the context the cue synthesis builds on (the live one, or an offline one while a cue is rendered for a test);
@@ -23,6 +23,7 @@ const sfxLevel = () => (audio.on ? SFX_LEVEL * audio.sfxVol : 0);
 const musicLevel = () => (musicOn() ? MUSIC_LEVEL * audio.musicVol : 0);
 const masterLevel = () => (audio.muted ? 0 : audio.vol);
 const ambOn = () => audio.ambience;
+const ambLevel = () => (ambOn() ? AMBIENCE_LEVEL * audio.ambienceVol : 0);
 
 // The master volume and the compressor in front of the speakers, on any context: the live one, or an offline one that renders a
 // piece or a cue for a test. vol is the master volume (the Volume slider; 0.8 by default, 1 at its maximum).
@@ -70,7 +71,7 @@ export function unlock() {
     const n = c.sampleRate; noiseBuf = c.createBuffer(1, n, n);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
     dst = sfxBus;
-    audio.kit = makeAudioKit(c, master, { seed: (Math.random() * 0xffffff) | 0, music: musicLevel(), ambience: ambOn() ? AMBIENCE_LEVEL : 0 });
+    audio.kit = makeAudioKit(c, master, { seed: (Math.random() * 0xffffff) | 0, music: musicLevel(), ambience: ambLevel() });
     if (audio.hold) { audio.kit.hold(); c.suspend(); }
     if (audio.scene) startMusic(audio.scene, audio.mode);
   } catch { audio.ctx = null; }
@@ -108,14 +109,15 @@ export function resumeAudio() {
   if (audio.kit) audio.kit.release();
 }
 
-export function setVolumes({ sound = audio.on, music = audio.music, ambience = audio.ambience, volume = audio.vol, sfxVol = audio.sfxVol, musicVol = audio.musicVol, muted = audio.muted } = {}) {
-  audio.on = sound; audio.music = music; audio.ambience = ambience; audio.vol = volume; audio.sfxVol = sfxVol; audio.musicVol = musicVol; audio.muted = muted;
+export function setVolumes({ sound = audio.on, music = audio.music, ambience = audio.ambience, volume = audio.vol, sfxVol = audio.sfxVol, musicVol = audio.musicVol, ambienceVol = audio.ambienceVol, muted = audio.muted } = {}) {
+  const switched = music !== audio.music || ambience !== audio.ambience;
+  audio.on = sound; audio.music = music; audio.ambience = ambience; audio.vol = volume; audio.sfxVol = sfxVol; audio.musicVol = musicVol; audio.ambienceVol = ambienceVol; audio.muted = muted;
   if (!audio.ctx) return;
   const t = audio.ctx.currentTime;
   master.gain.setTargetAtTime(masterLevel(), t, 0.05);
   sfxBus.gain.setTargetAtTime(sfxLevel(), t, 0.05);
-  audio.kit.music.level(musicLevel()); audio.kit.amb.level(ambOn() ? AMBIENCE_LEVEL : 0);
-  startMusic(audio.scene, audio.mode);   // plays or stops the pieces for the new switches: nothing is scheduled for a muted bus
+  audio.kit.music.level(musicLevel()); audio.kit.amb.level(ambLevel());
+  if (switched) startMusic(audio.scene, audio.mode);   // plays or stops the pieces when a switch changes without restarting on slider drags
 }
 
 function env(g, t0, a, peak, dur) {
@@ -337,7 +339,7 @@ export function audioNow() {
   return {
     scene: audio.scene, mode: audio.mode, intensity: audio.intensity, held: !!(k && k.held),
     music: k ? name(SCORES, k.music.score) : null, ambience: k ? name(SCENES, k.amb.scene) : null,
-    musicLevel: musicLevel(), sfxLevel: sfxLevel(), masterLevel: masterLevel(), muted: audio.muted, ambienceLevel: ambOn() ? AMBIENCE_LEVEL : 0,
+    musicLevel: musicLevel(), sfxLevel: sfxLevel(), masterLevel: masterLevel(), muted: audio.muted, ambienceLevel: ambLevel(),
     ambienceParams: { ...audio.params },
     bars: k && k.music.info() ? k.music.info().bars : 0,
     musicAt: k && k.music.info() ? k.music.info().at : null, musicNext: k && k.music.info() ? k.music.info().next : null, clock: audio.ctx ? audio.ctx.currentTime : null,   // when the piece starts, where its next bar starts, and the audio clock

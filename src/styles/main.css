@@ -146,16 +146,20 @@ kbd { font: 600 0.82em var(--font); background: var(--surface-2); color: var(--t
 .hint.warn { color: var(--gold-2); border-left: 3px solid var(--gold); padding-left: 8px; text-align: left; }
 .form { display: flex; flex-direction: column; gap: 10px; text-align: left; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 44px; }
-.form h3.sub { margin: 8px 0 -2px; }
+.form h3.sub { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid rgba(212, 175, 55, 0.28); font-family: var(--display); letter-spacing: 0.03em; }
+.form h3.sub:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .keybtn { min-width: 9em; }
+.range-wrap { display: inline-flex; align-items: center; gap: 10px; flex: 0 1 56%; justify-content: flex-end; min-width: 0; }
+.range-wrap input[type=range] { width: min(170px, 100%); flex: 1 1 auto; min-width: 96px; }
+.range-out { font-variant-numeric: tabular-nums; font-size: 0.88em; color: var(--gold-2); min-width: 3.1em; text-align: right; flex: none; }
 /* the settings controls wear the cabinet (S4-07): a brass-edged list with a gold chevron, and a slider with a brass knob; the pickers keep working as they did */
 select { font: inherit; min-height: 44px; color: var(--text); border: 1px solid #5a4f80; border-radius: 10px; padding: 4px 34px 4px 12px; cursor: pointer; -webkit-appearance: none; appearance: none;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23ffd877' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right 12px center / 12px 8px no-repeat, linear-gradient(#2c2645, #1e1a30); }
 select:hover { border-color: var(--gold); }
 select option { background: var(--surface-2); color: var(--text); }
 input[type=range] { accent-color: var(--gold); -webkit-appearance: none; appearance: none; width: min(190px, 48%); min-height: 44px; margin: 0; padding: 0; background: transparent; border: 0; cursor: pointer; }
-input[type=range]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: #231e38; border: 1px solid #5a4f80; }
-input[type=range]::-moz-range-track { height: 8px; border-radius: 4px; background: #231e38; border: 1px solid #5a4f80; }
+input[type=range]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--gold) 0%, var(--gold) var(--pct, 0%), #231e38 var(--pct, 0%), #231e38 100%); border: 1px solid #5a4f80; }
+input[type=range]::-moz-range-track { height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--gold) 0%, var(--gold) var(--pct, 0%), #231e38 var(--pct, 0%), #231e38 100%); border: 1px solid #5a4f80; }
 input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%; border: 2px solid #ffe7a0; background: radial-gradient(circle at 35% 30%, #ffe7a0, #d4af37 55%, #8a6414); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
 input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #ffe7a0; background: radial-gradient(circle at 35% 30%, #ffe7a0, #d4af37 55%, #8a6414); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6); }
 select:focus-visible, input:focus-visible { outline: 3px solid var(--neon-blue); }
@@ -329,12 +333,13 @@ body.closeup .table { width: 100vw; }
   .screen[data-tab="a"] .rp-b, .screen[data-tab="a"] .rp-c, .screen[data-tab="b"] .rp-a, .screen[data-tab="b"] .rp-c, .screen[data-tab="c"] .rp-a, .screen[data-tab="c"] .rp-b { display: none; }
   .screen.dialog.wide .cols { grid-template-columns: 1fr; }
 }
-/* help: the body is its own scroll area, ending above the Back button */
-.screen.dialog.wide { overflow: hidden; display: flex; flex-direction: column; }
-.screen.dialog.wide .cols { padding-bottom: 40px !important; -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); overflow-y: auto; min-height: 0; flex: 1; padding-bottom: 12px; margin-right: -8px; padding-right: 8px; }
-.screen.dialog.wide .menu::before { content: 'Scroll for more ▾'; display: block; text-align: center; font-size: 0.78em; color: var(--muted); margin-bottom: 6px; }
-.screen.dialog.wide.fits .menu::before { display: none; }
-.screen.dialog.wide .menu { position: static; margin: 12px 0 0; padding: 0; background: none; }
+/* long dialogs (Help, Records, Settings): the body is its own scroll area, ending above the pinned footer button */
+.screen.dialog.wide, .screen.dialog.scroll-dialog { overflow: hidden; display: flex; flex-direction: column; }
+.screen.dialog.wide .cols, .screen.dialog.scroll-dialog .form { padding-bottom: 40px !important; -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); overflow-y: auto; min-height: 0; flex: 1; margin-right: -8px; padding-right: 8px; }
+.screen.dialog.fits .cols, .screen.dialog.fits .form, .screen.dialog.at-end .cols, .screen.dialog.at-end .form { -webkit-mask-image: none; mask-image: none; }
+.screen.dialog.wide .menu::before, .screen.dialog.scroll-dialog .menu::before { content: 'Scroll for more ▾'; display: block; text-align: center; font-size: 0.78em; color: var(--muted); margin-bottom: 6px; }
+.screen.dialog.wide.fits .menu::before, .screen.dialog.scroll-dialog.fits .menu::before, .screen.dialog.scroll-dialog.at-end .menu::before { display: none; }
+.screen.dialog.wide .menu, .screen.dialog.scroll-dialog .menu { position: static; margin: 12px 0 0; padding: 0; background: none; }
 
 /* ---------------------------------------------------------------- records, goals and the toast (S3-01) */
 .menu .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

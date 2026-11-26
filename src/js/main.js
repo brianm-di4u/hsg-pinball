@@ -280,7 +280,7 @@ app.applySettings = (s) => {
   Object.assign(app.settings, s);
   if (tierChanged && s.tier === 'auto') app.settings.tierLearned = '';   // choosing Automatic again starts the learning over
   saveSettings(app.settings);
-  setVolumes({ sound: app.settings.sound, music: app.settings.music, ambience: app.settings.ambience, volume: app.settings.volume, sfxVol: app.settings.sfxVol, musicVol: app.settings.musicVol });
+  setVolumes({ sound: app.settings.sound, music: app.settings.music, ambience: app.settings.ambience, volume: app.settings.volume, sfxVol: app.settings.sfxVol, musicVol: app.settings.musicVol, ambienceVol: app.settings.ambienceVol });
   document.documentElement.style.setProperty('--text-scale', app.settings.textScale);
   motionClasses();
   if ('textScale' in s) resize();   // the phone header grows with the text: the table and the fitted lines follow
@@ -974,7 +974,7 @@ window.__game = {
     clockBase = performance.now();
     document.documentElement.style.setProperty('--text-scale', app.settings.textScale);
     motionClasses();
-    setVolumes({ sound: app.settings.sound, music: app.settings.music, ambience: app.settings.ambience, volume: app.settings.volume, sfxVol: app.settings.sfxVol, musicVol: app.settings.musicVol });
+    setVolumes({ sound: app.settings.sound, music: app.settings.music, ambience: app.settings.ambience, volume: app.settings.volume, sfxVol: app.settings.sfxVol, musicVol: app.settings.musicVol, ambienceVol: app.settings.ambienceVol });
     startLoads();   // the downloads start now and run while the title is built (upgradeTo3D joins them)
     try { dmd.art = makeSilhouettes(); } catch { /* optional */ }
     initView2D();

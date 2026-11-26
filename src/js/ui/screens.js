@@ -67,6 +67,19 @@ export function createScreens(root, app) {
   let unbind = null;   // set while Settings waits for a key to bind: takes the listener off again
   const cleanups = [];   // observers/listeners torn down whenever a screen closes or switches
   const onClean = (fn) => cleanups.push(fn);
+  // shared flex-body scroll cue + ResizeObserver helper for overflowing dialogs (Settings, Help, Records: W5-S3-05)
+  const bindScrollCue = (sec, body) => {
+    const sync = () => {
+      const ok = body.scrollHeight <= body.clientHeight + 1;
+      sec.classList.toggle('fits', ok);
+      sec.classList.toggle('at-end', ok || body.scrollTop + body.clientHeight >= body.scrollHeight - 2);
+    };
+    if (window.ResizeObserver) { const ro = new ResizeObserver(sync); ro.observe(body); onClean(() => ro.disconnect()); }
+    body.addEventListener('scroll', sync, { passive: true });
+    onClean(() => body.removeEventListener('scroll', sync));
+    sync();
+    return sync;
+  };
   const el = (html) => {
     if (unbind) unbind();
     while (cleanups.length) { try { cleanups.pop()(); } catch { /* ignore */ } }
@@ -191,28 +204,34 @@ export function createScreens(root, app) {
     settings(back, focusSel = null) {
       current = 'settings';
       const s = app.settings;
+      const pct = (val) => Math.round(Number(val) * 100) + '%';
       // the keyboard rows: each action shows its keys, and a press on the button waits for the key to use instead
       const keyRows = () => `<h3 class="sub">Keys</h3>${REBIND.map((a) => `<div class="row"><span>${ACTION_NAME[a]}</span><button type="button" class="btn sm keybtn" data-act="${a}" aria-label="${ACTION_NAME[a]}: ${esc(keyList(a))}. Press to choose another key.">${esc(keyList(a))}</button></div>`).join('')}
           <div class="row"><span>Default keys</span><button type="button" id="s-keys-reset" class="btn sm">Reset keys</button></div>
           <p class="hint" id="s-keys-hint" aria-live="polite">Pick a key button, then press the new key. Esc cancels.</p>`;
       const opt = (id, label, vals, cur, desc = '') => `<label class="row"><span>${label}</span><select id="${id}"${desc ? ` aria-describedby="${desc}"` : ''}>${vals.map(([v, t]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
-      el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="s-h">
+      const rangeRow = (id, label, val) => `<label class="row"><span>${label}</span><span class="range-wrap"><input id="${id}" type="range" min="0" max="1" step="0.05" value="${val}" style="--pct:${pct(val)}" aria-valuetext="${pct(val)}"><output for="${id}" id="${id}-out" class="range-out">${pct(val)}</output></span></label>`;
+      el(`<section class="screen dialog scroll-dialog settings-screen" role="dialog" aria-modal="true" aria-labelledby="s-h">
         <h2 id="s-h">Settings</h2>
         ${noSave('s-nosave')}
         <div class="form">
+          <h3 class="sub">Audio</h3>
           ${opt('s-sound', 'Sound effects', [[1, 'On'], [0, 'Off']], +s.sound)}
           ${opt('s-music', 'Music', [[1, 'On'], [0, 'Off']], +s.music)}
           ${opt('s-ambience', 'Ambience', [[1, 'On'], [0, 'Off']], +s.ambience)}
-          <label class="row"><span>Master volume</span><input id="s-vol" type="range" min="0" max="1" step="0.05" value="${s.volume}"></label>
-          <label class="row"><span>Effects volume</span><input id="s-sfxvol" type="range" min="0" max="1" step="0.05" value="${s.sfxVol}"></label>
-          <label class="row"><span>Music volume</span><input id="s-musvol" type="range" min="0" max="1" step="0.05" value="${s.musicVol}"></label>
-          ${opt('s-motion', 'Motion', [['auto', 'Follow system'], ['full', 'Full'], ['reduced', 'Reduced']], s.motion)}
+          ${rangeRow('s-vol', 'Master volume', s.volume)}
+          ${rangeRow('s-sfxvol', 'Effects volume', s.sfxVol)}
+          ${rangeRow('s-musvol', 'Music volume', s.musicVol)}
+          ${rangeRow('s-ambvol', 'Ambience volume', s.ambienceVol)}
+          <h3 class="sub">Table &amp; Rules</h3>
           ${opt('s-difficulty', 'Table difficulty', DIFF_OPTS, s.difficulty, 's-diff-hint')}
-          <p class="hint" id="s-diff-hint">${DIFF_HINT[s.difficulty]}${back === 'pause' ? ' Applies to the next game.' : ''}</p>
+          <p class="hint" id="s-diff-hint" aria-live="polite">${DIFF_HINT[s.difficulty]}${back === 'pause' ? ' Applies to the next game.' : ''}</p>
           ${opt('s-balls', 'Balls per game', [[3, '3'], [5, '5']], s.balls, back === 'pause' ? 's-balls-hint' : '')}
           ${back === 'pause' ? '<p class="hint" id="s-balls-hint">Applies to the next game.</p>' : ''}
           ${opt('s-practice', 'Practice (endless ball save)', [[0, 'Off'], [1, 'On']], +s.practice, back === 'pause' ? 's-practice-hint' : '')}
           ${back === 'pause' ? '<p class="hint" id="s-practice-hint">Applies to the next game.</p>' : ''}
+          <h3 class="sub">Display &amp; Accessibility</h3>
+          ${opt('s-motion', 'Motion', [['auto', 'Follow system'], ['full', 'Full'], ['reduced', 'Reduced']], s.motion)}
           ${opt('s-tier', 'Graphics quality', [['auto', 'Automatic'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low'], ['2d', 'Flat 2D']], s.tier)}
           ${opt('s-glow', 'Ball highlight', [[1, 'On'], [0, 'Off']], +s.ballGlow)}
           ${typeof navigator.vibrate === 'function' || typeof navigator.getGamepads === 'function' ? opt('s-haptics', 'Vibration', [[1, 'On'], [0, 'Off']], +s.haptics) : ''}
@@ -226,12 +245,31 @@ export function createScreens(root, app) {
         </div>
         <div class="menu"><button type="button" id="b-back" class="btn primary">Done</button></div>
       </section>`);
+      const sec = root.querySelector('.screen'), form = root.querySelector('.form');
+      bindScrollCue(sec, form);
+      const syncRange = (inp) => {
+        const p = pct(inp.value);
+        inp.style.setProperty('--pct', p);
+        inp.setAttribute('aria-valuetext', p);
+        const out = root.querySelector('#' + inp.id + '-out');
+        if (out) out.textContent = p;
+      };
       const read = () => {
         const v = (id) => root.querySelector(id).value;
-        app.applySettings({ sound: v('#s-sound') === '1', music: v('#s-music') === '1', ambience: v('#s-ambience') === '1', volume: +v('#s-vol'), sfxVol: +v('#s-sfxvol'), musicVol: +v('#s-musvol'), motion: v('#s-motion'),
+        app.applySettings({ sound: v('#s-sound') === '1', music: v('#s-music') === '1', ambience: v('#s-ambience') === '1', volume: +v('#s-vol'), sfxVol: +v('#s-sfxvol'), musicVol: +v('#s-musvol'), ambienceVol: +v('#s-ambvol'), motion: v('#s-motion'),
           balls: +v('#s-balls'), difficulty: v('#s-difficulty'), practice: v('#s-practice') === '1', tier: v('#s-tier'), textScale: +v('#s-text'), ballGlow: v('#s-glow') === '1', litRim: v('#s-rim') === '1', haptics: root.querySelector('#s-haptics') ? v('#s-haptics') === '1' : app.settings.haptics,
           callouts: root.querySelector('#s-callouts') ? v('#s-callouts') === '1' : app.settings.callouts });
       };
+      let lastPreview = -Infinity;
+      root.querySelectorAll('input[type="range"]').forEach((inp) => {
+        inp.addEventListener('input', () => {
+          syncRange(inp);
+          read();
+          const tNow = performance.now();
+          if (tNow - lastPreview >= 180) { lastPreview = tNow; app.sfx('ui'); }
+        });
+        inp.addEventListener('change', () => syncRange(inp));
+      });
       const hint = root.querySelector('#s-keys-hint');
       const showKeys = () => root.querySelectorAll('.keybtn').forEach((b) => { b.textContent = keyList(b.dataset.act); b.setAttribute('aria-label', ACTION_NAME[b.dataset.act] + ': ' + keyList(b.dataset.act) + '. Press to choose another key.'); });
       root.querySelectorAll('.keybtn').forEach((btn) => btn.addEventListener('click', () => {
@@ -348,8 +386,7 @@ export function createScreens(root, app) {
       // on a phone the help is one section at a time (CSS shows every section on a wider screen): Controls, Table and modes, and About from the footer
       const sec = root.querySelector('.screen'), tabs = [...root.querySelectorAll('.help-tabs [role=tab]')], aboutBtn = root.querySelector('#b-about'), body = root.querySelector('.cols');
       // 'Scroll for more' is only said when there is more: a section that fits has nothing under it
-      const fits = () => sec.classList.toggle('fits', body.scrollHeight <= body.clientHeight + 1);
-      if (window.ResizeObserver) { const ro = new ResizeObserver(fits); ro.observe(body); onClean(() => ro.disconnect()); }
+      const fits = bindScrollCue(sec, body);
       const showTab = (id, focus = false) => {
         sec.dataset.tab = id;
         for (const b of tabs) { const on = b.dataset.tab === id; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; b.classList.toggle('primary', on); if (on && focus) b.focus(); }
@@ -449,8 +486,7 @@ export function createScreens(root, app) {
         <div class="menu"><button type="button" id="b-back" class="btn primary" autofocus>Back</button></div>
       </section>`);
       const sec = root.querySelector('.screen'), body = root.querySelector('.cols');
-      const fits = () => sec.classList.toggle('fits', body.scrollHeight <= body.clientHeight + 1);
-      if (window.ResizeObserver) { const ro = new ResizeObserver(fits); ro.observe(body); onClean(() => ro.disconnect()); }
+      const fits = bindScrollCue(sec, body);
       const onMq = () => { if (current === 'records') S.records(back); };
       mq.addEventListener('change', onMq);
       onClean(() => mq.removeEventListener('change', onMq));
