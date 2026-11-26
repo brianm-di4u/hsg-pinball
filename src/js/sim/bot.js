@@ -44,8 +44,10 @@ export function wantedShots(G) {
   if (m) return ['ramp', 'orbit'];
   if (f.locksLit > 0) return ['lock', 'vapors'];
   if (f.wizardLit || f.grandSoakLit || f.ebLit) return ['vapors'];
-  // between modes: the Vapors starts the next one, the ramp builds toward the lock
-  return (f.locks + f.locksLit < 3 && rampsForLock(f) - (f.lockRamps || 0) <= 1) ? ['ramp', 'vapors'] : ['vapors', 'ramp'];
+  // between modes: the Vapors starts the next one, the ramp builds toward the lock; once a ramp toward the next lock has been made,
+  // the ramp that lights it comes first (W2-B22: a fresh game wants the Vapors, as it did before W1-S2-01's one-ramp first lock)
+  const toward = f.lockRamps || 0;
+  return (f.locks + f.locksLit < 3 && toward > 0 && rampsForLock(f) - toward <= 1) ? ['ramp', 'vapors'] : ['vapors', 'ramp'];
 }
 
 /** onFlip({ side, shot, from, speed }) is called when the bot presses a flipper with a shot in mind (tools/balance.mjs counts how often it lands). */
