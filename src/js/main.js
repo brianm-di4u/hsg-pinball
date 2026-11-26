@@ -228,6 +228,7 @@ app.start = (resume = null, o = {}) => {
     G.f.locksLit = Math.max(0, Math.min(3 - G.f.locks, Math.floor(G.f.locksLit || 0)));
     G.f.boilUntil = 0;   // a sim-clock time from the saved game: the clock starts again at 0
     G.f.held = heldFrom(resume.features.held);   // W1-S2-06: a mode held over at the drain comes back with the game (an older save has none)
+    G.f.modeCarry = G.f.modeCarry.map((v) => Math.max(0, Math.min(50, Math.floor(v))));   // W1-S4-07: clamp carried mode progress from storage
     // W1-P-N04: restore PRNG state + skillLane (or mix ball index for legacy resumes) so resumed balls never repeat Ball 1 RNG
     if (resume.rng != null) {
       G.rng = makeRng(resume.rng);
@@ -455,6 +456,7 @@ function mixState() {
   const f = G.f, m = G.mode;
   let x;
   if (G.mb && !G.mb.cooldown) x = G.mb.kind === 'valley' ? 1 : 0.7;
+  else if (G.ball.mbRestart && G.t <= G.ball.mbRestart.until) x = 1;
   else if (m) x = (m.id === 'raid' && m.phase === 2) || modeLeft(G) < 10 ? 1 : 0.6;
   else x = Math.min(0.9, 0.2 + 0.12 * f.modesPlayed.reduce((a, b) => a + b, 0));
   musicIntensity(x);
@@ -597,7 +599,8 @@ function statusLine() {
   const p = G.player;
   let line = 'BALL ' + p.ball + (p.extraBalls ? ' · EB' : '');
   const modeLine = G.mode ? modeStatus(G.mode) : '';
-  const mbLine = G.mb ? mbStatus(G.mb) : '';
+  const mr = !G.mb && G.ball.mbRestart && G.t <= G.ball.mbRestart.until ? G.ball.mbRestart : null;
+  const mbLine = G.mb ? mbStatus(G.mb) : mr ? 'RESTART MB ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's' : '';
   if (modeLine && mbLine) line = Math.floor(now() / BOTH_SECS) % 2 ? mbLine : modeLine;
   else if (modeLine || mbLine) line = modeLine || mbLine;
   else if (G.ball.inLane) line = 'SKILL SHOT: LANE ' + 'SPA'[G.ball.skillLane];
@@ -721,7 +724,8 @@ function render(alpha, still = false) {
     el.setAttribute('aria-label', warned ? `Tilt warnings: ${warned} of ${allowed}` + (warned >= allowed ? ', the next one tilts' : '') : '');
   }
   const modeOnly = G.mode ? `${G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : G.mode.id === 'raid' && G.mode.phase === 2 && G.mode.paused == null ? 'Hurry up ' + hurry(G.mode) : (G.mode.progress | 0) + '/' + G.mode.need} · ${G.mode.paused != null ? 'paused' : Math.ceil(modeLeft(G)) + 's'}` : '';   // fact: raid
-  const mbText = G.mb ? mbWords(G.mb, !!G.mode || touchChip()) : '';   // W1-S3-01: the multiball's live state; a phone in portrait has room for the short form
+  const mr = !G.mb && G.ball.mbRestart && G.t <= G.ball.mbRestart.until ? G.ball.mbRestart : null;
+  const mbText = G.mb ? mbWords(G.mb, !!G.mode || touchChip()) : mr ? 'Restart MB · ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's' : '';   // W1-S3-01 / W1-S4-07: live multiball or restart hurry-up state
   const modeText = [modeOnly, mbText].filter(Boolean).join(' · ');   // W1-S2-02: a multiball under a mode is named beside it, not hidden
   setLine('#modeline', demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), modeText, ladder) : (modeText || ladder) + saveLeft);
   // the callout banner on the table (P-N01): the display's line and the running mode, where the eye already is; not in the demo, not under a first-game tip, and off when the player turns it off

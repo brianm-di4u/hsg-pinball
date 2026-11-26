@@ -48,7 +48,7 @@ rules for high scores. Keyboard, touch and gamepad.
 | 5 | **Tub Race** | Alternate left and right shots (orbit ↔ ramp/Reserve) 5 times | 30,000 per leg |
 | 6 | **Coaster Hill** | Spinner and orbit laps; 4 laps | 35,000 per lap |
 Finishing (or timing out of) a mode marks it played; completing it marks it **won**. A mode the ball drains out of with
-something made is held over (W1-S2-06): it is the next one the Vapors serves, and it comes back with its count and a full clock. Three played modes light
+something made is held over (W1-S2-06): it is the next one the Vapors serves, and it comes back with its count and a full clock. Timing out one shot shy pays a named near-miss bonus (with a brief grace window while a ball is on the ramp or orbit), and a lost mode keeps part of its progress when it cycles back around (W1-S4-07). Three played modes light
 the extra ball at the Vapors once. All six played lights the wizard mode.
 
 ### 4.3 Multiballs
@@ -58,6 +58,8 @@ the extra ball at the Vapors once. All six played lights the wizard mode.
   the Vapors scores a super jackpot when all 8 are re-hit.
 - **Valley of the Vapors** (wizard, 3 balls, 60 s): every shot lit, values double each 10 s, a final shot at the
   Vapors collects. The nickname is real; the "neutral ground" story is labelled legend if shown.
+- **Restart Multiball** (W1-S4-07): dropping to one ball in Arlington Multiball or Grand Soak opens a once-per-multiball
+  10 s hurry-up; shooting the Arlington or the Vapors restarts the multiball.
 - **A mode and a multiball at once** (W1-S2-02): a mode keeps running under Arlington Multiball or Grand Soak, and a
   shot counts for both (a bathhouse under Grand Soak is a jackpot and a bath or a Raid target; one Vapors shot pays the
   super jackpot and the Raid's hurry-up). The inserts light both, and the display and side line name both. The wizard

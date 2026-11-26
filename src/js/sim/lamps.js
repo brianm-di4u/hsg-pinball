@@ -116,6 +116,8 @@ function liveStates(G, lamps, t, reduced, hold = false) {
   if (mb && mb.kind === 'arlington') { lift('arrowRamp', mb.jackpotLit ? fast : 0.2); if (!mb.jackpotLit) { lift('arrowOrbit', slow); lift('arrowReserve', slow); } }
   if (mb && mb.kind === 'valley' && !mb.cooldown) for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock']) lift(n, fast);
   if (mb && mb.kind === 'soak' && mb.superLit) lift('arrowVapors', fast);
+  const mr = !mb && G.ball.mbRestart && G.t <= G.ball.mbRestart.until ? G.ball.mbRestart : null;   // W1-S4-07: 10 s Restart Multiball hurry-up at Arlington or The Vapors
+  if (mr) { lift('arrowLock', fast); lift('arrowVapors', fast); }
   if (f.lockLit && !mb) lift('arrowLock', slow);
   const vaporsReady = !m && !mb;
   if (vaporsReady && (f.wizardLit || f.grandSoakLit || f.ebLit)) set('arrowVapors', fast);

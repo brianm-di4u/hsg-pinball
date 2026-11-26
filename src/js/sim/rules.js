@@ -76,6 +76,38 @@ const BONUS_SECS = 2.6, BONUS_TILTED_SECS = 1.2, BONUS_SKIP_AFTER = 0.8;   // th
 // times a multiplier that doubles every `doubleEvery` seconds up to 2 to the `maxDoublings`. maxDoublings was 5 (32x, 1.6M a shot);
 // at 3 the top is 8x. Put 5 back to take the retune out.
 export const WIZARD = { secs: 62, shot: 50000, doubleEvery: 10, maxDoublings: 3 };
+// W1-S4-07: recovery windows and near-miss consolation instead of flat binary cutoffs.
+export const MB_RESTART_SECS = 10;   // once-per-multiball hurry-up window at Arlington or The Vapors on dropping to 1 ball
+export const GRACE_SECS = 2.5;       // brief grace window when a timed mode expires one shot short with a ball on the ramp or orbit
+export const NEAR_MISS = {
+  soak:    { title: 'ONE BATH SHY',        bonus: 25000 },
+  derby:   { title: 'ALMOST AT THE WIRE',  bonus: 50000 },
+  raid:    { title: 'THE TRAIL WENT COLD', bonus: 35000 },
+  tower:   { title: 'SHY OF THE SUMMIT',   bonus: 40000 },
+  tub:     { title: 'ONE LEG SHY',         bonus: 30000 },
+  coaster: { title: 'ONE LAP SHY',         bonus: 35000 },
+};
+/** Whether a running mode is one shot shy of winning (used for grace window and near-miss consolation). */
+export function isNearMiss(m) {
+  if (!m) return false;
+  if (m.id === 'raid') return m.phase === 2;
+  if (m.id === 'derby') return m.progress >= 82 && m.progress < 100;
+  return m.need > 1 && m.progress === m.need - 1;
+}
+/** Partial progress retained when a lost mode cycles back around in the same round. */
+export function carryFor(m) {
+  if (!m || !(m.progress > 0)) return 0;
+  if (m.id === 'derby') return Math.min(50, Math.round(m.progress / 2));
+  return Math.max(0, Math.min(m.need - 1, Math.ceil(m.progress / 2)));
+}
+function ballInShotFlight(G) {
+  return G.w.balls.some((b) => {
+    if (b.held) return false;
+    if (b.layer === LAYER.RAMP) return true;   // climbing Mountain Tower ramp toward rampMade
+    if (b.layer === LAYER.FIELD && b.x < 64 && b.y >= 540 && b.y < 835 && b.vy > 80) return true;   // climbing Central Ave orbit toward orbitTop
+    return false;
+  });
+}
 export const EB_CAP = 2;   // extra balls a game can pay out, from the Fifth Season meter, the Vapors reel and the mode count together (S3-06: there was no limit)
 export const LOCK_RAMPS = [1, 2, 3];   // progressive ramps to light Lock 1, 2, 3 (W1-S2-01): 1+2+3 = 6 total instead of 9 non-bankable
 export const rampsForLock = (f) => LOCK_RAMPS[Math.min(LOCK_RAMPS.length - 1, (f.locks || 0) + (f.locksLit || 0))];
@@ -110,11 +142,11 @@ function resetPlayer(G) {
   G.f = { spa: [0, 0, 0], springTemp: 100, boilUntil: 0, row: new Array(8).fill(0), rowsDone: 0, grandSoakLit: false,
     ramps: 0, towerLevel: 0, locksLit: 0, lockRamps: 0, locks: 0, fifth: 0, spins: 0, ebLit: false, modesPlayed: [0, 0, 0, 0, 0, 0],
     modesWon: [0, 0, 0, 0, 0, 0], nextMode: 0, wizardLit: false, ebLitByModes: false, bathsTotal: 0, orbits: 0, round: 0,
-    boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0], held: null };   // this game's tallies, for the records and goals (progress.js)
+    boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0], held: null, modeCarry: [0, 0, 0, 0, 0, 0] };   // this game's tallies, for the records and goals (progress.js)
   // lockLit mirrors locksLit > 0 as an enumerable boolean so older saves, hooks and tests stay compatible with stackable locksLit (W1-S2-01)
   Object.defineProperty(G.f, 'lockLit', { enumerable: true, configurable: true, get() { return this.locksLit > 0; }, set(v) { this.locksLit = v ? Math.max(1, this.locksLit) : 0; } });
   G.ball = { saveUntil: 0, saving: false, saveWarned: 0, launched: false, skillLane: -1, skillUntil: 0, inLane: false, fed: false, kicks: [],
-    lastMajor: { t: -10, side: '' }, combo: 0, switches: 0, searchAt: 0, kb: { outL: 0, outR: 0 } };
+    lastMajor: { t: -10, side: '' }, combo: 0, switches: 0, searchAt: 0, kb: { outL: 0, outR: 0 }, mbRestart: null };
   G.mode = null;
   G.mb = null;
   G.bonus = null;
@@ -171,7 +203,7 @@ function serve(G) {
   G.ball.inLane = true; G.ball.launched = false; G.ball.fed = false; G.ball.switches = 0;   // fed: the table has put a ball in the lane since this serve
   G.ball.skillLane = G.rng.int(3);
   G.ball.lastMajor = { t: -10, side: '' }; G.ball.combo = 0;   // S3-10: a new ball starts with no combo window open
-  G.ball.saveUntil = 0; G.ball.saving = false; G.ball.saveWarned = 0; G.ball.kb = { outL: 0, outR: 0 };
+  G.ball.saveUntil = 0; G.ball.saving = false; G.ball.saveWarned = 0; G.ball.kb = { outL: 0, outR: 0 }; G.ball.mbRestart = null;
   cue(G, { k: 'serve', ball: b.id });
   return b;
 }
@@ -214,14 +246,22 @@ function onDrain(G, ballId) {
   }
   sound(G, 'drain');
   if (left >= 2) return;
-  if (left === 1) { if (G.mb) endMultiball(G); return; }
+  if (left === 1) {
+    if (G.mb) {
+      if (!G.player.tilted && G.mb.kind !== 'valley' && !G.mb.restarted) offerMultiballRestart(G);
+      else endMultiball(G);
+    }
+    return;
+  }
   // last ball gone
+  G.ball.mbRestart = null;
   if (G.mb) endMultiball(G, true);
   endBall(G);
 }
 
 function endBall(G) {
   dropTimers(G, (q) => q.bonus);
+  G.ball.mbRestart = null;
   if (G.mode) { if (!holdMode(G)) endMode(G, false); }
   const f = G.f, p = G.player;
   const parts = [
@@ -311,6 +351,20 @@ function perTick(G) {
   if (sv.launched && !p.tilted && sv.saveUntil > G.t && sv.saveUntil - G.t <= 2 && sv.saveWarned !== sv.saveUntil) { sv.saveWarned = sv.saveUntil; sound(G, 'saveEnd'); }
   if (G.mode) tickMode(G);
   if (G.mb) tickMultiball(G);
+  if (sv.mbRestart) {
+    const mr = sv.mbRestart, left = mr.until - G.t;
+    if (left <= 5 && left > 0) {
+      const sec = Math.ceil(left);
+      if (mr.tickSec !== sec) {
+        mr.tickSec = sec;
+        if (!(G.mode && G.mode.paused == null && modeLeft(G) <= 5)) sound(G, 'countTick', 1, null, { n: sec });
+      }
+    }
+    if (G.t > mr.until) {
+      sv.mbRestart = null;
+      dmd(G, 'MULTIBALL OVER', '', 1400, 2); sound(G, 'mbEnd', 1, null);
+    }
+  }
   // a tilted table plunges any ball left resting in the shooter lane, so every ball can drain; and the table plunges again a ball it fed
   // that came back to rest there, which the player has no plunger for (a launched ball can meet another on its way out and fall back)
   const restFor = p.tilted ? 0.5 : sv.fed && !sv.inLane ? FED_REST : Infinity;
@@ -579,8 +633,9 @@ function vapors(G, e) {
     return kick(1.6);
   }
   if (G.mb && G.mb.kind === 'valley') { if (!G.mb.cooldown) valleyShot(G, 'vapors'); return kick(1.0); }
-  if (G.mode && G.mode.id === 'raid' && G.mode.phase === 2) { modeEvent(G, 'vapors'); return kick(1.6); }
+  if (G.mode && G.mode.id === 'raid' && G.mode.phase === 2) { modeEvent(G, 'vapors'); if (restartMultiball(G, e.ball, h)) return; return kick(1.6); }
   if (f.wizardLit && singleBall(G)) { startValley(G); return kick(2.4); }
+  if (restartMultiball(G, e.ball, h)) return;
   if (f.grandSoakLit && singleBall(G)) { startGrandSoak(G); return kick(2.0); }
   if (f.ebLit) {
     f.ebLit = false; f.fifth = 0; G.player.extraBalls++; G.player.eb++;
@@ -647,6 +702,7 @@ function lockHole(G, e) {
   const f = G.f, h = G.T.holes.find((q) => q.name === 'lock');
   sound(G, 'saucer');
   if (G.mode) modeEvent(G, 'lock');
+  if (restartMultiball(G, e.ball, h)) return;
   if (f.locksLit > 0 && singleBall(G)) {
     f.locks++; f.locksLit--;
     const b = G.w.balls.find((q) => q.id === e.ball);
@@ -675,7 +731,7 @@ function startMode(G, forceIdx) {
   if (M.id === 'tower') m.need = goalFor(G, 'tower', 3);
   if (M.id === 'tub') { m.need = goalFor(G, 'tub', 5); m.data.want = ''; }
   if (M.id === 'coaster') { m.need = goalFor(G, 'coaster', 4); m.data.spins = 0; }
-  const back = f.held && f.held.i === i ? takeHeld(G, m) : null;   // W1-S2-06: a mode a drain interrupted comes back with what was made of it
+  const back = f.held && f.held.i === i ? takeHeld(G, m) : f.modeCarry[i] > 0 ? takeCarry(G, m) : null;   // W1-S2-06 held drain / W1-S4-07 lost-mode carryover
   f.nextMode = (i + 1) % 6;
   if (M.id === 'raid') after(G, 3.2, () => { if (G.mode && G.mode.id === 'raid' && G.mode.phase === 1) dmd(G, 'THE CLUBS', fact('ohio'), 1500, 1); });   // S4-05
   dmd(G, M.name, back || modeCue(M, m.need), 2200, 3, { kind: 'mode', id: M.id }); sound(G, 'modeStart'); show(G, 'mode', 1800);
@@ -713,6 +769,21 @@ function takeHeld(G, m) {
   if (m.id === 'tub') m.data.want = h.want;
   if (m.id === 'coaster') m.data.spins = h.spins;
   return m.id === 'derby' ? 'BACK AT ' + Math.round(m.progress) + '%' : 'BACK AT ' + m.progress + ' OF ' + m.need;
+}
+function takeCarry(G, m) {
+  const raw = G.f.modeCarry[m.i] || 0;
+  G.f.modeCarry[m.i] = 0;
+  if (m.id === 'derby') {
+    const p = Math.max(0, Math.min(50, Math.round(raw)));
+    if (p <= 0) return null;
+    m.data.horses[0] = p; m.progress = p; m.data.rank = 0;
+    return 'CARRIED ' + p + '%';
+  }
+  const p = Math.max(0, Math.min(m.need - 1, Math.floor(raw)));
+  if (p <= 0) return null;
+  m.progress = p;
+  if (m.id === 'raid') m.lit = m.lit.slice(0, m.need - p);
+  return 'CARRIED ' + p + ' OF ' + m.need;
 }
 
 // the mode the Vapors serves next: on from nextMode past the modes already played; with all six played and the wizard not
@@ -821,14 +892,30 @@ function tickMode(G) {
     sound(G, 'hurryTick', 1, null, { n: +u.toFixed(2) });
     m.data.nextTick = G.t + 0.9 - 0.55 * u;
   }
-  if (G.t > m.end) { dmd(G, M.name + ' OVER', '', 1500, 2); endMode(G, false); }
+  if (G.t > m.end) {
+    const near = isNearMiss(m);
+    if (near && ballInShotFlight(G)) {
+      if (m.data.graceUntil == null) m.data.graceUntil = G.t + GRACE_SECS;
+      if (G.t <= m.data.graceUntil) return;
+    }
+    if (near) {
+      const nm = NEAR_MISS[m.id];
+      const v = score(G, worth(G, nm.bonus));
+      dmd(G, nm.title, 'NEAR MISS · ' + fmt(v), 2000, 2);
+      endMode(G, false);
+      return;
+    }
+    dmd(G, M.name + ' OVER', '', 1500, 2);
+    endMode(G, false);
+  }
 }
 
 function endMode(G, won, tilted = false) {
   const m = G.mode, f = G.f;
   if (!m) return;
   if (!tilted) f.modesPlayed[m.i] = 1;   // a tilt ends the mode without counting it as played
-  if (won) { f.modesWon[m.i] = 1; f.modeWins[m.i]++; }
+  if (won) { f.modesWon[m.i] = 1; f.modeWins[m.i]++; f.modeCarry[m.i] = 0; }
+  else if (!tilted) f.modeCarry[m.i] = Math.max(f.modeCarry[m.i] || 0, carryFor(m));   // W1-S4-07: keep partial progress when a lost mode cycles back around
   G.mode = null;
   cue(G, { k: 'mode', id: m.id, on: false, won });
   sound(G, won ? 'modeWon' : 'modeEnd');
@@ -844,6 +931,7 @@ function addMultiballs(G, n) {
 
 function startArlington(G, heldBallId) {
   const h = G.T.holes.find((q) => q.name === 'lock');
+  G.ball.mbRestart = null;
   G.mb = { kind: 'arlington', jackpot: 75000 + 25000 * G.f.towerLevel, jackpotLit: true, t0: G.t }; G.f.mbs[0]++;
   dmd(G, 'ARLINGTON MULTIBALL', 'RAMP JACKPOTS', 2600, 3, 'multiball');
   after(G, 2.8, () => dmd(G, 'THE ARLINGTON', fact(G.f.mbs[0] % 2 ? 'arlington' : 'three'), 1800, 1)); sound(G, 'multiball'); show(G, 'multiball', 2600);
@@ -855,12 +943,43 @@ function startArlington(G, heldBallId) {
 
 function startGrandSoak(G) {
   if (!singleBall(G)) return false;
+  G.ball.mbRestart = null;
   G.f.grandSoakLit = false;
   G.mb = { kind: 'soak', hit: new Array(8).fill(0), superLit: false, t0: G.t }; G.f.mbs[1]++;
   dmd(G, 'GRAND SOAK', 'HIT BATHHOUSES', 2400, 3, { kind: 'multiball', id: 'soak' }); sound(G, 'multiball'); show(G, 'multiball', 2400);
   startBallSave(G, tune(G).saveSecsMulti, 1.4);
   addMultiballs(G, 1);
   cue(G, { k: 'mb', kind: 'soak', on: true });
+}
+
+function offerMultiballRestart(G) {
+  const mb = G.mb;
+  if (!mb) return;
+  G.mb = null;
+  cue(G, { k: 'mb', kind: mb.kind, on: false });
+  G.ball.mbRestart = { kind: mb.kind, until: G.t + MB_RESTART_SECS, jackpot: mb.jackpot || 0, hit: mb.hit ? [...mb.hit] : null, superLit: !!mb.superLit, tickSec: null };
+  dmd(G, 'RESTART MULTIBALL', 'ARLINGTON OR VAPORS', 2000, 3);
+  sound(G, 'hurry');
+}
+
+function restartMultiball(G, heldBallId, hole) {
+  const mr = G.ball.mbRestart;
+  if (!mr || G.t > mr.until || !singleBall(G)) return false;
+  G.ball.mbRestart = null;
+  if (mr.kind === 'arlington') {
+    G.mb = { kind: 'arlington', jackpot: mr.jackpot || (75000 + 25000 * G.f.towerLevel), jackpotLit: true, t0: G.t, restarted: true };
+    dmd(G, 'MULTIBALL RESTARTED', 'RAMP JACKPOTS', 2200, 3, 'multiball');
+    addMultiballs(G, 2);
+  } else {
+    G.mb = { kind: 'soak', hit: mr.hit ? [...mr.hit] : new Array(8).fill(0), superLit: !!mr.superLit, t0: G.t, restarted: true };
+    dmd(G, 'MULTIBALL RESTARTED', 'HIT BATHHOUSES', 2200, 3, { kind: 'multiball', id: 'soak' });
+    addMultiballs(G, 1);
+  }
+  sound(G, 'multiball'); show(G, 'multiball', 2200);
+  startBallSave(G, Math.min(tune(G).saveSecsMulti, 8), 1.4);   // brief restart save (0 on Expert, CD-WF1-05)
+  holdThen(G, heldBallId, 1.6, hole.kickAngle, hole.kickSpeed);
+  cue(G, { k: 'mb', kind: mr.kind, on: true, restarted: true });
+  return true;
 }
 
 // W1-S2-02: the wizard pauses a running mode instead of forfeiting it; the mode's clock stands still until the Valley is over
@@ -879,6 +998,7 @@ export const modeLeft = (G, m = G.mode) => (m ? Math.max(0, m.end - (m.paused ??
 
 function startValley(G) {
   const f = G.f;
+  G.ball.mbRestart = null;
   f.wizardLit = false;
   pauseMode(G);
   G.mb = { kind: 'valley', t0: G.t, end: G.t + WIZARD.secs, mult: 1, total: 0, shots: 0 }; f.mbs[2]++;
@@ -936,7 +1056,7 @@ function endMultiball(G, lastBall = false) {
   cue(G, { k: 'mb', kind: mb.kind, on: false });
   dmd(G, mb.kind === 'valley' ? 'WIZARD MODE OVER' : 'MULTIBALL OVER', '', 1400, 2); sound(G, 'mbEnd', 1, null);
   if (mb.kind === 'valley') {
-    G.f.modesPlayed = [0, 0, 0, 0, 0, 0]; G.f.modesWon = [0, 0, 0, 0, 0, 0]; G.f.nextMode = 0; G.f.wizards++; G.f.held = null;
+    G.f.modesPlayed = [0, 0, 0, 0, 0, 0]; G.f.modesWon = [0, 0, 0, 0, 0, 0]; G.f.modeCarry = [0, 0, 0, 0, 0, 0]; G.f.nextMode = 0; G.f.wizards++; G.f.held = null;
     if (roundOf(G) < ROUND.max) { G.f.round = roundOf(G) + 1; after(G, 1.6, () => { dmd(G, 'ROUND ' + (G.f.round + 1), 'GOALS AND VALUES UP', 2000, 3); sound(G, 'lit', 1, null, { n: 2 }); }, { bonus: lastBall }); }   // ended by the last ball draining, it is said during the bonus count
     resumeMode(G);   // W1-S2-02: a mode the wizard paused runs on with the time it had left
   }
@@ -984,6 +1104,7 @@ export function nudge(G, dir) {
 function tilt(G) {
   G.player.tilted = true;
   G.w.dead = true;
+  G.ball.mbRestart = null;
   dropTimers(G, (q) => q.kick);   // only the saucers still have something to do
   for (const f of G.w.flippers) f.held = false;
   // release anything sitting in a saucer
@@ -998,8 +1119,8 @@ export function gameState(G) {
   return {
     scene: G.scene, t: +G.t.toFixed(3), seed: G.seedValue, difficulty: G.difficulty,
     player: { ...G.player },
-    features: { ...G.f, spa: [...G.f.spa], row: [...G.f.row], modesPlayed: [...G.f.modesPlayed], modesWon: [...G.f.modesWon], mbs: [...G.f.mbs], modeWins: [...G.f.modeWins], held: G.f.held && JSON.parse(JSON.stringify(G.f.held)) },
-    ball: { ...G.ball, lastMajor: { ...G.ball.lastMajor } },
+    features: { ...G.f, spa: [...G.f.spa], row: [...G.f.row], modesPlayed: [...G.f.modesPlayed], modesWon: [...G.f.modesWon], modeCarry: [...G.f.modeCarry], mbs: [...G.f.mbs], modeWins: [...G.f.modeWins], held: G.f.held && JSON.parse(JSON.stringify(G.f.held)) },
+    ball: { ...G.ball, lastMajor: { ...G.ball.lastMajor }, mbRestart: G.ball.mbRestart ? { ...G.ball.mbRestart, hit: G.ball.mbRestart.hit ? [...G.ball.mbRestart.hit] : null } : null },
     mode: G.mode ? { id: G.mode.id, progress: G.mode.progress, need: G.mode.need, phase: G.mode.phase, lit: [...G.mode.lit], left: +modeLeft(G).toFixed(1), paused: G.mode.paused != null, data: JSON.parse(JSON.stringify(G.mode.data)) } : null,
     mb: G.mb ? { ...G.mb, hit: G.mb.hit ? [...G.mb.hit] : undefined } : null,
     bonus: G.bonus,

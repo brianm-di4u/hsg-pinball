@@ -273,7 +273,7 @@ export function createScreens(root, app) {
               <li><b>Thermal springs</b> (pop bumpers) heat up to 143 °F, then boil for double points.</li>
               <li><b>Bathhouse Row:</b> hit all eight, ${BATHHOUSES.join(', ')}, to light <b>Grand Soak</b> multiball.</li>
               <li><b>Mountain Tower ramp:</b> ramps light the lock (1, 2, then 3) and every 3 raise the tower.</li>
-              <li><b>The Arlington:</b> lock 3 balls for <b>Arlington Multiball</b>. Jackpots on the ramp.</li>
+              <li><b>The Arlington:</b> lock 3 balls for <b>Arlington Multiball</b>. Jackpots on the ramp. Dropping to one ball in Arlington or Grand Soak gives 10 seconds to shoot the Arlington or the Vapors to restart it once.</li>
               <li><b>Central Avenue orbit:</b> the spinner fills the Fifth Season meter for an extra ball.</li>
               <li><b>Kickbacks:</b> a ball that rolls down an outlane after the ball save has run out is sent back to the shooter lane, once a side each ball on Standard. Table difficulty in Settings changes how many.</li>
               <li><b>The Vapors</b> scoop starts modes, collects what's lit, or pays a mystery award.</li>
@@ -284,7 +284,7 @@ export function createScreens(root, app) {
             <div class="hp hp-b" id="hp-b" role="tabpanel" aria-labelledby="ht-b">
             <h3>Modes at the Vapors</h3>
             <ol class="modes">${MODES.map((m) => `<li><b>${esc(m.name)}</b>: ${esc(m.goal.toLowerCase())}</li>`).join('')}</ol>
-            <p>Win two to light an extra ball and win four to light the wizard mode, <b>Valley of the Vapors</b>. A mode you lose pays a smaller bonus. If the ball drains in a mode you have made a start on, it waits: the Vapors serves it next, with what you made. Finish it and the round goes up: the modes ask a little more and pay a little more. The bar under the modes counts your wins, and its notch is the extra ball.</p>
+            <p>Win two to light an extra ball and win four to light the wizard mode, <b>Valley of the Vapors</b>. A mode you lose pays a smaller bonus; timing out one shot shy pays a near-miss bonus, and a lost mode keeps part of its progress when it comes round again. If the ball drains in a mode you have made a start on, it waits: the Vapors serves it next, with what you made. Finish it and the round goes up: the modes ask a little more and pay a little more. The bar under the modes counts your wins, and its notch is the extra ball.</p>
             <h3>Scoring</h3>
             <ul id="help-scoring">
               <li><b>Combo:</b> a second big shot (the ramp or an orbit) within 3 seconds pays 20,000 times the chain, up to ${fmt(20000 * COMBO_MAX)}.</li>
