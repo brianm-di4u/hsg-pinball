@@ -83,6 +83,8 @@ const seatTests = [
       const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
       const L = (await t.game('landmarkInfo')).plinths;
       t.expect(L && L.tower && L.arlington && L.collars.length === 3, 'three kinds of seat: ' + JSON.stringify(L));
+      const tris = L.tris.reduce((p, q) => p + q, 0); t.log('seat triangles (rock, terrace, collars): ' + L.tris.join(', '));
+      t.expect(tris <= 2400 && L.tris.slice(2).every((n) => n <= 600), 'light: ' + tris + ' triangles in all, ' + L.tris.join(', ') + ' (rock, terrace, collars)');
       const [x0, y0, x1, y1, lo, hi] = L.tower, tw = L.toys.tower;
       t.expect(x0 >= 429.9 && x1 <= 476.1 && y0 >= 462.4 && y1 <= 517.1 && Math.abs(lo) < 0.01 && hi <= TOWER_ROCK.tiers[2].h + 0.01 && hi > 7, 'the rock: ' + L.tower.join(', '));
       t.expect(tw && Math.abs(tw[4]) < 0.01 && x0 < TOYS.tower.x - 17 && x1 > TOYS.tower.x + 17 && y0 < TOYS.tower.y - 17 && y1 > TOYS.tower.y + 17, 'under the tower, which stands where it did: ' + JSON.stringify(tw));
