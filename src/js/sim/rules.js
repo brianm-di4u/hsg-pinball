@@ -12,7 +12,7 @@ export const MODES = [
   { id: 'raid', name: 'RAID! 1967', short: 'RAID', goal: 'HIT 3 LIT TARGETS, THEN THE VAPORS', cue: 'HIT 3 LIT TARGETS', dur: 45 }, // fact: raid, slots (S2-08: it said FIND 3 SLOTS, and nobody knew the slots were the lit bathhouse targets)
   { id: 'tower', name: 'TOWER CLIMB', short: 'TOWER', goal: 'SHOOT THE RAMP 3 TIMES', cue: 'RAMP 3 TIMES', dur: 40 },
   { id: 'tub', name: 'TUB RACE', short: 'TUBS', goal: 'ALTERNATE LEFT AND RIGHT', cue: 'LEFT, RIGHT...', dur: 40 },
-  { id: 'coaster', name: 'COASTER HILL', short: 'COASTER', goal: 'RIDE THE ORBIT 4 LAPS', cue: 'ORBIT 4 LAPS', dur: 40 },
+  { id: 'coaster', name: 'COASTER HILL', short: 'COASTER', goal: 'RIDE THE ORBIT 4 LAPS OR RAMP FOR BONUS DROPS', cue: 'ORBIT 4 LAPS', dur: 40 },
 ];
 // The table's tuning, in one place (S3-03, S1-17). STANDARD is the game as tuned with tools/balance.mjs; to reverse a retune
 // put the old value back (the number in the comment) and run `npm run balance` to see what it does. Easy and Expert are
@@ -825,7 +825,7 @@ function modeEvent(G, kind, arg) {
     if (m.phase === 1 && kind === 'bh' && m.lit.includes(arg)) {
       m.lit = m.lit.filter((q) => q !== arg); m.progress++;
       score(G, worth(G, 20000)); modeHit(G, m.progress);
-      dmd(G, 'SLOT MACHINE FOUND', m.progress + ' OF ' + m.need, 1000, 2);
+      dmd(G, 'CLUB LEAD FOUND', m.progress + ' OF ' + m.need, 1000, 2);
       if (m.progress >= m.need) {
         m.phase = 2; m.data.value = worth(G, 200000); m.data.nextTick = G.t + 1.5;
         m.end = Math.max(m.end, G.t + RAID_HURRY_SECS);   // W1-P-N03: a third target made late still leaves time to reach the Vapors
@@ -852,11 +852,12 @@ function modeEvent(G, kind, arg) {
       dmd(G, 'TUB RACE LEG ' + m.progress, 'NOW SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 1000, 2);
       if (m.progress >= m.need) { dmd(G, 'TUB RACE WON', fact('tubs'), 2200, 3); endMode(G, true); }
     } else { dmd(G, 'WRONG SIDE', 'SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 700, 1); sound(G, 'switch'); }
-  } else if (M.id === 'coaster' && (kind === 'orbitTop' || kind === 'spin')) {
+  } else if (M.id === 'coaster' && (kind === 'orbitTop' || kind === 'spin' || kind === 'rampMade')) {
     if (kind === 'spin') { m.data.spins += arg; if (m.data.spins < 25) return; m.data.spins = 0; }
     m.progress++;
-    score(G, worth(G, 35000)); modeHit(G, m.progress);
-    dmd(G, 'COASTER LAP ' + m.progress, 'OF ' + m.need, 900, 2);
+    const drop = kind === 'rampMade';
+    score(G, worth(G, drop ? 45000 : 35000)); modeHit(G, m.progress);
+    dmd(G, (drop ? 'COASTER DROP ' : 'COASTER LAP ') + m.progress, (drop ? 'BONUS · ' : '') + 'OF ' + m.need, 900, 2);
     if (m.progress >= m.need) { dmd(G, 'COASTER HILL DONE', fact('coaster'), 2200, 3); endMode(G, true); }
   }
   if (M.id === 'soak' && m.progress >= m.need) { score(G, worth(G, 50000)); dmd(G, 'A FULL COURSE', fact('baths21'), 2200, 3); endMode(G, true); }

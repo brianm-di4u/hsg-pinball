@@ -70,7 +70,7 @@ export const SCORES = {
 // Which ambience goes with which piece, and with which mode (a mode asks for its own).
 export const AMBIENCE_FOR = {
   title: 'street', results: 'street', main: 'springs', mode: 'springs', multiball: 'springs', wizard: 'valley',
-  'mode:derby': 'derby', 'mode:raid': 'raid', 'mode:tower': 'tower',
+  'mode:derby': 'derby', 'mode:raid': 'raid', 'mode:tower': 'tower', 'mode:tub': 'tub', 'mode:coaster': 'coaster',
 };
 
 // Spots written as functions: (ctx, dest, start time, random, level).
@@ -91,6 +91,18 @@ function coins(ctx, dst, t, rnd, v) {
     const s = t + i * 0.05 + rnd() * 0.07, f = 2400 + rnd() * 2200, o = ctx.createOscillator(), e = ctx.createGain();
     o.frequency.value = f; e.gain.setValueAtTime(v * 0.35, s); e.gain.exponentialRampToValueAtTime(0.0001, s + 0.18);
     o.connect(e); e.connect(dst); o.start(s); o.stop(s + 0.2);
+  }
+}
+
+// Wooden coaster chain/rail clicks: a short rhythm of damped ticks along the hill track (W1-S5-01).
+function coasterClack(ctx, dst, t, rnd, v) {
+  const n = 4 + ((rnd() * 3) | 0);
+  for (let i = 0; i < n; i++) {
+    const s = t + i * (0.1 + rnd() * 0.025), o = ctx.createOscillator(), e = ctx.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(620 + rnd() * 240, s);
+    o.frequency.exponentialRampToValueAtTime(220, s + 0.045);
+    e.gain.setValueAtTime(v * 0.3, s); e.gain.exponentialRampToValueAtTime(0.0001, s + 0.055);
+    o.connect(e); e.connect(dst); o.start(s); o.stop(s + 0.07);
   }
 }
 
@@ -127,6 +139,16 @@ export const SCENES = {
   tower: {
     beds: [...WATER, { type: 'lowpass', freq: 320, gain: 0.03, lfo: { rate: 0.08, depth: 0.7 }, flfo: { rate: 0.04, depth: 110 }, pan: 0.3 }],
     spots: [...DRIPS, { make: 'bell', every: [5, 11], gain: 0.03, pan: [0.1, 0.7] }],
+  },
+  // Tub Race (W1-S5-01): splashing thermal water along Central Avenue, street swell, and a race bell.
+  tub: {
+    beds: [WATER[0], { type: 'bandpass', freq: 1100, q: 0.7, gain: 0.018, pan: 0.25, lfo: { rate: 0.22, depth: 0.65 }, flfo: { rate: 0.14, depth: 240 } }, WATER[2]],
+    spots: [{ make: 'drip', every: [1.3, 3.8], gain: 0.034, pan: [-0.6, 0.6] }, { make: 'swell', every: [6, 13], gain: 0.032, pan: [-0.4, 0.4] }, { make: 'bell', every: [10, 18], gain: 0.022, pan: [-0.5, 0.5] }],
+  },
+  // Coaster Hill (W1-S5-01): airy ridge breeze over Whittington Park and wooden track clicks.
+  coaster: {
+    beds: [WATER[0], { type: 'bandpass', freq: 860, q: 0.6, gain: 0.02, pan: -0.2, lfo: { rate: 0.16, depth: 0.6 }, flfo: { rate: 0.09, depth: 200 } }, { type: 'highpass', freq: 3200, q: 0.6, gain: 0.008, pan: 0.3, lfo: { rate: 0.11, depth: 0.7 } }],
+    spots: [{ make: coasterClack, every: [3.5, 8], gain: 0.03, pan: [-0.5, 0.5] }, { make: 'swell', every: [5, 11], gain: 0.032, pan: [-0.4, 0.4] }],
   },
   // The Valley of the Vapors: deep air and a lot of steam.
   valley: {

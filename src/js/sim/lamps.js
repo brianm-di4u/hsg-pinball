@@ -113,6 +113,7 @@ function liveStates(G, lamps, t, reduced, hold = false) {
   // arrows
   const modeShots = m ? { derby: ['arrowRamp', 'arrowOrbit', 'arrowReserve'], tower: ['arrowRamp'], tub: m.data.want === 'L' ? ['arrowOrbit'] : m.data.want === 'R' ? ['arrowRamp', 'arrowReserve'] : ['arrowRamp', 'arrowOrbit', 'arrowReserve'], coaster: ['arrowOrbit'], raid: m.phase === 2 ? ['arrowVapors'] : [], soak: [] }[m.id] : [];
   for (const n of modeShots) lift(n, fast);
+  if (m && m.id === 'coaster') lift('arrowRamp', slow);   // W1-S5-01: Mountain Tower ramp scores a bonus coaster drop
   if (mb && mb.kind === 'arlington') { lift('arrowRamp', mb.jackpotLit ? fast : 0.2); if (!mb.jackpotLit) { lift('arrowOrbit', slow); lift('arrowReserve', slow); } }
   if (mb && mb.kind === 'valley' && !mb.cooldown) {
     // W1-S5-02: once 6 wizard shots arm the Vapors finale collect, visually elevate arrowVapors above the other 4 arrows

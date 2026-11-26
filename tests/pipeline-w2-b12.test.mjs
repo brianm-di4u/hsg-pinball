@@ -1,8 +1,9 @@
 // Pipeline wave 2, batch W2-B12: mechanics/tone unity & visual parity (W1-S5-02, W1-S5-01, W1-S1-11, W1-S5-03).
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
-import { createGame, newGame, tick, api, WIZARD } from '../src/js/sim/rules.js';
+import { createGame, newGame, tick, api, WIZARD, MODES, SOAK } from '../src/js/sim/rules.js';
 import { buildLamps, lampStates, CALM } from '../src/js/sim/lamps.js';
+import { AMBIENCE_FOR, SCENES } from '../src/js/ui/music.js';
 import { TICK } from '../src/js/sim/physics.js';
 
 const T = compileTable(spec);
@@ -13,7 +14,7 @@ const fresh = (seed = 5) => {
   newGame(G, { balls: 3, seed });
   run(G, 0.5);
   G.ball.inLane = false; G.ball.launched = true; G.ball.skillUntil = 0;
-  G.w.balls[0].x = 240; G.w.balls[0].y = 420; G.w.balls[0].vx = 0; G.w.balls[0].vy = 0;
+  G.w.balls[0].x = 240; G.w.balls[0].y = 420; G.w.balls[0].vx = 0; G.w.balls[0].vy = 0; G.w.balls[0].held = { sw: -2, since: G.t };
   return G;
 };
 const fireHole = (G, holeName, ball) => {
@@ -106,6 +107,84 @@ export const tests = [
       for (const n of others) {
         t.equal([least(G, n, true), peak(G, n, true)], [CALM.next, CALM.next], 'reduced: ' + n + ' steps back to CALM.next (' + CALM.next + ')');
       }
+    },
+  },
+  // ------------------------------------------------------------------------------------------------------ W1-S5-01
+  {
+    name: 'W1-S5-01 Raid! 1967 announces CLUB LEAD FOUND on bathhouse hits (never SLOT MACHINE FOUND), Coaster Hill scores bonus coaster drops on rampMade and lights arrowRamp, and Soak steps sequentially north-to-south',
+    node: true,
+    async run(t) {
+      // 1. Raid! 1967 Phase 1 callout
+      const R = fresh(11);
+      api.startMode(R, MODES.findIndex((m) => m.id === 'raid'));
+      run(R, 2.4);
+      R.cues.length = 0;
+      const litIdx = R.mode.lit[0];
+      const bhName = 'bh' + ['Superior', 'Hale', 'Maurice', 'Fordyce', 'Quapaw', 'Ozark', 'Buckstaff', 'Lamar'][litIdx];
+      R.w.events.push({ t: 'hit', sw: T.sw[bhName], ball: R.w.balls[0].id, x: 160, y: 670, speed: 900, dir: 1 });
+      tick(R);
+      t.expect(dmds(R).some((d) => d.text === 'CLUB LEAD FOUND'), 'Raid Phase 1 announces CLUB LEAD FOUND');
+      t.expect(!dmds(R).some((d) => /SLOT MACHINE/.test(d.text)), 'Raid Phase 1 never says SLOT MACHINE FOUND on a bathhouse');
+
+      // 2. Coaster Hill bonus coaster drop on Mountain Tower rampMade
+      const C = fresh(12);
+      api.startMode(C, MODES.findIndex((m) => m.id === 'coaster'));
+      run(C, 2.4);
+      C.lampShow = null;
+      t.equal(peak(C, 'arrowOrbit', false), 1, 'Coaster Hill lights arrowOrbit');
+      t.equal(peak(C, 'arrowRamp', false), 1, 'Coaster Hill lights arrowRamp for bonus coaster drops');
+      C.cues.length = 0;
+      const sBeforeRamp = C.player.score;
+      C.w.events.push({ t: 'hit', sw: T.sw.rampMade, ball: C.w.balls[0].id, x: 400, y: 800, speed: 900, dir: 1 });
+      tick(C);
+      t.equal(C.mode.progress, 1, 'rampMade advances Coaster Hill progress');
+      t.expect(C.player.score - sBeforeRamp >= 45000, 'rampMade pays bonus coaster drop score (>= 45,000): ' + (C.player.score - sBeforeRamp));
+      t.expect(dmds(C).some((d) => d.text === 'COASTER DROP 1'), 'rampMade announces COASTER DROP 1');
+      // Orbit lap still works alongside ramp drop
+      const sBeforeOrbit = C.player.score;
+      C.w.events.push({ t: 'hit', sw: T.sw.orbitTop, ball: C.w.balls[0].id, x: 100, y: 900, speed: 900, dir: 1 });
+      tick(C);
+      t.equal(C.mode.progress, 2, 'orbitTop still advances Coaster Hill');
+      t.expect(C.player.score - sBeforeOrbit >= 35000, 'orbitTop pays lap score');
+      t.expect(dmds(C).some((d) => d.text === 'COASTER LAP 2'), 'orbitTop announces COASTER LAP 2');
+
+      // 3. Bathhouse Soak sequential north-to-south stepping (W1-S2-06 / f479bf1 regression)
+      const S = fresh(13);
+      api.startMode(S, MODES.findIndex((m) => m.id === 'soak'));
+      t.equal(S.mode.lit, [0, 1], 'Soak starts at Superior + Hale (0, 1)');
+      run(S, 2.2 + SOAK.dwell + 0.1);
+      t.equal(S.mode.lit, [1, 2], 'Soak steps sequentially south to Hale + Maurice (1, 2)');
+
+      // 4. Ambience routing data check
+      t.equal(AMBIENCE_FOR['mode:tub'], 'tub', 'Tub Race routes to tub ambience');
+      t.equal(AMBIENCE_FOR['mode:coaster'], 'coaster', 'Coaster Hill routes to coaster ambience');
+      t.expect(!!SCENES.tub && !!SCENES.coaster, 'tub and coaster ambience scenes exist');
+    },
+  },
+  {
+    name: 'W1-S5-01 Tub Race and Coaster Hill live ambience beds switch on mode start and stay within mix limits',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.mouse.click(20, 400);
+      for (let i = 0; i < 40; i++) { if ((await t.state()).audio.ctx) break; await t.page.waitForTimeout(50); }
+      const render = (name) => t.page.evaluate((n) => window.__game.audioRender(n, 30, false, 0.6), name);
+      for (const name of ['tub', 'coaster']) {
+        const r = await render(name);
+        t.log(`${name} ambience: peak ${r.peak}, rms ${r.rmsDb} dBFS, silence ${r.longestSilence} s`);
+        t.expect(r.peak < 0.07, `${name}: peak ${r.peak} < 0.07`);
+        t.expect(r.rmsDb >= -52 && r.rmsDb <= -38, `${name}: rms ${r.rmsDb} dBFS in [-52, -38]`);
+        t.expect(r.longestSilence <= 2, `${name}: longestSilence ${r.longestSilence} <= 2 s`);
+      }
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('act', 'mode', 4); await t.game('step', 4);   // Tub Race
+      let s = await t.state();
+      t.equal(s.audio.ambience, 'tub', 'Tub Race activates tub ambience live');
+      await t.game('act', 'endMode', false);
+      await t.game('act', 'mode', 5); await t.game('step', 4);   // Coaster Hill
+      s = await t.state();
+      t.equal(s.audio.ambience, 'coaster', 'Coaster Hill activates coaster ambience live');
     },
   },
 ];

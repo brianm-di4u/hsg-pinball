@@ -565,6 +565,8 @@ function dmdBase(d) {
   // W1-S3-01: the Valley of the Vapors and Derby Day have a screen of their own between callouts, so the stakes are always in view
   if (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) return valleyScreen(d, s);
   if (G.mode && G.mode.id === 'derby' && G.mode.paused == null && G.t >= G.mode.t0) return derbyScreen(d, s);
+  if (G.mode && G.mode.id === 'tub' && G.mode.paused == null && G.t >= G.mode.t0) return tubScreen(d, s);
+  if (G.mode && G.mode.id === 'coaster' && G.mode.paused == null && G.t >= G.mode.t0) return coasterScreen(d, s);
   d.center(s, 3, s.length <= 10 ? 2 : 1, 3);
   d.center(statusLine(), 23, 1, 2);
 }
@@ -590,6 +592,32 @@ function derbyScreen(d, s) {
     d.rect(x - (k ? 1 : 2), y, k ? 3 : 4, 2, k === 0 || surging ? 3 : 2, true);
   }
   for (let y = 7; y < 22; y += 2) d.px(124, y, 2);   // the finish line
+  d.center(statusLine(), 23, 1, 2);
+}
+// Tub Race (W1-S5-01): Central Avenue alternating left/right leg track and next-side cue (static under reduced motion)
+function tubScreen(d, s) {
+  const m = G.mode, side = m.data.want === 'L' ? 'LEFT' : m.data.want === 'R' ? 'RIGHT' : 'L / R';
+  d.text(s, 0, 0, 1, 3);
+  d.text(side, 128 - (side.length * 6 - 1), 0, 1, 3);
+  const n = Math.max(1, m.need);
+  for (let q = 6; q <= 122; q += 4) d.px(q, 14, 1);
+  for (let k = 0; k < n; k++) {
+    const x = Math.round(10 + ((k + 0.5) / n) * 108), y = k % 2 ? 16 : 10, done = k < m.progress, cur = k === m.progress;
+    d.rect(x - 3, y, 6, 3, done || cur ? 3 : 1, done);
+  }
+  d.center(statusLine(), 23, 1, 2);
+}
+// Coaster Hill (W1-S5-01): rolling Whittington hill profile with coaster car progress and bonus ramp-drop cue
+function coasterScreen(d, s) {
+  const m = G.mode, tag = 'RAMP=DROP';
+  d.text(s, 0, 0, 1, 3);
+  d.text(tag, 128 - (tag.length * 6 - 1), 0, 1, 2);
+  for (let x = 4; x <= 123; x += 2) {
+    const y = Math.round(14 + Math.sin((x / 120) * Math.PI * 3) * 4);
+    d.px(x, y, 1);
+  }
+  const u = Math.min(1, m.progress / Math.max(1, m.need)), cx = Math.round(8 + u * 112), cy = Math.round(14 + Math.sin((cx / 120) * Math.PI * 3) * 4) - 2;
+  d.rect(cx - 3, cy, 6, 3, 3, true);
   d.center(statusLine(), 23, 1, 2);
 }
 // the bottom line of the display between callouts: the ball, the mode and its clock, the multiball or the skill shot, and on the
