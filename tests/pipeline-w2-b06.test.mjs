@@ -172,6 +172,13 @@ const ROOFLINE = {
   buckstaff: [0, 15.4, 15.4, 15.4, 15.4, 15.4, 15.4, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 15.4, 15.4, 15.4, 15.4, 15.4, 15.4, 0],
   lamar: [0, 13.4, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.8, 13.4, 0],
 };
+// W3-S3-01 (W2-B17): toys.py now draws each house's walls ROW_LIFT times as tall from GROUND to its eaves, and lifts what stands over them by what
+// the walls gained (the game no longer stretches the houses 1.72 times). The rooflines above are those of c1f74bb, so they are held lifted the same way.
+const ROW_LIFT = 1.25, GROUND = 3.2, EAVES = { superior: 11.45, hale: 11.2, maurice: 14.25, fordyce: 14.5, quapaw: 10.15, ozark: 12.0, buckstaff: 12.85, lamar: 11.42 };
+const lifted = (h, z) => (z <= GROUND ? z : GROUND + (Math.min(z, EAVES[h]) - GROUND) * ROW_LIFT + Math.max(0, z - EAVES[h]));
+// unlifted: where a height was drawn. The Lamar is 13.70 drawn against 13.8 here: under 0.1 only by its float rounding before, so 1e-6 is allowed for
+// the lift's own rounding; the 0.1 mm is as it was.
+const unlifted = (h, z) => (z <= GROUND ? z : z <= lifted(h, EAVES[h]) ? GROUND + (z - GROUND) / ROW_LIFT : z - (EAVES[h] - GROUND) * (ROW_LIFT - 1));
 const HUE = { red: ([r, g, b]) => r > 3 * g && r > 3 * b, green: ([r, g, b]) => g > 1.5 * r && g > 1.3 * b, blue: ([r, g, b]) => b > 3 * r, amber: ([r, g, b]) => r > 1.5 * g && g > 4 * b, brass: ([r, g, b]) => r > 1.4 * g && r < 2.2 * g && g > 4 * b, turquoise: ([r, g, b]) => g > 4 * r && b > 4 * r, pale: ([r, g, b]) => b > 0.3 && r < 1.8 * b, dark: ([r, g, b]) => r < 0.12 && g < 0.13 && b < 0.14 };
 // what each roof shows from above: the share of what faces up, at least
 const ROOF = { superior: { green: 0.02 }, hale: { red: 0.5 }, maurice: { green: 0.3 }, fordyce: { red: 0.3, blue: 0.04, amber: 0.03 }, quapaw: { pale: 0.1 }, ozark: { red: 0.1 }, buckstaff: { brass: 0.02, dark: 0.3 }, lamar: { red: 0.04 } };
@@ -201,8 +208,8 @@ export const rowTests = [
       const lines = {};
       for (const [h, was] of Object.entries(ROOFLINE)) {
         const m = model('bh_' + h), now = (lines[h] = roofline(m, -12, 12, 24));
-        now.forEach((v, i) => t.expect(Math.abs(v - was[i]) <= 1, `${h}, strip ${i}: ${v.toFixed(1)} mm, it was ${was[i]}`));
-        t.expect(Math.abs(Math.max(...now) - Math.max(...was)) < 0.1, `${h}: as tall as it was: ${Math.max(...now).toFixed(2)}`);
+        now.forEach((v, i) => t.expect(Math.abs(v - lifted(h, was[i])) <= 1, `${h}, strip ${i}: ${v.toFixed(1)} mm, it was ${was[i]} (${lifted(h, was[i]).toFixed(1)} lifted)`));
+        t.expect(Math.abs(unlifted(h, Math.max(...now)) - Math.max(...was)) < 0.1 + 1e-6, `${h}: as tall as it was (drawn ${unlifted(h, Math.max(...now)).toFixed(2)}, lifted to ${Math.max(...now).toFixed(2)})`);
         const up = m.parts.flatMap(trisOf).filter((q) => q.up > 0.3 && q.color), all = up.reduce((s, q) => s + q.area, 0);
         for (const [hue, least] of Object.entries(ROOF[h])) { const share = up.filter((q) => HUE[hue](q.color)).reduce((s, q) => s + q.area, 0) / all; t.expect(share >= least, `${h}: ${(100 * share).toFixed(1)}% of its roof is ${hue}`); }
         if (h === 'quapaw') t.expect(m.parts.flatMap(trisOf).some((q) => q.color && HUE.turquoise(q.color)), 'quapaw: turquoise tile on its dome');
@@ -221,7 +228,7 @@ export const rowTests = [
         const b = model('bh_' + h).parts.find((p) => p.mat === 'bh_body'), lum = (i) => b.colors[i][0] + b.colors[i][1] + b.colors[i][2], at = (f) => { const l = b.pts.map((p, i) => (f(p, i) ? lum(i) : null)).filter((v) => v != null); return l.reduce((s, v) => s + v, 0) / Math.max(1, l.length); };
         const wall = (p, i) => b.normals[i][2] < -0.9;   // the plain back wall: glTF's z is the front
         t.expect(at((p, i) => wall(p, i) && p[2] < 0.61) < 0.75 * at((p, i) => wall(p, i) && Math.abs(p[2] - 3.2) < 0.1), h + ': the foot of its walls is in the ground\'s shade');
-        if (h === 'superior') t.expect(at((p, i) => b.normals[i][1] > 0.9 && Math.abs(p[2] - 11.45) < 0.05 && Math.abs(p[0]) < 9.5) < 0.85 * at((p, i) => b.normals[i][1] > 0.9 && Math.abs(p[2] - 12.7) < 0.05), h + ': its roof is darker behind the parapet than on top of the hatch, of the same colour');
+        if (h === 'superior') t.expect(at((p, i) => b.normals[i][1] > 0.9 && Math.abs(p[2] - lifted(h, 11.45)) < 0.05 && Math.abs(p[0]) < 9.5) < 0.85 * at((p, i) => b.normals[i][1] > 0.9 && Math.abs(p[2] - lifted(h, 12.7)) < 0.05), h + ': its roof is darker behind the parapet than on top of the hatch, of the same colour');
       }
     },
   },

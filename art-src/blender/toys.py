@@ -302,10 +302,14 @@ def slab(K, pts, y0, y1, m, top=None):
         K.append((((xb, y0, zb), (xa, y0, za), (xa, y1, za), (xb, y1, zb)), top or m))
 def pane(K, x, z0, w, h, y, m, frame=None, arch=False, f=0.0003):
     """A window or door on a wall at y: the pane, and a frame a little wider behind it."""
+    if arch and EAVE is not None:   # W3-S3-01: drawn where the walls are lifted to, so its head stays a half circle; only its sides grow
+        z1, z0 = lift(z0 + h), lift(z0); h = z1 - z0
     shape = lambda d: arch_pts(x, z0 - (0 if z0 < 0.001 else d * 0.6), w + 2 * d, h + d * (1 if z0 < 0.001 else 1.6), 4) if arch else rect(x - w / 2 - d, x + w / 2 + d, z0 - d * 0.6, z0 + h + d)
-    if frame: poly(K, shape(f), y - PROUD, frame)
-    poly(K, shape(0), y - 2 * PROUD, m)
-def disc(K, x, z, r, y, m, n=6): poly(K, [(x + r * math.cos(2 * PI * i / n + PI / n), z + r * math.sin(2 * PI * i / n + PI / n)) for i in range(n)], y, m)
+    put = (lambda pts, yy, mm: K.append((tuple((px, yy, pz) for px, pz in pts), mm, 'lifted'))) if arch and EAVE is not None else (lambda pts, yy, mm: poly(K, pts, yy, mm))
+    if frame: put(shape(f), y - PROUD, frame)
+    put(shape(0), y - 2 * PROUD, m)
+def disc(K, x, z, r, y, m, n=6):   # a medallion stays round: its middle is lifted (W3-S3-01), its shape is not
+    K.append((tuple((x + r * math.cos(2 * PI * i / n + PI / n), y, lift(z) + r * math.sin(2 * PI * i / n + PI / n)) for i in range(n)), m, 'lifted'))
 def pier(K, x0, x1, y0, y1, z0, z1, m):
     """Something that stands out of a wall: its front, sides and top."""
     band(K, x0, x1, z0, z1, y0, m)
@@ -327,14 +331,28 @@ def hatch(K, x0, x1, y0, y1, z0, z1, m, cap=None):
     stack(K, [(x0, x1, y0, y1, z0), (x0, x1, y0, y1, z1)] + ([(x0 - o, x1 + o, y0 - o, y1 + o, z1), (x0 - o, x1 + o, y0 - o, y1 + o, z1 + 0.0002)] if cap else []), [m, cap, cap] if cap else m, cap or m)
 def around(x0, x1, y0, y1): return lambda d, z: (x0 - d, x1 + d, y0 - d, y1 + d, z)   # this footprint, d wider all round, at a height
 GROUND = 0.0032   # the walls have a row of corners here: the ground's shade on them ends at it
+# W3-S3-01: the Row is drawn tall here, not stretched by the game. The game used to stretch every house 1.72 times upward (scale 900, 1550, 900) so
+# its front read from the player's camera, which also made eggs of its arches and its dome, and sank it 2.2 mm to hide the stretched stoop. Now
+# from GROUND to its eaves (ROW_EAVES) a house's walls are ROW_LIFT times as tall as drawn below, its round-headed doors and windows keep round
+# heads, and what stands over the eaves (roofs, domes, the towers' tops) keeps its own shape, raised by what the walls gained. Under GROUND
+# (the stoop, the plinth) nothing moves. The game places a house unstretched, its foot on the Row's curb.
+ROW_LIFT = 1.25
+ROW_EAVES = {'bh_superior': 0.01145, 'bh_hale': 0.0112, 'bh_maurice': 0.01425, 'bh_fordyce': 0.0145, 'bh_quapaw': 0.01015, 'bh_ozark': 0.0120,
+             'bh_buckstaff': 0.01285, 'bh_lamar': 0.01142}
+EAVE = None   # the eaves of the house being drawn (build() sets it), or None: nothing is lifted
+def lift(z):
+    if EAVE is None or z <= GROUND: return z
+    return GROUND + (min(z, EAVE) - GROUND) * ROW_LIFT + max(0.0, z - EAVE)
 def glaze(seed, p_dark=0.2):
     """Upper-floor glass: mostly glass_lit (glows at night), a few dark rooms."""
     rnd = random.Random(seed)
     return lambda: 'glass_dark' if rnd.random() < p_dark else 'glass_lit'
 def house(K, name='kit'):
     """The polygons as one object (no point is shared, so every face is flat) and its materials by name."""
-    bm = bmesh.new(); names = sorted({m for _, m in K})
-    for pts, m in K:
+    bm = bmesh.new(); names = sorted({e[1] for e in K})
+    for e in K:
+        pts, m = e[0], e[1]
+        if len(e) < 3: pts = [(p[0], p[1], lift(p[2])) for p in pts]   # W3-S3-01: the walls drawn tall (a piece made 'lifted' is already)
         out = []
         for p in pts:   # corners that fall together (the ridge of a roof)
             if not any((Vector(p) - Vector(r)).length < 1e-8 for r in out): out.append(p)
@@ -460,7 +478,7 @@ def bh_quapaw():
     for x in (-0.0084, -0.0036, 0.0036, 0.0084):                                                           # sculpin finials (abstract)
         slab(K, [(x - 0.0005, 0.0108), (x + 0.0005, 0.0108), (x + 0.0003, 0.0118), (x, 0.0124), (x - 0.0003, 0.0118)], Y0 - 0.0004, Y0 + 0.0006, 'gold')
     house(K)
-    cy, zd = 0.0078, zc
+    cy, zd = 0.0078, lift(zc); dz = zd - zc   # the dome and its lantern stand on the lifted roof (W3-S3-01)
     lathe([(0.0060, 0.0), (0.0060, 0.0022)], [mt(oc), mt(tq)], 20, 0, cy, zd, caps=False, face_mat=lambda j, i: i % 2, name='drum')
     lathe([(0.0060, 0.0021), (0.0066, 0.0026), (0.0060, 0.0029)], mt(tr), 12, 0, cy, zd, caps=False, name='drum_cornice')
     rings, zb = 5, zd + 0.0029
@@ -474,8 +492,8 @@ def bh_quapaw():
     for k in range(6):
         a = 2 * PI * k / 6; strut((0.0016 * math.cos(a), cy + 0.0016 * math.sin(a), zl + 0.0006), (0.0016 * math.cos(a), cy + 0.0016 * math.sin(a), zl + 0.0038), 0.00028, mt('copper'), 3, caps=False)
     lathe([(0.0022, 0.0038), (0.0022, 0.0042), (0.0012, 0.0054), (0.0004, 0.0068), (0.00018, 0.0090)], [mt('copper'), mt('copper_patina')], 6, 0, cy, zl, caps=False, face_mat=lambda j, i: 1 if j in (1, 2) else 0, name='lantern_cap')
-    lathe([(0.00018, 0.0290), (0.00045, 0.02955), (0.0, 0.0300)], mt('copper'), 6, 0, cy, 0, caps=False, name='ball')
-    strut((0, cy, zl + 0.0085), (0, cy, 0.0292), 0.0002, mt('copper'), 4, caps=False)
+    lathe([(0.00018, 0.0290), (0.00045, 0.02955), (0.0, 0.0300)], mt('copper'), 6, 0, cy, dz, caps=False, name='ball')
+    strut((0, cy, zl + 0.0085), (0, cy, 0.0292 + dz), 0.0002, mt('copper'), 4, caps=False)
 
 def bh_ozark():
     """1922: low white block with an arched portal between two three-step towers with red tile caps."""
@@ -942,11 +960,14 @@ def read_glb(path):
     return js, binc
 
 def build():
+    global EAVE
     bpy.ops.wm.read_factory_settings(use_empty=True)
     for name, fn, _, _ in MODELS:
         if ONLY and name not in ONLY: continue
         clear()
+        EAVE = ROW_EAVES.get(name)
         res = fn()
+        EAVE = None
         objs = res if res else [finalize(name)]
         if name in ROW: bake(objs[0])
         elif name in AO_MODELS: add_ao(objs[0])

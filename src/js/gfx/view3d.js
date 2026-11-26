@@ -7,7 +7,7 @@ import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE } from './playf
 import { allLabels, labelScale } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
-import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt } from './hardware.js';
+import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
 
@@ -607,9 +607,14 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     if (!nm) continue;
     const s = T.segs[t.seg];
     let nx = s.nx, ny = s.ny; if (ny < 0) { nx = -nx; ny = -ny; }  // back = up the table
-    const bh = place('bh_' + nm, (s.ax + s.bx) / 2 + nx * 2.5, (s.ay + s.by) / 2 + ny * 2.5, 0, face(-nx, -ny), 900);
-    if (bh) { bh.scale.set(900, 1550, 900); bh.position.y = -2.2; houses.push({ lamp: t.name, o: bh, glass: [], at: [(s.ax + s.bx) / 2 + nx * 7, (s.ay + s.by) / 2 + ny * 7], angle: Math.atan2(s.by - s.ay, s.bx - s.ax) }); }   // standups: taller so each façade reads from the player's camera
+    // W3-S3-01: unstretched, standing on the Row's curb (toys.py draws the houses tall enough to read from the player's camera; they were stretched
+    // 1.72 times upward here, 900 by 1550, and sunk 2.2 mm into the floor, their stoops with them)
+    const bh = place('bh_' + nm, (s.ax + s.bx) / 2 + nx * ROW_CURB.house, (s.ay + s.by) / 2 + ny * ROW_CURB.house, ROW_CURB.h, face(-nx, -ny), 900);
+    if (bh) houses.push({ lamp: t.name, o: bh, glass: [], at: [(s.ax + s.bx) / 2 + nx * 7, (s.ay + s.by) / 2 + ny * 7], angle: Math.atan2(s.by - s.ay, s.bx - s.ax) });
   }
+  // the curb: one stone slab along each bank, under its houses, between the targets and the painted Promenade behind them
+  const curbMat = new THREE.MeshStandardMaterial({ color: '#b5a685', roughness: 0.85, metalness: 0 });
+  const curbs = rowCurbs(T).map((c) => { const m = new THREE.Mesh(new THREE.BoxGeometry(c.len, ROW_CURB.h, c.depth), curbMat); m.name = 'row-curb'; m.position.copy(P(c.x, c.y, ROW_CURB.h / 2)); m.rotation.y = c.angle; m.castShadow = m.receiveShadow = true; scene.add(m); return m; });
   // landmarks sized to read from the player's camera: the tower stands in the dead area right of the ramp mouth,
   // the Arlington's twin towers rise twice as tall behind the lock, the Vapors sign is enlarged over its scoop
   const TW = TOYS.tower, tw = place('tower', TW.x, TW.y, 0, 0, TW.scale[0]);
@@ -1091,8 +1096,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     },
     /** For tests: where each steam particle is, how often they were sent to the GPU, and the level of every lit window and neon. */
     glowInfo() { const at = (l) => l.map((m) => m.emissiveIntensity); return { at: Array.from(sPos, Math.round), uploads: sGeo.attributes.position.version, windows: { row: at(glowMats.filter((m) => /glass_lit|neon|sign/.test(m.name || ''))), tower: at(towerGlass), arlington: at(arlGlass) } }; },
-    /** For tests: each bathhouse's window levels and roof glow, the Arlington's roof (its lanterns and wash), the chase's dots and where the plunger's scale lies. */
-    landmarkInfo() { const lv = (mesh, n) => Array.from({ length: n }, (_, i) => { const c = new THREE.Color(); mesh.getColorAt(i, c); return Math.max(c.r, c.g, c.b); }); return { houses: Object.fromEntries(houses.map((h) => [h.lamp, h.glass.map((m) => m.emissiveIntensity)])), roofs: Object.fromEntries(lv(roofs, houses.length).map((v, i) => [houses[i].lamp, v])), lanterns: lv(lanterns, LANDMARKS.lanterns.length), wash: wash.visible ? wash.material.opacity : 0, chase: chase.visible ? lv(chase, CHASE.dots) : null, pullScale: oz - pullMesh.position.z }; },
+    /** For tests: each bathhouse's window levels and roof glow, the Arlington's roof (its lanterns and wash), the chase's dots, where the plunger's scale lies, and how each house stands on the Row's curb (its scale, lowest and highest point, mm up). */
+    landmarkInfo() { const lv = (mesh, n) => Array.from({ length: n }, (_, i) => { const c = new THREE.Color(); mesh.getColorAt(i, c); return Math.max(c.r, c.g, c.b); }); return { houses: Object.fromEntries(houses.map((h) => [h.lamp, h.glass.map((m) => m.emissiveIntensity)])), roofs: Object.fromEntries(lv(roofs, houses.length).map((v, i) => [houses[i].lamp, v])), lanterns: lv(lanterns, LANDMARKS.lanterns.length), wash: wash.visible ? wash.material.opacity : 0, chase: chase.visible ? lv(chase, CHASE.dots) : null, pullScale: oz - pullMesh.position.z,
+      seats: (() => { scene.updateMatrixWorld(); return Object.fromEntries(houses.map((h) => { const b = new THREE.Box3().setFromObject(h.o); return [h.lamp, { scale: h.o.scale.toArray(), low: +b.min.y.toFixed(3), top: +b.max.y.toFixed(2) }]; })); })(), curbs: curbs.map((c) => { const b = new THREE.Box3().setFromObject(c); return [+b.min.y.toFixed(3), +b.max.y.toFixed(3)]; }) }; },
     /** For tests: how many corner points of the solid meshes (no sprites, instances or light layers) lie inside a box in table mm, [x0, y0, z0] to [x1, y1, z1]. */
     solidPoints(lo, hi) {
       const v = new THREE.Vector3(); let n = 0;

@@ -165,3 +165,18 @@ export function plungerSpan(pl, pull = pl.pull) {
 // over it as over a rollover wire), and the flash of its solenoid when it gives a ball back: the kicker glows for `flashS` and a flasher fires there.
 export const KICKER = { y: 262, len: 20, w: 12, h: 0.6, flashS: 0.3 };
 export const kickerAt = (T) => chevronX(T).map((x, i) => ({ side: i ? 'R' : 'L', x, y: KICKER.y }));
+
+// W3-S3-01: Bathhouse Row stands on a stone curb, one along each bank under its four houses, `h` high, from just behind the targets' faces (`front`
+// from the bank's line) to past the backs of the houses (`back`); each house stands on it, unstretched (toys.py draws them tall), its front `house`
+// behind the line. Behind a bank a ball stops at the back rail, 12 mm off the line, and lower than `h` it comes no nearer than 17.7 mm.
+export const ROW_CURB = { h: 2.5, front: 2.0, back: 17.4, house: 2.5 };
+/** The two curbs: middle (table mm), length, depth and turn (radians, as the targets'), from the first bathhouse target of a bank to its last. */
+export function rowCurbs(T) {
+  const bh = T.segs.filter((s) => s.kind === K.TARGET && /^bh/.test(s.name || ''));
+  return [bh.slice(0, 4), bh.slice(4)].filter((b) => b.length).map((b) => {
+    const a = [b[0].ax, b[0].ay], e = [b[b.length - 1].bx, b[b.length - 1].by], L = Math.hypot(e[0] - a[0], e[1] - a[1]);
+    let nx = -(e[1] - a[1]) / L, ny = (e[0] - a[0]) / L; if (ny < 0) { nx = -nx; ny = -ny; }   // back: up the table
+    const off = (ROW_CURB.front + ROW_CURB.back) / 2;
+    return { x: (a[0] + e[0]) / 2 + nx * off, y: (a[1] + e[1]) / 2 + ny * off, len: L, depth: ROW_CURB.back - ROW_CURB.front, angle: Math.atan2(e[1] - a[1], e[0] - a[0]), n: [nx, ny], a, b: e };
+  });
+}
