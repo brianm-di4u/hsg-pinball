@@ -87,10 +87,12 @@ export function createScreens(root, app) {
     title() {
       current = 'title';
       const P = app.progress();
+      const diff = app.settings.difficulty;
       el(`<section class="screen title" role="dialog" aria-modal="true" aria-labelledby="t-h">
         <div class="title-art" aria-hidden="true"></div>
         <h1 id="t-h"><span class="t-small">Spa City</span><span class="t-big">Pinball</span></h1>
         <p class="tag">Bathhouse Row · Hot Springs, Arkansas</p>
+        <p class="goal-line" id="t-goal">${GOAL_LINE}</p>
         <div class="menu">
           ${app.canContinue() ? '<button type="button" id="b-continue" class="btn primary" autofocus>Continue game</button>' : ''}
           <button type="button" id="b-play" class="btn${app.canContinue() ? '' : ' primary'}"${app.canContinue() ? '' : ' autofocus'}>Play</button>
@@ -99,11 +101,20 @@ export function createScreens(root, app) {
           <div class="pair"><button type="button" id="b-help" class="btn">How to play</button><button type="button" id="b-settings" class="btn">Settings</button></div>
           <button type="button" id="b-credits" class="btn">Credits</button>
         </div>
+        <div class="seg seg3 t-diff" id="t-diff" role="group" aria-label="Table difficulty"><span class="sr-only" id="t-diff-live">${DIFF_NAME[diff]} table</span>${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm${k === diff ? ' is-on' : ''}" data-tdiff="${k}" aria-pressed="${k === diff}">${name}</button>`).join('')}</div>
         <p class="hint">${app.touch ? 'Tap the left or right side to flip · hold Launch to plunge' : customKeys() ? `${keyName(KEYS.flipL[0])} and ${keyName(KEYS.flipR[0])} to flip · hold ${keyName(KEYS.plunge[0])} to plunge` : 'Z and / (or Shift) to flip · hold Space to plunge'}</p>
-        <p class="hint" id="t-diff">${DIFF_NAME[app.settings.difficulty]} table</p>
         ${noSave('t-nosave', true)}
         <p class="hint" id="t-rank">Rank: ${esc(P.rank.name)}${P.daily.days[P.today] ? ' · daily played today' : ' · today\'s daily table is waiting'}</p>
       </section>`);
+      const diffBtns = [...root.querySelectorAll('[data-tdiff]')];
+      const diffLive = root.querySelector('#t-diff-live');
+      for (const b of diffBtns) b.addEventListener('click', () => {
+        app.sfx('ui');
+        const k = b.dataset.tdiff;
+        app.applySettings({ difficulty: k });
+        if (diffLive) diffLive.textContent = DIFF_NAME[k] + ' table';
+        for (const q of diffBtns) { const isOn = q.dataset.tdiff === k; q.classList.toggle('is-on', isOn); q.setAttribute('aria-pressed', String(isOn)); }
+      });
       on('#b-continue', () => app.continueGame());
       on('#b-play', () => app.start());
       on('#b-daily', () => app.startDaily());

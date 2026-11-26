@@ -190,10 +190,12 @@ export function newGame(G, { balls = G.settings.balls, practice = G.settings.pra
   resetPlayer(G);
   G.scene = 'game';
   if (firstMode != null) G.f.nextMode = ((Math.floor(firstMode) % 6) + 6) % 6;
-  dmd(G, 'SPA CITY', 'BALL 1', 1800, 2);
-  if (firstMode != null) dmd(G, 'FIRST MODE', MODES[G.f.nextMode].name, 1800, 2);
   sound(G, 'start');
   serve(G);
+  // W2-S4-03: one immediate 1.4 s Ball-1 cue naming both the lit skill lane and (when rotating) the first mode,
+  // replacing the old 3.6 s two-banner intro that hid SKILL SHOT: LANE on Ball-1 serve.
+  const lane = 'SPA'[G.ball.skillLane];
+  dmd(G, 'BALL 1 · LANE ' + lane, firstMode != null ? 'FIRST: ' + MODES[G.f.nextMode].name : 'SKILL SHOT', 1400, 2);
 }
 
 function serve(G) {

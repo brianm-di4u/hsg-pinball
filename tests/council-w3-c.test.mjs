@@ -306,13 +306,14 @@ export const tests = [
       }
       const G = createGame(T, { seed: 40 }); newGame(G, { seed: 40, firstMode: 4 });
       const shown = G.cues.filter((c) => c.k === 'dmd').map((c) => c.text + '|' + c.sub);
-      t.expect(shown.includes('FIRST MODE|TUB RACE'), 'the display says FIRST MODE, TUB RACE: ' + shown.join(' / '));
+      const laneG = 'SPA'[G.ball.skillLane];
+      t.expect(shown.includes('BALL 1 · LANE ' + laneG + '|FIRST: TUB RACE'), 'the consolidated Ball-1 display cue names the skill lane and TUB RACE (W2-S4-03): ' + shown.join(' / '));
       const order = [];
       for (let n = 0; n < 6; n++) { api.startMode(G); order.push(G.mode.i); api.endMode(G, true); }
       t.equal(order.join(), '4,5,0,1,2,3', 'the six modes follow in the old order, round from the first');
       const D = createGame(T, { seed: 41 }); newGame(D, { seed: 41 });
       t.equal(D.f.nextMode, 0, 'with no start given the ladder begins at Soak, as it did');
-      t.expect(!D.cues.some((c) => c.k === 'dmd' && c.text === 'FIRST MODE'), 'and says nothing about it');
+      t.expect(!D.cues.some((c) => c.k === 'dmd' && /FIRST/.test(c.text + '|' + c.sub)), 'and says nothing about a first mode');
     },
   },
   {
@@ -378,9 +379,10 @@ export const tests = [
       await t.page.reload(); await t.waitIdle(30000);
       await t.page.evaluate(() => { window.__game.ladder = true; });
       await t.game('scene', 'game');
+      await t.waitFrames(2);
       const s = await t.state();
       t.equal(s.features.nextMode, 3, 'the fourth game starts at Tower Climb');
-      t.expect(s.callouts.includes('FIRST MODE'), 'the display carries FIRST MODE: ' + s.callouts.join(' / '));
+      t.expect(s.dmd.text === 'BALL 1 · LANE ' + 'SPA'[s.ball.skillLane] && s.dmd.sub === 'FIRST: TOWER CLIMB', 'the consolidated Ball-1 display cue names the skill lane and FIRST: TOWER CLIMB (W2-S4-03): ' + JSON.stringify(s.dmd));
       t.expect(s.ballsInPlay === 1 && !s.player.score, 'before the first ball is plunged');
       if (t.viewport === 'desktop') {
         const cls = await t.page.evaluate(() => [...document.querySelectorAll('#modegrid li')].map((li) => li.className));

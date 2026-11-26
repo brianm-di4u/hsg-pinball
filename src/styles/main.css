@@ -108,7 +108,8 @@ kbd { font: 600 0.82em var(--font); background: var(--surface-2); color: var(--t
 
 /* ---------------------------------------------------------------- screens */
 .screens { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: calc(16px + var(--sat)) calc(16px + var(--sar)) calc(16px + var(--sab)) calc(16px + var(--sal)); z-index: 10;
-  background: rgba(8, 6, 16, 0.55); backdrop-filter: blur(3px); }
+  background: rgba(8, 6, 16, 0.58); }
+.screens:has(> .title) { background: rgba(8, 6, 16, 0.38); }
 .screens[hidden] { display: none; }
 .screen { background: linear-gradient(180deg, rgba(37, 32, 58, 0.97), rgba(22, 19, 36, 0.97)); border: 2px solid var(--gold); border-radius: 16px;
   padding: 24px 28px; max-width: min(560px, 100%); max-height: calc(100dvh - 32px - var(--sat) - var(--sab)); overflow: auto; box-shadow: 0 0 0 5px #2b1e0a, 0 30px 80px rgba(0, 0, 0, 0.7);
@@ -122,9 +123,14 @@ kbd { font: 600 0.82em var(--font); background: var(--surface-2); color: var(--t
 /* long dialogs scroll their body; the action row stays pinned to the bottom of the card */
 .screen.dialog .cols { padding-bottom: 76px; }   /* the last line scrolls fully above the pinned Back button */
 .screen.dialog .menu { position: sticky; bottom: -24px; margin: 16px -28px -24px; padding: 12px 28px 18px; background: linear-gradient(rgba(22, 19, 36, 0), rgba(22, 19, 36, 0.97) 30%); }
-.screen.title { background: linear-gradient(180deg, rgba(20, 18, 31, 0.9), rgba(20, 18, 31, 0.96)); max-width: 420px; }
-.screen.title h1 { display: flex; flex-direction: column; align-items: center; margin: 4px 0 6px; }
-.screen.title .tag { color: var(--cream); margin: 0 0 8px; letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.82em; }
+.screen.title { background: linear-gradient(180deg, rgba(20, 18, 31, 0.9), rgba(20, 18, 31, 0.96)); max-width: 420px; padding: 18px 24px; }
+.screen.title h1 { display: flex; flex-direction: column; align-items: center; margin: 2px 0 4px; }
+.screen.title .tag { color: var(--cream); margin: 0 0 6px; letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.82em; }
+.screen.title .goal-line { margin: 0 0 10px; font-size: 0.86em; line-height: 1.35; }
+.screen.title .menu { gap: 8px; margin-top: 8px; }
+.screen.title .hint { margin: 8px 0 0; }
+.t-diff { margin: 10px auto 0; max-width: none; }
+.t-diff .btn.is-on { background: linear-gradient(#3b325c, #292243); color: var(--gold-2); border-color: var(--gold-2); box-shadow: inset 0 0 0 1px rgba(255, 216, 119, 0.45); }
 .hint { color: var(--muted); font-size: 0.86em; margin-top: 14px; }
 .form .hint { margin: -4px 0 2px; }
 .hint.warn { color: var(--gold-2); border-left: 3px solid var(--gold); padding-left: 8px; text-align: left; }
@@ -222,8 +228,25 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
 /* the painted backglass is the cabinet's art on a desktop and a phone in landscape; on a phone in portrait it is the header of the title, game-over and initials cards (S4-03) */
 .title-art { display: none; }
 @media (max-aspect-ratio: 4 / 5) {
-  .title-art { display: block; height: 118px; margin: -4px -4px 10px; border-radius: 10px; background: #14121f var(--backglass, none) center 58% / cover no-repeat; box-shadow: inset 0 0 0 1px rgba(212, 175, 55, 0.55), inset 0 -26px 22px -12px rgba(20, 18, 31, 0.9); }
+  .title-art { display: block; height: 112px; margin: -4px -4px 8px; border-radius: 10px; background: #14121f var(--backglass, none) center 36% / cover no-repeat; box-shadow: inset 0 0 0 1px rgba(212, 175, 55, 0.55), inset 0 -26px 22px -12px rgba(20, 18, 31, 0.9); }
   .screen.dialog .title-art { height: 84px; margin-bottom: 8px; }
+}
+/* small portrait phones (320x568, 360x640): compact Title spacing and 2-column secondary grid so Credits, difficulty and daily cue fit above the fold (W2-S4-03) */
+@media (max-aspect-ratio: 4 / 5) and (max-height: 640px) {
+  .screens:has(> .title) { padding: calc(8px + var(--sat)) calc(10px + var(--sar)) calc(8px + var(--sab)) calc(10px + var(--sal)); }
+  .screen.title { padding: 10px 12px; max-height: calc(100dvh - 16px - var(--sat) - var(--sab)); }
+  .screen.title .title-art { height: 68px; margin: -2px -2px 6px; }
+  .screen.title .t-small { font-size: 0.82rem; }
+  .screen.title .t-big { font-size: 1.65rem; }
+  .screen.title .tag { font-size: 0.72em; margin-bottom: 3px; }
+  .screen.title .goal-line { font-size: 0.76em; line-height: 1.25; margin-bottom: 6px; }
+  .screen.title .menu { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
+  .screen.title .menu .pair { display: contents; }
+  .screen.title .menu .btn.primary { grid-column: 1 / -1; }
+  .screen.title .menu .btn { padding: 6px 8px; font-size: 0.88em; }
+  .screen.title .t-diff { margin-top: 6px; gap: 6px; }
+  .screen.title .t-diff .btn.sm { font-size: 0.84em; }
+  .screen.title .hint { font-size: 0.74em; margin-top: 5px; line-height: 1.25; }
 }
 /* phone landscape */
 /* phone landscape: backglass art | the whole table | DMD and controls, the same cabinet layout as desktop */
@@ -249,8 +272,31 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .buttons .launch { grid-column: 1 / -1; }
   #b-menu, #b-mute, .btn.launch { position: relative; inset: auto; left: auto; right: auto; bottom: auto; width: auto; flex: none; min-width: 44px; height: auto; padding: 8px 4px; justify-content: center; background: linear-gradient(#2c2645, #1e1a30); }
   #b-menu .lbl, #b-mute .lbl { display: none; }
+  /* compact 2-column Title grid so Credits, difficulty and daily cue fit above the fold on 844x390 landscape phones (W2-S4-03, CD-WF2-05) */
+  .screens:has(> .title) { padding: calc(6px + var(--sat)) calc(10px + var(--sar)) calc(6px + var(--sab)) calc(10px + var(--sal)); }
+  .screen.title { max-width: min(560px, 100%); padding: 8px 14px; max-height: calc(100dvh - 12px - var(--sat) - var(--sab)); }
+  .screen.title h1 { flex-direction: row; justify-content: center; align-items: baseline; gap: 8px; margin: 0 0 2px; }
+  .screen.title .t-small { font-size: 0.8rem; letter-spacing: 0.2em; }
+  .screen.title .t-big { font-size: 1.45rem; }
+  .screen.title .tag { font-size: 0.7em; margin: 0 0 2px; }
+  .screen.title .goal-line { font-size: 0.74em; line-height: 1.2; margin: 0 0 6px; }
+  .screen.title .menu { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 4px; }
+  .screen.title .menu .pair { display: contents; }
+  .screen.title .menu .btn.primary { grid-column: 1 / -1; }
+  .screen.title .menu .btn { padding: 4px 10px; font-size: 0.86em; }
+  .screen.title .t-diff { margin: 5px auto 0; gap: 5px; }
+  .screen.title .t-diff .btn.sm { font-size: 0.82em; }
+  .screen.title .hint { font-size: 0.72em; margin-top: 4px; line-height: 1.2; }
 }
 /* the shortest phones in landscape (568 x 320): Menu, the speaker and Launch stack in the narrow column, so the gaps close up to keep them on screen */
+@media (max-height: 360px) and (min-aspect-ratio: 4 / 5) {
+  .screen.title { padding: 6px 12px; }
+  .screen.title .tag { display: none; }
+  .screen.title .goal-line { margin-bottom: 4px; }
+  .screen.title .menu { grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .screen.title .t-diff { margin-top: 4px; }
+  .screen.title .hint { margin-top: 3px; }
+}
 @media (max-height: 340px) and (min-aspect-ratio: 4 / 5) { .side { gap: 2px; } .buttons { gap: 3px; } }
 body.reduced *, body.reduced *::before, body.reduced *::after { animation: none !important; transition: none !important; }
 /* the same from the system setting alone, before the script has set its class; not for a player who set Motion to Full */
