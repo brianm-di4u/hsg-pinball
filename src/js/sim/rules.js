@@ -51,6 +51,9 @@ const goalFor = (G, id, base) => Math.min(Math.max(base, ROUND.goalMax[id] || ba
 // Derby Day's rivals (S3-07). Each runs at base + spread x a fresh random number, in percent a second, and each has one
 // surge of surgeRate more for surgeSecs, starting somewhere in surgeFrom to surgeTo seconds after the flag drops, and runs
 // the whole race at its own pace: its speed is multiplied by 1 plus or minus paceVar, drawn once when the flag drops.
+// The Raid's hurry-up (W1-P-N03): the mode's clock has at least this many seconds left when its third target starts Phase 2 (the
+// value falls from 200,000 to its 50,000 floor in 9.4 s). Before, a target made with 1.5 s left gave a hurry-up the ball could not reach.
+export const RAID_HURRY_SECS = 12;
 export const DERBY = { base: 1.5, spread: 1.2, surgeRate: 4, surgeSecs: 3, surgeFrom: 6, surgeTo: 34, paceVar: 0.4 };   // base 1.25, surgeRate 0 and paceVar 0 were the values before S3-07
 // The wizard (S3-09): modes WON light things, not modes started. Two wins light the extra ball and four light the Valley of
 // the Vapors (it was three modes played and all six played, so a mode lost at once counted). The end-of-ball bonus pays a
@@ -704,7 +707,11 @@ function modeEvent(G, kind, arg) {
       m.lit = m.lit.filter((q) => q !== arg); m.progress++;
       score(G, worth(G, 20000)); modeHit(G, m.progress);
       dmd(G, 'SLOT MACHINE FOUND', m.progress + ' OF ' + m.need, 1000, 2);
-      if (m.progress >= m.need) { m.phase = 2; m.data.value = worth(G, 200000); m.data.nextTick = G.t + 1.5; dmd(G, 'HURRY UP', 'SHOOT THE VAPORS', 1600, 3); sound(G, 'hurry'); }
+      if (m.progress >= m.need) {
+        m.phase = 2; m.data.value = worth(G, 200000); m.data.nextTick = G.t + 1.5;
+        m.end = Math.max(m.end, G.t + RAID_HURRY_SECS);   // W1-P-N03: a third target made late still leaves time to reach the Vapors
+        dmd(G, 'HURRY UP', 'SHOOT THE VAPORS', 1600, 3); sound(G, 'hurry');
+      }
     } else if (m.phase === 2 && kind === 'vapors') {
       const v = score(G, Math.round(m.data.value / 1000) * 1000);
       dmd(G, 'RAID COMPLETE', fmt(v), 2200, 3, 'jackpot');
