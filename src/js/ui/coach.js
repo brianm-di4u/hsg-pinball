@@ -24,34 +24,46 @@ export const tipText = (step, kind) => { const t = STEPS[step].text[kind] || STE
 
 /**
  * The coach. `host` gives it the page: show(text, id) / hide() / say(text) for the screen-reader line, and done(skipped)
- * when the last step ends or the player skips. Feed it poll({ t, lane, balls, shown }) every frame (t is sim time, so a
- * pause does not run the clock) and note('flip') when the player flips.
+ * when the last step ends or the player skips. Feed it poll({ t, lane, balls, ball }) every frame (t is sim time, so a
+ * pause does not run the clock) and note('flip' | 'bathhouse' | 'vapors') when the player does the taught action.
  */
 export function createCoach(host) {
-  const c = { active: false, step: -1, kind: 'key', t0: 0, flipped: false, text: '' };
+  const c = { active: false, step: -1, stepId: null, kind: 'key', t0: 0, laneSince: null, startBall: 1, flipped: false, acted: false, text: '' };
   const enter = (i, t) => {
-    c.step = i; c.t0 = t; c.flipped = false;
+    c.step = i; c.stepId = STEPS[i].id; c.t0 = t; c.laneSince = null; c.flipped = false; c.acted = false;
     c.text = tipText(i, c.kind);
     host.show(c.text, STEPS[i].id); host.say(c.text);
   };
-  c.start = (t = 0) => { if (c.active) return; c.active = true; enter(0, t); };
-  c.stop = () => { if (!c.active) return; c.active = false; c.step = -1; host.hide(); };
+  c.start = (t = 0, ball = 1) => { if (c.active) return; c.active = true; c.startBall = ball; enter(0, t); };
+  c.stop = () => { if (!c.active) return; c.active = false; c.step = -1; c.stepId = null; c.laneSince = null; host.hide(); };
   c.skip = () => { if (!c.active) return; c.stop(); host.done(true); };
   c.setKind = (kind) => {
     if (!KINDS.includes(kind) || kind === c.kind) return;
     c.kind = kind;
     if (c.active) { c.text = tipText(c.step, kind); host.show(c.text, STEPS[c.step].id); }
   };
-  c.note = (what) => { if (c.active && what === 'flip') c.flipped = true; };
-  c.poll = ({ t, lane, balls }) => {
+  c.note = (what) => {
     if (!c.active) return;
-    const s = STEPS[c.step], age = t - c.t0;
-    // a serve into the lane after the player has already launched once: they have learned the plunger, move on
-    if (c.step > 0 && lane) { c.step = STEPS.length; c.stop(); host.done(false); return; }
+    if (what === 'flip') c.flipped = true;
+    else if (c.stepId === 'goal' && what === 'bathhouse') c.acted = true;
+    else if (c.stepId === 'vapors' && what === 'vapors') c.acted = true;
+  };
+  c.poll = ({ t, lane, balls, ball }) => {
+    if (!c.active) return;
+    const s = STEPS[c.step];
+    // W2-S4-01: only a genuine new ball serve (ball > startBall, or legacy poll omitting ball) ends tips early;
+    // an early Ball-1 ball save or kickback returning to the shooter lane preserves tips 2-4 and pauses their dwell timer.
+    if (c.step > 0 && lane) {
+      if (ball == null || ball > c.startBall) { c.step = STEPS.length; c.stop(); host.done(false); return; }
+      if (c.laneSince == null) c.laneSince = t;
+      return;
+    }
+    if (c.laneSince != null) { c.t0 += Math.max(0, t - c.laneSince); c.laneSince = null; }
+    const age = t - c.t0;
     let next = false;
     if (s.until === 'launch') next = (!lane && balls > 0 && age > 0.3) || age > s.max;
     else if (s.until === 'flip') next = (c.flipped && age > 0.7) || age > s.max;
-    else next = age > s.until;
+    else next = (c.acted && age > 0.7) || age > s.until;
     if (!next) return;
     if (c.step + 1 >= STEPS.length) { c.stop(); host.done(false); return; }
     enter(c.step + 1, t);

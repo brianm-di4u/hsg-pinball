@@ -403,11 +403,15 @@ const coach = createCoach({
 coach.kind = app.touch ? 'touch' : 'key';
 coachSkip.addEventListener('click', () => { coach.skip(); tableEl.focus({ preventScroll: true }); });
 app.showTipsAgain = () => { app.applySettings({ tipsSeen: false }); };
+let coachLastBath = 0;
+function coachStep() { return coach.active && !paused && !screens.current ? coach.stepId : null; }
 function coachFrame() {
-  if (!coach.active && !app.settings.tipsSeen && !demo && !paused && G.scene === 'game' && !screens.current && G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150)) coach.start(G.t);
+  if (!coach.active && !app.settings.tipsSeen && !demo && !paused && G.scene === 'game' && !screens.current && launchReady(G)) { coachLastBath = G.f.bathHits; coach.start(G.t, G.player.ball); }
   if (!coach.active) return;
   if (demo) { coach.stop(); return; }
-  coach.poll({ t: G.t, lane: G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150), balls: G.w.balls.length });
+  if (G.f.bathHits > coachLastBath) { coachLastBath = G.f.bathHits; coach.note('bathhouse'); }
+  if (G.mode) coach.note('vapors');
+  coach.poll({ t: G.t, lane: G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150), balls: G.w.balls.length, ball: G.player.ball });
   const show = coach.active && !paused && !screens.current;
   if (show !== uiCache.coach) { uiCache.coach = show; coachEl.hidden = !show; document.body.classList.toggle('coaching', show); }
 }
@@ -746,7 +750,7 @@ function frame(ts) {
 
 function render(alpha, still = false) {
   const t = now();
-  const reduced = reducedMotion(), lampOn = lampStates(G, LAMPS, t, reduced);
+  const reduced = reducedMotion(), lampOn = lampStates(G, LAMPS, t, reduced, coachStep());
   const interp = interpolated(alpha);
   if (view && !still) drawn++;
   if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, highlight: app.settings.ballGlow, rim: app.settings.litRim, debug: qs.get('debug') === 'physics' });
@@ -814,7 +818,7 @@ window.__game = {
   getState() {
     const s = gameState(G);
     s.paused = paused || this.paused; s.demo = demo; s.view = view ? view.kind : null; s.tier = view && view.tier ? view.tier : null; s.gfx = view && view.info ? view.info() : null;
-    s.lamps = lampStates(G, LAMPS, now(), reducedMotion()); s.lampShow = G.lampShow ? G.lampShow.name : null; s.dmd = { text: dmd.cur ? dmd.cur.text : null, sub: dmd.cur ? dmd.cur.sub : null, queue: dmd.queue.map((q) => q.text), line: demo ? null : statusLine() };
+    s.lamps = lampStates(G, LAMPS, now(), reducedMotion(), coachStep()); s.lampShow = G.lampShow ? G.lampShow.name : null; s.dmd = { text: dmd.cur ? dmd.cur.text : null, sub: dmd.cur ? dmd.cur.sub : null, queue: dmd.queue.map((q) => q.text), line: demo ? null : statusLine() };
     s.newerSave = newerSave(); s.screen = screens.current; s.settings = { ...app.settings }; s.reduced = reducedMotion(); s.timeScale = timeScale; s.scores = loadScores(demo ? app.scoresBalls() : G.player.ballsPerGame, demo ? app.scoresDiff() : G.difficulty); s.frame = frameNo; s.drawn = drawn; s.resting = demoResting(performance.now());
     s.audio = { dips: audio.dips, ctx: !!audio.ctx, state: audio.ctx ? audio.ctx.state : null, hold: audio.hold, played: [...audio.played], audible: [...audio.audible], demoPlayed: [...audio.demoPlayed], pans: { ...audio.pans }, roll: { ...audio.roll }, charge: { ...audio.charge }, ...audioNow() };
     return s;
@@ -837,7 +841,7 @@ window.__game = {
   highlight() { return view && view.highlightInfo ? view.highlightInfo() : null; },
   viewScreen(x, y, h = 0) { return view.toScreen(x, y, h); },
   viewScale(x, y) { const a = view.toScreen(x, y), b = view.toScreen(x + 100, y); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 100; },
-  coach() { return { active: coach.active, step: coach.step, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen }; },
+  coach() { return { active: coach.active, step: coach.step, stepId: coach.stepId, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen }; },
   toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode !== document.body }; },   // tests: the goal toast (W2-S4-05)
   setToday(d) { setToday(d); if (screens.current === 'title') screens.title(); return todayKey(); },
   startDaily() { app.startDaily(); return G.daily; },

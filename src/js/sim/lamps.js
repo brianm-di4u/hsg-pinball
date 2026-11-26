@@ -84,6 +84,9 @@ export const CHASE = { from: 'tower2', to: 'arrowLock', dots: 9, secs: 0.7, tail
 // W1-S2-02: in a mode the Vapors pays a Mystery award; its arrow breathes slowly between `lo` and `hi` (`hz` a second) under the mode's own
 // shots, and is steady at `calm` under reduced motion. An award the Vapors would give instead (extra ball, Grand Soak, the wizard) flashes.
 export const MYSTERY_PULSE = { lo: 0.35, hi: 0.6, hz: 0.5, calm: 0.5 };
+// W2-S4-01: while a first-game tip spotlights Bathhouse Row ('goal') or The Vapors ('vapors') in open play,
+// gently lift the taught inserts and dim unrelated idle arrows (steady under reduced motion, <= 1.5 Hz in full motion).
+export const COACH_SPOT = { rowLo: 0.25, rowHi: 0.7, rowCalm: 0.5, hz: 1.25, dimArrow: 0.04 };
 /** How bright the chase is at each of its dots, first to last, or null when there is none (never under reduced motion). */
 export function chaseStates(G, reduced = false) {
   const u = G.lockChase == null ? -1 : (G.t - G.lockChase) / CHASE.secs;
@@ -98,16 +101,16 @@ export function chasePath(lamps) {
 }
 
 /** 0..1 brightness for every lamp. t is the render time (s) for blinking; with `reduced` (reduced motion) no lamp depends on t. */
-export function lampStates(G, lamps, t, reduced = false) {
+export function lampStates(G, lamps, t, reduced = false, coachStep = null) {
   if (G.scene === 'attract' || G.scene === 'over') return reduced ? Object.fromEntries(lamps.map((l) => [l.name, CALM.idle])) : showStates(G.lampShow ? G : { lampShow: { name: 'attract' } }, lamps, t);
-  if (!G.lampShow || reduced) return liveStates(G, lamps, t, reduced);   // under reduced motion nothing sweeps
-  const out = liveStates(G, lamps, t, false, true), show = showStates(G, lamps, t);
+  if (!G.lampShow || reduced) return liveStates(G, lamps, t, reduced, false, coachStep);   // under reduced motion nothing sweeps
+  const out = liveStates(G, lamps, t, false, true, coachStep), show = showStates(G, lamps, t);
   for (const l of lamps) if (swept(G, l)) out[l.name] = Math.max(out[l.name], SHOW.max * show[l.name]);
   return out;
 }
 
 /** What the rules light. With `hold` (a light show is running) what would blink is steady at full instead. */
-function liveStates(G, lamps, t, reduced, hold = false) {
+function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
   const f = G.f, paused = G.mode && G.mode.paused != null ? G.mode : null, m = paused ? null : G.mode, mb = G.mb, out = {}, steady = reduced || hold;
   const fast = steady || (Math.floor(t * 6) % 2) ? 1 : 0.15, slow = steady || (Math.floor(t * 2.5) % 2) ? 1 : 0.2;  // ≤ 3 Hz
   const set = (n, v) => { out[n] = v; };
@@ -165,6 +168,24 @@ function liveStates(G, lamps, t, reduced, hold = false) {
   for (let i = 0; i < 5; i++) set('temp' + i, f.boilUntil > G.t ? fast : i < temp ? 1 : 0);
   const chase = chaseStates(G, reduced);
   if (chase) { set(CHASE.from, Math.max(out[CHASE.from], chase[0])); set(CHASE.to, Math.max(out[CHASE.to], chase[CHASE.dots - 1])); }
+  // W2-S4-01: first-game onboarding lamp spotlight in open play (never overrides active modes, multiballs, or earned awards)
+  if (!m && !mb && !mr && (coachStep === 'goal' || coachStep === 'vapors')) {
+    const dimIdle = () => {
+      for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowLock']) {
+        if (n === 'arrowLock' && f.lockLit) continue;
+        out[n] = COACH_SPOT.dimArrow;
+      }
+    };
+    if (coachStep === 'goal') {
+      const spot = reduced ? COACH_SPOT.rowCalm : hold ? COACH_SPOT.rowHi : COACH_SPOT.rowLo + (COACH_SPOT.rowHi - COACH_SPOT.rowLo) * (0.5 + 0.5 * Math.sin(t * 2 * Math.PI * COACH_SPOT.hz));
+      BATHHOUSES.forEach((b) => lift('bh' + b, spot));
+      dimIdle();
+      if (!(f.wizardLit || f.grandSoakLit || f.ebLit)) out.arrowVapors = COACH_SPOT.dimArrow;
+    } else if (coachStep === 'vapors') {
+      set('arrowVapors', fast);
+      dimIdle();
+    }
+  }
   return out;
 }
 
