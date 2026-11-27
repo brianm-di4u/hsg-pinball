@@ -27,6 +27,7 @@ const ico = (name) => {
   return `<svg class="ico ${cls}" viewBox="0 0 24 24" width="${sz}" height="${sz}" aria-hidden="true">${body}</svg>`;
 };
 const fmt = (n) => Number(n).toLocaleString('en-US');
+const modeTitle = (m) => m.name.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
 const DIFF_OPTS = [['easy', 'Easy'], ['standard', 'Standard'], ['expert', 'Expert']];
 const DIFF_HINT = {
   easy: 'Easy: a 20 second ball save, five kickbacks a side, a forgiving tilt.',
@@ -678,10 +679,18 @@ export function createScreens(root, app) {
       fits();
       on('#b-back', () => (back === 'pause' ? S.pause() : S.title()));
     },
-    over(score, match, won, res, practice, did) {
+    over(score, match, won, res, practice, did, next = null) {
       focusStack.length = 0;
       current = 'over';
-      const againLabel = app.isDaily && app.isDaily() ? 'Play daily again' : 'Play again';
+      const isDaily = !!(app.isDaily && app.isDaily());
+      const againLabel = isDaily ? 'Play daily again' : 'Play again';
+      const P = app.progress ? app.progress() : null;
+      const dailyOpen = !isDaily && !!(P && P.daily && (!P.daily.days[P.today] || !P.daily.days[P.today].plays));
+      const nextMode = next && MODES[next.modeIndex] ? modeTitle(MODES[next.modeIndex]) : '';
+      const nextParts = [];
+      if (nextMode) nextParts.push((isDaily ? "Today's daily opens with " : 'Next run opens with ') + nextMode);
+      if (next && next.nearMiss) nextParts.push(next.nearMiss);
+      const nextHtml = nextParts.length ? `<p class="next-run" id="o-next">${esc(nextParts.join(' · '))}</p>` : '';
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="o-h">
         <div class="title-art" aria-hidden="true"></div>
         <h2 id="o-h">Game over</h2>
@@ -691,13 +700,16 @@ export function createScreens(root, app) {
         <p class="small" id="o-match">Match: a score that ends in ${String(match).padStart(2, '0')} is a match, and is stamped in your records.</p>
         ${didLine(did)}
         ${summary(res, false)}
+        ${nextHtml}
         ${practice ? '<p class="small">Practice game: not ranked</p>' : ''}
         <div class="menu">
           <button type="button" id="b-again" class="btn primary" autofocus>${againLabel}</button>
+          ${dailyOpen ? '<button type="button" id="b-daily" class="btn">Play today\'s Daily table</button>' : ''}
           <button type="button" id="b-title" class="btn">Title</button>
         </div>
       </section>`);
       on('#b-again', () => app.restart());
+      if (dailyOpen) on('#b-daily', () => app.startDaily());
       on('#b-title', () => app.quit());
     },
     entry(score, done, res, did = null) {

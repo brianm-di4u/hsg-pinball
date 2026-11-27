@@ -672,9 +672,29 @@ function recordGame(c) {
 // what the game just played did, for the game-over card (S4-04)
 const didOf = () => { const f = G.f; return { wins: f.modeWins.reduce((a, b) => a + b, 0), rows: f.rowsDone, tower: f.towerLevel, skill: G.player.skillShots, jackpots: f.jackpots || 0, valley: f.mbs[2] || 0, extra: G.player.eb || 0, boils: f.boils || 0 }; };
 
+// W2-S4-04: forward-looking next-run hook for Game Over (upcoming rotating mode per CD-WF0-07 + closest soft-funnel near-miss)
+function nextRunOf() {
+  const f = G.f, p = G.player, isDaily = !!G.daily;
+  const modeIndex = isDaily ? dailySeed(todayKey()) % MODES.length : ((app.stats.started || 0) % MODES.length + MODES.length) % MODES.length;
+  const wins = f.modesWon.reduce((a, b) => a + b, 0);
+  const baths = f.row.reduce((a, b) => a + (b ? 1 : 0), 0);
+  const locks = Math.min(3, f.locks || 0);
+  const fifth = !f.ebLit && (p.eb || 0) < EB_CAP ? Math.min(299, f.fifth || 0) : 0;
+  const funnels = [];
+  if (f.wizardLit) funnels.push({ frac: 1, text: 'Valley of the Vapors was lit at the Vapors' });
+  else if (wins > 0 && wins < LADDER.wizardWins) funnels.push({ frac: wins / LADDER.wizardWins, text: `${wins}/${LADDER.wizardWins} modes (${LADDER.wizardWins - wins} shy of Valley of the Vapors)` });
+  if (f.grandSoakLit) funnels.push({ frac: 1, text: 'Grand Soak was lit at the Vapors' });
+  else if (baths > 0 && baths < 8) funnels.push({ frac: baths / 8, text: `${baths}/8 bathhouses (${8 - baths} shy of Grand Soak)` });
+  if (locks > 0 && locks < 3) funnels.push({ frac: locks / 3, text: `${locks}/3 locks (${3 - locks} shy of Arlington Multiball)` });
+  if (fifth >= 100) funnels.push({ frac: fifth / 300, text: `${fifth}/300 spins toward Fifth Season` });
+  funnels.sort((a, b) => b.frac - a.frac);
+  return { modeIndex, isDaily, nearMiss: funnels[0] ? funnels[0].text : '' };
+}
+
 function gameOverFlow(c) {
   clearResume();
   const did = didOf();
+  const next = nextRunOf();
   // W5-S1-01: clear stale non-Game-Over DMD callouts immediately on G.scene = 'over'
   dmd.queue = dmd.queue.filter((q) => q.text === 'GAME OVER');
   if (dmd.cur && dmd.cur.text !== 'GAME OVER') dmd.cur = null;
@@ -687,7 +707,7 @@ function gameOverFlow(c) {
     dropToasts();   // the card lists every goal the game earned
     // a practice game (an endless ball save) is not ranked: no entry on the table, and the game-over card says so
     if (!G.settings.practice && qualifies(c.score, loadScores(c.balls, c.difficulty))) screens.entry(c.score, (ini) => { const i = addScore(ini, c.score, c.difficulty, c.balls); screens.scores('over', i, c.balls, c.difficulty, did); }, res, did);
-    else screens.over(c.score, c.match, c.won, res, G.settings.practice, did);
+    else screens.over(c.score, c.match, c.won, res, G.settings.practice, did, next);
   };
   overShow = open;
   overReadyAt = now() + Math.min(delay, 650) / 1000;
@@ -1098,7 +1118,7 @@ window.__game = {
     else if (name === 'credits') screens.credits('title');
     else if (name === 'records') screens.records('title');
     else if (name === 'pause') { if (demo) app.start(); pause(); }
-    else if (name === 'over') { if (demo) app.start(); api.endMode(G, false); G.scene = 'over'; screens.over(G.player.score, 0, false, null, false, didOf()); }
+    else if (name === 'over') { if (demo) app.start(); api.endMode(G, false); G.scene = 'over'; screens.over(G.player.score, 0, false, null, false, didOf(), nextRunOf()); }
     return screens.current || G.scene;
   },
   newGame(o = {}) { if (o.balls) app.settings.balls = o.balls; if (o.difficulty) app.settings.difficulty = o.difficulty; app.start(); if (o.seed != null) { resetVisualState(); G = createGame(T, { seed: o.seed }); newGame(G, { balls: o.balls || 3, practice: o.practice != null ? !!o.practice : app.settings.practice, difficulty: app.settings.difficulty, seed: o.seed }); beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty); dmd.queue.length = 0; dmd.cur = null; } return true; },
