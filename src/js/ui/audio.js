@@ -436,8 +436,8 @@ function synth(name, v, t, o) {
       break;
     case 'ballSearch':
       [0, 0.085, 0.17].forEach((dt, k) => {
-        thunk(t + dt, (92 + k * 14) * jf(), 0.26 * jg());
-        noise(t + dt, 0.02, 0.16 * jg(), (2800 + k * 300) * jf(), 'bandpass', 1.6);
+        thunk(t + dt, (92 + k * 14) * jf(), 0.20 * G(0.8));
+        noise(t + dt, 0.02, 0.12 * G(0.8), (2800 + k * 300) * jf(), 'bandpass', 1.6);
       });
       break;
     case 'boilCool':
