@@ -29,16 +29,46 @@ const TIERS = {
 // wireforms, guides and posts went to dark shapes on the dark floor (W2-P-N01). On Low each metal of `at` or more is a brushed finish
 // instead, `metalness`, its colour lifted `lift` in lightness (sRGB) toward its own light silver or brass. Every other tier keeps the metals as built.
 export const LOW_METAL = { at: 0.5, metalness: 0.3, lift: 0.14, max: 0.9 };
-// The inserts' brightness rides in their instance colour, drawn without tone mapping: with bloom (High, Medium) a lit insert is HDR,
-// `floor` + v * `shot` (`row` for the Row's inserts, `wizard` for its star) and the bloom spreads it; without bloom (Low) the frame is 8-bit
-// and anything over 1 clips, so an idle and a lit arrow looked alike there. Without bloom the gain is `ldr`: idle to lit, all under 1.
-// W2-S1-01: a lit Row insert is 1.8 (1.5 before), so a house that is done reads beside its own windows; an idle arrow (lamps.js IDLE_ARROW) is 0.45.
-export const LAMP_GAIN = { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0.08, 0.95] };
-// The bloom (W3-S2-02, wf-2 CONTRACT tier 4): tighter and a little higher, so the lit shots are its peaks and it no longer spreads a wide haze
-// (it was strength 0.62, radius 0.42, threshold 1.18, just over an idle arrow's old 1.115).
-export const BLOOM = { strength: 0.48, radius: 0.3, threshold: 1.25 };
-// A slingshot's plastic (W3-S2-02): calm at rest, a quiet area of the table (it glowed at 0.25), and it flares by `kick` when it kicks.
-export const SLING_GLOW = { rest: 0.12, kick: 2.2 };
+// W3-S2-05: the table's light in one table, for whoever tunes it. Every number the exposure, the room's reflection, the three lights, the GI fill,
+// the flashers and their glow, the bloom, the inserts' gain, the slings' glow and the moods use is read from here (they were written inline in
+// applyLights, buildPost and draw, at these same values). BLOOM, LAMP_GAIN and SLING_GLOW below are its own entries under their older names.
+//   exposure: the tone mapping's; env: the room reflection's strength (scene.environmentIntensity), dimmed with the mood
+//   hemi: sky and ground colour, its strength, `low` on Low (which has no room reflection); key: the light from the player's side; rim: the cool back light
+//   gi: the fill lights over the table, `at` (table mm) `h` up; High has all four, Medium the first two, each `intensity` * 4 / count * `share`;
+//       a pop bumper's hit lifts them `pulse` times for `pulseS` s
+//   flasher: the point lights on big hits (High) and the glow sprite that stands in for them (Medium, Low): per kind of event its length `s`,
+//       the light's peak and the glow's opacity; the light `h` mm up, the glow `glowH`
+//   bloom (W3-S2-02, wf-2 CONTRACT tier 4): tighter and a little higher, so the lit shots are its peaks and it no longer spreads a wide haze
+//       (it was strength 0.62, radius 0.42, threshold 1.18, just over an idle arrow's old 1.115)
+//   lamp: the inserts' brightness rides in their instance colour, drawn without tone mapping: with bloom (High, Medium) a lit insert is HDR,
+//       `floor` + v * `shot` (`row` for the Row's inserts, `wizard` for its star) and the bloom spreads it; without bloom (Low) the frame is 8-bit
+//       and anything over 1 clips, so an idle and a lit arrow looked alike there. Without bloom the gain is `ldr`: idle to lit, all under 1.
+//       W2-S1-01: a lit Row insert is 1.8 (1.5 before), so a house that is done reads beside its own windows; an idle arrow (lamps.js IDLE_ARROW) is 0.45.
+//   sling (W3-S2-02): a slingshot's plastic is calm at rest, a quiet area of the table (it glowed at 0.25), and flares by `kick` when it kicks
+//   mood: each multiball (`mb`) and mode (`mode`) tints the sky light [colour, share of the lights' strength], over `fadeS` s, never strobing
+// Upstream, not ours (CD-WF3-06): on phones whose browser draws through ANGLE's Direct3D 11 back end, the shader compiler may log warning X4122
+// ("sum of 0.996094 and -2.98545e-017 cannot be represented accurately in double precision") for a constant three.js r186 folds into its shaders.
+// It changes no pixel, UnrealBloomPass already rounds its sizes, and no probe or test fails on it; nothing here works round it.
+export const LIGHTING_SPEC = {
+  exposure: 1.0,
+  env: 0.32,
+  hemi: { sky: '#9fb4ff', ground: '#3a2418', intensity: 0.42, low: 0.85 },
+  key: { color: '#ffe6c4', intensity: 1.35 },
+  rim: { color: '#8fb0ff', intensity: 0.25 },
+  gi: { color: '#ffcf88', intensity: 2200, distance: 560, decay: 2, h: 110, at: [[60, 300], [420, 300], [150, 900], [330, 900]], share: 0.6, pulse: 1.25, pulseS: 0.06 },
+  flasher: { color: '#ffb070', distance: 260, decay: 2, h: 70, glowH: 60, hit: { s: 0.2, light: 9000, glow: 0.85 }, big: { s: 0.26, light: 12000, glow: 0.95 }, search: { s: 0.16, light: 6500, glow: 0.65 } },
+  bloom: { strength: 0.48, radius: 0.3, threshold: 1.25 },
+  lamp: { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0.08, 0.95] },
+  sling: { rest: 0.12, kick: 2.2 },
+  mood: {
+    fadeS: 0.6,
+    mb: { valley: ['#b48cff', 0.35], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] },
+    mode: { soak: ['#8fe6d6', 0.75], derby: ['#ffc070', 0.75], raid: ['#ff8a8a', 0.65], tower: ['#9cc8ff', 0.75], tub: ['#7fe0e8', 0.75], coaster: ['#ff9ad6', 0.75] },
+  },
+};
+export const LAMP_GAIN = LIGHTING_SPEC.lamp;
+export const BLOOM = LIGHTING_SPEC.bloom;
+export const SLING_GLOW = LIGHTING_SPEC.sling;
 // The lettering painted on the toys (the bats' name, the bumpers' 143°F, marquee, apron, name flash) is in the game's display face, Rokkitt Bold (CD-WF0-03 / W5-S2-02), paired with one geometric sans stack.
 export const DISPLAY = DISPLAY_FONT;
 // A flipper's body is the bat less this all round (mm): its crimson rubber stands that far out of it (toys.py FLIP_PROUD, W3-S1-01).
@@ -278,7 +308,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!window.__TEST__ });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NeutralToneMapping;
-  renderer.toneMappingExposure = 1.0;
+  renderer.toneMappingExposure = LIGHTING_SPEC.exposure;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   // auto: software GL → low; touch devices (phones, tablets) → medium, or low with four cores or fewer (S1-27); everything else → high.
   // What the governor settled on last time (the saved `learned` tier) is used instead when it is no higher than the device's own
@@ -305,7 +335,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const room = new THREE.RoomEnvironment(), envRT = pmrem.fromScene(room, 0.04);
   room.dispose(); pmrem.dispose();   // baked once: only the picture it made is kept (W3-S5-02)
   scene.environment = envRT.texture;
-  scene.environmentIntensity = 0.32;
+  scene.environmentIntensity = LIGHTING_SPEC.env;
 
   // sim (x, y, h) → three (x - W/2, h, H/2 - y)
   const W = T.width, H = T.height, ox = W / 2, oz = H / 2;
@@ -314,7 +344,6 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // ------------------------------------------------------------------------------------------- materials
   const M = {
     wood: new THREE.MeshStandardMaterial({ color: '#3a2214', roughness: 0.55, metalness: 0 }),
-    woodTop: new THREE.MeshStandardMaterial({ color: '#c9a050', roughness: 0.3, metalness: 0.85 }),
     chrome: new THREE.MeshStandardMaterial({ color: '#e8ecf2', roughness: 0.18, metalness: 1, envMapIntensity: 0.42 }),
     steel: new THREE.MeshPhysicalMaterial({ color: '#3a1d10', roughness: 0.45, metalness: 0, clearcoat: 0.8, clearcoatRoughness: 0.2 }),   // inner guides: lacquered walnut
     railCap: new THREE.MeshStandardMaterial({ color: '#a8843a', roughness: 0.55, metalness: 0.75, envMapIntensity: 0.5 }),   // brushed brass: no mirror glare
@@ -322,7 +351,6 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     rubber: new THREE.MeshStandardMaterial({ color: '#cfc8ba', roughness: 0.7, metalness: 0 }),
     blackRubber: new THREE.MeshStandardMaterial({ color: '#151515', roughness: 0.7, metalness: 0 }),
     target: new THREE.MeshStandardMaterial({ color: '#d9c9a3', roughness: 0.35, metalness: 0.1, emissive: '#ffd877', emissiveIntensity: 0 }),
-    plasticRed: new THREE.MeshPhysicalMaterial({ color: '#ff4a3d', roughness: 0.15, metalness: 0, transparent: true, opacity: 0.55, clearcoat: 1, emissive: '#ff2a1a', emissiveIntensity: 0.15 }),
     rampPlastic: new THREE.MeshPhysicalMaterial({ color: '#bcd6f0', roughness: 0.08, metalness: 0, transparent: true, opacity: 0.2, clearcoat: 1, side: THREE.DoubleSide, depthWrite: false }),
     rampEdge: new THREE.MeshPhysicalMaterial({ color: '#dff0ff', roughness: 0.1, metalness: 0, transparent: true, opacity: 0.6, clearcoat: 1 }),
     hole: new THREE.MeshBasicMaterial({ color: '#020205' }),
@@ -1092,12 +1120,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     cubeRT = new THREE.WebGLCubeRenderTarget(cubeSize(), { type: THREE.HalfFloatType });
     cubeCam.renderTarget = cubeRT; M.ball.envMap = cubeRT.texture; cubeAge = 1e9;
   }
-  const moodState = { key: 'none', t0: 0, fromC: new THREE.Color('#9fb4ff'), fromK: 1.35, fromH: 0.42, settled: true };
+  const moodState = { key: 'none', t0: 0, fromC: new THREE.Color(LIGHTING_SPEC.hemi.sky), fromK: LIGHTING_SPEC.key.intensity, fromH: LIGHTING_SPEC.hemi.intensity, settled: true };
   let lastMoodScale = 1;
   const lastFx = (fx, fn) => { for (let i = fx.length - 1; i >= 0; i--) if (fn(fx[i])) return fx[i]; return null; };
   const SIDES = ['L', 'R'];
-  const MOOD_MB = { valley: ['#b48cff', 0.35], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] };
-  const MOOD_MODE = { soak: ['#8fe6d6', 0.75], derby: ['#ffc070', 0.75], raid: ['#ff8a8a', 0.65], tower: ['#9cc8ff', 0.75], tub: ['#7fe0e8', 0.75], coaster: ['#ff9ad6', 0.75] };
+  const LS = LIGHTING_SPEC, MOOD_MB = LS.mood.mb, MOOD_MODE = LS.mood.mode;
   const CLIMAX_AT = {
     boil: { x: 264, y: 880 }, lock: { x: CX, y: 745 }, superJackpot: { x: VAP.x, y: VAP.y },
     wizard: { x: VAP.x, y: VAP.y }, extraBall: { x: VAP.x, y: VAP.y }, jackpot: { x: 440, y: 720 },
@@ -1205,15 +1232,17 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   };
 
   // ------------------------------------------------------------------------------------------- lights
-  const hemi = new THREE.HemisphereLight('#9fb4ff', '#3a2418', 0.42); scene.add(hemi);
+  const hemi = new THREE.HemisphereLight(LS.hemi.sky, LS.hemi.ground, LS.hemi.intensity); scene.add(hemi);
   // key light from the player's side, high: its mirror reflection points away from the near-overhead camera
-  const key = new THREE.DirectionalLight('#ffe6c4', 1.35);
+  const key = new THREE.DirectionalLight(LS.key.color, LS.key.intensity);
   key.position.copy(P(CX - 140, -700, 1500)); key.target.position.copy(P(CX, 520, 0));
   scene.add(key, key.target);
-  const rim = new THREE.DirectionalLight('#8fb0ff', 0.25); rim.position.set(-400, 600, -800); scene.add(rim);
+  const rim = new THREE.DirectionalLight(LS.rim.color, LS.rim.intensity); rim.position.set(-400, 600, -800); scene.add(rim);
   // point lights cost every lit pixel, so the tier decides how many exist (GI pairs top to bottom, flashers for events)
-  const flasherPool = [0, 1].map(() => new THREE.PointLight('#ffb070', 0, 260, 2));
-  const giPool = [[60, 300], [420, 300], [150, 900], [330, 900]].map(([x, y]) => { const l = new THREE.PointLight('#ffcf88', 2200, 560, 2); l.position.copy(P(x, y, 110)); return l; });
+  const FL = LS.flasher, GI = LS.gi;
+  const flasherPool = [0, 1].map(() => new THREE.PointLight(FL.color, 0, FL.distance, FL.decay));
+  const giPool = GI.at.map(([x, y]) => { const l = new THREE.PointLight(GI.color, GI.intensity, GI.distance, GI.decay); l.position.copy(P(x, y, GI.h)); return l; });
+  const hemiBase = () => (tierName === 'low' ? LS.hemi.low : LS.hemi.intensity);   // Low has no room reflection: a stronger fill instead
   let flashers = [], giLights = [];
   // the glow that stands in for a flasher on the medium tier: a soft additive disc
   const glowSprite = (() => {
@@ -1227,11 +1256,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   function applyLights() {
     for (const l of [...flasherPool, ...giPool]) scene.remove(l);
     flashers = flasherPool.slice(0, Q.flashers); flashers.forEach((l) => scene.add(l));
-    const g = giPool.slice(0, Q.gi); g.forEach((l) => { l.intensity = l.userData.base = 2200 * (4 / Math.max(2, Q.gi)) * 0.6; scene.add(l); }); giLights = g;
+    const g = giPool.slice(0, Q.gi); g.forEach((l) => { l.intensity = l.userData.base = GI.intensity * (GI.at.length / Math.max(2, Q.gi)) * GI.share; scene.add(l); }); giLights = g;
     // Low drops the environment map (its per-pixel sampling dominates software GL) and lifts the fill instead
     scene.environment = tierName === 'low' ? null : envRT.texture;
-    scene.environmentIntensity = 0.32;
-    hemi.intensity = tierName === 'low' ? 0.85 : 0.42;
+    scene.environmentIntensity = LS.env;
+    hemi.intensity = hemiBase();
     pfTex.anisotropy = tierName === 'low' ? 2 : renderer.capabilities.getMaxAnisotropy(); pfTex.needsUpdate = true;
   }
   applyLights();
@@ -1553,9 +1582,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (const s of SIDES) { slings[s].userData.tilt = 0; slings[s].quaternion.identity(); }
       for (const h of holeGlowList) { h.mesh.material.opacity = h.base; h.mesh.visible = h.base > 0.004; h.mesh.scale.setScalar(1); }
       moodState.key = 'none'; moodState.t0 = 0;
-      moodState.fromC.set('#9fb4ff'); moodState.fromK = 1.35; moodState.fromH = tierName === 'low' ? 0.85 : 0.42; moodState.settled = true;
+      moodState.fromC.set(LS.hemi.sky); moodState.fromK = LS.key.intensity; moodState.fromH = hemiBase(); moodState.settled = true;
       lastMoodScale = 1;
-      hemi.color.set('#9fb4ff'); key.intensity = 1.35; hemi.intensity = tierName === 'low' ? 0.85 : 0.42; scene.environmentIntensity = 0.32;
+      hemi.color.set(LS.hemi.sky); key.intensity = LS.key.intensity; hemi.intensity = hemiBase(); scene.environmentIntensity = LS.env;
       artState.id = ''; artState.t0 = 0; artState.level = MODE_ART.steady;
       for (const e of Object.values(artPlanes)) { e.a = 0; e.plane.visible = false; e.plane.material.opacity = 0; }
       artRing.visible = false; artRing.material.opacity = 0;
@@ -1575,6 +1604,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         moodKey: moodState.key,
         moodT0: +moodState.t0.toFixed(4),
         moodScale: +lastMoodScale.toFixed(4),
+        lights: { exposure: renderer.toneMappingExposure, env: +scene.environmentIntensity.toFixed(4), sky: '#' + hemi.color.getHexString(), hemi: +hemi.intensity.toFixed(4), key: +key.intensity.toFixed(4), rim: rim.intensity, gi: giLights.map((l) => Math.round(l.intensity)) },   // W3-S2-05: the lights as LIGHTING_SPEC sets them
         camOffset: b ? [+(camera.position.x - b.x).toFixed(3), +(camera.position.y - b.y).toFixed(3), +(camera.position.z - b.z).toFixed(3)] : [0, 0, 0],
         targetGlow: Object.fromEntries(targets.map((tg) => [tg.name, +tg.mesh.material.emissiveIntensity.toFixed(3)])),
         targetRecoil: Object.fromEntries(targets.map((tg) => [tg.name, +tg.mesh.rotation.x.toFixed(4)])),
@@ -1779,7 +1809,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (let i = fx.length - 1; i >= 0 && big.length < wantFlash; i--) {
         const e = fx[i], age = t - e.t;
         if (age < 0) continue;
-        if (((e.k === 'flash' || e.k === 'kickback') && age < 0.2) || ((e.k === 'climax' || e.k === 'burst') && age < 0.26) || (e.k === 'search' && age < 0.16)) big.push(e);
+        if (((e.k === 'flash' || e.k === 'kickback') && age < FL.hit.s) || ((e.k === 'climax' || e.k === 'burst') && age < FL.big.s) || (e.k === 'search' && age < FL.search.s)) big.push(e);
       }
       for (const k of kickers) {   // the kicker's own glow: up at once, out over flashS (held steady, then off, under reduced motion) + search solenoid twitch
         const e = lastFx(fx, (q) => q.k === 'kickback' && q.side === k.side && t - q.t >= 0 && t - q.t < KICKER.flashS);
@@ -1788,16 +1818,16 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       flashers.forEach((l, i) => {
         const e = big[i];
         if (!e || o.reduced) { l.intensity = 0; return; }
-        const isBig = e.k === 'climax' || e.k === 'burst', dur = isBig ? 0.26 : e.k === 'search' ? 0.16 : 0.2;
-        const k = snapFade((t - e.t) / dur), pos = flashAt(e);
-        P(pos.x, pos.y, 70, l.position); l.intensity = (isBig ? 12000 : e.k === 'search' ? 6500 : 9000) * k;
+        const isBig = e.k === 'climax' || e.k === 'burst', f = isBig ? FL.big : e.k === 'search' ? FL.search : FL.hit;
+        const k = snapFade((t - e.t) / f.s), pos = flashAt(e);
+        P(pos.x, pos.y, FL.h, l.position); l.intensity = f.light * k;
       });
       const ge = big[0];
       if (Q.glow && ge && !o.reduced) {
-        const isBig = ge.k === 'climax' || ge.k === 'burst', dur = isBig ? 0.26 : ge.k === 'search' ? 0.16 : 0.2;
-        const u = (t - ge.t) / dur, k = snapFade(u), pos = flashAt(ge);
-        P(pos.x, pos.y, 60, glowSprite.position);
-        glowSprite.material.opacity = (isBig ? 0.95 : ge.k === 'search' ? 0.65 : 0.85) * k;
+        const isBig = ge.k === 'climax' || ge.k === 'burst', f = isBig ? FL.big : ge.k === 'search' ? FL.search : FL.hit;
+        const u = (t - ge.t) / f.s, k = snapFade(u), pos = flashAt(ge);
+        P(pos.x, pos.y, FL.glowH, glowSprite.position);
+        glowSprite.material.opacity = f.glow * k;
         glowSprite.scale.setScalar((isBig ? 185 : 150) * (0.72 + 0.45 * snapOut(u)));
         glowSprite.visible = true;
       } else glowSprite.visible = false;
@@ -1935,16 +1965,16 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const moodKey = mood ? (G.mb && !G.mb.cooldown ? 'mb:' + G.mb.kind : 'mode:' + G.mode.id) : 'none';
       if (moodKey !== moodState.key) { moodState.key = moodKey; moodState.t0 = G.t; moodState.fromC.copy(hemi.color); moodState.fromK = key.intensity; moodState.fromH = hemi.intensity; moodState.settled = false; if (Q.cube) cubeAge = 1e9; }
       if (G.t < moodState.t0) moodState.t0 = G.t;
-      const mk = Math.min(1, Math.max(0, (G.t - moodState.t0) / 0.6));
+      const mk = Math.min(1, Math.max(0, (G.t - moodState.t0) / LS.mood.fadeS));
       if (mk === 1 && !moodState.settled) { moodState.settled = true; if (Q.cube) cubeAge = 1e9; }   // the reflection follows the lights: as they begin to change, and as they have
-      hemi.color.copy(moodState.fromC).lerp(tmpC.set(mood ? mood[0] : '#9fb4ff'), mk);
-      key.intensity = moodState.fromK + (1.35 * (mood ? mood[1] : 1) - moodState.fromK) * mk;
-      hemi.intensity = moodState.fromH + ((tierName === 'low' ? 0.85 : 0.42) * (mood ? mood[1] : 1) - moodState.fromH) * mk;
-      const moodScale = moodState.fromK / 1.35 + ((mood ? mood[1] : 1) - moodState.fromK / 1.35) * mk;
+      hemi.color.copy(moodState.fromC).lerp(tmpC.set(mood ? mood[0] : LS.hemi.sky), mk);
+      key.intensity = moodState.fromK + (LS.key.intensity * (mood ? mood[1] : 1) - moodState.fromK) * mk;
+      hemi.intensity = moodState.fromH + (hemiBase() * (mood ? mood[1] : 1) - moodState.fromH) * mk;
+      const moodScale = moodState.fromK / LS.key.intensity + ((mood ? mood[1] : 1) - moodState.fromK / LS.key.intensity) * mk;
       lastMoodScale = moodScale;
-      const pulse = !o.reduced && lastFx(fx, (e) => e.k === 'flash' && /^bumper/.test(e.name || '') && t - e.t >= 0 && t - e.t < 0.06) ? 1.25 : 1;
+      const pulse = !o.reduced && lastFx(fx, (e) => e.k === 'flash' && /^bumper/.test(e.name || '') && t - e.t >= 0 && t - e.t < GI.pulseS) ? GI.pulse : 1;
       for (const l of giLights) l.intensity = l.userData.base * moodScale * pulse;
-      scene.environmentIntensity = 0.32 * moodScale;   // the room reflections dim with the lights
+      scene.environmentIntensity = LS.env * moodScale;   // the room reflections dim with the lights
       // camera shake (nudge, tilt, a small kick on bumper hits); none with reduced motion
       // mode art, the tower and the Arlington's windows
       { const want = modeArtFor(G), k = o.reduced ? 1 : Math.min(1, dt / MODE_ART.fadeS), ke = o.reduced ? 1 : Math.min(1, dt / MODE_ART.easeS);
