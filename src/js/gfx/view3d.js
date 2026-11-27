@@ -88,7 +88,7 @@ export const TOY_FINISH = {
   bumper_base: { envMapIntensity: 0.2 },
   sign_panel: { map: 'sign', emissiveMap: 'sign', emissive: '#ffffff', emissiveIntensity: 0.85, glow: 1, color: '#ffffff' },
   spinner_plate: { map: 'spinner', envMapIntensity: 0.2 },
-  flipper_body: { map: 'flipper', color: '#ffffff', roughness: 0.36 },
+  flipper_body: { map: 'flipper' },
   chrome: { envMapIntensity: 0.45 },   // toys.py's chrome is metal 1 (glTF's default), roughness 0.12
   'bumper chrome': { envMapIntensity: 0.2 },   // toys.py's OWN_FINISH: brushed, roughness 0.45
   'spinner chrome': { envMapIntensity: 0.2 },   // toys.py's OWN_FINISH: brushed, roughness 0.5

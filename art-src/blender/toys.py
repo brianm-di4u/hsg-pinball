@@ -81,7 +81,7 @@ M = {  # name: (hex, metallic, roughness, coat, emission, alpha)
     # cold colour of its thermal(), which colours it in play), its white cap under the cap's picture, its base's sheen
     'bumper_base': ('#141414', 0, 0.45), 'chrome': ('#E6E8EA', 1, 0.12),
     'bumper_body': ('#1F7F78', 0, 0.15, 0, 0, 0.72), 'bumper_cap': ('#FFFFFF', 0, 0.6, 0.4),
-    'flipper_body': ('#F5F3EE', 0, 0.3, 0.5), 'flipper_rubber': ('#C8202A', 0, 0.65),
+    'flipper_body': ('#FFFFFF', 0, 0.36, 0.5), 'flipper_rubber': ('#C8202A', 0, 0.65),   # W3-S3-16: the bat white under its picture (was #F5F3EE, 0.3)
     'spinner_plate': ('#F0ECE2', 0, 0.75), 'beacon': ('#D9A640', 0, 0.35),   # W3-S3-16: the spinner's plate a matte card under its picture (was #E9E6DF, metal 0.3, 0.35)
 }
 # W3-S3-16: a toy's own finish of a material it shares with other toys (one datablock a name, so it is set as each toy is exported):
