@@ -1,4 +1,6 @@
 // Pipeline wave 3, batch W3-B05: state-machine & feel (W4-P-N01, W4-P-N02, W4-S2-03, W4-S2-04).
+import { DMD } from '../src/js/ui/dmd.js';
+
 export const tests = [
   // ---------------------------------------------------------------------------------------------- W4-P-N01
   {
@@ -81,6 +83,80 @@ export const tests = [
       t.expect(r0.ti.clock - p0.ti.clock >= 0 && r0.ti.clock - p0.ti.clock < 0.6, 'clock resumed seamlessly without absorbing 2.3 s pause jump: +' + (r0.ti.clock - p0.ti.clock).toFixed(3) + ' s');
       t.equal(r0.s.dmd.text, p0.s.dmd.text, 'DMD callout is still live immediately after resume: ' + r0.s.dmd.text);
       t.expect(r0.s.drawn > p0.s.drawn, 'view.draw resumes drawing after unpause');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-P-N02
+  {
+    name: 'W4-P-N02 DMD priority queue: prio >= 3 preempts equal priority, scene transitions flush stale queue without re-queuing, TILT never replays celebrations, and routine backlog caps at 1 fresh entry',
+    node: true,
+    async run(t) {
+      // 1. Equal prio >= 3 preemption: VALLEY OF THE VAPORS immediately preempts ARLINGTON MULTIBALL (no 2.6 s wait, no replay)
+      const d = new DMD();
+      d.push({ text: 'ARLINGTON MULTIBALL', sub: 'RAMP JACKPOTS', ms: 2600, prio: 3, anim: 'multiball' });
+      d.push({ text: '2-WAY COMBO', sub: '20,000', ms: 1100, prio: 2 });
+      d.push({ text: 'MOUNTAIN TOWER', sub: '2 MORE', ms: 1100, prio: 1 });
+      d.push({ text: 'VALLEY OF THE VAPORS', sub: 'ALL SHOTS LIT', ms: 3000, prio: 3, anim: 'wizard' });
+      t.equal(d.cur.text, 'VALLEY OF THE VAPORS', 'wizard immediately preempts equal-prio multiball');
+      t.equal(d.queue.map((q) => q.text), [], 'wizard flushes stale lower-prio queue and does not re-queue ARLINGTON MULTIBALL');
+
+      // 2. Mode start flushes stale pre-mode combos & routine callouts
+      const d2 = new DMD();
+      d2.push({ text: '2-WAY COMBO', sub: '20,000', ms: 1100, prio: 2 });
+      d2.push({ text: 'MOUNTAIN TOWER', sub: '1 MORE', ms: 1100, prio: 1 });
+      d2.push({ text: 'DERBY DAY', sub: 'RAMPS, ORBITS', ms: 2200, prio: 3, anim: { kind: 'mode', id: 'derby' } });
+      t.equal(d2.cur.text, 'DERBY DAY', 'mode start immediately takes screen');
+      t.equal(d2.queue.map((q) => q.text), [], 'stale pre-mode callouts flushed (cannot interrupt DERBY DAY later)');
+
+      // 3. TILT (prio 4) clears queue and NEVER unshifts prior prio 2/3 celebrations to replay after TILT
+      const d3 = new DMD();
+      d3.push({ text: 'SUPER JACKPOT', sub: '250,000', ms: 2500, prio: 3, anim: 'jackpot' });
+      d3.push({ text: '2-WAY COMBO', sub: '20,000', ms: 1100, prio: 2 });
+      d3.push({ text: 'TILT', sub: 'NO FLIPPERS, NO BONUS', ms: 3000, prio: 4 });
+      t.equal(d3.cur.text, 'TILT', 'TILT immediately preempts active celebration');
+      t.equal(d3.queue.map((q) => q.text), [], 'TILT flushes queue and never re-queues pre-Tilt celebrations');
+      // A prio-3 callout cannot interrupt active TILT (prio 4)
+      d3.push({ text: 'EXTRA BALL', sub: '', ms: 2000, prio: 3, anim: 'eb' });
+      t.equal(d3.cur.text, 'TILT', 'prio 3 does not interrupt prio 4 TILT');
+
+      // 4. GAME OVER clears stale queue and takes screen immediately
+      const d4 = new DMD();
+      d4.push({ text: 'BALL SAVED', sub: '', ms: 1400, prio: 3 });
+      d4.push({ text: 'FORDYCE', sub: '1915', ms: 1500, prio: 1 });
+      d4.push({ text: 'GAME OVER', sub: '500,000', ms: 2500, prio: 3 });
+      t.equal(d4.cur.text, 'GAME OVER', 'GAME OVER preempts equal-prio callout');
+      t.equal(d4.queue.map((q) => q.text), [], 'GAME OVER flushes stale queue');
+
+      // 5. Routine backlog (prio <= 1) capped at 1 fresh latest-wins entry
+      const d5 = new DMD();
+      d5.push({ text: 'BALL 1 · LANE S', sub: 'SKILL SHOT', ms: 1400, prio: 2 });
+      for (const h of ['SUPERIOR', 'HALE', 'MAURICE', 'FORDYCE', 'OZARK']) d5.push({ text: h, sub: 'FACT', ms: 1500, prio: 1 });
+      t.equal(d5.cur.text, 'BALL 1 · LANE S', 'prio 2 stays active while routine hits arrive');
+      t.equal(d5.queue.map((q) => q.text), ['OZARK'], 'routine backlog capped to 1 fresh latest-wins entry (OZARK)');
+    },
+  },
+  {
+    name: 'W4-P-N02 live browser: DMD and #callout immediately show VALLEY OF THE VAPORS over ARLINGTON MULTIBALL and flush pre-Tilt celebrations',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, callouts: true });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('setState', { ball: { inLane: false, saveUntil: 0 } });
+      await t.game('act', 'multiball', 'arlington');
+      await t.game('step', 1);
+      t.equal((await t.state()).dmd.text, 'ARLINGTON MULTIBALL', 'Arlington Multiball banner active');
+      await t.game('act', 'multiball', 'valley');
+      await t.game('step', 1);
+      const s = await t.state();
+      const coTitle = await t.page.locator('#co-t').textContent();
+      t.equal([s.dmd.text, coTitle, s.dmd.queue.length], ['VALLEY OF THE VAPORS', 'VALLEY OF THE VAPORS', 0], 'DMD and #callout immediately reflect VALLEY OF THE VAPORS with zero stale Arlington backlog');
+      // Trigger TILT while Valley banner is up
+      await t.game('setState', { player: { bob: 1.5, warnings: 2, tilted: false } });
+      await t.game('act', 'nudge', 'up');
+      await t.game('step', 1);
+      const sTilt = await t.state();
+      t.equal([sTilt.dmd.text, sTilt.dmd.queue.length], ['TILT', 0], 'TILT immediately replaces active climax with empty queue (no pre-Tilt replay)');
     },
   },
 ];

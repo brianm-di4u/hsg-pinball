@@ -64,11 +64,32 @@ export class DMD {
   }
 
   push(c) {
-    // higher priority interrupts; equal priority queues (max 3 waiting)
+    // W4-P-N02: higher priority interrupts; prio >= 3 climax/safety callouts immediately preempt equal-priority active
+    // callouts; wizard/multiball/mode/tilt/over transitions flush stale lower-priority queue items without re-queuing
+    // interrupted banners; routine backlog (prio <= 1) caps at 1 fresh latest-wins entry.
     const item = { ...c, start: null };
     item.ms = Math.max(c.ms || 1500, this.scrollMs(c));
-    if (!this.cur || (c.prio || 0) > (this.cur.prio || 0)) { if (this.cur && (this.cur.prio || 0) >= 2) this.queue.unshift(this.cur); this.cur = item; }
-    else { this.queue.push(item); if (this.queue.length > 3) this.queue.splice(0, this.queue.length - 3); }
+    const p = c.prio || 0;
+    const curP = this.cur ? (this.cur.prio || 0) : -1;
+    const a = c.anim, kind = typeof a === 'string' ? a : a && a.kind;
+    const hardFlush = p >= 4 || c.text === 'TILT' || c.text === 'GAME OVER';
+    const isScene = hardFlush || kind === 'wizard' || kind === 'multiball' || kind === 'mode';
+    if (hardFlush) this.queue.length = 0;
+    else if (isScene) this.queue = this.queue.filter((q) => (q.prio || 0) >= p);
+    if (!this.cur || p > curP || (p >= 3 && p >= curP)) {
+      if (this.cur && !isScene && p < 4 && curP >= 2 && curP < p) {
+        this.queue.unshift(this.cur);
+        if (this.queue.length > 3) this.queue.length = 3;
+      }
+      this.cur = item;
+    } else {
+      if (p <= 1) {
+        const idx = this.queue.findIndex((q) => (q.prio || 0) <= 1);
+        if (idx >= 0) this.queue.splice(idx, 1);
+      }
+      this.queue.push(item);
+      if (this.queue.length > 3) this.queue.splice(0, this.queue.length - 3);
+    }
   }
   get busy() { return !!this.cur; }
   /** How long a callout must stay up for each line that scrolls (see drawCallout and scrollLine) to make one full pass. */
