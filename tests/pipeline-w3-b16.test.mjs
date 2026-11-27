@@ -60,6 +60,23 @@ export const tests = [
     },
   },
   {
+    name: 'W4-S1-02 a ball off the end of the wire falls the last 8 mm, hops 2.2 mm and is down in 140 ms; a ball rolling off at the floor does not hop',
+    node: true,
+    async run(t) {
+      const f = fn('ballLandZ'), L = V3.BALL_LAND;
+      t.expect(!!f, 'view3d exports ballLandZ');
+      if (!f) return;
+      t.equal(f(0, 8), 8, 'it starts at the wire\'s height');
+      t.expect(f(L.fall, 8) < 0.01, 'down in ' + L.fall * 1000 + ' ms');
+      const v = series((a) => f(a, 8), 0, L.dur + 0.02, 0.001), hop = Math.max(...v.slice(Math.round(L.fall * 1000) + 1));
+      t.expect(Math.abs(hop - 2.2) < 0.05, 'hops 2.2 mm: ' + hop.toFixed(2));
+      t.expect(v.every((x) => x >= 0), 'never under the floor');
+      t.equal([f(L.dur, 8), f(1, 8)], [0, 0], 'down at ' + L.dur * 1000 + ' ms');
+      t.expect(Math.abs(Math.max(...series((a) => f(a, 4), L.fall, L.dur, 0.001)) - 1.1) < 0.05, 'a drop of 4 mm hops half as high');
+      t.expect(series((a) => f(a, 0.5), 0, L.dur, 0.005).every((x) => x === 0), 'and a ball leaving a ramp at the floor does not hop at all');
+    },
+  },
+  {
     name: 'W4-S1-01 3D: a hit holds the skirt down then lets it up without passing its rest; the gate swings open for the launch, falls shut and bounces, and simply shuts under reduced motion',
     async run(t) {
       await still(t);
@@ -105,6 +122,42 @@ export const tests = [
       const red = await run(true);
       const rOpen = red.findIndex((v) => v > 1.2), rAfter = red.slice(rOpen).find((v) => v < 1.2);
       t.expect(rOpen > 0 && rAfter === 0 && red.slice(rOpen).every((v) => v === 0 || v > 1.2), 'under reduced motion it is open, then shut, with nothing between');
+      await t.game('applySettings', { motion: 'full' });
+      await t.game('act', 'clock', null);
+    },
+  },
+  {
+    name: 'W4-S1-02 3D: a ball off the end of the wire lands with a small bounce in the picture and none under reduced motion; the simulation does not see it',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      await t.game('act', 'camera', { x: 400, y: 330, dist: 260, pitch: 0.5, yaw: 0 });
+      const ride = (reduced, upTo = 999) => t.page.evaluate(([red, wire, up]) => {
+        const g = window.__game;
+        g.applySettings({ motion: red ? 'reduced' : 'full' });
+        let ms = red ? 990000 : 980000; g.act('clock', ms); g.step(0);
+        g.act('placeBall', 458, 382, -440, -300, wire); g.step(0);
+        const out = [];
+        for (let i = 0; i < 40 && i <= up; i++) {
+          ms += 1000 / 120; g.act('clock', Math.round(ms)); g.step(1);
+          const s = g.getState(), b = s.physics.balls[0], v = g.timingInfo().visual.balls[0];
+          out.push({ layer: b.layer, drawn: v.z });
+        }
+        return out;
+      }, [reduced, LAYER.WIRE, upTo]);
+      const a = await ride(false);
+      const land = a.findIndex((q, i) => i > 0 && q.layer === LAYER.FIELD && a[i - 1].layer !== LAYER.FIELD);
+      t.log('landing: ' + JSON.stringify(a.slice(Math.max(0, land - 2), land + 20).map((q) => [q.layer, q.drawn])));
+      t.expect(land > 0 && a[land - 1].drawn - BALL_R >= 7, 'the ball rides the wire to its end, 8 mm up, and drops off it: step ' + land);
+      const after = a.slice(land, land + 20).map((q) => q.drawn - BALL_R);
+      const low = after.findIndex((v) => v < 0.6), hop = low < 0 ? 0 : Math.max(...after.slice(low));
+      t.expect(after[0] > 2, 'in the picture it is still falling the frame the simulation puts it down: ' + after[0].toFixed(2) + ' mm up');
+      t.expect(low > 0 && hop > 1.6 && hop < 2.4, 'it reaches the floor and hops ' + hop.toFixed(2) + ' mm');
+      t.expect(a.slice(land).every((q) => q.layer === LAYER.FIELD) && after.slice(-3).every((v) => Math.abs(v) < 0.01), 'the simulation has it on the floor throughout, and so does the picture after 140 ms');
+      const peak = low + after.slice(low).indexOf(hop);
+      await ride(false, land + peak); await shot(t, 'wire-landing-hop');
+      const r = await ride(true), rl = r.findIndex((q, i) => i > 0 && q.layer === LAYER.FIELD && r[i - 1].layer !== LAYER.FIELD);
+      t.expect(rl > 0 && r.slice(rl).every((q) => Math.abs(q.drawn - BALL_R) < 0.01), 'under reduced motion it is simply on the floor');
       await t.game('applySettings', { motion: 'full' });
       await t.game('act', 'clock', null);
     },

@@ -197,6 +197,17 @@ export function gateCloseAngle(from, age) {
   if (age >= B.end) return 0;
   return from * Math.exp(-B.decay * age) * Math.abs(Math.cos((Math.PI / 2) * (age / B.first)));
 }
+// W4-S1-02: a ball dropping off the end of the wire (8 mm up) or a ramp lands with a small bounce in the picture, the simulation untouched (it
+// puts the ball on the floor at once): it falls the rest of the way in `fall` s, then hops `bounce` mm (less for a lower drop, in proportion to
+// `from`) and is down by `dur` s. A ball leaving a ramp under `least` mm up (rolling back out of its mouth) does not hop.
+export const BALL_LAND = { fall: 0.04, dur: 0.14, bounce: 2.2, from: 8, least: 1 };
+/** Height (mm) the picture adds to a landing ball `age` s after it left the wire or a ramp `h` mm up. */
+export function ballLandZ(age, h) {
+  const L = BALL_LAND;
+  if (!(age >= 0) || age >= L.dur || !(h >= L.least)) return 0;
+  if (age < L.fall) { const u = age / L.fall; return h * (1 - u * u); }
+  return L.bounce * Math.min(1, h / L.from) * Math.sin(Math.PI * (age - L.fall) / (L.dur - L.fall));
+}
 // W6-S5-07: articulated mechanical toy motion constants (base-pivoted standups, corner-anchored slings, pendulum spinner, plunger anticipation/rebound, saucer drop-in & kickPrep rattle).
 export const TARGET_RECOIL = { deg: 9, rad: (9 * Math.PI) / 180, dur: 0.18, snap: 0.025 };
 export function targetRecoilRad(age) {
@@ -1049,7 +1060,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const sh = new THREE.Mesh(new THREE.PlaneGeometry(BALL_R * 3, BALL_R * 3), shadowMat.clone()); sh.rotation.x = -Math.PI / 2; sh.renderOrder = 1;
       const rim = new THREE.Mesh(rimGeo, rimMat.clone()); rim.renderOrder = 2; rim.visible = false;
       const ghosts = Array.from({ length: HIGHLIGHT.trailGhosts }, () => { const g = new THREE.Mesh(ghostGeo, new THREE.MeshBasicMaterial({ map: soft, color: '#dfe8ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); g.renderOrder = 2; g.visible = false; return g; });
-      scene.add(m, sh, rim, ...ghosts); ballPool.push({ m, sh, rim, ghosts, trail: new Float32Array(TRAIL_RING * 3), trailHead: 0, trailLen: 0, lastId: -1, z: 0, wasHeld: false, heldAt: -10, heldFromX: 0, heldFromY: 0, popAt: -10, lastX: 0, lastY: 0 });
+      scene.add(m, sh, rim, ...ghosts); ballPool.push({ m, sh, rim, ghosts, trail: new Float32Array(TRAIL_RING * 3), trailHead: 0, trailLen: 0, lastId: -1, z: 0, wasHeld: false, heldAt: -10, heldFromX: 0, heldFromY: 0, popAt: -10, lastX: 0, lastY: 0, lastLayer: LAYER.FIELD, lastZ: 0, landAt: -10, landH: 0 });
     }
     return ballPool[i];
   };
@@ -1514,6 +1525,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         } else if (!sameBall) {
           B.wasHeld = false; B.popAt = -10;
         }
+        // W4-S1-02: the frame the simulation puts a ball from the wire or a ramp on the floor, its picture starts its landing (ballLandZ)
+        if (!sameBall) { B.landAt = -10; B.landH = 0; }
+        else if (b.layer === LAYER.FIELD && B.lastLayer !== LAYER.FIELD && !b.held) { B.landAt = t; B.landH = B.lastZ; }
+        else if (b.layer !== LAYER.FIELD || t < B.landAt) B.landAt = -10;
+        B.lastLayer = b.layer; B.lastZ = b.z;
         let rx = b.x, ry = b.y, rz = BALL_R + b.z;
         if (b.held) {
           const holdAge = Math.max(0, t - B.heldAt);
@@ -1531,6 +1547,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         } else if (!o.reduced && t - B.popAt >= 0 && t - B.popAt < SAUCER_ANIM.popDur) {
           rz += SAUCER_ANIM.popZ * Math.sin(((t - B.popAt) / SAUCER_ANIM.popDur) * Math.PI);
         }
+        if (!o.reduced && !b.held && B.landAt >= 0) rz = BALL_R + Math.max(b.z, ballLandZ(t - B.landAt, B.landH));   // b.z: a frame blended across the drop
         B.lastX = b.x; B.lastY = b.y;
         const p = P(rx, ry, rz, tmpA);
         if (sameBall && !b.held) {
