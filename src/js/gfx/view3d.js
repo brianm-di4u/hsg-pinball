@@ -1500,7 +1500,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         if (cl && !o.reduced) { const k = snapOut(t - cl.t, 0.18); camera.position.y -= 2.4 * k; camera.position.z += 1.6 * k; }
         const sh = lastFx(fx, (e) => (e.k === 'shake' || e.k === 'tilt') && t - e.t >= 0 && t - e.t < (e.k === 'tilt' ? 0.34 : 0.25));
         if (sh && !o.reduced) {
-          // W4-S2-02: age-anchored quadratic ease-out recoil in camera space for P(x,y,h) = (x-ox, h, oz-y)
+          // W4-S2-02: age-anchored quadratic ease-out recoil in camera space (the point helper maps (x, y, h) to (x - ox, h, oz - y))
           // nudgeL (cabinet left -X) -> initial camera +X; nudgeR (+X) -> -X; nudgeU (cabinet up -Z) -> +Z (zero X swing); tilt -> multi-axis shudder
           const dur = sh.k === 'tilt' ? 0.34 : 0.25, age = Math.max(0, t - sh.t), u = 1 - age / dur, env = u * u;
           if (sh.k === 'tilt') {
