@@ -11,8 +11,11 @@ any business shown, and every fact on screen comes from the collection's researc
 
 ## Play
 Open `index.html` (works from `file://` too). Z and / (or Left and Right Shift) flip; hold Space, Enter or ↓
-to pull the plunger and release to fire; X, . and ↑ nudge (careful: tilt); Esc pauses. Touch: tap the left or right
-half of the table, hold Launch. Gamepads work too.
+to pull the plunger and release to fire (a quick tap launches); X, . and ↑ nudge (repeated nudges earn tilt
+warnings, then a tilt); Esc or P pauses; M mutes. Touch: tap and hold the lower left or right half of the
+table to flip, hold Launch to plunge, and tap the top part of the table (left, middle or right) or tap two
+fingers together on one side to nudge. Mouse: click the lower left or right half to flip; click the top part
+of the table or middle-click to nudge. Gamepads work too.
 
 ## Build
 ```bash

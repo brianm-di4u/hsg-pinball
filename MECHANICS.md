@@ -88,12 +88,14 @@ One serializable object, `game` (rules) plus `physics.snapshot(w)`:
 ## 7. Input
 | Action | Keyboard | Touch | Gamepad |
 |---|---|---|---|
-| Left flipper | Left Shift, Z, ← | left half of the table | LB / LT |
-| Right flipper | Right Shift, /, → | right half of the table | RB / RT |
-| Plunger | hold Space / Enter / ↓, release | drag down on the plunger, release | A (hold) |
-| Nudge | X (left), . (right), ↑ (up) | two-finger swipe | sticks |
-| Start / menu | Enter / Esc | buttons | Start / Back |
-Times come from event timestamps; held keys use `keydown`/`keyup` only (auto-repeat ignored).
+| Left flipper | Left Shift, Z, ← | tap and hold the lower left half of the table | LB / LT |
+| Right flipper | Right Shift, /, → | tap and hold the lower right half of the table | RB / RT |
+| Plunger | hold Space / Enter / ↓, release (quick tap launches) | hold Launch, then let go (a quick tap launches) | A (hold) |
+| Nudge | X (left), . (right), ↑ (up) | tap the top part of the table (left, middle or right), or tap two fingers together on one side | Y or stick flick |
+| Start / menu / mute | Enter / Esc, P / M | menu & speaker buttons | Start / Back |
+Mouse: click the lower left or right half of the table to flip; a click in the top part of the table (left,
+middle or right) or a middle-click nudges. Repeated nudges earn tilt warnings, then a tilt. Times come from
+event timestamps; held keys use `keydown`/`keyup` only (auto-repeat ignored).
 
 ## 8. Rendering
 - **Layer 1** `<canvas id="gl">`: three.js r186 (classic-script vendor bundle). Near-overhead camera (pitch

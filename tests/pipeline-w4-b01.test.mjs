@@ -63,4 +63,25 @@ export const tests = [
       t.equal(EB_CAP, 2, 'EB_CAP remains 2');
     },
   },
+  // ------------------------------------------------------------------------------------------------------ Ruling 56
+  {
+    name: 'Ruling 56 README.md and MECHANICS.md §7 describe current touch and mouse controls matching in-game Help (14f3270 / c8b9781)',
+    node: true,
+    async run(t) {
+      const readme = read('README.md');
+      const playSec = readme.slice(readme.indexOf('## Play'), readme.indexOf('## Build')).replace(/\s+/g, ' ');
+      t.expect(/lower left or right half/i.test(playSec), 'README.md ## Play states lower left or right half flips on touch');
+      t.expect(/top part of the table/i.test(playSec) && /two fingers together on one side/i.test(playSec), 'README.md ## Play documents upper-table tap/click nudge and same-side two-finger nudge');
+      t.expect(/tilt warnings/i.test(playSec), 'README.md ## Play states repeated nudges earn tilt warnings');
+      t.expect(!/two-finger swipe|top strip/i.test(playSec), 'README.md ## Play drops stale two-finger swipe / top strip wording');
+
+      const mech = read('MECHANICS.md');
+      const s7 = mech.slice(mech.indexOf('## 7. Input'), mech.indexOf('## 8. Rendering')).replace(/\s+/g, ' ');
+      t.expect(!/two-finger swipe|drag down on the plunger|top strip/i.test(s7), 'MECHANICS.md §7 drops stale pre-c8b9781 touch controls');
+      t.expect(/lower left half/i.test(s7) && /lower right half/i.test(s7), 'MECHANICS.md §7 states lower left/right half of the table for touch flips');
+      t.expect(/hold Launch/i.test(s7) && /quick tap/i.test(s7), 'MECHANICS.md §7 states Hold Launch / quick tap for touch plunger');
+      t.expect(/top part of the table/i.test(s7) && /two fingers together on one side/i.test(s7), 'MECHANICS.md §7 states top part of the table and two-finger chord for touch nudge');
+      t.expect(/middle-click/i.test(s7) && /tilt warnings/i.test(s7), 'MECHANICS.md §7 documents mouse upper-table / middle-click nudge and tilt warnings');
+    },
+  },
 ];
