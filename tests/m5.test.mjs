@@ -9,11 +9,8 @@ const kb = (f) => fs.statSync(path.join(GAME, f)).size / 1024;
 // exports of tools/three-entry.js that nothing used when the check was made (W3-S5-03). The list only shrinks: pruning the entry (W3-S4-04) empties it.
 // W3-S2-03 (W2-B19): InstancedBufferAttribute left it, the contact shadows' darkness per spot.
 // W5-S5-03 (5cf892e) / Ruling 46: NormalBlending left it, used by the steady high-contrast insert rim.
-const UNUSED_YET = `OrthographicCamera Object3D LineSegments Line Uint16BufferAttribute ConeGeometry RingGeometry LatheGeometry CurvePath
-  QuadraticBezierCurve3 MeshLambertMaterial ShaderMaterial LineBasicMaterial MeshDepthMaterial Texture DataTexture DepthTexture AmbientLight SpotLight RectAreaLight
-  Vector4 Matrix3 Sphere Plane Ray Raycaster MathUtils ColorManagement Clock LinearFilter NearestFilter LinearMipmapLinearFilter ClampToEdgeWrapping NoColorSpace
-  LinearSRGBColorSpace FrontSide NoToneMapping ACESFilmicToneMapping AgXToneMapping PCFSoftShadowMap VSMShadowMap RGBAFormat UnsignedByteType FloatType
-  MultiplyBlending DynamicDrawUsage REVISION ShaderPass SMAAPass mergeVertices`.split(/\s+/);
+// W6-S6-03 (W3-B21): the entry is pruned to what src/js uses; the 50 names still listed here went with it, so the list is empty and stays so.
+const UNUSED_YET = [];
 
 export const tests = [
   {
