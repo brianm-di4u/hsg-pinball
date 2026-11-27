@@ -225,12 +225,15 @@ export function paintPullScale(T, pxPerMm) {
 /**
  * The playfield's lettering on a transparent canvas the size of the painting, to be laid over it. `scaleOf(label)` gives the
  * factor that makes a label readable on this screen (see labelScale in sim/labels.js); without it the lettering is drawn at
- * its printed size.
+ * its printed size. `into`: a lettering canvas painted earlier, repainted (and resized) in place instead of making another
+ * (CD-WF3-03: one lettering canvas; the flat table repaints its own once the fonts are ready, W5-S2-02).
  */
-export function paintLabels(T, lamps, pxPerMm = 2, scaleOf = () => 1, list = allLabels(lamps)) {
+export function paintLabels(T, lamps, pxPerMm = 2, scaleOf = () => 1, list = allLabels(lamps), into = null) {
   const W = Math.round(T.width * pxPerMm), H = Math.round(T.height * pxPerMm);
-  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const cv = into || document.createElement('canvas');
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }   // a new size clears the canvas and its state
   const g = cv.getContext('2d');
+  if (into) { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H); }
   const k = pxPerMm;
   const X = (x) => x * k, Y = (y) => (T.height - y) * k;
   const label = (txt, x, y, size, color = '#f2e6c8', angle = 0, font = FONT, weight = 700, spacing = 0.12, plate = false, maxW = 0, grow = null, f = 1) => {

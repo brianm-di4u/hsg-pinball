@@ -78,7 +78,7 @@ export function createView2D(canvas, T, lamps) {
   const labelList = allLabels(lamps);
   let labels = null, labelsFor = '', floorGrad = null;
   if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(() => { labelsFor = ''; }, () => {});
+    document.fonts.ready.then(() => { labelsFor = ''; }, () => {});   // W5-S2-02: once Rokkitt is in, the lettering is painted again (into the same canvas, ensureLabels)
   }
   let lastHl = { rims: 0, ghosts: 0, floorDark: 0, rimColors: [], trailPts: [] };
   let lastVfx = { active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 } };
@@ -143,7 +143,7 @@ export function createView2D(canvas, T, lamps) {
     if (w < 2 || h < 2) return null;
     if (labels && labelsFor === key) return labels;
     const cssPerMm = s / dpr;
-    labels = paintLabels(T, lamps, s, (l) => labelScale(cssPerMm, l.size, l.cap), labelList);
+    labels = paintLabels(T, lamps, s, (l) => labelScale(cssPerMm, l.size, l.cap), labelList, labels);   // repainted in its own canvas (CD-WF3-03)
     labelsFor = key;
     return labels;
   };
