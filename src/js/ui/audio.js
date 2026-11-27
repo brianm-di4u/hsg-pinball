@@ -28,26 +28,28 @@ const ambLevel = () => (ambOn() ? AMBIENCE_LEVEL * audio.ambienceVol : 0);
 // The master volume and the compressor in front of the speakers, on any context: the live one, or an offline one that renders a
 // piece or a cue for a test. vol is the master volume (the Volume slider; 0.8 by default, 1 at its maximum).
 const DIP_OPEN = 20000, DIP_SHUT = 1200;   // the slow-motion dip: the master low-pass goes from DIP_OPEN down to DIP_SHUT and back
-const SOFT_KNEE = 0.55, SOFT_CEIL = 0.9;   // below the knee the sound is untouched; above it, it tends to the ceiling
+const SOFT_KNEE = 0.55, SOFT_CEIL = 0.85, SOFT_PRE = 0.5;   // W4-P-N03 / CD-WF6-01: 0.5 pre-gain maps [-2, 2] (+6 dBFS) smoothly into SOFT_CEIL <= 0.85 with zero |x|=1 kink
 let softCurve = null;
 function softCeiling() {
   if (softCurve) return softCurve;
   const n = 2049, k = new Float32Array(n), room = SOFT_CEIL - SOFT_KNEE;
-  // a waveshaper maps inputs of -1 to 1 across its curve; anything louder is held at the last value
-  for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1, a = Math.abs(x); k[i] = Math.sign(x) * (a <= SOFT_KNEE ? a : SOFT_KNEE + room * Math.tanh((a - SOFT_KNEE) / room)); }
+  // pre-gain of SOFT_PRE (0.5) ahead of WaveShaper maps [-1, 1] across a full +6 dBFS input domain (a = 2 * |x|)
+  for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1, a = Math.abs(x) / SOFT_PRE; k[i] = Math.sign(x) * (a <= SOFT_KNEE ? a : SOFT_KNEE + room * Math.tanh((a - SOFT_KNEE) / room)); }
   return (softCurve = k);
 }
 function masterChain(c, dest, vol, live = false) {
   const m = c.createGain(); m.gain.value = vol;
   const comp = c.createDynamicsCompressor();
   comp.threshold.value = -14; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
-  // a soft ceiling after it: a waveshaper that passes everything under SOFT_KNEE untouched and bends what is above it towards SOFT_CEIL, so
-  // a pile-up of cues, a piece and a bed at full volume cannot clip. (A second compressor would add make-up gain of its own to everything.)
-  const lim = c.createWaveShaper(); lim.curve = softCeiling(); lim.oversample = 'none';   // no oversampling: 2x let a hard pile-up overshoot the ceiling to 1.03, with none the peak holds at SOFT_CEIL
+  // W4-P-N03 / CD-WF6-01: 0.5 pre-gain + smooth pre-scaled tanh across +6 dBFS (SOFT_CEIL = 0.85) eliminates
+  // the old |x|=1.0 slope kink (0.264 -> 0.00025). oversample stays 'none' per CD-WF6-01 because Chromium 2x
+  // decimation ringing pushed heavy 5-cue pile-ups to 0.9268 (> 0.90); 'none' holds <= 0.8500 with 0 clips.
+  const pre = c.createGain(); pre.gain.value = SOFT_PRE;
+  const lim = c.createWaveShaper(); lim.curve = softCeiling(); lim.oversample = 'none';
   // the live chain has a low-pass in front of the compressor that is wide open (20 kHz) except while the ball-save slow motion dips it (slowmoDip)
   if (live) { const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = DIP_OPEN; lp.Q.value = -3.01; m.connect(lp).connect(comp); m.lp = lp; }
   else m.connect(comp);
-  comp.connect(lim).connect(dest);
+  comp.connect(pre).connect(lim).connect(dest);
   return m;
 }
 
@@ -304,8 +306,8 @@ function synth(name, v, t, o) {
     case 'spa': [659, 784, 988].forEach((f, k) => tone(f, t + k * 0.09, 0.2, 'triangle', 0.28, 0, sfxBus, 1)); break;
     // 143 F Boil (W4-S4-01): Tier-1 steam roar + dry sub punch + rising harmonic shimmer
     case 'boil': thunk(t, 72, 0.44); tone(65, t, 0.45, 'sine', 0.28, -22, sfxBus, 0); sweep(t, 1.0, 900, 4200, 0.32, 1.1, sfxBus, 1, { a: 0.18 }); noise(t, 1.1, 0.17, 1800, 'highpass', 0.7, sfxBus, 1, { a: 0.18 }); for (let k = 0; k < 12; k++) tone(380 + k * 95 + Math.random() * 140, t + k * 0.055, 0.12, 'sine', 0.14, 220, sfxBus, 1); break;
-    // Bathhouse Row complete: a slow peal of four bells over a low thump
-    case 'complete': thunk(t, 100, 0.44 * CEREMONY); [523, 659, 784, 1047].forEach((f, k) => bell(t + k * 0.16, f, 1, 0.26)); break;
+    // Bathhouse Row complete: a slow peal of four bright bells over a light low thump (distinct from modeWon in colour and ring length)
+    case 'complete': thunk(t, 100, 0.24 * CEREMONY); [523, 659, 784, 1047].forEach((f, k) => bell(t + k * 0.17, f, 1.35, 0.24)); break;
     // a mode won: three quick notes and a held chord, da-da-da-DAAH
     case 'modeWon': [523, 659, 784].forEach((f, k) => tone(f, t + k * 0.08, 0.14, 'square', 0.07 * CEREMONY, 0, sfxBus, 1, { lp: 3400 })); [1047, 784, 659].forEach((f) => tone(f, t + 0.28, 0.7, 'triangle', 0.11 * CEREMONY, 0, sfxBus, 1, { a: 0.015, d: 0.1, s: 0.72, r: 0.28 })); tone(2094, t + 0.28, 0.5, 'sine', 0.04 * CEREMONY, 0, sfxBus, 1); thunk(t + 0.28, 100, 0.2 * CEREMONY); break;
     case 'modeStart': [392, 523, 659, 784].forEach((f, k) => tone(f, t + k * 0.12, 0.3, 'sawtooth', 0.07, 0, sfxBus, 1, { a: 0.012, d: 0.06, s: 0.7, r: 0.12, lp: 3000 })); thunk(t, 60, 0.3); break;
@@ -340,7 +342,7 @@ function synth(name, v, t, o) {
     // the ball saved (the Shoot Again lamp): a short two-note ready call
     case 'shootAgain': tone(784, t, 0.1, 'triangle', 0.2, 0, sfxBus, 1); tone(1047, t + 0.1, 0.28, 'triangle', 0.22, 0, sfxBus, 1); tone(2093, t + 0.1, 0.2, 'sine', 0.05, 0, sfxBus, 1); break;
     case 'combo': { const r = LADDER_RATIO((o.n || 1) - 1); tone(659 * r * J(50), t, 0.1, 'square', 0.21); tone(988 * r * J(50), t + 0.07, 0.15, 'square', 0.21); break; }   // each link of the chain a step higher (S5-15)
-    case 'bonus': for (let k = 0; k < 10; k++) tone(440 + k * 44, t + k * 0.12, 0.06, 'square', 0.06, 0, sfxBus, 0, { a: 0.005, lp: 3600 }); break;
+    case 'bonus': for (let k = 0; k < 10; k++) tone(440 + k * 44, t + k * 0.12, 0.06, 'square', 0.055, 0, sfxBus, 0, { a: 0.005, lp: 3600 }); break;
     // tilted NO BONUS power-down groan (W4-S4-01: replaces ascending bonus arpeggio on rules.js tilted drain)
     case 'noBonus': thunk(t, 78, 0.31); tone(185, t, 0.65, 'sawtooth', 0.26, -125, sfxBus, 0, { a: 0.006, d: 0.12, s: 0.65, r: 0.22, lp: 1800 }); tone(92, t + 0.04, 0.7, 'triangle', 0.19, -50); break;
     // the end-of-ball count (S5-16): a tick for each part of the bonus as the display shows it, climbing the ladder, and a hit for the multiplier (o.n is the step, or the multiplier)

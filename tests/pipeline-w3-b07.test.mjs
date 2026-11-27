@@ -235,4 +235,57 @@ export const tests = [
       t.expect(res.noBonus >= 0.22 && res.noBonus <= 0.34, `noBonus audible in hazard range: ${res.noBonus}`);
     },
   },
+  // ---------------------------------------------------------------------------------------------- W4-P-N03
+  {
+    name: 'W4-P-N03 masterChain inserts 0.5 pre-gain ahead of smooth +6 dBFS tanh WaveShaper with zero |x|=1 slope kink and CD-WF6-01 SOFT_CEIL <= 0.85',
+    node: true,
+    async run(t) {
+      const { Ctx, nodes } = makeGraphSpy();
+      globalThis.window = { AudioContext: Ctx };
+      try {
+        unlock();
+        const comp = nodes.find((n) => n.kind === 'comp');
+        const shaper = nodes.find((n) => n.kind === 'shaper');
+        t.expect(!!comp && !!shaper, 'masterChain constructs compressor and waveshaper');
+        const pre = comp.outs[0];
+        t.expect(pre && pre.kind === 'gain' && pre.gain.value === 0.5, '0.5 pre-gain sits between compressor and waveshaper');
+        t.expect(pre.outs.includes(shaper), '0.5 pre-gain feeds waveshaper');
+        t.equal(shaper.oversample, 'none', 'CD-WF6-01: oversample stays none when 2x decimation ringing pushes heavy pile-ups over 0.90');
+        const k = shaper.curve;
+        t.expect(k && k.length === 2049, '2049-sample soft ceiling curve present');
+        // Linear unity below knee (s = 0.4 -> x = 0.2 -> index ~1229)
+        const idx04 = Math.round(((0.2 + 1) / 2) * (k.length - 1));
+        t.expect(Math.abs(k[idx04] - 0.4) < 0.002, 'below-knee input 0.4 maps with unity gain: ' + k[idx04].toFixed(4));
+        // Smooth across |s| = 1.0 (x = 0.5, index 1536): no flat hard-clamp kink at s = 1.0
+        const idx10 = Math.round(((0.5 + 1) / 2) * (k.length - 1));
+        const idx15 = Math.round(((0.75 + 1) / 2) * (k.length - 1));
+        t.expect(k[idx15] > k[idx10] + 0.01, `smooth headroom above |s|=1.0: s=1.0 -> ${k[idx10].toFixed(4)}, s=1.5 -> ${k[idx15].toFixed(4)}`);
+        // CD-WF6-01 ceiling <= 0.85 and essentially zero derivative at +6 dBFS edge (no kink)
+        const maxVal = k[k.length - 1];
+        const dx = 2 / (k.length - 1);
+        const edgeSlope = (k[k.length - 1] - k[k.length - 2]) / (dx * 2);
+        t.expect(maxVal <= 0.85 && maxVal >= 0.82, `CD-WF6-01 SOFT_CEIL <= 0.85: edge ${maxVal.toFixed(5)}`);
+        t.expect(edgeSlope < 0.01, `smooth asymptotic slope at +6 dBFS edge (< 0.01, got ${edgeSlope.toFixed(5)})`);
+      } finally {
+        stopMusic();
+        audio.ctx = null;
+        audio.hold = false;
+        delete globalThis.window;
+      }
+    },
+  },
+  {
+    name: 'W4-P-N03 default-volume wizard+valley climax stays < 0.75 and full-volume 4-cue pile-up stays <= 0.850 with 0 clipped samples (CD-WF6-01)',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.page.waitForFunction(() => window.__game && window.__game.cueRender, null, { timeout: 60000 });
+      const wizDefault = await t.page.evaluate(() => window.__game.cueRender('wizard', { v: 1, seconds: 5, vol: 0.8, under: 'wizard' }));
+      const pileDefault = await t.page.evaluate(() => window.__game.cueRender('wizard', { v: 1, seconds: 5, vol: 0.8, under: 'wizard', with: ['bumper', 'sling', 'jackpot'] }));
+      const pileFull = await t.page.evaluate(() => window.__game.cueRender('wizard', { v: 1, seconds: 5, vol: 1.0, under: 'wizard', with: ['bumper', 'sling', 'jackpot'] }));
+      t.log(`W4-P-N03 peaks: wizDefault=${wizDefault.peak}, pileDefault=${pileDefault.peak}, pileFull=${pileFull.peak}`);
+      t.expect(wizDefault.peak < 0.75, `default-volume wizard+valley stays inside < 0.75 band: ${wizDefault.peak}`);
+      t.expect(pileDefault.peak < 0.85, `default-volume 4-cue pile-up avoids old 0.8503 hard clamp: ${pileDefault.peak}`);
+      t.expect(pileFull.peak <= 0.851 && pileFull.peak < 1.0, `CD-WF6-01: full-volume 4-cue pile-up stays <= 0.851 with 0 clips: ${pileFull.peak}`);
+    },
+  },
 ];
