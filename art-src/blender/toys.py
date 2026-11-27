@@ -75,7 +75,7 @@ M = {  # name: (hex, metallic, roughness, coat, emission, alpha)
     'tower_steel': ('#BFC4C9', 0.7, 0.35), 'deck_white': ('#EEF0EE', 0, 0.5), 'deck_floor': ('#6E7378', 0, 0.8),
     'concrete': ('#A9A49A', 0, 0.85), 'roof_dark': ('#4A4F55', 0, 0.6),
     'vapors_stone': ('#D9CBB0', 0, 0.8), 'vapors_stone_dark': ('#B5A385', 0, 0.82), 'hedge': ('#3F5E34', 0, 0.9), 'terrazzo': ('#D8D0C2', 0, 0.4), 'canopy_white': ('#F4F2EC', 0, 0.45), 'sign_body': ('#24434F', 0.2, 0.45),
-    'sign_panel': ('#F2EEE4', 0, 0.4), 'starburst_gold': ('#D9B44A', 1, 0.3),
+    'sign_panel': ('#FFFFFF', 0, 0.4), 'starburst_gold': ('#D9B44A', 1, 0.3),   # W3-S3-16: the marquee's panel white under its picture (was #F2EEE4)
     'neon_turquoise': ('#40E0D0', 0, 0.3, 0, 1.0), 'neon_coral': ('#FF6F61', 0, 0.3, 0, 1.0),
     # W3-S3-16: the toys' finish as the game draws it (view3d.js set these at runtime before): the bumper's spring-water teal body (the
     # cold colour of its thermal(), which colours it in play), its white cap under the cap's picture, its base's sheen

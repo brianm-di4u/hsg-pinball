@@ -43,6 +43,7 @@ const AUTHORED = {
   'spinner chrome': { color: 'e6e8ea', roughness: 0.5, metalness: 1 },
   'flipper flipper_body': { color: 'ffffff', roughness: 0.36, metalness: 0 },
   'flipper chrome': { color: 'e6e8ea', roughness: 0.12, metalness: 1 },
+  'vapors sign_panel': { color: 'ffffff', roughness: 0.4, metalness: 0 },
 };
 const FACTORS = ['color', 'opacity', 'transparent', 'roughness', 'metalness'];   // a GLB carries these: TOY_FINISH may not set them for an authored part
 
@@ -92,6 +93,7 @@ export const tests = [
       t.expect(!/name === '\w+'\)? ?\{? ?(n\.material|m)\.(color|roughness|metalness|opacity|envMapIntensity) ?=/.test(src) && !/n\.material\.(roughness|envMapIntensity) =/.test(src), 'no material is finished by name outside the table (each bumper\'s own cap emblem and the right bat\'s turned lettering stay where those toys are placed)');
       t.expect(!/material\.name === 'chrome'\) \{ n\.material\.roughness/.test(src) && !/m\.roughness = 0\.45/.test(src), 'the bumpers\' and the spinner\'s chrome are not fixed up after they are placed');
       t.expect(Object.keys(TOY_FINISH).length <= 16, 'one short table: ' + Object.keys(TOY_FINISH).length + ' rows');
+      for (const [k, row] of Object.entries(TOY_FINISH)) t.expect(FACTORS.every((q) => !(q in row)), `${k}: no colour, opacity, metal or roughness: toys.py authors them (${Object.keys(row)})`);
     },
   },
   {

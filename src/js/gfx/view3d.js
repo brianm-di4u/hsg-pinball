@@ -86,7 +86,7 @@ export const TOY_FINISH = {
   bumper_body: { emissive: '#3fe0c5', emissiveIntensity: 0.35 },   // toys.py's translucent spring-water teal, lit from inside
   bumper_cap: { map: 'cap', envMapIntensity: 0.3 },
   bumper_base: { envMapIntensity: 0.2 },
-  sign_panel: { map: 'sign', emissiveMap: 'sign', emissive: '#ffffff', emissiveIntensity: 0.85, glow: 1, color: '#ffffff' },
+  sign_panel: { map: 'sign', emissiveMap: 'sign', emissive: '#ffffff', emissiveIntensity: 0.85, glow: 1 },
   spinner_plate: { map: 'spinner', envMapIntensity: 0.2 },
   flipper_body: { map: 'flipper' },
   chrome: { envMapIntensity: 0.45 },   // toys.py's chrome is metal 1 (glTF's default), roughness 0.12
