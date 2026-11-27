@@ -377,11 +377,12 @@ export function createScreens(root, app) {
         inp.addEventListener('change', () => syncRange(inp));
       });
       const hint = root.querySelector('#s-keys-hint');
-      const showKeys = () => root.querySelectorAll('.keybtn').forEach((b) => { b.textContent = keyList(b.dataset.act); b.setAttribute('aria-label', ACTION_NAME[b.dataset.act] + ': ' + keyList(b.dataset.act) + '. Press to choose another key.'); });
+      const showKeys = () => root.querySelectorAll('.keybtn').forEach((b) => { b.classList.remove('listening'); b.textContent = keyList(b.dataset.act); b.setAttribute('aria-label', ACTION_NAME[b.dataset.act] + ': ' + keyList(b.dataset.act) + '. Press to choose another key.'); });
       root.querySelectorAll('.keybtn').forEach((btn) => btn.addEventListener('click', () => {
         app.sfx('ui');
         if (unbind) unbind();
         const a = btn.dataset.act;
+        btn.classList.add('listening');
         btn.textContent = 'Press a key'; hint.textContent = 'Press the key for ' + ACTION_NAME[a].toLowerCase() + '. Esc cancels.';
         const fn = (e) => {
           if (e.repeat || e.code === 'Tab') { if (e.code === 'Tab') unbind(); return; }
@@ -459,8 +460,8 @@ export function createScreens(root, app) {
         <h2 id="h-h">How to play</h2>
         <p class="goal-line"><b>Goal.</b> ${GOAL_LINE}</p>
         <div class="help-tabs" role="tablist" aria-label="Help sections">
-          <button type="button" role="tab" id="ht-a" class="btn sm primary" data-tab="a" aria-selected="true" aria-controls="hp-a">Controls</button>
-          <button type="button" role="tab" id="ht-b" class="btn sm" data-tab="b" aria-selected="false" aria-controls="hp-b" tabindex="-1">Table and modes</button>
+          <button type="button" role="tab" id="ht-a" class="btn sm tab active" data-tab="a" aria-selected="true" aria-controls="hp-a">Controls</button>
+          <button type="button" role="tab" id="ht-b" class="btn sm tab" data-tab="b" aria-selected="false" aria-controls="hp-b" tabindex="-1">Table and modes</button>
         </div>
         <div class="cols help-cols" tabindex="0" role="region" aria-label="How to play">
           <div class="hp hp-a" id="hp-a"${tabbed ? ' role="tabpanel" aria-labelledby="ht-a"' : ''}>
@@ -531,7 +532,7 @@ export function createScreens(root, app) {
       if (kbWrap) kbWrap.addEventListener('toggle', fits);
       const showTab = (id, focus = false) => {
         sec.dataset.tab = id;
-        for (const b of tabs) { const on = b.dataset.tab === id; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; b.classList.toggle('primary', on); if (on && focus) b.focus(); }
+        for (const b of tabs) { const on = b.dataset.tab === id; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; b.classList.toggle('active', on); if (on && focus) b.focus(); }
         if (id === 'c') tabs[0].tabIndex = 0;   // About has no tab of its own: the first tab stays reachable by keyboard
         aboutBtn.setAttribute('aria-expanded', String(id === 'c'));
         body.scrollTop = 0; fits();
@@ -554,8 +555,8 @@ export function createScreens(root, app) {
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="hs-h">
         <h2 id="hs-h">High scores</h2>
         ${back === 'over' ? didLine(did) : ''}
-        <div class="pair seg" role="group" aria-label="Length of game">${[3, 5].map((n) => `<button type="button" class="btn sm${n === curBalls ? ' primary' : ''}" data-balls="${n}" aria-pressed="${n === curBalls}">${n}-ball games</button>`).join('')}</div>
-        <div class="seg seg3" role="group" aria-label="Table difficulty">${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm${k === curDiff ? ' primary' : ''}" data-diff="${k}" aria-pressed="${k === curDiff}">${name}</button>`).join('')}</div>
+        <div class="pair seg" role="group" aria-label="Length of game">${[3, 5].map((n) => `<button type="button" class="btn sm tab${n === curBalls ? ' active' : ''}" data-balls="${n}" aria-pressed="${n === curBalls}">${n}-ball games</button>`).join('')}</div>
+        <div class="seg seg3" role="group" aria-label="Table difficulty">${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm tab${k === curDiff ? ' active' : ''}" data-diff="${k}" aria-pressed="${k === curDiff}">${name}</button>`).join('')}</div>
         <table class="scores" aria-label="High scores"><thead class="sr-only"><tr><th scope="col">Rank</th><th scope="col">Initials</th><th scope="col">Score</th></tr></thead><tbody></tbody></table>
         <div class="menu">${back === 'over' ? `<div class="pair"><button type="button" id="b-again" class="btn primary" autofocus>${againLabel}</button><button type="button" id="b-back" class="btn">Title</button></div>` : '<button type="button" id="b-back" class="btn primary" autofocus>Back</button>'}</div>
       </section>`);
@@ -565,8 +566,8 @@ export function createScreens(root, app) {
       const paint = () => {
         const hl = curBalls === balls && curDiff === diff ? highlight : -1;
         tbody.innerHTML = app.scores(curBalls, curDiff).map((r, i) => `<tr class="${i === hl ? 'hl' : ''}"><td>${i + 1}</td><td>${esc(r.initials)}</td><td class="num">${fmt(r.score)}</td></tr>`).join('');
-        for (const b of ballBtns) { const on = +b.dataset.balls === curBalls; b.classList.toggle('primary', on); b.setAttribute('aria-pressed', String(on)); }
-        for (const b of diffBtns) { const on = b.dataset.diff === curDiff; b.classList.toggle('primary', on); b.setAttribute('aria-pressed', String(on)); }
+        for (const b of ballBtns) { const on = +b.dataset.balls === curBalls; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); }
+        for (const b of diffBtns) { const on = b.dataset.diff === curDiff; b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); }
       };
       paint();
       for (const b of ballBtns) b.addEventListener('click', () => { app.sfx('ui'); curBalls = +b.dataset.balls; paint(); });
@@ -592,9 +593,9 @@ export function createScreens(root, app) {
       el(`<section class="screen dialog wide records-screen"${portrait ? ' data-tab="a"' : ''} role="dialog" aria-modal="true" aria-labelledby="r-h">
         <h2 id="r-h">Records</h2>
         ${portrait ? `<div class="rec-tabs" role="tablist" aria-label="Records sections">
-          <button type="button" role="tab" id="rt-a" class="btn sm primary" data-tab="a" aria-selected="true" aria-controls="rp-a">Overview</button>
-          <button type="button" role="tab" id="rt-b" class="btn sm" data-tab="b" aria-selected="false" aria-controls="rp-b" tabindex="-1">Goals</button>
-          <button type="button" role="tab" id="rt-c" class="btn sm" data-tab="c" aria-selected="false" aria-controls="rp-c" tabindex="-1">Scrapbook</button>
+          <button type="button" role="tab" id="rt-a" class="btn sm tab active" data-tab="a" aria-selected="true" aria-controls="rp-a">Overview</button>
+          <button type="button" role="tab" id="rt-b" class="btn sm tab" data-tab="b" aria-selected="false" aria-controls="rp-b" tabindex="-1">Goals</button>
+          <button type="button" role="tab" id="rt-c" class="btn sm tab" data-tab="c" aria-selected="false" aria-controls="rp-c" tabindex="-1">Scrapbook</button>
         </div>` : ''}
         <div class="cols" tabindex="0" role="region" aria-label="Records">
           <div>
@@ -638,7 +639,7 @@ export function createScreens(root, app) {
         const tabs = [...root.querySelectorAll('.rec-tabs [role=tab]')];
         const showTab = (id, focus = false) => {
           sec.dataset.tab = id;
-          for (const b of tabs) { const active = b.dataset.tab === id; b.setAttribute('aria-selected', String(active)); b.tabIndex = active ? 0 : -1; b.classList.toggle('primary', active); if (active && focus) b.focus(); }
+          for (const b of tabs) { const active = b.dataset.tab === id; b.setAttribute('aria-selected', String(active)); b.tabIndex = active ? 0 : -1; b.classList.toggle('active', active); if (active && focus) b.focus(); }
           body.scrollTop = 0; fits();
         };
         for (const b of tabs) b.addEventListener('click', () => { app.sfx('ui'); showTab(b.dataset.tab); });
