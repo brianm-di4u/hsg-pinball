@@ -647,6 +647,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   }
   // shooter lane floor and apron
   // apron: enamelled steel with gold deco trim, two instruction cards and a dark drain notch between the flippers
+  const apronCards = [];
   const apronTex = (() => {
     const c = document.createElement('canvas'); c.width = 1024; c.height = 144;
     const g = c.getContext('2d'), k = 1024 / 462;
@@ -658,16 +659,23 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const nx0 = (196 - 13.5) * k, nx1 = (290 - 13.5) * k;
     g.fillStyle = '#050409'; g.beginPath(); g.moveTo(nx0, 0); g.lineTo(nx1, 0); g.lineTo(nx1 - 30, 90); g.lineTo(nx0 + 30, 90); g.closePath(); g.fill();
     g.strokeStyle = '#d4af37'; g.lineWidth = 3; g.stroke();
-    // instruction cards
-    const card = (x, w, lines) => {
+    // instruction cards (W6-S2-03): on touch screens the right apron sits under #b-launch, so keep THE VAPORS / STARTS MODES
+    // on the unobstructed left apron; on desktop upgrade the redundant left card to live rules (OQ-WF7-W2-01 + W1-S4-01)
+    const card = (side, x, w, lines) => {
       g.fillStyle = '#efe4c8'; g.fillRect(x, 30, w, 84); g.strokeStyle = '#7a5a20'; g.lineWidth = 2; g.strokeRect(x + 4, 34, w - 8, 76);
       g.fillStyle = '#2a1a10'; g.textAlign = 'center';
-      lines.forEach(([t, f], i) => { g.font = f; g.fillText(t, x + w / 2, 66 + i * 30); });
+      lines.forEach(([t, f], i) => { g.font = f; g.fillText(t, x + w / 2, 66 + i * 30, w - 20); });
+      apronCards.push({ side, lines: lines.map(([t]) => t) });
     };
-    const apronHead = `700 30px ${DISPLAY}`, apronSub = `700 22px ${SANS_FONT}`;
+    const apronHead = `700 24px ${DISPLAY}`, apronSub = `700 19px ${SANS_FONT}`;
     decals.font.used.apron = apronHead; decals.font.used.apronSub = apronSub;
-    if (!matchMedia('(pointer: coarse)').matches) card(40, 300, [['SPA CITY', apronHead], ['PINBALL', apronSub]]);
-    if (!matchMedia('(pointer: coarse)').matches) card(684, 300, [['THE VAPORS', `700 26px ${DISPLAY}`], ['STARTS MODES', `700 19px ${SANS_FONT}`]]);
+    const vaporsCard = [['THE VAPORS', `700 26px ${DISPLAY}`], ['STARTS MODES', apronSub]];
+    if (matchMedia('(pointer: coarse)').matches) {
+      card('L', 40, 300, vaporsCard);
+    } else {
+      card('L', 40, 300, [['RAMP LIGHTS LOCK', apronHead], ['143°F = 2X BOIL', apronSub]]);
+      card('R', 684, 300, vaporsCard);
+    }
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
   })();
   M.apron.map = apronTex; M.apron.color.set('#ffffff'); M.apron.metalness = 0.35; M.apron.roughness = 0.42;
@@ -1440,6 +1448,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       plunger: (() => { scene.updateMatrixWorld(); const y = (o) => { const b = new THREE.Box3().setFromObject(o); return [+(oz - b.max.z).toFixed(2), +(oz - b.min.z).toFixed(2)]; }; return { rod: y(plungerRod), spring: y(plungerSpring), tip: y(plungerTip), plate: y(plungerPlate), squeeze: +plungerSpring.scale.y.toFixed(2) }; })(),
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
       fonts: { ready: fontsReady, loaded: decals.font.loaded, used: { ...decals.font.used } },
+      apron: { cards: apronCards.map((c) => ({ side: c.side, lines: [...c.lines] })), leftCream: apronTex.image.getContext('2d').getImageData(190, 40, 1, 1).data[0] > 200, rightCream: apronTex.image.getContext('2d').getImageData(834, 40, 1, 1).data[0] > 200 },
       flash: { lights: flashers.filter((l) => l.intensity > 0).map((l) => [+(l.position.x + ox).toFixed(1), +(oz - l.position.z).toFixed(1), Math.round(l.intensity)]), glow: glowSprite.visible ? [+(glowSprite.position.x + ox).toFixed(1), +(oz - glowSprite.position.z).toFixed(1), +glowSprite.material.opacity.toFixed(2)] : null } }; },
     /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, the lowest point of it, and its flare on the floor (mm up, opacity). */
     bumperInfo() { scene.updateMatrixWorld(); const capAt = '#' + Array.from(decals.cap.image.getContext('2d').getImageData(60, 128, 1, 1).data.slice(0, 3), (v) => v.toString(16).padStart(2, '0')).join(''); return bumperObjs.map((b) => ({ emblem: b.emblem, capOwn: !!b.cap && b.cap.map === decals.caps[CAP_EMBLEMS.indexOf(b.emblem)] && bumperObjs.filter((q) => q.cap === b.cap).length === 1, capFont: decals.font.used.cap, capFontLoaded: decals.font.loaded, body: b.body.length ? '#' + b.body[0].emissive.getHexString() : null, cap: capAt, capStep: capShown, toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y, flare: [+b.ring.position.y.toFixed(2), +b.ring.material.opacity.toFixed(3)] })); },

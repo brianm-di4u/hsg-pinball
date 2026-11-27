@@ -1,4 +1,4 @@
-// Pipeline wave 3, batch W3-B19: WF-6 agency_discovery (W6-S2-02 mid-game Records tally merge).
+// Pipeline wave 3, batch W3-B19: WF-6 agency_discovery (W6-S2-02 mid-game Records tally merge; W6-S2-03 apron instruction cards).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -88,6 +88,40 @@ export const tests = [
       await t.waitFrames(2);
       t.equal((await t.game('progress')).stats.score, finalScore, 'returning to Title drops abandoned live tally');
       t.expect(/Rank: Towel Runner/.test(await t.page.textContent('#t-rank')), 'Title #t-rank shows saved Towel Runner (not abandoned Bath Attendant)');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W6-S2-03
+  {
+    name: 'W6-S2-03 touch apron retains THE VAPORS / STARTS MODES on the unobstructed left card while desktop upgrades the left card to RAMP LIGHTS LOCK / 143°F = 2X BOIL alongside THE VAPORS on the right',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t, '2026-11-14');
+      await t.game('applySettings', { tipsSeen: true });
+      await t.game('newGame', { balls: 3, seed: 7 });
+      await t.game('pause');
+      await t.game('step', 10);
+
+      const s = await t.state();
+      t.equal(s.view, '3d', '3D view active under GPU harness');
+      const hw = await t.game('hardwareInfo');
+      t.expect(!!hw && !!hw.apron, 'hardwareInfo() exposes apron card diagnostics');
+
+      if (t.viewport === 'desktop') {
+        t.equal(hw.apron.cards, [
+          { side: 'L', lines: ['RAMP LIGHTS LOCK', '143°F = 2X BOIL'] },
+          { side: 'R', lines: ['THE VAPORS', 'STARTS MODES'] },
+        ], 'desktop apron upgrades left card to live lock/boil rules and keeps THE VAPORS / STARTS MODES on right');
+        t.equal([hw.apron.leftCream, hw.apron.rightCream], [true, true], 'desktop apron paints both left and right instruction cards');
+      } else {
+        t.equal(hw.apron.cards, [
+          { side: 'L', lines: ['THE VAPORS', 'STARTS MODES'] },
+        ], 'touch apron retains THE VAPORS / STARTS MODES on the unobstructed left card (clear of right #b-launch)');
+        t.equal([hw.apron.leftCream, hw.apron.rightCream], [true, false], 'touch apron paints left card only and leaves right apron clear under #b-launch');
+      }
+
+      // Full play camera shot for visual inspection
+      await t.waitFrames(3);
+      await shot(t, 'w6-s2-03-apron-play');
     },
   },
 ];
