@@ -144,15 +144,15 @@ export function createScreens(root, app) {
     return `<button type="button" id="b-modal-mute" class="btn icon modal-mute${muted ? ' muted' : ''}" aria-label="${muted ? 'Sound is off: turn it back on' : 'Mute all sound'}" aria-pressed="${muted}" title="Mute (M)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3z" fill="currentColor"/><path class="waves" d="M15.5 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="slash" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>`;
   };
   const bindModalMute = () => { const mb = root.querySelector('#b-modal-mute'); if (mb) mb.addEventListener('click', () => { app.toggleMute(); }); };
-  // a destructive button (W5-S5-05): first tap arms with coral warning styling and an explicit #live announcement;
-  // stays armed for >=6 s (6.5 s) or until blur, Escape, or screen close; second tap confirms.
+  // a destructive button (W5-S5-05 / W5-P-N04): first tap arms with coral warning styling and an explicit #live announcement;
+  // stays armed for >=6 s (6.5 s) or until blur, Escape, or screen close (pausing countdown while tab is hidden); second tap confirms.
   const CONFIRM_MS = 6500;
   const confirmOn = (sel, fn, doneCue = 'ui', prompt = 'Tap again to confirm') => {
     const n = root.querySelector(sel); if (!n) return;
-    const label = n.textContent; let timer = 0, armed = false;
+    const label = n.textContent; let timer = 0, armed = false, armedEnd = 0, remaining = 0;
     const disarm = (say = false) => {
       if (!armed) return;
-      clearTimeout(timer); timer = 0; armed = false;
+      clearTimeout(timer); timer = 0; armed = false; armedEnd = 0; remaining = 0;
       n.textContent = label;
       n.classList.remove('armed');
       if (say && app.announce) app.announce('Cancelled', 'flush');
@@ -162,9 +162,19 @@ export function createScreens(root, app) {
       e.preventDefault(); e.stopImmediatePropagation();
       disarm(true);
     };
+    const onVis = () => {
+      if (!armed) return;
+      if (document.hidden) {
+        if (timer) { remaining = Math.max(50, armedEnd - performance.now()); clearTimeout(timer); timer = 0; }
+      } else if (!timer && remaining > 0) {
+        armedEnd = performance.now() + remaining;
+        timer = setTimeout(() => disarm(false), remaining);
+      }
+    };
     window.addEventListener('keydown', onEsc, true);
+    document.addEventListener('visibilitychange', onVis);
     n.addEventListener('blur', () => disarm(false));
-    onClean(() => { clearTimeout(timer); timer = 0; armed = false; window.removeEventListener('keydown', onEsc, true); });
+    onClean(() => { clearTimeout(timer); timer = 0; armed = false; window.removeEventListener('keydown', onEsc, true); document.removeEventListener('visibilitychange', onVis); });
     n.addEventListener('click', () => {
       app.sfx(armed ? doneCue : 'ui');
       if (armed) { disarm(false); fn(); return; }
@@ -172,6 +182,8 @@ export function createScreens(root, app) {
       n.textContent = prompt;
       n.classList.add('armed');
       if (app.announce) app.announce(prompt, 'flush');
+      remaining = CONFIRM_MS;
+      armedEnd = performance.now() + CONFIRM_MS;
       timer = setTimeout(() => disarm(false), CONFIRM_MS);
     });
   };

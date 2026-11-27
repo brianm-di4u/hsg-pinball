@@ -95,7 +95,11 @@ export class DMD {
   /** How long a callout must stay up for each line that scrolls (see drawCallout and scrollLine) to make one full pass. */
   scrollMs(c) {
     const a = c.anim, kind = typeof a === 'string' ? a : a && a.kind;
-    if (!c.sub || kind === 'reels' || kind === 'derby' || ((kind === 'mode' || kind === 'multiball' || kind === 'wizard') && this.art[a.id || kind])) return 0;
+    if (!c.sub || kind === 'reels' || kind === 'derby') return 0;
+    if ((kind === 'mode' || kind === 'multiball' || kind === 'wizard') && this.art[a.id || kind]) {
+      const w = textWidth(c.sub);
+      return w > DW - 44 ? 500 + 30 * (w + 30) : 0;
+    }
     const title = c.text || '', sub = DMD.wrap(c.sub, 21).join(' ');
     let w = textWidth(sub) > DW - 2 ? textWidth(sub) : 0;
     if (textWidth(title, 2) > DW - 4 && textWidth(title) > DW - 2) w = Math.max(w, textWidth(title));
@@ -181,7 +185,7 @@ export class DMD {
     const w = textWidth(s);
     if (w <= DW - 2) return this.center(s, y, 1, 2);
     const off = Math.max(0, (age - 400) / 28) % (w + 40);
-    this.text(s, Math.round(DW - 8 - off + 8), y, 1, 2);
+    this.text(s, Math.round(2 - off), y, 1, 2);
   }
   reels(c, age) {
     const sym = { CHERRY: (x, y) => { this.rect(x + 2, y + 6, 4, 4, 3, true); this.rect(x + 8, y + 7, 4, 4, 3, true); this.px(x + 5, y + 3); this.px(x + 7, y + 2); this.px(x + 9, y + 4); },

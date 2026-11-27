@@ -46,8 +46,10 @@ let beat = [];   // the high-score table of the game being played, best first: t
 let demo = true, bot = null, paused = false, acc = 0, lastNow = performance.now(), timeScale = 1, slowLeft = 0;
 const SLOW_EASE = 0.18;   // final 180 ms ease-out back to 1.0x visual relief (W4-S2-03)
 let renderClock = null, clockBase = 0, pausedAt = null, view = null, view2d = null, view3d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0, overShow = null, overReadyAt = 0;
+const uiFrozen = () => paused || (!demo && !!screens.current);
 const freezeClock = () => { if (pausedAt == null) pausedAt = performance.now(); };
 const unfreezeClock = () => { if (pausedAt != null) { clockBase += performance.now() - pausedAt; pausedAt = null; } };
+const syncClockFreeze = () => { if (uiFrozen()) freezeClock(); else unfreezeClock(); };
 function resetVisualState() {
   timeScale = 1; slowLeft = 0; acc = 0;
   effects.length = 0; prev.clear();
@@ -538,7 +540,7 @@ function noteFact(text) {
   const list = (app.stats.facts ||= []);
   if (!list.includes(k)) { list.push(k); saveStats(app.stats); }
 }
-function now() { return renderClock != null ? renderClock : ((paused && pausedAt != null ? pausedAt : performance.now()) - clockBase) / 1000; }
+function now() { return renderClock != null ? renderClock : ((uiFrozen() && pausedAt != null ? pausedAt : performance.now()) - clockBase) / 1000; }
 
 function routeCues() {
   for (const c of G.cues) {
@@ -589,26 +591,31 @@ function mixState() {
 // table (the bonus count, a ball waiting in the shooter lane, game over) and no dialog open (a toast a dialog interrupts shows again after
 // it). On a phone in portrait it is a line under the display, or under the first-game tip while one shows. The game-over card lists the
 // game's goals, so a toast still waiting then is dropped. On a desktop and a phone in landscape the toast lives in the side column, off the table (dockToast).
-const toastQ = []; let toastTimer = 0, toastNow = null;
+const TOAST_SEC = 3.4;
+const toastQ = []; let toastLeft = 0, toastNow = null;
 const toastEl = $('#toast');
 const ballOver = () => demo || G.scene !== 'game' || G.w.balls.every((b) => b.x > 480 && b.y < 150);
-const toastHeld = () => !!screens.current || !ballOver();
+const toastHeld = () => paused || !!screens.current || !ballOver();
 function pumpToast() {
-  clearTimeout(toastTimer); toastTimer = 0; toastNow = null;
+  toastLeft = 0; toastNow = null;
   if (!toastQ.length || toastHeld()) { toastEl.hidden = true; return; }   // toastFrame shows it once nothing holds it
   const id = toastNow = toastQ.shift(), g = goalById(id);
   toastEl.innerHTML = '<b>Goal reached</b><span></span>'; toastEl.lastChild.textContent = g.name; toastEl.hidden = false;
   sfx('achieve'); announce('Goal reached: ' + g.name + '. ' + g.text);
-  toastTimer = setTimeout(pumpToast, 3400);
+  toastLeft = TOAST_SEC;
 }
-function toastFrame() {
-  if (toastNow && screens.current) { toastQ.unshift(toastNow); pumpToast(); return; }   // a dialog came over it: it waits, and shows whole again after
+function toastFrame(dt = 0) {
+  if (toastNow && (paused || screens.current)) { toastQ.unshift(toastNow); pumpToast(); return; }   // a dialog or pause came over it: it waits, and shows whole again after (W5-P-N04)
   if (!toastNow && toastQ.length && !toastHeld()) pumpToast();
   if (!toastNow) return;
+  if (!document.hidden && dt > 0) {
+    toastLeft -= dt;
+    if (toastLeft <= 0) { pumpToast(); if (!toastNow) return; }
+  }
   const top = touchChip() && !coachEl.hidden ? Math.round(coachEl.getBoundingClientRect().bottom - tableEl.getBoundingClientRect().top + 6) + 'px' : '';   // portrait: under the tip, inside #table (W5-S3-02)
   if (toastEl.style.top !== top) toastEl.style.top = top;
 }
-function dropToasts() { toastQ.length = 0; pumpToast(); }
+function dropToasts() { toastQ.length = 0; toastLeft = 0; pumpToast(); }
 // desktop & phone landscape: in the side column off the playfield; portrait: inside #table cleanly below .side (W2-S4-05, W5-S3-02)
 function dockToast() {
   const home = touchChip() ? tableEl : $('#side .info');
@@ -883,6 +890,7 @@ function frame(ts) {
   frameNo++;
   let dt = Math.min(MAX_DT, Math.max(0, (ts - lastNow) / 1000));
   lastNow = ts;
+  syncClockFreeze();
   // W5-S5-04: poll gamepad after updating lastNow so simTimeFor(ts) lands on substep 0 of this frame (zero +1-frame lag)
   input.pollPad(ts);
   const resting = demoResting(ts);
@@ -906,7 +914,7 @@ function frame(ts) {
   setCharge(G.w.plunger.pull / G.w.plunger.maxPull, running && !demo && G.scene === 'game' && G.w.plunger.holding, skillBand);
   if (frameNo % 20 === 0) mixState();
   coachFrame();
-  toastFrame();
+  toastFrame(dt);
   // a resting demo or paused game keeps its last picture: the view is drawn once when it freezes (and again after a resize/setting/view swap)
   const still = (resting || paused) && restView === view;
   if (resting || paused) restView = view; else restView = null;
@@ -927,6 +935,7 @@ function steadyRimStates(G, lamps, step) {
 }
 
 function render(alpha, still = false) {
+  syncClockFreeze();
   const t = now();
   const reduced = reducedMotion(), step = coachStep(), lampOn = lampStates(G, LAMPS, t, reduced, step);
   const rimOn = app.settings.litRim ? steadyRimStates(G, LAMPS, step) : null;
@@ -1048,7 +1057,7 @@ window.__game = {
   viewScreen(x, y, h = 0) { return view.toScreen(x, y, h); },
   viewScale(x, y) { const a = view.toScreen(x, y), b = view.toScreen(x + 100, y); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 100; },
   coach() { return { active: coach.active, armed: coach.armed, step: coach.step, stepId: coach.stepId, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen, shownIds: [...coach.shownIds] }; },
-  toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode === $('#side .info') }; },   // tests: the goal toast (W2-S4-05, W5-S3-02)
+  toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode === $('#side .info'), left: +Math.max(0, toastLeft).toFixed(3) }; },   // tests: the goal toast (W2-S4-05, W5-S3-02, W5-P-N04)
   liveState() { return { text: live.textContent, pending: liveQ.map((q) => ({ text: q.text, kind: q.kind })), active: !!liveTimer }; },   // tests: prioritized #live region state (W5-S5-05)
   timingInfo() { return { acc, timeScale: +timeScale.toFixed(4), slowLeft: +slowLeft.toFixed(4), effects: effects.length, clock: +now().toFixed(4), paused, pausedClock: pausedAt != null, visual: view3d && view3d.visualInfo ? view3d.visualInfo() : null }; },   // tests: pause freeze & timing hygiene (W4-P-N01 / W4-S2-03)
   inputInfo() { return { ...input.state(), launchHeld: launchPtr !== null }; },   // tests: multi-input state-machine hygiene (W4-S2-01)
