@@ -7,6 +7,21 @@ An original, top-down 2.5D pinball table set on Bathhouse Row in Hot Springs, Ar
 springs at the top, the eight historic bathhouses across the middle, the Mountain Tower ramp up the right, and
 Central Avenue's orbit up the left. It should look as good as the collection's best 3D work and play like a real
 table.
+
+### Target Experience (`WF-1`)
+- **Primary Target Experience — Mastery of Skill**: deliberate, physics-true flipper control (cradling, aiming,
+  skill-shot plunging, cross-table combo routing, and strategic mode + multiball/Boil stacking) where every drain
+  or miss teaches an actionable physical adjustment.
+- **Secondary Target Experience — Thrill & Sensation**: immediate 5-minute arcade spectacle powered by steaming
+  143 °F thermal springs, gilded-spa / deco-neon presentation, amber DMD ceremony, glowing inserts, and period
+  swing/jazz escalation.
+- **Explicit Anti-Goals**:
+  1. Never soften Expert tournament rules or qualify Valley of the Vapors Wizard Mode via lost modes (`CD-WF1-03`, `CD-WF1-05`).
+  2. Zero opaque RNG traps or visual-mechanical lies (no silent no-op Mystery awards, no hidden clocks, no dead flashing arrows).
+  3. Zero external network calls, online leaderboards, voiced speech call-outs (`CD-WF0-08`), Vapors mode-choice pickers (`CD-WF0-09`), real-money gambling, or gangster violence as flavor (`CD-WF0-10`).
+  4. Zero mid-ball Standard kickback re-lighting (`CD-WF0-05`, `CD-WF1-01`) and zero Riviera/tropical palm motifs in Hot Springs playfield or wizard art (`CD-WF1-07`).
+
+### Pillars
 1. **Real pinball feel.** Fast, fair, physical: flippers that cradle, catch and aim; ramps that reject weak shots.
 2. **Readable at a glance.** Top-down camera, a clear lamp language (shape and colour), everything visible on a phone.
 3. **Hot Springs, accurately.** Every shown fact comes from `research/` with hedges where sources disagree.
@@ -70,9 +85,11 @@ Ball save 10 s on Standard (20 s Easy, 0 s Expert); outlane kickbacks 1 per side
 tower levels × 10,000 + modes won × 15,000 + modes only played × 5,000 + banked wizard-round mode bonus + spins × 10) × bonus multiplier; match (last two digits, stamped in records); top-10 high scores with 3-letter initials partitioned by 3/5 balls and Easy/Standard/Expert difficulty.
 
 ### 4.5 Mystery award (the Vapors, slot-reel animation on the DMD)
-Seeded draw from: 10,000 · 25,000 · light lock · +10 °F springs · advance tower · light extra ball (rare) ·
-ball save 15 s · bonus +1×. Reel symbols are original (cherries, bells, horseshoes, a steam cloud), no real
-machine's art.
+Lit by Reserve Street, S·P·A completion, or a 3-way+ combo (`W6-S3-02`). Seeded draw from: 10,000 · 25,000 ·
+light lock · +10 °F springs · advance tower · light extra ball (rare) · ball save 15 s · bonus +1×. State-ineligible
+awards are filtered out before drawing (`W1-P-N02`): no ball save on Expert, no lock during multiball or when
+locks are maxed, no heat during active Boil, no bonus +1× at 5×, and no extra ball once the 2-EB cap is reached.
+Reel symbols are original (cherries, bells, horseshoes, a steam cloud), no real machine's art.
 
 ## 5. Hot Springs content map
 All facts from `research/town-content.md` (sources and hedges there).

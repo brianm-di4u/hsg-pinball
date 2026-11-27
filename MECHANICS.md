@@ -24,7 +24,8 @@ sim/physics.js ──events──► sim/rules.js ──callouts, lamps, scores�
 - **Input timing:** a key or touch event carries `event.timeStamp`. The loop converts it to sim time and calls
   `queueInput(w, t, fn)`; the flip lands on the exact substep. (Without this, flip timing snapped to 8 ms and
   shot angles jumped by up to 60 mm at mid-table.)
-- **Slow motion:** rules can request a time scale (ball-save rescue 0.35× for 0.5 s; never in tests unless
+- **Slow motion:** ball-save rescue requests a visual-only relief time scale (`0.35×` for `0.5 s`, easing back to
+  `1.0×` over the final `180 ms`, while physics and `autoLaunch` stay at `1.0×`, `CD-WF4-01`; never in tests unless
   asked). Reduced motion disables it.
 - **Pause** stops the accumulator. `__game.step(n)` runs n ticks while paused.
 
@@ -36,9 +37,9 @@ Units mm and s; +y up the table; gravity along the playfield `G_TABLE = 1350 mm/
 | Ball | r 13.5 mm, semi-implicit Euler, rolling damping 0.03/s, speed cap 6.5 m/s, `layer` bit (1 field, 2 ramp, 4 wire), `z` from the ramp profile |
 | Walls | capsule segments (radius = rail half-width) per kind: WALL e 0.3, RUBBER e 0.5–0.7, SLING (kicks 1.1 m/s along its normal above 160 mm/s), TARGET (switch), GATE (one-way), DROP |
 | Contact | push out along the normal; restitution on relative normal speed with falloff `e = e0 / (1 + max(0, v−600)/2600)`; contacts slower than 40 mm/s don't bounce, slower than 150 mm/s get no friction (a rolling ball keeps rolling); impacts get Coulomb friction |
-| Flippers | tapered capsule (r 13 → 6.5 mm, 82 mm long), stroke 54°, coil acceleration 2600 rad/s² to 32 rad/s, return 1500 rad/s² to 24 rad/s, end-of-stroke stop. Kinematic: ball response uses the surface velocity `ω × r` at the contact |
-| Pop bumpers | circle; any contact throws the ball out at ≥ 1.5 m/s, 60 ms refire guard |
-| Plunger | kinematic tip in the shooter lane; hold pulls back at 105 mm/s to 50 mm, release drives it up at up to 2.25 m/s |
+| Flippers | tapered capsule (r 13 → 6.5 mm, 87 mm long), stroke 54°, coil acceleration 2600 rad/s² to 32 rad/s, return 1500 rad/s² to 24 rad/s, e 0.58, f 0.14, end-of-stroke stop. Kinematic: ball response uses the surface velocity `ω × r` at the contact |
+| Pop bumpers | circle; any contact throws the ball out at ≥ 1.5 m/s, 60 ms refire guard (cooldown lives on the world so games stay isolated, `W1-RF-01`) |
+| Plunger | kinematic tip in the shooter lane; hold pulls back at 40 mm/s to 50 mm, release drives it up at up to 1.75 m/s (e 0.25) along the `SKILL_KNOTS` curve (soft A to hard S; minimum launch 0.70 always clears the lane, `CD-WF0-06`; a quick tap under 4 mm fires at 0.85) |
 | Triggers | segments the ball centre crosses: rollovers, the spinner (reports crossing speed), layer changes (`[from, to]` along the normal and back) |
 | Holes | saucers that capture a ball under a speed limit; rules kick it out (`kickOut`) |
 | Ramp | centre line with a height per point; off layer 1 the ball takes `G_RAMP·slope` along the line and its `z` |
@@ -57,23 +58,27 @@ and shot coverage (every feature reached from both flippers over inlane, drop an
 One serializable object, `game` (rules) plus `physics.snapshot(w)`:
 ```js
 {
-  scene: 'attract' | 'game' | 'over' | 'entry',
-  player: { score, ball, ballsPerGame, extraBalls, bonusX, tilted, warnings },
-  ballInPlay: { saveUntil, skillLane, startedAt, kickers: [...] },
-  features: { spa: [0,0,0], springTemp, row: [8 x 0|1], rowDone, towerLevel, fifth, locks, lockLit,
-              modesDone: [6 x bool], mode: { id, t, progress, … } | null, multiball: null | {...}, wizardLit },
-  physics: { tick, balls: [...], flippers: [...], plunger, drops },
-  rngSeed
+  scene: 'attract' | 'game' | 'bonus' | 'over',
+  player: { score, ball, ballsPerGame, extraBalls, bonusX, tilted, warnings, eb, skillShots },
+  ball: { saveUntil, skillLane, inLane, kb: { outL, outR }, mbRestart, ... },
+  features: { spa: [0,0,0], springTemp, boilUntil, row: [8 x 0|1], rowsDone, towerLevel, fifth, locks, locksLit, lockLit,
+              ebsLit, ebLit, mysteryLit, modesPlayed: [6 x 0|1], modesWon: [6 x 0|1], held, modeCarry, roundModeBonus, wizardLit },
+  mode: { id, progress, need, phase, lit, left, paused, clockPaused, data } | null,
+  mb: null | { kind, ... },
+  physics: { tick, balls: [...], flippers: [...], plunger, drops, cool },
+  seed
 }
 ```
 
-## 6. Rules engine (`rules.js`, `modes.js`)
+## 6. Rules engine (`rules.js`)
 - Consumes physics events (`roll`, `target`, `bumper`, `sling`, `spinner`, `hole`, `drain`, `flipHit`) once per
   tick, updates the state, and emits presentation cues: `{callout, dmd, lamp, sound, shake, score}`.
 - Ball lifecycle: serve to the plunger → ball save (starts when the ball leaves the lane: 10 s on Standard, 20 s on Easy,
   none on Expert; 15 s, 20 s and none after a multiball starts; it always runs its full time and is not shortened by
-  switch hits) → drain → end-of-ball bonus → next ball or game over → match → initials entry.
+  switch hits) → drain → end-of-ball bonus (skippable by a flipper press after 0.8 s) → next ball or game over → match → initials entry.
 - Skill shot: one top lane lit at plunge; landing in it within 4 s scores it.
+- Outlane kickbacks: 1 per side per ball on Standard (`CD-WF0-05`), 5 on Easy, none on Expert.
+- Modes and multiballs: active mode clocks pause while every live ball is held in a saucer or riding the Mountain Tower ramp or wireform (`W6-S3-04`); a mode drained with progress is held over for the next Vapors start (`W1-S2-06`); dropping to one ball in Arlington or Grand Soak opens a once-per-multiball 10 s Restart Multiball hurry-up (`W1-S4-07`); Valley of the Vapors timeout enters a single-ball cooldown before advancing to Round 2+ (`W1-P-N01`).
 - Tilt: each nudge adds to a bob value that decays 0.9/s on Standard (1.6/s on Easy, 0.8/s on Expert); above 2.0 a
   warning (2 warnings on Standard, 3 on Easy, 1 on Expert), and the next one tilts the ball (flippers dead, no bonus).
 - Ball search: if every ball has been still for 5 s outside a saucer or the shooter lane, the rules pulse the
@@ -105,10 +110,12 @@ Times come from event timestamps; held keys use `keydown`/`keyup` only (auto-rep
 `__game.seed(n)` reseeds.
 
 ## 10. Save format (`localStorage`, all wrapped in try/catch)
-- `hsg-pinball:settings` `{v:1, sound, music, volume, motion, ballsPerGame, flipperKeys, tier}`
-- `hsg-pinball:scores` `{v:1, table:[{initials, score, date}] × 10}` (seeded with fictional defaults)
-- `hsg-pinball:stats` `{v:1, games, bestMode, …}`
-The game runs with storage blocked.
+- `hsg-pinball:settings` `{v:1, sound, music, ambience, volume, sfxVol, musicVol, ambienceVol, motion, balls, difficulty, practice, tier, textScale, ballGlow, haptics, callouts, litRim, tipsSeen, keys?, tierLearned?}`
+- `hsg-pinball:scores` / `hsg-pinball:scores5` `{v:1, table:[{initials, score, date, difficulty}]}` (3-ball and 5-ball Top-10 tables partitioned by difficulty, seeded with fictional defaults)
+- `hsg-pinball:stats` `{v:1, games, score, best, earned, facts, ...}`
+- `hsg-pinball:daily` `{v:1, days, longest}`
+- `hsg-pinball:resume` `{v:1, practice, difficulty, daily, rng, skillLane, player, features}` (single-use crash recovery, `CD-WF6-02`)
+A save written by a newer version (`v > 1`) is left untouched and the visit runs in memory only (`CD-WF0-01`). The game runs with storage blocked.
 
 ## 11. `window.__game` hooks
 `seed(n)`, `getState()`, `setState(s)`, `isIdle()`, `step(n)`, `pause()`, `resume()`, `scene(name)`,
