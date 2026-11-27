@@ -128,7 +128,7 @@ export class DMD {
     if (blink && (this.still || (Math.floor(age / 200) % 2 === 0 && age < 700))) this.rect(0, 0, DW, DH, 2);   // 2.5 Hz at most (the limit is 3); steady under reduced motion
     const at = this.still ? 0 : age;
     if (kind === 'boil') for (let i = 0; i < 18; i++) { const x = (i * 37 + 11) % DW, y = DH - 1 - ((at / 30 + i * 13) % DH); this.px(x, y, 1); this.px(x + 1, y, 1); }
-    if (kind === 'tower') { const h = this.still ? 30 : Math.min(30, age / 25); for (let y = 0; y < h; y++) { this.px(4, DH - 1 - y, 1); this.px(8, DH - 1 - y, 1); if (y % 4 === 0) for (let x = 4; x <= 8; x++) this.px(x, DH - 1 - y, 1); } }
+    if (kind === 'tower') { const u = Math.min(1, Math.max(0, age / 750)); const h = this.still ? 30 : Math.round(30 * (1 - Math.pow(1 - u, 3))); for (let y = 0; y < h; y++) { this.px(4, DH - 1 - y, 1); this.px(8, DH - 1 - y, 1); if (y % 4 === 0) for (let x = 4; x <= 8; x++) this.px(x, DH - 1 - y, 1); } }
     const art = (kind === 'mode' || kind === 'multiball' || kind === 'wizard') && this.art[a.id || kind];
     if (art) {
       // painting on the left (slides in), title and goal wrapped on the right
@@ -143,7 +143,8 @@ export class DMD {
         this.text(c.sub, 44 - Math.round(off2), y + 3, 1, 2);
       }
       for (let yy = 0; yy < DH; yy++) for (let x = 0; x < 43; x++) this.buf[yy * DW + x] = 0;   // keep scrolled text out of the art
-      const off = this.still ? 0 : Math.max(0, 40 - Math.floor(age / 8));
+      const su = Math.min(1, Math.max(0, age / 320));
+      const off = this.still ? 0 : Math.round(40 * Math.pow(1 - su, 3));
       for (let yy = 0; yy < 32; yy++) for (let x = 0; x < 40; x++) { const v = art[yy * 40 + x]; if (v) this.px(x - off, yy, v); }
       return;
     }
@@ -188,18 +189,38 @@ export class DMD {
     this.text(s, Math.round(2 - off), y, 1, 2);
   }
   reels(c, age) {
-    const sym = { CHERRY: (x, y) => { this.rect(x + 2, y + 6, 4, 4, 3, true); this.rect(x + 8, y + 7, 4, 4, 3, true); this.px(x + 5, y + 3); this.px(x + 7, y + 2); this.px(x + 9, y + 4); },
-      BELL: (x, y) => { this.rect(x + 4, y + 2, 6, 7, 3, true); this.rect(x + 2, y + 9, 10, 2, 3, true); this.px(x + 7, y + 12); },
-      SHOE: (x, y) => { for (let i = 0; i < 9; i++) { this.px(x + 2, y + 3 + i); this.px(x + 11, y + 3 + i); } for (let i = 2; i < 12; i++) this.px(x + i, y + 2); },
-      STEAM: (x, y) => { for (let i = 0; i < 10; i++) { this.px(x + 3 + Math.round(Math.sin(i * 0.9) * 1.5), y + 11 - i); this.px(x + 9 + Math.round(Math.sin(i * 0.9 + 2) * 1.5), y + 11 - i); } },
-      STAR: (x, y) => { for (let i = -5; i <= 5; i++) { this.px(x + 7 + i, y + 7); this.px(x + 7, y + 7 + i); if (Math.abs(i) < 4) { this.px(x + 7 + i, y + 7 + i); this.px(x + 7 + i, y + 7 - i); } } } };
-    const names = Object.keys(sym);
+    // W5-S5-16: vertical scrolling strips clipped to [2..15], cubic ease-out into stopAt, plus 140 ms 2-dot lock bounce (static under reduced motion)
+    const put = (x, y, v = 3) => { if (y >= 2 && y <= 15) this.px(x, y, v); };
+    const fillRect = (x, y, w, h, v = 3) => { for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) put(x + i, y + j, v); };
+    const sym = {
+      CHERRY: (x, y) => { fillRect(x + 2, y + 6, 4, 4, 3); fillRect(x + 8, y + 7, 4, 4, 3); put(x + 5, y + 3); put(x + 7, y + 2); put(x + 9, y + 4); },
+      BELL: (x, y) => { fillRect(x + 4, y + 2, 6, 7, 3); fillRect(x + 2, y + 9, 10, 2, 3); put(x + 7, y + 12); },
+      SHOE: (x, y) => { for (let i = 0; i < 9; i++) { put(x + 2, y + 3 + i); put(x + 11, y + 3 + i); } for (let i = 2; i < 12; i++) put(x + i, y + 2); },
+      STEAM: (x, y) => { for (let i = 0; i < 10; i++) { put(x + 3 + Math.round(Math.sin(i * 0.9) * 1.5), y + 11 - i); put(x + 9 + Math.round(Math.sin(i * 0.9 + 2) * 1.5), y + 11 - i); } },
+      STAR: (x, y) => { for (let i = -5; i <= 5; i++) { put(x + 7 + i, y + 7); put(x + 7, y + 7 + i); if (Math.abs(i) < 4) { put(x + 7 + i, y + 7 + i); put(x + 7 + i, y + 7 - i); } } },
+    };
+    const names = Object.keys(sym), n = names.length, PITCH = 14, BOUNCE_MS = 140;
     const reels = (c.anim && c.anim.reels) || ['STAR', 'STAR', 'STAR'];
     for (let r = 0; r < 3; r++) {
       const x = 4 + r * 18, stopAt = 500 + r * 250;
       this.rect(x - 1, 1, 16, 16, 1);
-      const s = !this.still && age < stopAt ? names[Math.floor(age / 60 + r * 2) % names.length] : reels[r];
-      sym[s](x, 2);
+      const target = Math.max(0, names.indexOf(reels[r]));
+      if (this.still || age >= stopAt + BOUNCE_MS) {
+        sym[reels[r]](x, 2);
+      } else if (age < stopAt) {
+        const u = Math.min(1, Math.max(0, age / stopAt));
+        const e = 1 - Math.pow(1 - u, 3);
+        const spins = 5 + r * 2;
+        const pos = target - spins * (1 - e);
+        const baseIdx = Math.floor(pos);
+        const dy = Math.round((pos - baseIdx) * PITCH);
+        sym[names[((baseIdx % n) + n) % n]](x, 2 + dy);
+        sym[names[(((baseIdx + 1) % n) + n) % n]](x, 2 + dy - PITCH);
+      } else {
+        const bu = (age - stopAt) / BOUNCE_MS;
+        const bounce = Math.round(2.1 * Math.sin(bu * Math.PI) * (1 - 0.2 * bu));
+        sym[reels[r]](x, 2 + bounce);
+      }
     }
     if (this.still || age > 1000) { const lines = DMD.wrap(c.sub || '', 11); lines.slice(0, 2).forEach((l, i) => this.text(l, 60, 3 + i * 9, 1, 3)); }
     else this.text('THE VAPORS', 60, 7, 1, 2);

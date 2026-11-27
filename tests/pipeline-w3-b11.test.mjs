@@ -296,4 +296,100 @@ export const tests = [
       await shot(t, 'w5-s4-02-entry');
     },
   },
+  // ---------------------------------------------------------------------------------------------- W5-S5-16
+  {
+    name: 'W5-S5-16 cubic ease-out 40x32 silhouette slide-ins, vertical scrolling Mystery reels with ease-out + 2-dot lock bounce (clipped inside frame, static under reduced motion), and prio >= 3 preemption/flush',
+    node: true,
+    async run(t) {
+      // 1. Cubic ease-out on 40x32 silhouette slide-ins (at u=0.5 / age=160 ms, offset is 5 px instead of linear 20 px)
+      const d = new DMD();
+      const art = new Uint8Array(40 * 32);
+      // Mark the rightmost column (x=39) of the 40x32 silhouette so its visible X position is 39 - off
+      for (let y = 0; y < 32; y++) art[y * 40 + 39] = 3;
+      d.art.derby = art;
+      const rightEdgeAt = (age, still = false) => {
+        d.queue.length = 0; d.cur = null;
+        d.push({ text: 'DERBY DAY', sub: 'GO', ms: 2200, prio: 3, anim: { kind: 'mode', id: 'derby' } });
+        d.frame(0, () => {}, still);
+        d.frame(age, () => {}, still);
+        let maxX = -1;
+        for (let x = 0; x < 42; x++) if (d.buf[16 * DW + x] === 3) maxX = x;
+        return maxX;
+      };
+      const x80 = rightEdgeAt(80), x160 = rightEdgeAt(160), x240 = rightEdgeAt(240), x320 = rightEdgeAt(320), xStill = rightEdgeAt(80, true);
+      // Cubic ease-out: off(80)=17 -> x=22, off(160)=5 -> x=34 (linear would be 19!), off(240)=1 -> x=38, off(320)=0 -> x=39
+      t.equal([x80, x160, x240, x320], [22, 34, 38, 39], '40x32 silhouette slide-in follows cubic ease-out (fast entry, smooth settle)');
+      t.expect(x160 - x80 > x240 - x160 && x240 - x160 > x320 - x240, 'silhouette velocity decelerates monotonically (cubic ease-out, not linear)');
+      t.equal(xStill, 39, 'under reduced motion, silhouette lands immediately at x=39');
+
+      // 2. Mystery reels: vertical scrolling strips (multiple y positions during spin), clipped strictly inside y=[2..15], 2-dot lock bounce after stopAt, and static under reduced motion
+      const r = new DMD();
+      const reelCue = { text: 'THE VAPORS', sub: 'BONUS X UP', ms: 1700, prio: 2, anim: { kind: 'reels', reels: ['SHOE', 'BELL', 'STAR'] } };
+      const reelSlice = (age, still = false) => {
+        r.queue.length = 0; r.cur = null;
+        r.push(reelCue);
+        r.frame(0, () => {}, still);
+        r.frame(age, () => {}, still);
+        // Reel 0 interior: x in [4..17], y in [2..15]
+        const dots = [];
+        for (let y = 2; y <= 15; y++) for (let x = 4; x <= 17; x++) if (r.buf[y * DW + x] === 3) dots.push([x, y]);
+        // Check zero bleed into y=0, y=1, y=16, y=17..20 at reel 0 x in [4..17]
+        let bleed = 0;
+        for (const y of [0, 1, 16, 17, 18, 19]) for (let x = 4; x <= 17; x++) if (r.buf[y * DW + x] === 3) bleed++;
+        return { dots, bleed, topY: dots.length ? Math.min(...dots.map((p) => p[1])) : -1, botY: dots.length ? Math.max(...dots.map((p) => p[1])) : -1, key: dots.map((p) => p.join(',')).join('|') };
+      };
+      // During spin (0..500 ms), sample every 15 ms: smooth vertical scroll produces >= 15 distinct frames (teleporting 60 ms swap only produced ~8!)
+      const spinKeys = new Set();
+      let maxBleed = 0;
+      for (let a = 0; a < 500; a += 15) {
+        const sl = reelSlice(a);
+        spinKeys.add(sl.key);
+        maxBleed = Math.max(maxBleed, sl.bleed);
+      }
+      t.expect(spinKeys.size >= 15, 'vertical scrolling reel 0 produces smooth intermediate scroll frames (>=15, got ' + spinKeys.size + ')');
+      t.equal(maxBleed, 0, 'scrolling reel symbols never bleed outside the [2..15] reel window');
+
+      // 2-dot lock bounce on reel 0 (SHOE rests at y=4..13 when drawn at y=2; at stopAt+60 ms it bounces +2 dots to topY=6..botY=15, then settles at stopAt+140 ms back to topY=4..botY=13)
+      const atLock = reelSlice(500);
+      const atBounce = reelSlice(560);
+      const atSettled = reelSlice(640);
+      const atReduced = reelSlice(560, true);
+      t.equal([atLock.topY, atBounce.topY, atSettled.topY], [4, 6, 4], 'reel 0 exhibits crisp +2-dot downward lock bounce (topY 4 -> 6 -> 4)');
+      t.equal([atBounce.bleed, atSettled.key === atReduced.key], [0, true], 'lock bounce stays clipped inside frame and settled frame matches reduced motion');
+
+      // Reduced motion: 100% static from age=0 to age=1700
+      t.equal(reelSlice(0, true).key, reelSlice(560, true).key, 'reduced motion reels stay completely static (no spin or bounce)');
+
+      // 3. Priority queue preemption/flush (landed in 141cfcb W4-P-N02, verified here for W5-S5-16 completeness)
+      const q = new DMD();
+      q.push({ text: 'ARLINGTON MULTIBALL', sub: 'RAMP JACKPOTS', ms: 2600, prio: 3, anim: 'multiball' });
+      q.push({ text: 'VALLEY OF THE VAPORS', sub: 'ALL SHOTS LIT', ms: 3000, prio: 3, anim: 'wizard' });
+      t.equal([q.cur.text, q.queue.length], ['VALLEY OF THE VAPORS', 0], 'equal prio >= 3 wizard preempts multiball immediately with clean queue');
+      q.push({ text: 'TILT', sub: 'NO FLIPPERS, NO BONUS', ms: 3000, prio: 4 });
+      t.equal([q.cur.text, q.queue.length], ['TILT', 0], 'TILT flushes queue without re-queuing prior celebration');
+    },
+  },
+  {
+    name: 'W5-S5-16 browser: Mystery reel scroll & lock bounce renders cleanly on #dmd canvas',
+    viewports: ['desktop'],
+    async run(t) {
+      await clearSave(t);
+      await t.game('applySettings', { tipsSeen: true, motion: 'full' });
+      await t.game('newGame', { balls: 3, seed: 4 });
+      await t.game('pause');
+      await t.game('step', 30);
+      await t.game('act', 'clock', 200000);
+      await t.game('act', 'award', 'bonusx');
+      await t.game('step', 1);
+      // Sample 4 frames during spin + bounce + settled
+      const pics = await t.page.evaluate(() => {
+        const g = window.__game, c = document.getElementById('dmd');
+        return [200050, 200220, 200560, 201200].map((ms) => { g.act('clock', ms); g.step(0); return c.toDataURL(); });
+      });
+      t.equal(new Set(pics).size, 4, 'Mystery reels animate distinctly across spin, mid-spin, lock bounce, and settled frames');
+      await t.page.evaluate(() => { window.__game.act('clock', 200560); window.__game.step(0); });
+      await shot(t, 'w5-s5-16-reels-bounce');
+      await t.game('act', 'clock', null);
+    },
+  },
 ];
