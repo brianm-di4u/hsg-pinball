@@ -279,6 +279,8 @@ function autoLaunch(G, delay = 0.7, strength = 0.82, tag) {
   }
   const b = addBall(G.w, SHOOTER.x, SHOOTER.y);
   G.ball.fed = true;
+  const pullDur = Math.min(0.18, Math.max(0, delay));
+  if (pullDur > 0.02) after(G, Math.max(0, delay - pullDur), () => cue(G, { k: 'autoPull', dur: pullDur, strength }));
   after(G, delay, () => { autoPlunge(G.w, strength); sound(G, 'plunger', 1, SHOOTER.x, { y: SHOOTER.y }); });
   return b;
 }
@@ -707,6 +709,16 @@ function major(G, name) {
 
 // ------------------------------------------------------------------------------------------------- saucers
 function holdThen(G, ballId, secs, angle, speed, after2) {
+  const prep = Math.min(0.16, Math.max(0, secs * 0.4));
+  if (prep >= 0.06) {
+    after(G, Math.max(0, secs - prep), () => {
+      const b = G.w.balls.find((q) => q.id === ballId);
+      if (b && b.held) {
+        const sw = G.T.swName[b.held.sw] || null;
+        cue(G, { k: 'kickPrep', ball: ballId, sw, x: b.x, y: b.y, dur: prep });
+      }
+    }, { kick: true });
+  }
   after(G, secs, () => {
     const b = G.w.balls.find((q) => q.id === ballId);
     if (b && b.held) {

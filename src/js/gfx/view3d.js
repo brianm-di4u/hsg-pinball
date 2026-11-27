@@ -177,6 +177,18 @@ export const LANDMARKS = {
 
 // A hit on a pop bumper pulls its skirt down, in its own mm: from 4 above the floor, so it stops short of it (W3-S5-01: the whole toy sank 6 mm, base and all).
 export const BUMPER_SKIRT = { drop: 3.5 };
+// W6-S5-07: articulated mechanical toy motion constants (base-pivoted standups, corner-anchored slings, pendulum spinner, plunger anticipation/rebound, saucer drop-in & kickPrep rattle).
+export const TARGET_RECOIL = { deg: 9, rad: (9 * Math.PI) / 180, dur: 0.18, snap: 0.025 };
+export function targetRecoilRad(age) {
+  if (!(age >= 0 && age < TARGET_RECOIL.dur)) return 0;
+  if (age <= TARGET_RECOIL.snap) return TARGET_RECOIL.rad * Math.sin((age / TARGET_RECOIL.snap) * (Math.PI / 2));
+  const dt = age - TARGET_RECOIL.snap;
+  return TARGET_RECOIL.rad * Math.exp(-18 * dt) * Math.cos(44 * dt);
+}
+export const SLING_FLEX = { bow: 5.0, dur: 0.12, tiltRad: 0.065, tiltDur: 0.16 };
+export const SPINNER_PENDULUM = { gravity: 48, damp: 2.2, flutterDamp: 4.5, settleAngle: 0.015, settleVel: 0.08 };
+export const PLUNGER_ANIM = { autoDur: 0.18, reboundDur: 0.12, reboundAmp: 6.5, cancelDur: 0.09 };
+export const SAUCER_ANIM = { easeDur: 0.085, drop: 5.5, rattle: 1.1, popDur: 0.07, popZ: 3.5 };
 
 export function probeGL() {
   if (!window.THREE) return false;
@@ -417,19 +429,31 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         else { box(a, b, 2.2, 12, 0, 'blade', 0); roundCap(a, b, 1.5, 12, 'bladeTop'); }   // a thin stainless guide with a rolled top
       } else if (s.kind === K.RUBBER || s.kind === K.SLING) {
         if (s.kind === K.SLING) {
+          // W6-S5-07: segmented corner-anchored rubber band — endpoints stay pinned to the posts (weight 0) while the midpoint bows along kick normal
           const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-          const band = new THREE.Mesh(new THREE.CapsuleGeometry(s.r, L, 4, 10), M.blackRubber);
-          band.rotation.order = 'YXZ'; band.rotation.y = Math.atan2(b[1] - a[1], b[0] - a[0]); band.rotation.z = Math.PI / 2;
+          const g = new THREE.CapsuleGeometry(s.r, L, 4, 10, 12);
+          const posAttr = g.attributes.position, weights = new Float32Array(posAttr.count);
+          for (let vi = 0; vi < posAttr.count; vi++) {
+            const u = Math.max(0, Math.min(1, posAttr.getY(vi) / L + 0.5));
+            weights[vi] = (u < 1e-4 || u > 1 - 1e-4) ? 0 : Math.sin(Math.PI * u);
+          }
+          g.rotateZ(Math.PI / 2);
+          g.rotateY(Math.atan2(b[1] - a[1], b[0] - a[0]));
+          const basePos = new Float32Array(posAttr.array);
+          const band = new THREE.Mesh(g, M.blackRubber);
           band.position.copy(P((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 7)); band.castShadow = true; scene.add(band);
-          slingBands.push({ mesh: band, base: band.position.clone(), n: [s.nx, s.ny], side: s.sw >= 0 ? T.swName[s.sw].slice(-1) : 'L' });
+          slingBands.push({ mesh: band, posAttr, basePos, weights, n: [s.nx, s.ny], side: s.sw >= 0 ? T.swName[s.sw].slice(-1) : 'L', lastFlex: 0, endDrift: 0 });
         } else {
           box(a, b, s.r * 2, 11, 2, 'rubber', s.r * 2);
           box(a, b, s.r * 2 - 2, 9, 13, 'steel', 0);
         }
       } else if (s.kind === K.TARGET) {
+        // W6-S5-07: base-pivoted at floor z = 0 (geometry shifted +4 up) so hits recoil 9 deg backward like a leaf spring
         const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        const g = new THREE.BoxGeometry(L * 0.86, 8, 3); const mesh = new THREE.Mesh(g, M.target.clone());
-        const m = P((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 4); mesh.position.copy(m); mesh.rotation.y = Math.atan2(b[1] - a[1], b[0] - a[0]);
+        const g = new THREE.BoxGeometry(L * 0.86, 8, 3); g.translate(0, 4, 0);
+        const mesh = new THREE.Mesh(g, M.target.clone());
+        const m = P((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0); mesh.position.copy(m);
+        mesh.rotation.order = 'YXZ'; mesh.rotation.y = Math.atan2(b[1] - a[1], b[0] - a[0]);
         mesh.castShadow = true; scene.add(mesh); targets.push({ seg: i, mesh, name: s.name });
       }   // the one-way gate (K.GATE) is built below, from its own parts
     } else if (s.mask === (LAYER.FIELD | LAYER.RAMP)) {
@@ -517,13 +541,20 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const ball = new THREE.SphereGeometry(ENTRY.ball, 14, 10), m = P(...e.ball); ball.translate(m.x, m.y, m.z); geo.gold.push(ball);
   }
   // holes: the Vapors is a scoop, a dark mouth under an arch of brushed steel with a warm light in it; the Arlington's is a saucer, a chrome cup
+  const holeGlows = {}, holeGlowList = [];
   for (const h of T.holes) {
     const scoop = h.vis === 'scoop', named = (o, name) => { o.name = name; scene.add(o); return o; };
     const disc = named(new THREE.Mesh(new THREE.CircleGeometry(h.r + 1, 32), scoop ? M.hole : new THREE.MeshBasicMaterial({ map: cupTexture(THREE) })), 'hole-' + h.vis); disc.rotation.x = -Math.PI / 2; disc.position.copy(P(h.x, h.y, 0.3));
     const rim = new THREE.TorusGeometry(h.r + 2, 1.6, 8, 28); rim.rotateX(Math.PI / 2); const m = P(h.x, h.y, 0.8); rim.translate(m.x, m.y, m.z); geo.chrome.push(rim);
-    if (!scoop) continue;
+    if (!scoop) {
+      const sglow = named(new THREE.Mesh(new THREE.PlaneGeometry(h.r * 2.6, h.r * 2.6), new THREE.MeshBasicMaterial({ map: soft, color: '#ffbe5c', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })), 'saucer-glow');
+      sglow.rotation.x = -Math.PI / 2; sglow.position.copy(P(h.x, h.y, 0.55)); sglow.renderOrder = 1; sglow.visible = false;
+      const entry = { name: h.name, mesh: sglow, base: 0 }; holeGlows[h.name] = entry; holeGlowList.push(entry);
+      continue;
+    }
     const glow = named(new THREE.Mesh(new THREE.PlaneGeometry(h.r * 2.6, h.r * 2.6), new THREE.MeshBasicMaterial({ map: soft, color: '#ff7a5c', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })), 'scoop-glow');
     glow.rotation.x = -Math.PI / 2; glow.position.copy(P(h.x, h.y, 0.5)); glow.renderOrder = 1;
+    const entry = { name: h.name, mesh: glow, base: 0.85 }; holeGlows[h.name] = entry; holeGlowList.push(entry);
     const fx = 2 * CX - 177.5 - h.x, fy = 110 - h.y, L = Math.hypot(fx, fy), ux = fx / L, uy = fy / L, a = HOOD.half, b = a + HOOD.wall;
     const arch = new THREE.Shape(); arch.moveTo(b, 0); arch.lineTo(b, HOOD.leg); arch.absarc(0, HOOD.leg, b, 0, Math.PI, false); arch.lineTo(-b, 0); arch.lineTo(-a, 0); arch.lineTo(-a, HOOD.leg); arch.absarc(0, HOOD.leg, a, Math.PI, 0, true); arch.lineTo(a, 0); arch.closePath();
     const hood = named(new THREE.Mesh(new THREE.ExtrudeGeometry(arch, { depth: HOOD.depth, bevelEnabled: false, curveSegments: 14 }), new THREE.MeshStandardMaterial({ color: '#b4bac2', roughness: 0.42, metalness: 0.55, envMapIntensity: 0.7 })), 'scoop-hood');
@@ -538,7 +569,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     bit([x0, 0, 0], [x0, -h, 0]); bit([x1, 0, 0], [x1, -h, 0]); bit([x0, -h, 0], [x1, -h, 0]);
     const plate = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 12, 0.8), M.steelFlap); plate.position.set(0, 7 - h, 0); plate.castShadow = true; flap.add(plate);
     flap.position.copy(P((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, bar)); flap.rotation.order = 'YXZ'; flap.rotation.y = Math.atan2(b[1] - a[1], b[0] - a[0]); scene.add(flap); }
-  // slingshot plastics
+  // slingshot plastics (W6-S5-07: centroid-pivoted so kicks tilt along the kick normal on an eased overshoot curve)
   const slings = {};
   for (const side of ['L', 'R']) {
     const sl = T.segs.find((q) => q.name === 'slingBody' + side);
@@ -548,7 +579,14 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     // planar UVs over the plastic's footprint so the printed art lands on it
     { const pa = g.attributes.position, uv = new Float32Array(pa.count * 2); const xs = pts.map((p) => P(p[0], p[1])); const minX = Math.min(...xs.map((v) => v.x)), maxX = Math.max(...xs.map((v) => v.x)), minZ = Math.min(...xs.map((v) => v.z)), maxZ = Math.max(...xs.map((v) => v.z));
       for (let k = 0; k < pa.count; k++) { uv[k * 2] = (pa.getX(k) - minX) / (maxX - minX); uv[k * 2 + 1] = 1 - (pa.getZ(k) - minZ) / (maxZ - minZ); } g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); }
+    const cx = pts.reduce((acc, q) => acc + q[0], 0) / pts.length, cy = pts.reduce((acc, q) => acc + q[1], 0) / pts.length;
+    const c3 = P(cx, cy, 24);
+    g.translate(-c3.x, -24, -c3.z);
     const plastic = new THREE.Mesh(g, new THREE.MeshPhysicalMaterial({ map: decals.sling[side], roughness: 0.18, transparent: true, opacity: 0.9, clearcoat: 1, emissive: side === 'L' ? '#ff5a3c' : '#2fbfae', emissiveIntensity: SLING_GLOW.rest }));
+    plastic.position.copy(c3);
+    const sb = slingBands.find((q) => q.side === side);
+    plastic.userData.tiltAxis = sb ? new THREE.Vector3(-sb.n[1], 0, -sb.n[0]).normalize() : new THREE.Vector3(0, 0, 1);
+    plastic.userData.tilt = 0;
     // a chrome post with a black rubber ring at each corner
     for (const p of pts) { cyl(p[0], p[1], 2.4, 23, 0, 'chrome', 12); const ring = new THREE.TorusGeometry(5.2, 2.2, 8, 20); ring.rotateX(Math.PI / 2); const m = P(p[0], p[1], 8); ring.translate(m.x, m.y, m.z); geo.blackRubber.push(ring); }
     plastic.castShadow = true; scene.add(plastic);
@@ -732,6 +770,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const spinPlate = spinner ? spinner.getObjectByName('spinner_plate') : null;
   if (spinner) spinner.traverse((n) => { if (n.isMesh && n.material.name === 'chrome') { n.material.roughness = 0.5; n.material.envMapIntensity = 0.2; } });
   let spinAngle = 0, spinVel = 0;
+  let plungerPrevPull = 0, plungerCancelFrom = 0, plungerCancelAt = -10, lastPlungerVis = 0;
   const CAP_STEPS = 12; let capShown = 0;   // the bumper caps' heat, in twelfths from 100 F to 143 F; drawn cold at first
   // plunger (W3-S4-09): a brass strike plate across the lane at the cabinet's front, the rod from it to the tip, and a spring round the rod that the
   // pull squeezes against the plate; the rod is a unit long and stretched to its span each frame, the spring is made at its length at rest and
@@ -989,7 +1028,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const sh = new THREE.Mesh(new THREE.PlaneGeometry(BALL_R * 3, BALL_R * 3), shadowMat.clone()); sh.rotation.x = -Math.PI / 2; sh.renderOrder = 1;
       const rim = new THREE.Mesh(rimGeo, rimMat.clone()); rim.renderOrder = 2; rim.visible = false;
       const ghosts = Array.from({ length: HIGHLIGHT.trailGhosts }, () => { const g = new THREE.Mesh(ghostGeo, new THREE.MeshBasicMaterial({ map: soft, color: '#dfe8ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); g.renderOrder = 2; g.visible = false; return g; });
-      scene.add(m, sh, rim, ...ghosts); ballPool.push({ m, sh, rim, ghosts, trail: new Float32Array(TRAIL_RING * 3), trailHead: 0, trailLen: 0, lastId: -1, z: 0 });
+      scene.add(m, sh, rim, ...ghosts); ballPool.push({ m, sh, rim, ghosts, trail: new Float32Array(TRAIL_RING * 3), trailHead: 0, trailLen: 0, lastId: -1, z: 0, wasHeld: false, heldAt: -10, heldFromX: 0, heldFromY: 0, popAt: -10, lastX: 0, lastY: 0 });
     }
     return ballPool[i];
   };
@@ -1206,6 +1245,23 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       flippers: flipShadows.map((m) => { m.getWorldPosition(v); d.set(1, 0, 0).transformDirection(m.matrixWorld); return { at: [+(v.x + ox).toFixed(2), +(oz - v.z).toFixed(2), +v.y.toFixed(2)], angle: +Math.atan2(-d.z, d.x).toFixed(4), opacity: m.material.opacity }; }) };
   }
   function towerInfo() { scene.updateMatrixWorld(); return { level: +prog.tower.toFixed(3), height: +new THREE.Box3().setFromObject(tw).max.y.toFixed(1), low: +new THREE.Box3().setFromObject(tw).min.y.toFixed(2), scales: [tw, ...twParts].map((o) => o.scale.toArray()), down: twParts.map((o, k) => +((twAt[k] - o.position.y) * 1000).toFixed(2)), beacon: beaconMats.map((m) => m.emissiveIntensity), crown: towerHalo ? +towerHalo.material.opacity.toFixed(3) : 0 }; }
+  function setSlingFlex(sb, flex) {
+    if (Math.abs(flex - sb.lastFlex) <= 1e-4) return;
+    sb.lastFlex = flex;
+    const arr = sb.posAttr.array, base = sb.basePos, w = sb.weights, nx = sb.n[0], ny = sb.n[1];
+    let endMax = 0;
+    for (let vi = 0; vi < w.length; vi++) {
+      const f = flex * w[vi], vi3 = vi * 3;
+      arr[vi3] = base[vi3] + nx * f;
+      arr[vi3 + 2] = base[vi3 + 2] - ny * f;
+      if (w[vi] === 0) {
+        const d = Math.hypot(arr[vi3] - base[vi3], arr[vi3 + 2] - base[vi3 + 2]);
+        if (d > endMax) endMax = d;
+      }
+    }
+    sb.endDrift = endMax;
+    sb.posAttr.needsUpdate = true;
+  }
   const view = {
     kind: '3d',
     get tier() { return tierName; },
@@ -1364,6 +1420,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     resetVisual() {
       spinVel = 0; spinAngle = 0;
       if (spinPlate) spinPlate.rotation.x = 0;
+      plungerPrevPull = 0; plungerCancelFrom = 0; plungerCancelAt = -10; lastPlungerVis = 0;
+      for (const tg of targets) tg.mesh.rotation.x = 0;
+      for (const sb of slingBands) setSlingFlex(sb, 0);
+      for (const s of SIDES) { slings[s].userData.tilt = 0; slings[s].quaternion.identity(); }
+      for (const h of holeGlowList) { h.mesh.material.opacity = h.base; h.mesh.visible = h.base > 0.004; h.mesh.scale.setScalar(1); }
       moodState.key = 'none'; moodState.t0 = 0;
       moodState.fromC.set('#9fb4ff'); moodState.fromK = 1.35; moodState.fromH = tierName === 'low' ? 0.85 : 0.42; moodState.settled = true;
       lastMoodScale = 1;
@@ -1375,7 +1436,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (const l of flashers) l.intensity = 0;
       glowSprite.visible = false; glowSprite.material.opacity = 0;
       spAlive.fill(0); spActive = 0; spGeo.setDrawRange(0, 0); sparks.visible = false;
-      for (const B of ballPool) { B.lastId = -1; B.trailLen = 0; B.trailHead = 0; }
+      for (const B of ballPool) { B.lastId = -1; B.trailLen = 0; B.trailHead = 0; B.wasHeld = false; B.heldAt = -10; B.popAt = -10; }
       if (camera.userData.base) camera.position.copy(camera.userData.base);
       if (Q.cube) cubeAge = 1e9;
     },
@@ -1389,8 +1450,14 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         moodScale: +lastMoodScale.toFixed(4),
         camOffset: b ? [+(camera.position.x - b.x).toFixed(3), +(camera.position.y - b.y).toFixed(3), +(camera.position.z - b.z).toFixed(3)] : [0, 0, 0],
         targetGlow: Object.fromEntries(targets.map((tg) => [tg.name, +tg.mesh.material.emissiveIntensity.toFixed(3)])),
+        targetRecoil: Object.fromEntries(targets.map((tg) => [tg.name, +tg.mesh.rotation.x.toFixed(4)])),
         bumperGlow: bumperObjs.map((bp) => +(bp.mats[0] ? bp.mats[0].emissiveIntensity : 0).toFixed(3)),
         slingGlow: ['L', 'R'].map((s) => +slings[s].material.emissiveIntensity.toFixed(3)),
+        slingFlex: slingBands.map((sb) => ({ side: sb.side, bow: +sb.lastFlex.toFixed(3), endDrift: +sb.endDrift.toFixed(4) })),
+        slingTilt: ['L', 'R'].map((s) => +slings[s].userData.tilt.toFixed(4)),
+        plungerVisPull: +lastPlungerVis.toFixed(2),
+        balls: ballPool.filter((B) => B.m.visible).map((B) => ({ id: B.lastId, held: B.wasHeld, x: +(B.m.position.x + ox).toFixed(2), y: +(oz - B.m.position.z).toFixed(2), z: +B.m.position.y.toFixed(2) })),
+        holeGlow: Object.fromEntries(holeGlowList.map((h) => [h.name, +h.mesh.material.opacity.toFixed(3)])),
       };
     },
     draw(G, alpha, lampOn, interp, o) {
@@ -1405,7 +1472,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (pfFor !== Q.pf && (!view.quiet || view.quiet())) repaintPf();
       // flippers
       interp.flippers.forEach((f, i) => { flipperObjs[i].rotation.y = f.angle; flipperShadow(i, f.angle); });
-      // balls (W4-S3-03: 6-sample world-position ring-buffer trails cleared on spawn/saucer capture + lowest-Y multiball rim priority)
+      // balls (W4-S3-03: 6-sample ring-buffer trails + threat rim; W6-S5-07: saucer capture ease-in with -5.5 mm Z drop, kickPrep rattle, 70 ms launch pop, 220 mm spin guard)
+      const fx = o.effects;
       let activeBalls = 0, threatId = -1, lowestY = Infinity;
       for (let i = 0; i < interp.balls.length; i++) {
         const q = interp.balls[i];
@@ -1414,11 +1482,38 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       interp.balls.forEach((b, i) => {
         const B = getBall(i);
         B.m.visible = B.sh.visible = true;
-        const p = P(b.x, b.y, BALL_R + b.z, tmpA);
         const sameBall = B.lastId === b.id;
-        if (sameBall) {
+        if (b.held && (!sameBall || !B.wasHeld)) {
+          B.wasHeld = true; B.heldAt = t;
+          const near = sameBall && Math.hypot(B.lastX - b.x, B.lastY - b.y) < 35;
+          B.heldFromX = near ? B.lastX : b.x; B.heldFromY = near ? B.lastY : b.y;
+        } else if (!b.held && sameBall && B.wasHeld) {
+          B.wasHeld = false; B.popAt = t;
+        } else if (!sameBall) {
+          B.wasHeld = false; B.popAt = -10;
+        }
+        let rx = b.x, ry = b.y, rz = BALL_R + b.z;
+        if (b.held) {
+          const holdAge = Math.max(0, t - B.heldAt);
+          const eu = o.reduced ? 1 : Math.min(1, holdAge / SAUCER_ANIM.easeDur), ease = 1 - Math.pow(1 - eu, 3);
+          rx = B.heldFromX + (b.x - B.heldFromX) * ease;
+          ry = B.heldFromY + (b.y - B.heldFromY) * ease;
+          rz -= SAUCER_ANIM.drop * ease;
+          const kp = !o.reduced ? lastFx(fx, (e) => e.k === 'kickPrep' && (e.ball == null || e.ball === b.id) && t - e.t >= 0 && t - e.t < (e.dur || 0.16)) : null;
+          if (kp) {
+            const kpAge = t - kp.t, kpU = kpAge / (kp.dur || 0.16), amp = SAUCER_ANIM.rattle * (0.35 + 0.65 * kpU);
+            rx += Math.sin(kpAge * 170) * amp;
+            ry += Math.cos(kpAge * 145) * amp * 0.7;
+            rz += 0.6 * kpU;
+          }
+        } else if (!o.reduced && t - B.popAt >= 0 && t - B.popAt < SAUCER_ANIM.popDur) {
+          rz += SAUCER_ANIM.popZ * Math.sin(((t - B.popAt) / SAUCER_ANIM.popDur) * Math.PI);
+        }
+        B.lastX = b.x; B.lastY = b.y;
+        const p = P(rx, ry, rz, tmpA);
+        if (sameBall && !b.held) {
           const dx = p.x - B.m.position.x, dz = p.z - B.m.position.z, d = Math.hypot(dx, dz);
-          if (d > 0.01 && d < 60) B.m.quaternion.premultiply(tmpQ.setFromAxisAngle(tmpB.set(dz / d, 0, -dx / d), d / BALL_R));
+          if (d > 0.01 && d < 220) B.m.quaternion.premultiply(tmpQ.setFromAxisAngle(tmpB.set(dz / d, 0, -dx / d), d / BALL_R));
         }
         B.m.position.copy(p); B.lastId = b.id;
         // W3-S2-01: on the wire there is no floor under the ball, so its shadow lies on the table below it, fainter the higher it rides
@@ -1470,7 +1565,17 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       });
       pfDark.value = o.highlight ? HIGHLIGHT.floorDark : 0;
       if (o.demo) { nameSprite.visible = false; } else nameFlash(o.effects, o.t, o.reduced, canvas.getBoundingClientRect().width);
-      for (let i = interp.balls.length; i < ballPool.length; i++) { const B = ballPool[i]; B.m.visible = B.sh.visible = B.rim.visible = false; B.ghosts.forEach((g) => { g.visible = false; }); B.lastId = -1; B.trailLen = 0; B.trailHead = 0; }
+      for (let i = interp.balls.length; i < ballPool.length; i++) { const B = ballPool[i]; B.m.visible = B.sh.visible = B.rim.visible = false; B.ghosts.forEach((g) => { g.visible = false; }); B.lastId = -1; B.trailLen = 0; B.trailHead = 0; B.wasHeld = false; B.heldAt = -10; B.popAt = -10; }
+      // W6-S5-07: saucer/scoop under-cup glow ramps up during kickPrep anticipation
+      for (let hi = 0; hi < holeGlowList.length; hi++) {
+        const hg = holeGlowList[hi];
+        const kp = lastFx(fx, (e) => e.k === 'kickPrep' && e.sw === hg.name && t - e.t >= 0 && t - e.t < (e.dur || 0.16));
+        const kpU = kp ? (o.reduced ? 0.8 : (t - kp.t) / (kp.dur || 0.16)) : 0;
+        const op = Math.min(1, hg.base + (kp ? 0.95 * kpU : 0));
+        hg.mesh.material.opacity = op;
+        hg.mesh.visible = op > 0.004;
+        hg.mesh.scale.setScalar(kp && !o.reduced ? 1 + 0.25 * kpU : 1);
+      }
       // lamps (W4-S3-04: dirty-checked GPU uploads — only upload instanceColor/Matrix when gain or rim state changes)
       lampMeshDirty.fill(0);
       let halosDirty = false;
@@ -1511,14 +1616,14 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const run = chaseStates(G, o.reduced);
       chase.visible = !!run;
       if (run) { run.forEach((v, i) => chase.setColorAt(i, tmpC.copy(chaseGold).multiplyScalar(1.3 * v))); chase.instanceColor.needsUpdate = true; }
-      // targets flash, drops (W4-S2-02: newest-first scan so rapid hits within 250 ms re-flare cleanly)
-      const fx = o.effects;
+      // targets flash, drop & base-pivoted 9 deg leaf-spring recoil (W4-S2-02 newest-first scan; W6-S5-07)
       const srch = lastFx(fx, (e) => e.k === 'search' && t - e.t >= 0 && t - e.t < 0.16);
       const srchK = srch ? (o.reduced ? 0.45 : 1 - (t - srch.t) / 0.16) : 0;
       for (const tg of targets) {
         tg.mesh.visible = !G.w.drops[tg.seg];
         const hit = lastFx(fx, (e) => e.k === 'flash' && e.name === tg.name && t - e.t >= 0 && t - e.t < 0.25);
         tg.mesh.material.emissiveIntensity = hit ? 1.4 * snapFade((t - hit.t) / 0.25) : 0;
+        tg.mesh.rotation.x = !o.reduced && hit ? -targetRecoilRad(t - hit.t) : 0;
       }
       // bumpers: lit from inside in the springs' colour, teal at 100 F to white-gold at 143 F (W3-S2-02), and the pool's light with them
       const th = thermal(springHeat(G)), capStep = Math.round(springHeat(G) * CAP_STEPS);
@@ -1604,15 +1709,47 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       }
       const shimmer = (m) => (o.reduced ? 0 : Math.sin(t * 3 + m.id));   // the lit windows and neon: steady, at their middle level, under reduced motion
       for (const m of glowMats) if (m.name && /glass_lit|neon|sign/.test(m.name)) m.emissiveIntensity = (/neon/.test(m.name) ? 1.5 : /sign/.test(m.name) ? 0.85 : 0.9) * (0.88 + 0.12 * shimmer(m));
-      // spinner
+      // spinner (W6-S5-07: pendulum gravity-restoring torque + low-speed flutter damping so plate always settles vertical)
       for (const e of fx) if (e.k === 'spin' && !e.used) { e.used = true; spinVel += e.n * 3.5 * (e.dir || 1); }
-      spinVel *= Math.pow(0.25, vdt); spinAngle += spinVel * vdt;
+      if (o.reduced) {
+        spinVel = 0; spinAngle = 0;
+      } else if (vdt > 0 && (spinVel !== 0 || spinAngle !== 0)) {
+        const SP = SPINNER_PENDULUM, steps = Math.max(1, Math.ceil(vdt / 0.01)), h = vdt / steps;
+        for (let s = 0; s < steps; s++) {
+          const damp = SP.damp + (Math.abs(spinVel) < 6 ? SP.flutterDamp : 0);
+          spinVel += (-SP.gravity * Math.sin(spinAngle) - damp * spinVel) * h;
+          spinAngle += spinVel * h;
+        }
+        const rem = Math.atan2(Math.sin(spinAngle), Math.cos(spinAngle));
+        if (Math.abs(spinVel) < SP.settleVel && Math.abs(rem) < SP.settleAngle) { spinVel = 0; spinAngle = 0; }
+      }
       if (spinPlate) spinPlate.rotation.x = spinAngle;
       // the lane gate: a ball going out holds it open, then it swings shut
       flap.rotation.x = gateOpen(interp.balls) ? GATE.open : o.reduced || flap.rotation.x < 0.01 ? 0 : flap.rotation.x * Math.exp(-GATE.closeRate * vdt);
-      // plunger
-      const pl = G.w.plunger, ps = plungerSpan(pl);
-      P(plX, pl.y - pl.pull - PLUNGER.tip / 2, PLUNGER.z, plungerTip.position);
+      // plunger (W6-S5-07: compressing coil + autoPull pre-cue + 120 ms release rebound + 90 ms cancel return glide, strictly clamped to [0, maxPull])
+      const pl = G.w.plunger;
+      const hitPl = lastFx(fx, (e) => e.k === 'plungerHit' && t - e.t >= 0 && t - e.t < PLUNGER_ANIM.reboundDur);
+      if (!o.reduced && plungerPrevPull > 1 && pl.pull === 0 && !pl.holding && pl.vel === 0 && !hitPl) {
+        plungerCancelFrom = plungerPrevPull; plungerCancelAt = t;
+      }
+      let visPull = pl.pull;
+      if (pl.pull === 0 && !pl.holding && !o.reduced) {
+        const ap = pl.vel === 0 ? lastFx(fx, (e) => e.k === 'autoPull' && t - e.t >= 0 && t - e.t < (e.dur || PLUNGER_ANIM.autoDur)) : null;
+        if (ap) {
+          const au = (t - ap.t) / (ap.dur || PLUNGER_ANIM.autoDur);
+          visPull = (ap.strength || 0.82) * pl.maxPull * (1 - (1 - au) * (1 - au));
+        } else if (hitPl) {
+          const ha = t - hitPl.t;
+          visPull = PLUNGER_ANIM.reboundAmp * Math.exp(-20 * ha) * Math.abs(Math.sin(ha * 52));
+        } else if (t - plungerCancelAt >= 0 && t - plungerCancelAt < PLUNGER_ANIM.cancelDur) {
+          const cu = (t - plungerCancelAt) / PLUNGER_ANIM.cancelDur;
+          visPull = plungerCancelFrom * (1 - cu) * (1 - cu);
+        }
+      }
+      visPull = Math.max(0, Math.min(pl.maxPull, visPull));
+      plungerPrevPull = pl.pull; lastPlungerVis = visPull;
+      const ps = plungerSpan(pl, visPull);
+      P(plX, pl.y - visPull - PLUNGER.tip / 2, PLUNGER.z, plungerTip.position);
       P(plX, (ps.from + ps.to) / 2, PLUNGER.z, plungerRod.position); plungerRod.scale.y = ps.len;
       P(plX, (ps.from + ps.to) / 2, PLUNGER.z, plungerSpring.position); plungerSpring.scale.y = ps.squeeze;
       // steam: rises from the springs, immediately force-respawns 6-10 particles on bumper hits with fade-in/out; a still veil under reduced motion
@@ -1648,14 +1785,19 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         r.mesh.visible = tierName !== 'low';
         if (r.mesh.visible && !o.reduced) { r.tex.offset.x = (r.tex.offset.x + r.speed[0] * vdt) % 1; r.tex.offset.y = (r.tex.offset.y + r.speed[1] * vdt) % 1; }
       }
-      // slingshot plastics flash when they kick (W4-S2-02: newest-first scan + ball-search solenoid twitch)
+      // slingshot plastics flash & tilt along kick normal + corner-anchored rubber flex (W4-S2-02 newest-first; W6-S5-07)
       for (let si = 0; si < SIDES.length; si++) {
         const side = SIDES[si], pl = slings[side];
         const hit = lastFx(fx, (e) => e.k === 'flash' && e.name === 'sling' + side && t - e.t >= 0 && t - e.t < 0.2);
         const hk = Math.max(hit ? snapFade((t - hit.t) / 0.2) : 0, srchK * 0.45);
         pl.material.emissiveIntensity = SLING_GLOW.rest + SLING_GLOW.kick * hk;
-        pl.position.y = -1.5 * hk;
-        for (const sb of slingBands) if (sb.side === side) { const k = Math.max(hit ? Math.sin(Math.min(1, (t - hit.t) / 0.12) * Math.PI) : 0, srchK * 0.45); sb.mesh.position.set(sb.base.x + sb.n[0] * 4 * k, sb.base.y, sb.base.z - sb.n[1] * 4 * k); }
+        const tilt = !o.reduced && hit && t - hit.t < SLING_FLEX.tiltDur
+          ? SLING_FLEX.tiltRad * Math.sin(((t - hit.t) / SLING_FLEX.tiltDur) * Math.PI * 1.5) * Math.pow(1 - (t - hit.t) / SLING_FLEX.tiltDur, 1.35)
+          : 0;
+        pl.userData.tilt = tilt;
+        pl.quaternion.setFromAxisAngle(pl.userData.tiltAxis, tilt);
+        const fk = o.reduced ? 0 : Math.max(hit && t - hit.t < SLING_FLEX.dur ? Math.sin(((t - hit.t) / SLING_FLEX.dur) * Math.PI) : 0, srchK * 0.45);
+        for (let bi = 0; bi < slingBands.length; bi++) if (slingBands[bi].side === side) setSlingFlex(slingBands[bi], SLING_FLEX.bow * fk);
       }
       // mood lighting per mode and multiball (lerped, never strobing; W4-S2-02: anchor moodState.t0 = G.t on every moodKey change)
       const mood = G.mb && !G.mb.cooldown ? MOOD_MB[G.mb.kind] : G.mode ? MOOD_MODE[G.mode.id] : null;
