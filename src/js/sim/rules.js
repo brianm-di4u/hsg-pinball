@@ -1163,10 +1163,16 @@ function endMultiball(G, lastBall = false) {
 export function flipper(G, side, down, at) {
   if (down && G.scene === 'bonus' && skipBonus(G)) return;   // before the tilt check: a tilted ball's NO BONUS can be skipped too
   if (G.player.tilted && down) return;
-  if (at != null) queueInput(G.w, at, (w) => setFlipper(w, side, down), side);
+  let wasHeld = false;
+  if (!down) {
+    const q = G.w.pending.filter((p) => p.key === side);
+    if (q.length) wasHeld = !!q[q.length - 1].down;
+    else { const f = G.w.flippers.find((x) => x.side === side); wasHeld = !!(f && f.held); }
+  }
+  if (at != null) queueInput(G.w, at, (w) => setFlipper(w, side, down), side, down);
   else setFlipper(G.w, side, down);
   if (down && G.scene === 'game') { laneChange(G, side === 'R' ? 1 : -1); sound(G, 'flip', 1, flipX(G, side)); }
-  if (!down && G.scene === 'game') sound(G, 'flipDown', 1, flipX(G, side));
+  if (!down && wasHeld && G.scene === 'game') sound(G, 'flipDown', 1, flipX(G, side));
 }
 
 // The plunger is the player's only while a served ball, the only one on the table, waits in the shooter lane: a saved, kicked back or

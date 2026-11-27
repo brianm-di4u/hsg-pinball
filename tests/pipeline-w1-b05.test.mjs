@@ -221,8 +221,8 @@ export const tests = [
           t.expect(m.lbl.b <= row.t + 0.5, at + 'and above the marks: ' + m.lbl.b + ' and ' + row.t);
           t.expect(m.marks.every((k) => k.text.l >= k.l - 0.5 && k.text.r <= k.r + 0.5 && k.text.t >= k.t - 2 && k.b <= m.power.t + 0.5), at + 'each mark has its letter, above the pull: ' + JSON.stringify([m.marks, m.power]));
           t.expect(m.power.b <= b.b && m.power.h >= 4, at + 'the pull shows along the bottom');
-          // the marks stand at their place along the full pull
-          [[0.46, 0.6], [0.3, 0.43], [0.12, 0.26]].forEach(([lo, hi], i) => { const k = m.marks[i], x = (v) => m.power.l + v * m.power.w; t.expect(Math.abs(k.l - x(lo)) <= 1 && Math.abs(k.r - x(hi)) <= 1, at + 'mark ' + i + ' stands where that pull reaches: ' + [k.l, k.r, x(lo), x(hi)].join(' ')); });
+          // the marks stand at their place along the full pull (W4-S2-04 shifted lane A from [0.12, 0.26] to [0.14, 0.28] clear of 4 mm TAP_PULL)
+          [[0.46, 0.6], [0.3, 0.43], [0.14, 0.28]].forEach(([lo, hi], i) => { const k = m.marks[i], x = (v) => m.power.l + v * m.power.w; t.expect(Math.abs(k.l - x(lo)) <= 1 && Math.abs(k.r - x(hi)) <= 1, at + 'mark ' + i + ' stands where that pull reaches: ' + [k.l, k.r, x(lo), x(hi)].join(' ')); });
           t.expect(b.w >= 44 && b.h >= 44 && b.l >= 0 && b.r <= m.vw && b.b <= m.vh - 5, at + 'the button is a full target on the screen');
           if (w === 390) t.expect(b.r < m.ball, at + 'clear of the ball in the shooter lane: ' + b.r + ' and ' + m.ball);
           t.expect(b.l > m.vw * 0.45 && b.t > m.vh * 0.8, at + 'and in its corner');

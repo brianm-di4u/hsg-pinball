@@ -71,17 +71,17 @@ export function setFlipper(w, side, held) {
   for (const f of w.flippers) if (f.side === side) f.held = held;
 }
 
-export const TAP_PULL = 6;          // mm: a release before the plunger has drawn this far (~150 ms) is a tap
+export const TAP_PULL = 4;          // mm: a release before the plunger has drawn this far (100 ms, 8% pull) is a tap (W4-S2-04: clear gap left of lane A at 14%)
 export const TAP_STRENGTH = 0.85;   // a tap fires like a launch button, round the arch
 export const MIN_STRENGTH = 0.7;    // a real hold never fires weaker than this: below about 0.68 the ball rolls back into the lane
 
-// The skill shot (S1-04). A held plunger of strength 0.70 to 0.77 drops the ball into a top lane (the arch carries it to the lane
+// The skill shot (S1-04 / W4-S2-04). A held plunger of strength 0.70 to 0.77 drops the ball into a top lane (the arch carries it to the lane
 // where it runs out of speed): A below about 0.734, P to 0.754, S to 0.767, and above that the bumpers and then the orbit. The strength
 // was MIN_STRENGTH + (1 - MIN_STRENGTH) x pull, a straight line, so each lane took about 30 ms of holding and A, the lowest, was below
 // what the shortest hold gives. These knots (pull, strength) spread the three lanes over the first half of the pull, 0.15 s or more
-// each, and then carry on to a full launch at a full pull. SKILL_LANES is the pull each lane (S, P, A) takes, for the meter on Launch.
-export const SKILL_KNOTS = [[0, 0.70], [0.12, 0.70], [0.26, 0.727], [0.30, 0.740], [0.43, 0.7495], [0.46, 0.7545], [0.60, 0.767], [1, 1]];
-export const SKILL_LANES = [[0.46, 0.60], [0.30, 0.43], [0.12, 0.26]];
+// each (leaving an explicit 8%..14% buffer between TAP_PULL and lane A), and then carry on to a full launch at a full pull. SKILL_LANES is the pull each lane (S, P, A) takes, for the meter on Launch.
+export const SKILL_KNOTS = [[0, 0.70], [0.14, 0.70], [0.28, 0.727], [0.30, 0.740], [0.43, 0.7495], [0.46, 0.7545], [0.60, 0.767], [1, 1]];
+export const SKILL_LANES = [[0.46, 0.60], [0.30, 0.43], [0.14, 0.28]];
 export function heldStrength(frac) {
   const f = Math.max(0, Math.min(1, frac));
   for (let k = 1; k < SKILL_KNOTS.length; k++) {
@@ -144,9 +144,9 @@ export function setDrop(w, segIndex, down) { w.drops[segIndex] = down ? 1 : 0; }
  * 8 ms tick. fn(w) runs at the first substep at or after t. Inputs sharing a key (a flipper side) apply in the order
  * they were queued, whatever their times, so a release can never overtake its press.
  */
-export function queueInput(w, t, fn, key) {
+export function queueInput(w, t, fn, key, down) {
   if (key != null) for (const q of w.pending) if (q.key === key && q.t > t) t = q.t;
-  w.pending.push({ t, fn, key });
+  w.pending.push({ t, fn, key, down });
   w.pending.sort((a, b) => a.t - b.t);   // stable: equal times keep queue order
 }
 
