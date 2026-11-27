@@ -39,6 +39,8 @@ const AUTHORED = {
   'bumper bumper_cap': { color: 'ffffff', roughness: 0.6, metalness: 0 },
   'bumper bumper_base': { color: '141414', roughness: 0.45, metalness: 0 },
   'bumper chrome': { color: 'e6e8ea', roughness: 0.45, metalness: 1 },
+  'spinner spinner_plate': { color: 'f0ece2', roughness: 0.75, metalness: 0 },
+  'spinner chrome': { color: 'e6e8ea', roughness: 0.5, metalness: 1 },
 };
 const FACTORS = ['color', 'opacity', 'transparent', 'roughness', 'metalness'];   // a GLB carries these: TOY_FINISH may not set them for an authored part
 

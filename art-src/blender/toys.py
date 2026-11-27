@@ -82,11 +82,11 @@ M = {  # name: (hex, metallic, roughness, coat, emission, alpha)
     'bumper_base': ('#141414', 0, 0.45), 'chrome': ('#E6E8EA', 1, 0.12),
     'bumper_body': ('#1F7F78', 0, 0.15, 0, 0, 0.72), 'bumper_cap': ('#FFFFFF', 0, 0.6, 0.4),
     'flipper_body': ('#F5F3EE', 0, 0.3, 0.5), 'flipper_rubber': ('#C8202A', 0, 0.65),
-    'spinner_plate': ('#E9E6DF', 0.3, 0.35), 'beacon': ('#D9A640', 0, 0.35),
+    'spinner_plate': ('#F0ECE2', 0, 0.75), 'beacon': ('#D9A640', 0, 0.35),   # W3-S3-16: the spinner's plate a matte card under its picture (was #E9E6DF, metal 0.3, 0.35)
 }
 # W3-S3-16: a toy's own finish of a material it shares with other toys (one datablock a name, so it is set as each toy is exported):
-# {toy: {material: roughness}}. The bumpers' chrome skirt is brushed, so it does not mirror the bright playfield beside the cap.
-OWN_FINISH = {'bumper': {'chrome': 0.45}}
+# {toy: {material: roughness}}. The bumpers' chrome skirt and the spinner's bracket are brushed, so they do not mirror the bright playfield.
+OWN_FINISH = {'bumper': {'chrome': 0.45}, 'spinner': {'chrome': 0.5}}
 def own_finish(name):
     for mn in {k for d in OWN_FINISH.values() for k in d}:
         if mn in _mats:
