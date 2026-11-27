@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HEAT, LADDER, WIZARD, COMBO_MAX, DIFFICULTY } from '../src/js/sim/rules.js';
+import { HEAT, LADDER, WIZARD, COMBO_MAX, DIFFICULTY, MODES } from '../src/js/sim/rules.js';
+import * as music from '../src/js/ui/music.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -50,6 +51,84 @@ export const tests = [
       if (t.viewport === 'mobile') await t.page.click('#ht-b');
       await t.waitFrames(2);
       await t.checkLayout();
+    },
+  },
+  // ------------------------------------------------------------------------------------------------------ W6-S1-03
+  {
+    name: 'W6-S1-03 data-only MODE_SCORES differentiate all 6 Vapors modes and SCENES.soak covers Bathhouse Soak while honoring CD-WF4-04/05/06',
+    node: true,
+    async run(t) {
+      const { SCORES, MODE_SCORES, scoreFor, SCENES, AMBIENCE_FOR, MUSIC_LEVEL, AMBIENCE_LEVEL } = music;
+      const ids = MODES.map((m) => m.id);
+      t.equal(Object.keys(SCORES), ['title', 'main', 'mode', 'multiball', 'wizard', 'results'], 'SCORES keeps the 6 canonical pieces (CD-WF4-04)');
+      t.equal(MUSIC_LEVEL, 0.4, 'MUSIC_LEVEL remains 0.4 (CD-WF4-04)');
+      t.equal(AMBIENCE_LEVEL, 1, 'AMBIENCE_LEVEL remains 1 (CD-WF4-04)');
+      t.equal(SCORES.wizard.bpm, 132, 'SCORES.wizard remains at heavy 132 BPM (CD-WF4-05)');
+      t.expect(SCENES.raid.spots.some((s) => typeof s.make === 'function' && s.make.name === 'coins'), 'SCENES.raid preserves custom coins Foley spot (CD-WF4-06)');
+      t.expect(!!MODE_SCORES && typeof scoreFor === 'function', 'music.js exports MODE_SCORES and scoreFor');
+      if (!MODE_SCORES || typeof scoreFor !== 'function') return;
+
+      const sigs = new Set();
+      for (const id of ids) {
+        const sc = MODE_SCORES[id];
+        t.expect(!!sc, 'MODE_SCORES defines ' + id);
+        t.equal(scoreFor('mode', id), sc, 'scoreFor("mode", ' + id + ') resolves MODE_SCORES.' + id);
+        t.expect(sc !== SCORES.mode, id + ' overrides base SCORES.mode');
+        sigs.add([sc.bpm, sc.key, sc.lead.inst, (sc.scale || []).join(',')].join('|'));
+        t.equal(AMBIENCE_FOR['mode:' + id], id, 'AMBIENCE_FOR routes mode:' + id + ' to ' + id);
+        t.expect(!!SCENES[id] && SCENES[id].beds.length >= 2 && SCENES[id].spots.length >= 2, 'SCENES.' + id + ' has beds and spots');
+      }
+      t.equal(sigs.size, 6, 'all 6 modes have distinct tempo/key/scale/lead musical signatures');
+      t.expect(MODE_SCORES.soak.bpm < MODE_SCORES.coaster.bpm && MODE_SCORES.raid.scale.includes(3), 'Soak is gentler than Coaster and Raid uses minor third');
+    },
+  },
+  {
+    name: 'W6-S1-03 all 6 per-mode music overrides and soak ambience render inside mix limits, switch live per mode, and hold headroom at full volume',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.mouse.click(20, 400);
+      for (let i = 0; i < 40; i++) { if ((await t.state()).audio.ctx) break; await t.page.waitForTimeout(50); }
+      const render = (name, secs, inten = 0) => t.page.evaluate(([n, s, i]) => window.__game.audioRender(n, s, false, i), [name, secs, inten]);
+
+      // 1. Offline mix-limit verification for every per-mode override
+      const ids = ['soak', 'derby', 'raid', 'tower', 'tub', 'coaster'];
+      for (const id of ids) {
+        const r = await render('mode:' + id, 60, 0);
+        const hard = await render('mode:' + id, 30, 1);
+        t.log(`mode:${id}: peak ${r.peak} rms ${r.rmsDb} dB, silence ${r.longestSilence} s, form ${r.built.formSeconds} s, ${r.built.distinctBars} bars, ${r.built.pitches} pitches, hard peak ${hard.peak}`);
+        t.expect(r.peak >= 0.06 && r.peak <= 0.16, `mode:${id} peak ${r.peak} in [0.06, 0.16]`);
+        t.expect(r.rmsDb >= -40 && r.rmsDb <= -28, `mode:${id} rms ${r.rmsDb} dBFS in [-40, -28]`);
+        t.expect(r.longestSilence <= 2, `mode:${id} silence ${r.longestSilence} <= 2 s`);
+        t.expect(r.built.formSeconds >= 45, `mode:${id} form ${r.built.formSeconds} >= 45 s`);
+        t.expect(r.built.distinctBars >= 6 && r.built.pitches >= 6, `mode:${id} melodic variety (${r.built.distinctBars} bars, ${r.built.pitches} pitches)`);
+        t.expect(hard.peak <= 0.2, `mode:${id} full intensity peak ${hard.peak} <= 0.20`);
+      }
+
+      // 2. Offline mix-limit verification for soak ambience
+      const soakAmb = await render('soak', 30, 0.6);
+      t.log(`soak ambience: peak ${soakAmb.peak}, rms ${soakAmb.rmsDb} dBFS, silence ${soakAmb.longestSilence} s`);
+      t.expect(soakAmb.peak < 0.07, `soak ambience peak ${soakAmb.peak} < 0.07`);
+      t.expect(soakAmb.rmsDb >= -52 && soakAmb.rmsDb <= -38, `soak ambience rms ${soakAmb.rmsDb} dBFS in [-52, -38]`);
+      t.expect(soakAmb.longestSilence <= 2, `soak ambience silence ${soakAmb.longestSilence} <= 2 s`);
+
+      // 3. Full-volume pile-up headroom check on busiest mode override
+      const pile = await t.page.evaluate(() => window.__game.cueRender('superJackpot', { seconds: 4.5, vol: 1, under: 'mode:coaster', with: ['bumper', 'sling', 'kick', 'flipHit', 'wall'] }));
+      t.log(`mode:coaster full-volume pile-up peak: ${pile.peak}`);
+      t.expect(pile.peak <= 0.851, `full-volume pile-up under mode:coaster holds ceiling <= 0.851 (${pile.peak})`);
+
+      // 4. Live mode switching activates each mode's distinct track & ambience bed
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      for (let i = 0; i < ids.length; i++) {
+        await t.game('act', 'endMode', false);
+        await t.game('act', 'mode', i);
+        await t.game('step', 4);
+        const s = await t.state();
+        t.equal(s.audio.music, 'mode', ids[i] + ' reports canonical music="mode"');
+        t.equal(s.audio.musicTrack, 'mode:' + ids[i], ids[i] + ' activates distinct track mode:' + ids[i]);
+        t.equal(s.audio.ambience, ids[i], ids[i] + ' activates ambience bed ' + ids[i]);
+      }
     },
   },
 ];

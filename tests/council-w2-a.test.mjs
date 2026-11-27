@@ -3,7 +3,7 @@
 // nothing here depends on anyone hearing it. The live wiring is checked through window.__game.getState().audio.
 
 const MUSIC = ['title', 'main', 'mode', 'multiball', 'wizard', 'results'];
-const AMBIENCE = ['street', 'springs', 'derby', 'raid', 'tower', 'tub', 'coaster', 'valley'];   // W1-S5-01 added light ambience beds for Tub Race and Coaster Hill
+const AMBIENCE = ['street', 'springs', 'soak', 'derby', 'raid', 'tower', 'tub', 'coaster', 'valley'];   // W1-S5-01 added tub/coaster; W6-S1-03 added Bathhouse Soak ambience
 
 // the first tap or key starts the audio; wait until the kit has made its context
 async function gesture(t) {

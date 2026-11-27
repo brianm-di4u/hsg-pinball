@@ -5,6 +5,7 @@
 // Chords share one rule: sevenths on the degrees listed.
 
 const ALL7 = [0, 1, 2, 3, 4, 5];
+const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 const MINOR = [0, 2, 3, 5, 7, 8, 10];
 const MIXO = [0, 2, 4, 5, 7, 9, 10];
 
@@ -67,10 +68,74 @@ export const SCORES = {
   },
 };
 
+// W6-S1-03 (CD-WF4-04, wf-4 §4.4): compact data-only overrides over SCORES.mode so each of the six
+// Hot Springs modes gets its own key, tempo, scale, swing and voice inside the lean single-piece swing kit.
+const modeScore = (o) => ({
+  ...SCORES.mode, ...o,
+  bass: { ...SCORES.mode.bass, ...o.bass },
+  comp: { ...SCORES.mode.comp, ...o.comp },
+  lead: { ...SCORES.mode.lead, ...o.lead },
+  perc: { ...SCORES.mode.perc, ...o.perc },
+  perc2: { ...SCORES.mode.perc2, ...o.perc2 },
+});
+export const MODE_SCORES = {
+  // Bathhouse Soak: warm C-major mallet over soft pad and brush kit
+  soak: modeScore({
+    bpm: 126, swing: 0.22, key: 60, scale: MAJOR,
+    pad: { inst: 'pad', gain: 0.04 },
+    bass: { pattern: 'walk', gain: 0.16 },
+    comp: { inst: 'piano', at: [1, 3], gain: 0.044, pan: -0.22 },
+    lead: { inst: 'mallet', gain: 0.095, oct: 1, vary: 0.3, rest: 0.14, lift: true },
+    perc: { k: [0, 2], s: [], b: [1, 3], h: [0.5, 1.5, 2.5, 3.5], gain: 0.46 },
+    lp: 4100, delay: 0.18, delayBeats: 0.75,
+  }),
+  // Derby Day: bright D-Mixolydian brass rag at track tempo
+  derby: modeScore({
+    bpm: 142, swing: 0.15, key: 62, scale: MIXO,
+    comp: { inst: 'piano', at: [1, 3], gain: 0.05, pan: -0.22 },
+    lead: { inst: 'brass', gain: 0.078, oct: 1, vary: 0.28, rest: 0.09, lift: true },
+    lp: 4800, delay: 0.1,
+  }),
+  // Raid! 1967: taut D-minor noir muted brass over two-beat bass
+  raid: modeScore({
+    bpm: 128, swing: 0.14, key: 62, scale: MINOR, sevenths: [0, 3, 4],
+    sections: { A: [0, 0, 3, 4, 0, 5, 3, 4], B: [5, 5, 3, 3, 0, 3, 4, 4] },
+    bass: { pattern: 'two', gain: 0.17 },
+    comp: { inst: 'piano', at: [1, 3], gain: 0.045, len: 0.3, pan: -0.24 },
+    lead: { inst: 'brass', gain: 0.068, oct: 1, vary: 0.28, rest: 0.14, lift: true },
+    lp: 3400, delay: 0.16, delayBeats: 0.75,
+  }),
+  // Tower Climb: rising G-major mallet over warm organ comp
+  tower: modeScore({
+    bpm: 134, swing: 0.16, key: 55, scale: MAJOR,
+    pad: { inst: 'pad', gain: 0.036 },
+    comp: { inst: 'organ', at: [1, 3], gain: 0.036, len: 0.45, pan: -0.22 },
+    lead: { inst: 'mallet', gain: 0.1, oct: 1, vary: 0.3, rest: 0.1, lift: true },
+    lp: 4500, delay: 0.15,
+  }),
+  // Tub Race: jaunty F-major ragtime piano over bouncy two-beat bass
+  tub: modeScore({
+    bpm: 144, swing: 0.18, key: 65, scale: MAJOR,
+    bass: { pattern: 'two', gain: 0.17 },
+    comp: { inst: 'piano', at: [1, 3], gain: 0.048, len: 0.28, pan: -0.22 },
+    lead: { inst: 'piano', gain: 0.095, oct: 1, vary: 0.3, rest: 0.08, lift: true },
+    lp: 4700, delay: 0.08,
+  }),
+  // Coaster Hill: driving A-Mixolydian plucked swing at brisk coaster pace
+  coaster: modeScore({
+    bpm: 148, swing: 0.12, key: 57, scale: MIXO,
+    bass: { pattern: 'walk', gain: 0.17 },
+    comp: { inst: 'piano', at: [1, 3], gain: 0.046, len: 0.3, pan: -0.24 },
+    lead: { inst: 'pluck', gain: 0.092, oct: 1, vary: 0.26, rest: 0.08, lift: true },
+    lp: 4900, delay: 0.12,
+  }),
+};
+export const scoreFor = (name, mode = null) => (name === 'mode' && mode && MODE_SCORES[mode] ? MODE_SCORES[mode] : SCORES[name] || null);
+
 // Which ambience goes with which piece, and with which mode (a mode asks for its own).
 export const AMBIENCE_FOR = {
   title: 'street', results: 'street', main: 'springs', mode: 'springs', multiball: 'springs', wizard: 'valley',
-  'mode:derby': 'derby', 'mode:raid': 'raid', 'mode:tower': 'tower', 'mode:tub': 'tub', 'mode:coaster': 'coaster',
+  'mode:soak': 'soak', 'mode:derby': 'derby', 'mode:raid': 'raid', 'mode:tower': 'tower', 'mode:tub': 'tub', 'mode:coaster': 'coaster',
 };
 
 // Spots written as functions: (ctx, dest, start time, random, level).
@@ -125,6 +190,19 @@ export const SCENES = {
   },
   // In play: the springs, always there, with steam hisses that thicken as the water heats.
   springs: { beds: WATER, spots: DRIPS },
+  // Bathhouse Soak (W6-S1-03): warm steam-filled marble spa hall with resonant echoing water drips.
+  soak: {
+    beds: [
+      { type: 'lowpass', freq: 440, gain: 0.048, pan: -0.35, lfo: { rate: 0.06, depth: 0.45 }, flfo: { rate: 0.04, depth: 110 } },
+      { type: 'bandpass', freq: 980, q: 0.85, gain: 0.015, pan: 0.3, lfo: { rate: 0.11, depth: 0.55 } },
+      WATER[2],
+    ],
+    spots: [
+      { make: 'drip', every: [1.1, 3.2], gain: 0.042, pan: [-0.65, 0.65] },
+      { make: 'hiss', every: [6, 13], gain: 0.026, pan: [-0.4, 0.4] },
+      { make: 'bell', every: [11, 20], gain: 0.014, pan: [-0.5, 0.5] },
+    ],
+  },
   // Derby Day: a crowd that grows with the race, and a call to the post.
   derby: {
     beds: [...WATER, { type: 'bandpass', freq: 720, q: 0.5, gain: 0.03, lfo: { rate: 0.13, depth: 0.5 }, param: 'crowd', range: [0.3, 1.5] }, { type: 'bandpass', freq: 1700, q: 0.7, gain: 0.011, lfo: { rate: 0.21, depth: 0.6 }, pan: -0.3, param: 'crowd', range: [0.2, 1.6] }],

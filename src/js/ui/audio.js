@@ -4,7 +4,7 @@
 // (six jazz pieces of 24 to 32 bars) and the ambience beds are played by the collection's audio kit (audiokit.js)
 // from the scores and scenes in music.js, on their own buses under the same master and compressor.
 import { makeAudioKit, measureAudio } from './audiokit.js';
-import { SCORES, SCENES, AMBIENCE_FOR, MUSIC_LEVEL, AMBIENCE_LEVEL } from './music.js';
+import { SCORES, MODE_SCORES, scoreFor, SCENES, AMBIENCE_FOR, MUSIC_LEVEL, AMBIENCE_LEVEL } from './music.js';
 
 export const audio = { ctx: null, on: true, music: true, ambience: true, vol: 0.8, sfxVol: 1, musicVol: 1, ambienceVol: 1, muted: false, played: [], audible: [], demoPlayed: [], last: {}, scene: null, mode: null, hold: false, paused: false, kit: null, intensity: 0, params: {}, pans: {}, depths: {}, roll: { n: 0, fs: 0, ts: 0, layer: 0, pan: 0 }, charge: { n: 0, p: 0, hz: 0, inBand: false }, lastDuck: null, dips: 0 };
 
@@ -507,17 +507,18 @@ export function startMusic(name, mode = null, now = false) {
   audio.scene = name; audio.mode = mode;
   const k = audio.kit;
   if (!k || !audio.ctx) return;
+  const piece = scoreFor(name, mode);
   const ready = (!audio.ctx.state || audio.ctx.state === 'running') && !audio.muted && !audio.hold && !audio.paused;
   if (!ready) {
     pendingMusic = { name, mode, now };
-    if (!musicOn() || !SCORES[name]) k.music.stop(1);
+    if (!musicOn() || !piece) k.music.stop(1);
     const amb = AMBIENCE_FOR[mode && AMBIENCE_FOR['mode:' + mode] ? 'mode:' + mode : name];
     if (!ambOn() || !SCENES[amb]) k.amb.stop(1.5);
     if (!k.music.score && !k.amb.scene) k.stop();
     return;
   }
   pendingMusic = null;
-  if (musicOn() && SCORES[name]) k.music.play(SCORES[name], { fade: 1.6, now }); else k.music.stop(1);
+  if (musicOn() && piece) k.music.play(piece, { fade: 1.6, now }); else k.music.stop(1);
   const amb = AMBIENCE_FOR[mode && AMBIENCE_FOR['mode:' + mode] ? 'mode:' + mode : name];
   if (ambOn() && SCENES[amb]) k.amb.play(SCENES[amb], { fade: 2.5 }); else k.amb.stop(1.5);
   if (k.music.score || k.amb.scene) { k.scheduleUntil(audio.ctx.currentTime + 0.25); k.start(); } else k.stop();   // the first bar is scheduled now, not on the next timer tick
@@ -532,9 +533,12 @@ export function ambienceParam(name, v) { v = Math.max(0, Math.min(1, v)); audio.
 // what is playing, for the tests: the piece and bed by name, the levels the buses were told, and the bars scheduled so far
 export function audioNow() {
   const k = audio.kit, name = (table, v) => Object.keys(table).find((n) => table[n] === v) || null;
+  const modeKey = k ? name(MODE_SCORES, k.music.score) : null;
+  const musicKey = k ? (name(SCORES, k.music.score) || (modeKey ? 'mode' : null)) : null;
+  const musicTrack = k ? (name(SCORES, k.music.score) || (modeKey ? 'mode:' + modeKey : null)) : null;
   return {
     scene: audio.scene, mode: audio.mode, intensity: audio.intensity, held: !!(k && k.held),
-    music: k ? name(SCORES, k.music.score) : null, ambience: k ? name(SCENES, k.amb.scene) : null,
+    music: musicKey, musicTrack, ambience: k ? name(SCENES, k.amb.scene) : null,
     musicLevel: musicLevel(), sfxLevel: sfxLevel(), masterLevel: masterLevel(), muted: audio.muted, ambienceLevel: ambLevel(),
     ambienceParams: { ...audio.params },
     bars: k && k.music.info() ? k.music.info().bars : 0,
@@ -546,7 +550,8 @@ export function audioList() { return { music: Object.keys(SCORES), ambience: Obj
 // OfflineAudioContext and measures it. It never touches the live audio or the settings.
 // vol is the master volume to render at (CL-01); it defaults to the one the game starts with.
 export function audioRender(name, seconds = 60, wav = false, intensity = 0, vol = DEFAULT_VOLUME) {
-  const music = SCORES[name], scene = SCENES[name];
+  const music = SCORES[name] || (typeof name === 'string' && name.startsWith('mode:') ? MODE_SCORES[name.slice(5)] : null);
+  const scene = SCENES[name];
   if (!music && !scene) return Promise.reject(new Error('unknown piece: ' + name));
   return measureAudio((oc, dest) => {
     const m = masterChain(oc, dest, vol);
@@ -679,9 +684,10 @@ export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, second
       const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       dst = route(bus, demo, pan, y);
       let at = 0.05;
-      if (under && SCORES[under]) {
+      const underScore = under ? (SCORES[under] || (typeof under === 'string' && under.startsWith('mode:') ? MODE_SCORES[under.slice(5)] : null)) : null;
+      if (under && underScore) {
         const kit = makeAudioKit(oc, mg, { seed: 7, music: MUSIC_LEVEL, ambience: AMBIENCE_LEVEL });
-        kit.music.intensity(1); kit.music.play(SCORES[under], { at: 0, fade: 0.02 });
+        kit.music.intensity(1); kit.music.play(underScore, { at: 0, fade: 0.02 });
         const bed = SCENES[AMBIENCE_FOR[under]]; if (bed) kit.amb.play(bed, { at: 0, fade: 0.02 });
         kit.scheduleUntil(seconds); at = 2;
       }
