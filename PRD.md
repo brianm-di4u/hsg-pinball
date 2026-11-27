@@ -32,7 +32,7 @@ rules for high scores. Keyboard, touch and gamepad.
 | Mountain Tower ramp | ramp, turnaround, wire to the right inlane | 10,000 + 5,000 per tower level; each ramp lights a lock, and lit locks stack (up to 3); every 3 ramps raise the tower a level (Woolman, Rix, Mountain Tower) |
 | Central Avenue orbit | left orbit with spinner | orbit 7,500; spinner 100 per spin; spins fill the **Fifth Season** meter (300 spins → extra ball lit) |
 | Reserve Street lane | the right channel up beside the ramp | 5,000; a combo shot |
-| The Vapors | scoop | starts the next mode (or the lit Grand Soak / wizard); otherwise a mystery award; 5,000 |
+| The Vapors | scoop | starts the next mode (or the lit Grand Soak / wizard / stacked extra ball); mid-mode/multiball pays a lit mystery award (earned via Reserve Street, S·P·A completion, or a 3-way+ combo); 5,000 |
 | Arlington lock | centre saucer behind the Row | when lit, locks a ball (3 locks start **Arlington Multiball**); otherwise 2,500 and kicks out. Lock 1 is lit at the start of each game and after each Arlington Multiball (OQ-WF7-W2-01) |
 | Slingshots | | 110 |
 | Inlanes / outlanes | | 1,000 / 5,000 |

@@ -486,7 +486,7 @@ export function createScreens(root, app) {
                 <li><b>The Arlington:</b> lock 3 balls for <b>Arlington Multiball</b>. Jackpots on the ramp grow with Tower level, and stacking a mode with multiball adds 50% to mode steps. Dropping to one ball in Arlington or Grand Soak gives 10 seconds to shoot the Arlington or the Vapors to restart it once.</li>
                 <li><b>Central Avenue orbit:</b> the spinner fills the Fifth Season meter for an extra ball.</li>
                 <li><b>Kickbacks:</b> a ball that rolls down an outlane after the ball save has run out is sent back to the shooter lane, once a side each ball on Standard. Table difficulty in Settings changes how many.</li>
-                <li><b>The Vapors</b> scoop starts modes, collects what's lit, or pays a mystery award.</li>
+                <li><b>The Vapors</b> scoop starts modes, collects what's lit, or pays a mystery award once lit (Reserve Street, S·P·A, or a 3-way+ combo).</li>
               </ul>
             </div>
             <div class="hp-b-modes">

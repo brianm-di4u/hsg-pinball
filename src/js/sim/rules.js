@@ -130,6 +130,12 @@ export const LOCK_RAMPS = [1, 1, 1];   // ramps to light Lock 1, 2, 3: each ramp
 function lightFirstLock(G) { const f = G.f; if (f.locks === 0 && f.locksLit === 0) f.locksLit = 1; }
 export const rampsForLock = (f) => LOCK_RAMPS[Math.min(LOCK_RAMPS.length - 1, (f.locks || 0) + (f.locksLit || 0))];
 const ebOpen = (G) => G.player.eb < EB_CAP;
+const ebCapLeft = (G) => Math.max(0, EB_CAP - G.player.eb - (G.f.ebsLit || 0));
+function addEbLit(G) {
+  if (ebCapLeft(G) <= 0) return false;
+  G.f.ebsLit++;
+  return true;
+}
 export const SPRINGS = ['DISPLAY SPRING', 'SPRING NO. 46', 'HOT WATER CASCADE'];
 const SHOOTER = { x: 498.5, y: 104 };
 const MAJOR = { rampMade: 'R', orbitTop: 'L', reserve: 'R' };
@@ -158,11 +164,13 @@ function resetPlayer(G) {
   G.player = { score: 0, ball: 1, ballsPerGame: G.settings.balls, extraBalls: 0, bonusX: 1, tilted: false, warnings: 0,
     bob: 0, match: null, skillShots: 0, eb: 0 };
   G.f = { spa: [0, 0, 0], springTemp: 100, boilUntil: 0, row: new Array(8).fill(0), rowsDone: 0, grandSoakLit: false, grandSoakMult: 1,
-    ramps: 0, towerLevel: 0, locksLit: 0, lockRamps: 0, locks: 0, fifth: 0, spins: 0, ebLit: false, modesPlayed: [0, 0, 0, 0, 0, 0],
+    ramps: 0, towerLevel: 0, locksLit: 0, lockRamps: 0, locks: 0, fifth: 0, spins: 0, ebsLit: 0, mysteryLit: false, modesPlayed: [0, 0, 0, 0, 0, 0],
     modesWon: [0, 0, 0, 0, 0, 0], nextMode: 0, wizardLit: false, ebLitByModes: false, bathsTotal: 0, orbits: 0, round: 0,
     boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0], held: null, modeCarry: [0, 0, 0, 0, 0, 0], roundModeBonus: 0 };   // this game's tallies, for the records and goals (progress.js)
   // lockLit mirrors locksLit > 0 as an enumerable boolean so older saves, hooks and tests stay compatible with stackable locksLit (W1-S2-01)
   Object.defineProperty(G.f, 'lockLit', { enumerable: true, configurable: true, get() { return this.locksLit > 0; }, set(v) { this.locksLit = v ? Math.max(1, this.locksLit) : 0; } });
+  // ebLit mirrors ebsLit > 0 as an enumerable boolean so older saves, hooks and tests stay compatible with stackable ebsLit (W6-S3-02)
+  Object.defineProperty(G.f, 'ebLit', { enumerable: true, configurable: true, get() { return this.ebsLit > 0; }, set(v) { this.ebsLit = v ? Math.max(1, this.ebsLit) : 0; } });
   G.ball = { saveUntil: 0, saving: false, saveWarned: 0, saveTickSec: 0, launched: false, skillLane: -1, skillUntil: 0, inLane: false, fed: false, kicks: [],
     lastMajor: { t: -10, side: '' }, combo: 0, switches: 0, searchAt: 0, kb: { outL: 0, outR: 0 }, mbRestart: null };
   G.mode = null;
@@ -499,6 +507,7 @@ function lane(G, i) {
   f.spa[i] = 1;
   if (f.spa.every(Boolean)) {
     f.spa = [0, 0, 0];
+    f.mysteryLit = true;   // W6-S3-02: S-P-A completion earns Mystery at The Vapors
     if (G.player.bonusX < 5) {
       G.player.bonusX++;
       dmd(G, 'S·P·A COMPLETE', 'BONUS ' + G.player.bonusX + 'X', 1600, 2);
@@ -599,7 +608,7 @@ function spinner(G, e) {
   cue(G, { k: 'spin', n: spins, dir: e.dir });
   sound(G, 'spinner', Math.min(1, spins / 20));
   if (G.mode && G.mode.id === 'coaster') modeEvent(G, 'spin', spins);
-  if (f.fifth >= 300 && !f.ebLit && ebOpen(G)) { f.fifth = 0; f.ebLit = true; dmd(G, 'FIFTH SEASON', 'EXTRA BALL IS LIT', 2000, 3); sound(G, 'lit', 1, null, { n: 1 }); }
+  if (f.fifth >= 300 && !f.ebLit && ebOpen(G)) { f.fifth = 0; if (addEbLit(G)) { dmd(G, 'FIFTH SEASON', 'EXTRA BALL IS LIT', 2000, 3); sound(G, 'lit', 1, null, { n: 1 }); } }
 }
 
 function addLockLit(G, fromRamp = false) {
@@ -627,7 +636,7 @@ function major(G, name) {
   const last = G.ball.lastMajor;
   if (G.t - last.t < 3) {
     G.ball.combo = Math.min(COMBO_MAX, G.ball.combo + 1);   // S3-10: it grew without a cap (a 10-way combo paid 200,000)
-    if (G.ball.combo >= 2) addSpringHeat(G, HEAT.combo);   // W1-S4-01: 3-way+ combos warm the Thermal Springs (+5 F)
+    if (G.ball.combo >= 2) { addSpringHeat(G, HEAT.combo); f.mysteryLit = true; }   // W1-S4-01: 3-way+ combos warm springs (+5 F); W6-S3-02: earn Mystery at The Vapors
     const v = score(G, 20000 * G.ball.combo * boilMult(G));
     dmd(G, (G.ball.combo + 1) + '-WAY COMBO', fmt(v), 1100, 2); sound(G, 'combo', 1, undefined, { n: G.ball.combo });
   } else G.ball.combo = 0;
@@ -661,6 +670,7 @@ function major(G, name) {
     else if (!G.mode && f.orbits % 4 === 1) dmd(G, 'CENTRAL AVENUE', fact(G.rng.pick(['scotch', 'fifth', 'oaklawn', 'holiday', 'festival', 'valleySt', 'creek', 'greatSt'])), 1600, 1);
   } else if (name === 'reserve') {
     score(G, 5000); sound(G, 'orbit');
+    f.mysteryLit = true;   // W6-S3-02: Reserve St earns Mystery at The Vapors
     if (G.mb && G.mb.kind === 'arlington' && !G.mb.jackpotLit) { G.mb.jackpotLit = true; dmd(G, 'JACKPOT IS LIT', 'SHOOT THE RAMP', 1200, 2); sound(G, 'jpLit', 1, null, { n: 0 }); }
     else if (!G.mode && !G.mb && f.reserves++ % 3 === 0) dmd(G, 'RESERVE STREET', fact(f.reserves % 2 ? 'jug' : 'leased'), 1400, 1);   // S4-05: the street has something to say
   }
@@ -699,19 +709,24 @@ function vapors(G, e) {
   if (f.wizardLit && singleBall(G)) { startValley(G); return kick(2.4); }
   if (restartMultiball(G, e.ball, h)) return;
   if (f.grandSoakLit && singleBall(G)) { startGrandSoak(G); return kick(2.0); }
-  if (f.ebLit) {
-    f.ebLit = false; f.fifth = 0; G.player.extraBalls++; G.player.eb++;
-    dmd(G, 'EXTRA BALL', '', 2200, 3, 'eb'); sound(G, 'extraBall'); show(G, 'eb', 1500); return kick(2.0);
+  if (f.ebsLit > 0) {
+    f.ebsLit--; f.fifth = 0; G.player.extraBalls++; G.player.eb++;
+    dmd(G, 'EXTRA BALL', f.ebsLit > 0 ? 'ANOTHER LIT' : '', 2200, 3, 'eb'); sound(G, 'extraBall'); show(G, 'eb', 1500); return kick(2.0);
   }
   if (!G.mode && singleBall(G)) { startMode(G); return kick(2.2); }
-  mystery(G);
-  kick(1.8);
+  if (f.mysteryLit) {
+    f.mysteryLit = false;
+    mystery(G);
+    return kick(1.8);
+  }
+  dmd(G, 'THE VAPORS', '5,000', 900, 0);
+  kick(0.7);
 }
 
 // W1-P-N02 (PRD AC19 & CD-WF1-05): every drawn Mystery award must apply a real effect and respect difficulty rules
 function mysteryEligible(G, id) {
   const f = G.f;
-  if (id === 'eb') return !f.ebLit && ebOpen(G);
+  if (id === 'eb') return ebCapLeft(G) > 0;
   if (id === 'save') return tune(G).saveSecs > 0;
   if (id === 'lock') return singleBall(G) && f.locks + f.locksLit < 3;
   if (id === 'heat') return !(f.boilUntil > G.t);
@@ -748,7 +763,9 @@ export function mystery(G, forced) {
       if (G.player.bonusX < 5) G.player.bonusX++;
       else { score(G, 25000); label = '25,000 POINTS'; }
       break;
-    case 'eb': f.ebLit = true; break;
+    case 'eb':
+      if (!addEbLit(G)) { score(G, 25000); label = '25,000 POINTS'; }
+      break;
   }
   dmd(G, 'THE VAPORS', label, 1700, 2, { kind: 'reels', reels });
   sound(G, 'reels');
@@ -1023,7 +1040,7 @@ function endMode(G, won, tilted = false) {
   cue(G, { k: 'mode', id: m.id, on: false, won });
   sound(G, won ? 'modeWon' : 'modeEnd');
   const wins = winsOf(f);
-  if (wins >= LADDER.ebWins && !f.ebLitByModes) { f.ebLitByModes = true; if (ebOpen(G)) { f.ebLit = true; after(G, 2.3, () => { dmd(G, 'EXTRA BALL IS LIT', 'AT THE VAPORS', 1600, 2); sound(G, 'lit', 1, null, { n: 1 }); }); } }
+  if (wins >= LADDER.ebWins && !f.ebLitByModes) { f.ebLitByModes = true; if (addEbLit(G)) { after(G, 2.3, () => { dmd(G, 'EXTRA BALL IS LIT', 'AT THE VAPORS', 1600, 2); sound(G, 'lit', 1, null, { n: 1 }); }); } }
   if (wins >= LADDER.wizardWins && !f.wizardLit) { f.wizardLit = true; after(G, 2.3, () => { dmd(G, 'VALLEY OF THE VAPORS', 'IS LIT AT THE VAPORS', 2200, 3); sound(G, 'lit', 1, null, { n: 2 }); }); }
 }
 

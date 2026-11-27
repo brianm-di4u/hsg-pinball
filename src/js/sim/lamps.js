@@ -134,10 +134,12 @@ function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
   const vaporsReady = !m && !mb;
   if (vaporsReady && (f.wizardLit || f.grandSoakLit || f.ebLit)) set('arrowVapors', fast);
   else if (vaporsReady) set('arrowVapors', slow);
-  else if (m && !mb && !(m.id === 'raid' && m.phase === 2)) {
-    // in a mode the Vapors gives an award: one lit flashes, otherwise the Mystery breathes
+  else if ((m || (mb && mb.kind !== 'valley')) && !(m && m.id === 'raid' && m.phase === 2)) {
+    // W1-S2-02 / W6-S3-02: in a mode or multiball, a collectable award flashes arrowVapors; an earned Mystery breathes slowly under the mode's shots
     const P = MYSTERY_PULSE;
-    lift('arrowVapors', f.wizardLit || f.grandSoakLit || f.ebLit ? fast : reduced ? P.calm : hold ? P.hi : P.lo + (P.hi - P.lo) * (0.5 + 0.5 * Math.sin(t * 2 * Math.PI * P.hz)));
+    const canAward = f.ebLit || (!mb && (f.wizardLit || f.grandSoakLit));
+    if (canAward) lift('arrowVapors', fast);
+    else if (f.mysteryLit) lift('arrowVapors', reduced ? P.calm : hold ? P.hi : P.lo + (P.hi - P.lo) * (0.5 + 0.5 * Math.sin(t * 2 * Math.PI * P.hz)));
   }
   for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowVapors', 'arrowLock']) if (out[n] < IDLE_ARROW) out[n] = IDLE_ARROW;   // every shot stays readable (the open-play ramp's 0.25 is gone: the 0.35 floor hid it, and it would now stand over the other idle shots)
   // progress

@@ -250,6 +250,7 @@ app.start = (resume = null, o = {}) => {
     mergeKnown(G.player, resume.player); mergeKnown(G.f, resume.features);
     G.f.locks = Math.max(0, Math.min(2, Math.floor(G.f.locks || 0)));
     G.f.locksLit = Math.max(0, Math.min(3 - G.f.locks, Math.floor(G.f.locksLit || 0)));
+    G.f.ebsLit = Math.max(0, Math.min(Math.max(0, EB_CAP - G.player.eb), Math.floor(G.f.ebsLit || 0)));
     G.f.boilUntil = 0;   // a sim-clock time from the saved game: the clock starts again at 0
     G.f.grandSoakMult = G.f.grandSoakMult >= 1.5 ? 1.5 : 1;   // W1-S4-01: clamp upgraded Grand Soak multiplier (legacy saves default to 1)
     G.f.held = heldFrom(resume.features.held);   // W1-S2-06: a mode held over at the drain comes back with the game (an older save has none)

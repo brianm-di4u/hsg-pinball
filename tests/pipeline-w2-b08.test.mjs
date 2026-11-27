@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, MODES, modeLeft, WIZARD } from '../src/js/sim/rules.js';
-import { buildLamps, lampStates, MYSTERY_PULSE, CALM } from '../src/js/sim/lamps.js';
+import { buildLamps, lampStates, MYSTERY_PULSE, CALM, IDLE_ARROW } from '../src/js/sim/lamps.js';
 import { AIM } from '../src/js/sim/bot.js';
 import { createWorld, addBall, step as simStep } from '../src/js/sim/physics.js';
 import { aimWindows } from '../tools/shot-map.mjs';
@@ -126,10 +126,12 @@ export const tests = [
       t.equal(peak(G, 'bh' + BATHHOUSES[i]), 1, 'the mode\'s house is lit at full');
       const other = BATHHOUSES.findIndex((_, k) => !G.mode.lit.includes(k)); G.mb.hit[other] = 1;   // a house the mode does not want (two are lit since W1-S2-06)
       t.equal(peak(G, 'bh' + BATHHOUSES[other]), 0.25, 'a house only the multiball has taken steps back as before');
-      // a mode alone: the Vapors gives a Mystery award, and its arrow breathes slowly under the mode's shots
+      // a mode alone: when Mystery is unlit arrowVapors rests at IDLE_ARROW (W6-S3-02); once earned (mysteryLit), it breathes slowly under the mode's shots
       G = inPlay(33); api.startMode(G, MODE.coaster); run(G, 2.4); G.lampShow = null;
+      t.equal([least(G, 'arrowVapors'), peak(G, 'arrowVapors')], [IDLE_ARROW, IDLE_ARROW], 'unlit Mystery keeps arrowVapors at idle');
+      G.f.mysteryLit = true;
       const P = MYSTERY_PULSE;
-      t.expect(Math.abs(peak(G, 'arrowVapors') - P.hi) < 1e-6 && Math.abs(least(G, 'arrowVapors') - P.lo) < 1e-6, 'Mystery breathes from ' + least(G, 'arrowVapors').toFixed(2) + ' to ' + peak(G, 'arrowVapors').toFixed(2));
+      t.expect(Math.abs(peak(G, 'arrowVapors') - P.hi) < 1e-6 && Math.abs(least(G, 'arrowVapors') - P.lo) < 1e-6, 'lit Mystery breathes from ' + least(G, 'arrowVapors').toFixed(2) + ' to ' + peak(G, 'arrowVapors').toFixed(2));
       t.equal([peak(G, 'arrowOrbit'), P.hi < 1, P.hz <= 1], [1, true, true], 'under the mode\'s own shot, and slow');
       t.equal([least(G, 'arrowVapors', true), peak(G, 'arrowVapors', true)], [P.calm, P.calm], 'steady under reduced motion');
       G.f.ebLit = true;

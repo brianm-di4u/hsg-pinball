@@ -181,7 +181,7 @@ export const tests = [
     node: true,
     async run(t) {
       const G = inPlay(61);
-      G.mb = { kind: 'arlington', jackpot: 75000, jackpotLit: false, t0: 0 };   // in a multiball the Vapors gives a Mystery: the ball is held 1.8 s
+      G.mb = { kind: 'arlington', jackpot: 75000, jackpotLit: false, t0: 0 }; G.f.mysteryLit = true;   // in a multiball a lit Mystery holds the ball 1.8 s (W6-S3-02 gates Mystery behind mysteryLit)
       const b = saucer(G, 'vapors'); run(G, 1.6);
       t.expect(b.held, 'held by the Vapors');
       tiltIt(G); run(G, 0.35);   // its own kick is due 0.2 s on; the tilt's release would come at 0.6 s
