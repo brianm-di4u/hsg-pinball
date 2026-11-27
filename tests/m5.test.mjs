@@ -23,6 +23,7 @@ export const tests = [
       t.expect(html <= 2048, 'index.html ≤ 2 MB');
       t.expect(assets + vendor <= 2560, 'lazy packs ≤ 2.5 MB (6 MB before W3-S4-02 and W3-S4-01)');
       t.expect(html + kb('assets/art.js') <= 1536, 'all the flat table downloads ≤ 1.5 MB (2.5 MB before W3-S4-02)');
+      t.expect(html + assets + vendor <= 3584, `all a 3D page downloads ≤ 3.5 MB: ${(html + assets + vendor).toFixed(0)} KB (6.2 MB before W3-S4-01, W3-S4-02 and W3-S4-04; W6-S6-03)`);
       t.equal(fs.readdirSync(path.join(GAME, 'assets')).sort(), ['art.js', 'manifest.json', 'models.js'], 'and nothing else ships in assets/');
     },
   },
@@ -109,10 +110,16 @@ export const tests = [
     name: 'AC31 quality tiers switch',
     viewports: ['desktop'],
     async run(t) {
+      // W6-S6-04: each tier's picture is of the table, not of the Title over it (m5-tier-low.png was the blurred Title): a game is started, its
+      // first-game tips seen, and no menu is open when it is taken
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true });
+      await t.game('newGame', { balls: 3, seed: 3 });
       for (const tier of ['low', 'medium', 'high', '2d']) {
         const r = await t.game('act', 'tier', tier);
         await t.waitFrames(6);
         t.log(tier, '→', r);
+        t.expect(await t.page.evaluate(() => document.getElementById('screens').hidden && document.body.dataset.scene === 'game'), tier + ': no menu over the table in its picture');
         await t.shot('m5-tier-' + tier, { wait: false });
       }
       const s = await t.state(); t.equal(s.view, '2d', 'flat 2D fallback active');
