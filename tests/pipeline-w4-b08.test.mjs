@@ -142,5 +142,23 @@ export const tests = [
       for (const [k, cmd] of Object.entries(scripts)) if (/^node tools\/balance\.mjs/.test(cmd)) t.expect(said.some(([q]) => q === k), `the header names npm run ${k} (${cmd})`);
     },
   },
+  {
+    name: 'W3-S5-04 tests/ci-skip.json skips only tests that measure the machine: the six that waited on the runner\'s clock wait for the game\'s state or drive its display clock',
+    node: true,
+    async run(t) {
+      const skip = JSON.parse(read('tests', 'ci-skip.json')), files = fs.readdirSync(path.join(GAME, 'tests')).filter((f) => f.endsWith('.test.mjs'));
+      const all = files.map((f) => read('tests', f)).join('\n');
+      for (const s of skip) t.expect(all.includes(s.test), `"${s.test}" is a test of the suite`);
+      const MOVED = [['council-w1-a1', 'S2-03 Restart and Quit in the pause menu need a second tap'], ['dmdart', 'DMD shows the mode silhouette at a mode start'],
+        ['m2', 'AC18 extra ball, match and high-score persistence'], ['m2', 'AC21 DMD shows score, ball and callouts'], ['m2', 'AC28 keyboard flippers and plunger'],
+        ['input', 'input: a key released behind the pause menu flips on its first press after resume']];
+      for (const [file, name] of MOVED) {
+        const src = read('tests', file + '.test.mjs'), at = src.indexOf(`name: '${name}`), end = src.indexOf('\n  {\n    name:', at + 1), body = src.slice(at, end < 0 ? undefined : end);
+        t.expect(at >= 0, `${name}: in ${file}`);
+        t.expect(!skip.some((s) => name.includes(s.test)), `${name}: CI runs it`);
+        t.expect(!/waitForTimeout/.test(body), `${name}: it waits for no fixed time`);
+      }
+    },
+  },
   ...(process.env.B08_PICTURES ? pictures : []),
 ];

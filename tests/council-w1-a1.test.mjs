@@ -55,7 +55,8 @@ export const tests = [
         t.equal(s.demo, false, id + ': still the live game');
         t.expect((await t.page.textContent(id)).includes('again'), id + ': the button asks for a second tap');
         await t.page.click(id);
-        await t.waitFrames(2);
+        // W3-S5-04: wait for the game to quit or restart (its state, up to 5 s), not two frames
+        await t.page.waitForFunction((quit) => { const q = window.__game.getState(); return quit ? q.demo && q.screen === 'title' : !q.demo && q.screen === null && q.player.score === 0; }, id === '#b-quit', { timeout: 5000 }).catch(() => {});
         s = await t.state();
         if (id === '#b-quit') t.expect(s.demo && s.screen === 'title', 'second tap quits to the title');
         else t.expect(!s.demo && s.screen === null && s.player.score === 0, 'second tap restarts the game');

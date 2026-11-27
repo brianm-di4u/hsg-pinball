@@ -132,10 +132,14 @@ export const tests = [
     async run(t) {
       await inPlay(t);
       const kb = t.page.keyboard;
+      // W3-S5-04: wait for the pause menu to open and close (the game's state), not 60 ms of the runner's time each
+      const screenIs = (want) => t.page.waitForFunction((w) => window.__game.getState().screen === w, want, { timeout: 5000 }).catch(() => {});
       await kb.down('KeyZ'); await t.waitFrames(2);
-      await kb.press('Escape'); await t.page.waitForTimeout(60);
+      await kb.press('Escape'); await screenIs('pause');
+      t.equal((await t.state()).screen, 'pause', 'Esc opened the pause menu');
       await kb.up('KeyZ');
-      await kb.press('Escape'); await t.page.waitForTimeout(60);
+      await kb.press('Escape'); await screenIs(null);
+      t.equal((await t.state()).screen, null, 'and Esc closed it');
       await kb.down('KeyZ'); await t.waitFrames(3);
       const s = await t.state();
       t.expect(held(s, 'L'), 'first press after resume holds the flipper');
