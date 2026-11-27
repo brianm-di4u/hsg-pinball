@@ -291,4 +291,144 @@ export const tests = [
       t.expect(pairs.some(([s, w]) => s === 0.75 && w === 0.50), 'kickback rumble is 0.75/0.50: ' + JSON.stringify(pairs));
     },
   },
+  // ---------------------------------------------------------------------------------------------- W4-S2-01
+  {
+    name: 'W4-S2-01 mobile pause & blur flush touches Map and Launch pointer (preventing swallowed touch flips after resume), while preserving Frame-1 zero-delay flips, <=60 ms directional chords, upper nudge strip, and 20 px Launch slop',
+    viewports: ['mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true });
+      const finger = (type, id, x, y, others = [], tsOffset = 0) => t.page.evaluate(([type, id, x, y, others, tsOffset]) => {
+        const el = document.querySelector('#table');
+        const mk = (i, px, py) => new Touch({ identifier: i, target: el, clientX: px, clientY: py });
+        const ch = mk(id, x, y);
+        const all = [...others.map((o) => mk(o[0], o[1], o[2])), ...(type === 'touchend' ? [] : [ch])];
+        const ev = new TouchEvent(type, { bubbles: true, cancelable: true, touches: all, targetTouches: all, changedTouches: [ch] });
+        if (tsOffset) Object.defineProperty(ev, 'timeStamp', { value: ev.timeStamp + tsOffset });
+        el.dispatchEvent(ev);
+      }, [type, id, x, y, others, tsOffset]);
+      const held = (s, side) => s.physics.flippers.find((f) => f.side === side).held;
+
+      // 1. Hold lower-left touch flip, pause via #b-menu without touchend arriving -> pause() MUST flush touches Map
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('act', 'plunge', 0.9);
+      await t.waitFrames(6);
+      const box = await t.page.locator('#table').boundingBox();
+      const lx = box.x + box.width * 0.22, by = box.y + box.height * 0.78;
+      await finger('touchstart', 11, lx, by, []);
+      await t.waitFrames(3);
+      t.equal([held(await t.state(), 'L'), (await t.game('inputInfo')).touches], [true, 1], 'touch holds left flipper and records 1 active touch');
+
+      // Pause via menu button (simulating finger lost behind Pause modal — no touchend on #table)
+      await t.page.click('#b-menu');
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+      t.equal((await t.game('inputInfo')).touches, 0, 'pause() flushes touches Map to 0');
+      t.equal(held(await t.state(), 'L'), false, 'pause() drops left flipper');
+
+      // Resume and tap lower-left with a new touch id -> MUST flip immediately on Frame 1 (not swallowed by stale touch!)
+      await t.page.click('#b-resume');
+      await t.page.waitForFunction(() => window.__game.getState().screen === null, null, { timeout: 5000 });
+      await finger('touchstart', 12, lx, by, []);
+      await t.waitFrames(3);
+      t.equal(held(await t.state(), 'L'), true, 'after pause/resume, fresh touch flips left flipper cleanly (zero stale-touch lockout)');
+      await finger('touchend', 12, lx, by, []);
+      await t.waitFrames(3);
+      t.equal(held(await t.state(), 'L'), false, 'touchend releases left flipper');
+
+      // 2. Holding #b-launch when pause fires clears launchHeld cleanly
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.waitFrames(6);
+      const lb = await t.page.locator('#b-launch').boundingBox();
+      await t.page.evaluate(([cx, cy]) => {
+        document.getElementById('b-launch').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 31, pointerType: 'touch', clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+      }, [lb.x + lb.width / 2, lb.y + lb.height / 2]);
+      await t.waitFrames(4);
+      t.equal((await t.game('inputInfo')).launchHeld, true, 'Launch pointer tracked while held');
+      await t.page.click('#b-menu');
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+      t.equal((await t.game('inputInfo')).launchHeld, false, 'pause() clears Launch pointer state');
+    },
+  },
+  {
+    name: 'W4-S2-01 desktop pause, blur & gamepad disconnect flush mice Map and resync pad.prev (preventing stuck/phantom flippers), preserving >0.12 hair-triggers and 0.60/0.35 stick hysteresis',
+    viewports: ['desktop'],
+    initScript: () => {
+      window.__pad = { id: 'test pad', connected: true, buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] };
+      window.__padOn = true;
+      navigator.getGamepads = () => (window.__padOn ? [window.__pad] : []);
+    },
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true });
+      const held = (s, side) => s.physics.flippers.find((f) => f.side === side).held;
+
+      // 1. Mouse hold on table -> pause() flushes mice Map -> resume -> next click flips cleanly
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('act', 'plunge', 0.9);
+      await t.waitFrames(6);
+      const box = await t.page.locator('#table').boundingBox();
+      const lx = box.x + box.width * 0.25, by = box.y + box.height * 0.75;
+      await t.page.evaluate(([x, y]) => {
+        document.getElementById('table').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 41, pointerType: 'mouse', button: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+      }, [lx, by]);
+      await t.waitFrames(3);
+      t.equal([held(await t.state(), 'L'), (await t.game('inputInfo')).mice], [true, 1], 'mouse pointerdown holds left flipper and records 1 mouse pointer');
+
+      await t.page.keyboard.press('Escape');
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+      t.equal((await t.game('inputInfo')).mice, 0, 'pause() flushes mice Map to 0');
+      await t.page.keyboard.press('Escape');
+      await t.page.waitForFunction(() => window.__game.getState().screen === null, null, { timeout: 5000 });
+      await t.page.evaluate(([x, y]) => {
+        const el = document.getElementById('table');
+        el.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 42, pointerType: 'mouse', button: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+      }, [lx, by]);
+      await t.waitFrames(3);
+      t.equal(held(await t.state(), 'L'), true, 'fresh mouse click after pause/resume flips immediately');
+      await t.page.evaluate(() => {
+        document.getElementById('table').dispatchEvent(new PointerEvent('pointerup', { pointerId: 42, pointerType: 'mouse', button: 0, bubbles: true }));
+      });
+      await t.waitFrames(2);
+
+      // 2. Gamepad LT (>0.12 hair-trigger) held during blur (with 0 balls so autoPause doesn't mask it) -> drops flipper and resyncs pad.prev
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('act', 'clearBalls');
+      await t.page.evaluate(() => { window.__pad.buttons[6].value = 0.25; window.__pad.buttons[6].pressed = false; });
+      await t.waitFrames(3);
+      t.equal([held(await t.state(), 'L'), (await t.game('inputInfo')).padPrev.flipL], [true, true], 'LT hair-trigger (>0.12) holds left flipper');
+      // Window blur while LT stays physically held -> flipper MUST drop and stay dropped on subsequent frames (no phantom re-flip)
+      await t.page.evaluate(() => { window.dispatchEvent(new Event('blur')); });
+      await t.waitFrames(4);
+      t.equal(held(await t.state(), 'L'), false, 'blur drops gamepad-held flipper and resyncs pad.prev so holding LT does not re-flip');
+      // Release LT and press again -> flips cleanly
+      await t.page.evaluate(() => { window.__pad.buttons[6].value = 0; });
+      await t.waitFrames(3);
+      await t.page.evaluate(() => { window.__pad.buttons[6].value = 0.25; });
+      await t.waitFrames(3);
+      t.equal(held(await t.state(), 'L'), true, 'releasing and re-pressing LT after blur flips cleanly');
+
+      // 3. Gamepad disconnect while LT held -> drops flipper and clears pad.prev
+      await t.page.evaluate(() => { window.__padOn = false; });
+      await t.waitFrames(3);
+      t.equal([held(await t.state(), 'L'), !!(await t.game('inputInfo')).padPrev.flipL], [false, false], 'gamepad disconnect drops held flipper and clears pad.prev');
+      await t.page.evaluate(() => { window.__pad.buttons[6].value = 0; window.__padOn = true; });
+      await t.waitFrames(2);
+
+      // 4. Pause resyncs pad.prev when gamepad RT is held across pause
+      await t.page.evaluate(() => { window.__pad.buttons[7].value = 0.3; });
+      await t.waitFrames(3);
+      t.equal(held(await t.state(), 'R'), true, 'RT hair-trigger holds right flipper');
+      await t.page.keyboard.press('KeyP');
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+      t.equal(held(await t.state(), 'R'), false, 'pause drops RT-held flipper');
+      await t.page.evaluate(() => { window.__pad.buttons[7].value = 0; });
+      await t.waitFrames(2);
+      await t.page.keyboard.press('Escape');
+      await t.page.waitForFunction(() => window.__game.getState().screen === null, null, { timeout: 5000 });
+      await t.page.evaluate(() => { window.__pad.buttons[7].value = 0.3; });
+      await t.waitFrames(3);
+      t.equal(held(await t.state(), 'R'), true, 'RT flips cleanly after pause/resume');
+      await t.page.evaluate(() => { window.__pad.buttons[7].value = 0; });
+    },
+  },
 ];

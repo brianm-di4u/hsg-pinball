@@ -57,22 +57,26 @@ export function createInput(target, handlers, wings = []) {
     if (first) handlers.action(a, true, e.timeStamp, 'key');
   };
   const kd = (e) => onKey(e, true), ku = (e) => onKey(e, false);
-  // focus lost: keyups will never arrive, so let go of every held key, touch, mouse and plunger
-  const releaseAll = () => {
+  // focus lost or paused: keyups/touchends may never arrive, so let go of held keys, touches, mice and gamepad holds and resync pad.prev (W4-S2-01)
+  const releaseAll = (keepAction = null, src = 'blur') => {
     const ts = performance.now();
-    for (const c of [...down]) release(c, ts, 'blur');
+    for (const c of [...down]) if (!keepAction || which(c) !== keepAction) release(c, ts, src);
     const heldPtr = new Set();
     for (const o of touches.values()) if (!o.nudge) heldPtr.add(o.a);
     touches.clear();
     for (const a of mice.values()) if (a && !a.startsWith('nudge')) heldPtr.add(a);
     mice.clear();
-    for (const a of heldPtr) handlers.action(a, false, ts, 'blur');
-    handlers.action('plunge', false, ts, 'blur');
+    for (const a of PAD_HOLD) if (pad.prev[a] && a !== keepAction) heldPtr.add(a);
+    syncPad();
+    for (const a of heldPtr) handlers.action(a, false, ts, src);
+    if (!keepAction) handlers.action('plunge', false, ts, src);
   };
+  const onBlur = () => releaseAll();
+  const onVis = () => { if (document.hidden) releaseAll(); };
   window.addEventListener('keydown', kd);
   window.addEventListener('keyup', ku);
-  window.addEventListener('blur', releaseAll);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+  window.addEventListener('blur', onBlur);
+  document.addEventListener('visibilitychange', onVis);
 
   // touch on the table area (CD-WF4-02, CD-WF5-03, W5-S5-04):
   // - upper-table strip (top 28% of #table): single-tap L / U / R spatial nudge for one-handed accessibility
@@ -150,9 +154,10 @@ export function createInput(target, handlers, wings = []) {
       return;
     }
     const a = e.clientX < r.left + r.width / 2 ? 'flipL' : 'flipR';
+    const first = ![...mice.values()].includes(a);
     mice.set(e.pointerId, a);
     try { target.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
-    handlers.action(a, true, e.timeStamp, 'mouse');
+    if (first) handlers.action(a, true, e.timeStamp, 'mouse');
     e.preventDefault();
   });
   const mouseUp = (e) => {
@@ -167,20 +172,37 @@ export function createInput(target, handlers, wings = []) {
   // Y or the stick (0.60/0.35 Schmitt hysteresis) nudges. In a menu: D-pad/stick navigates, A presses, B goes back,
   // LB/RB and right stick scroll long panes.
   const pad = { prev: {}, menu: {}, stick: { l: false, r: false, u: false, d: false } };
+  const PAD_HOLD = ['flipL', 'flipR', 'plunge'];
   const STICK_ON = 0.60, STICK_OFF = 0.35, TRIG = 0.12, SCROLL_DEAD = 0.25;
   const hyst = (k, val, neg) => {
     const mag = neg ? -val : val;
     pad.stick[k] = pad.stick[k] ? mag >= STICK_OFF : mag >= STICK_ON;
     return pad.stick[k];
   };
-  function pollPad(now) {
-    const gp = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
-    if (!gp) return;
+  const readPad = (gp) => {
     const b = (i) => !!(gp.buttons[i] && gp.buttons[i].pressed);
     const trig = (i) => !!(gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > TRIG));
     const ax = (i) => (typeof gp.axes[i] === 'number' ? gp.axes[i] : 0);
     const sL = hyst('l', ax(0), true), sR = hyst('r', ax(0), false), sU = hyst('u', ax(1), true), sD = hyst('d', ax(1), false);
-    const map = { flipL: b(4) || trig(6) || b(14), flipR: b(5) || trig(7) || b(15), plunge: b(0) || b(13), pause: b(9), nudgeU: b(3) || sU, nudgeL: sL, nudgeR: sR };
+    return {
+      b, ax, sL, sR, sU, sD,
+      map: { flipL: b(4) || trig(6) || b(14), flipR: b(5) || trig(7) || b(15), plunge: b(0) || b(13), pause: b(9), nudgeU: b(3) || sU, nudgeL: sL, nudgeR: sR },
+    };
+  };
+  const syncPad = () => {
+    pad.menu = {};
+    pad.stick = { l: false, r: false, u: false, d: false };
+    const gp = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
+    pad.prev = gp ? { ...readPad(gp).map } : {};
+  };
+  function pollPad(now) {
+    const gp = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
+    if (!gp) {
+      for (const a of PAD_HOLD) if (pad.prev[a]) handlers.action(a, false, now, 'pad');
+      pad.prev = {}; pad.menu = {}; pad.stick = { l: false, r: false, u: false, d: false };
+      return;
+    }
+    const { b, ax, sL, sR, sU, sD, map } = readPad(gp);
     for (const [a, v] of Object.entries(map)) {
       if (v !== !!pad.prev[a]) handlers.action(a, v, now, 'pad');
       pad.prev[a] = v;
@@ -192,5 +214,12 @@ export function createInput(target, handlers, wings = []) {
       if (handlers.menuScroll && Math.abs(ry) > SCROLL_DEAD) handlers.menuScroll(ry * 14);
     } else pad.menu = {};
   }
-  return { pollPad, isDown: (code) => down.has(code), destroy() { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); } };
+  return {
+    pollPad,
+    releaseAll,
+    syncPad,
+    isDown: (code) => down.has(code),
+    state: () => ({ keys: down.size, touches: touches.size, mice: mice.size, padPrev: { ...pad.prev } }),
+    destroy() { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', onBlur); document.removeEventListener('visibilitychange', onVis); },
+  };
 }

@@ -317,6 +317,8 @@ function pause() {
   if (demo || paused || G.scene === 'over') return;
   paused = true; freezeClock(); acc = 0; suspendAudio();
   clearLive();   // W5-S5-05: silence stale gameplay callout backlog on pause
+  launchPtr = null;
+  input.releaseAll('pause', 'pause');   // W4-S2-01: flush touches/mice Maps and resync pad.prev on pause
   // keys released while paused never reach the game, so let go of everything now
   G.w.pending.length = 0;   // a flip queued for a later substep must not fire after the release
   for (const f of G.w.flippers) if (f.held) flipper(G, f.side, false);
@@ -465,6 +467,7 @@ launchBtn.addEventListener('pointermove', (e) => {
 launchBtn.addEventListener('pointerup', (e) => { if (e.pointerId !== launchPtr) return; launchPtr = null; if (!demo && !paused) plunger(G, false); });
 launchBtn.addEventListener('pointercancel', abortLaunch);
 launchBtn.addEventListener('pointerleave', abortLaunch);
+window.addEventListener('blur', () => { launchPtr = null; });
 muteBtn.addEventListener('click', () => { unlock(); app.toggleMute(); tableEl.focus({ preventScroll: true }); });
 $('#b-menu').addEventListener('click', () => { unlock(); if (demo) screens.title(); else pause(); });
 
@@ -1043,6 +1046,7 @@ window.__game = {
   toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode !== document.body }; },   // tests: the goal toast (W2-S4-05)
   liveState() { return { text: live.textContent, pending: liveQ.map((q) => ({ text: q.text, kind: q.kind })), active: !!liveTimer }; },   // tests: prioritized #live region state (W5-S5-05)
   timingInfo() { return { acc, timeScale: +timeScale.toFixed(4), slowLeft: +slowLeft.toFixed(4), effects: effects.length, clock: +now().toFixed(4), paused, pausedClock: pausedAt != null, visual: view3d && view3d.visualInfo ? view3d.visualInfo() : null }; },   // tests: pause freeze & timing hygiene (W4-P-N01 / W4-S2-03)
+  inputInfo() { return { ...input.state(), launchHeld: launchPtr !== null }; },   // tests: multi-input state-machine hygiene (W4-S2-01)
   setToday(d) { setToday(d); if (screens.current === 'title') screens.title(); return todayKey(); },
   startDaily() { app.startDaily(); return G.daily; },
   audioList() { return audioList(); },
