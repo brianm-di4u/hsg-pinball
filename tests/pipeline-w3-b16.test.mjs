@@ -176,7 +176,7 @@ export const tests = [
         for (let i = 0; i < 40 && i <= up; i++) {
           ms += 1000 / 120; g.act('clock', Math.round(ms)); g.step(1);
           const s = g.getState(), b = s.physics.balls[0], v = g.timingInfo().visual.balls[0];
-          out.push({ layer: b.layer, drawn: v.z });
+          out.push({ layer: b.layer, drawn: v.z, x: v.x, y: v.y });
         }
         return out;
       }, [reduced, LAYER.WIRE, upTo]);
@@ -190,6 +190,8 @@ export const tests = [
       t.expect(low > 0 && hop > 1.6 && hop < 2.4, 'it reaches the floor and hops ' + hop.toFixed(2) + ' mm');
       t.expect(a.slice(land).every((q) => q.layer === LAYER.FIELD) && after.slice(-3).every((v) => Math.abs(v) < 0.01), 'the simulation has it on the floor throughout, and so does the picture after 140 ms');
       const peak = low + after.slice(low).indexOf(hop);
+      const at = a[land + peak] || a[land];   // the picture: a camera low over the table, on the ball at the top of its hop
+      await t.game('act', 'camera', { x: at.x, y: at.y, dist: 200, pitch: 1.2, yaw: 0 });
       await ride(false, land + peak); await shot(t, 'wire-landing-hop');
       const r = await ride(true), rl = r.findIndex((q, i) => i > 0 && q.layer === LAYER.FIELD && r[i - 1].layer !== LAYER.FIELD);
       t.expect(rl > 0 && r.slice(rl).every((q) => Math.abs(q.drawn - BALL_R) < 0.01), 'under reduced motion it is simply on the floor');
