@@ -44,7 +44,9 @@ const app = {
 let G = createGame(T, { seed: TEST ? 1 : (Date.now() & 0xffff) });
 let beat = [];   // the high-score table of the game being played, best first: the display shows the next score to pass (S3-13)
 let demo = true, bot = null, paused = false, acc = 0, lastNow = performance.now(), timeScale = 1, slowUntil = 0;
-let renderClock = null, clockBase = 0, view = null, view2d = null, view3d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0, overShow = null, overReadyAt = 0;
+let renderClock = null, clockBase = 0, pausedAt = null, view = null, view2d = null, view3d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0, overShow = null, overReadyAt = 0;
+const freezeClock = () => { if (pausedAt == null) pausedAt = performance.now(); };
+const unfreezeClock = () => { if (pausedAt != null) { clockBase += performance.now() - pausedAt; pausedAt = null; } };
 const cancelOver = () => { clearTimeout(overTimer); overTimer = 0; overShow = null; overReadyAt = 0; };
 // The attract demo is a live game: it rests (no sim, no redraw, the last picture stays up) while the player reads a menu, under
 // reduced motion, and once nobody has touched the page for DEMO_REST_MS. Any key, tap or pointer movement wakes it. (S6-09)
@@ -191,7 +193,9 @@ function sizeDMD() {
 
 // ------------------------------------------------------------------------------------------------- game control
 function startDemo() {
+  unfreezeClock();
   demo = true;
+  acc = 0; lastNow = performance.now(); restView = null;
   cancelOver();   // a finished game's entry or game-over card must not open over the title
   G = createGame(T, { seed: TEST ? 3 : (Date.now() & 0xffff) });
   newGame(G, { balls: 3, practice: true });
@@ -217,7 +221,8 @@ app.isDaily = () => !!G.daily;
 app.start = (resume = null, o = {}) => {
   unlock(); resumeAudio();
   clearLive();   // W5-S5-05: flush any stale screen-reader backlog before a new/resumed game starts
-  demo = false; bot = null; paused = false;
+  unfreezeClock();
+  demo = false; bot = null; paused = false; acc = 0; lastNow = performance.now(); restView = null;
   const daily = resume ? resume.daily : o.daily ? todayKey() : null;   // the daily table: dealt from the date, fixed rules
   G = createGame(T, { seed: daily ? dailySeed(daily) : TEST ? 1 : (Date.now() & 0xffffff) });
   G.daily = daily; G.earnedNow = [];
@@ -267,8 +272,8 @@ app.restart = () => app.start(null, { daily: !!G.daily });
 app.startDaily = () => app.start(null, { daily: true });
 // what the Records screen and the title show, read fresh from the saves
 app.progress = () => { const today = todayKey(), daily = loadDaily(today); return { stats: app.stats, rank: rankOf(app.stats.score), daily, today, streak: streakOf(daily.days, today) }; };
-app.resume = () => { resumeAudio(); paused = false; screens.close(); document.body.dataset.scene = demo ? 'title' : 'game'; lastNow = performance.now(); tableEl.focus({ preventScroll: true }); };
-app.quit = () => { clearLive(); resumeAudio(); paused = false; coach.disarm(); screens.title(); startDemo(); };
+app.resume = () => { resumeAudio(); unfreezeClock(); paused = false; acc = 0; restView = null; screens.close(); document.body.dataset.scene = demo ? 'title' : 'game'; lastNow = performance.now(); tableEl.focus({ preventScroll: true }); };
+app.quit = () => { clearLive(); resumeAudio(); unfreezeClock(); paused = false; acc = 0; coach.disarm(); screens.title(); startDemo(); };
 // the speaker button and the M key: silence everything for this visit (nothing in the saved settings changes)
 const muteBtn = $('#b-mute');
 const syncMuteBtn = (btn, muted) => {
@@ -298,11 +303,12 @@ app.applySettings = (s) => {
   if ('keys' in s) { applyKeys(app.settings.keys); paintKeyText(); }
   if (tierChanged && view && view.kind === '3d') { if (s.tier === '2d') { view.hide(); view = view2d; } else view.setTier(s.tier); }
   else if (tierChanged && view === view2d && s.tier !== '2d' && !upgrading) upgradeTo3D();
+  restView = null;
   document.body.dataset.view = view ? view.kind : '2d';
 };
 function pause() {
   if (demo || paused || G.scene === 'over') return;
-  paused = true; suspendAudio();
+  paused = true; freezeClock(); acc = 0; suspendAudio();
   clearLive();   // W5-S5-05: silence stale gameplay callout backlog on pause
   // keys released while paused never reach the game, so let go of everything now
   G.w.pending.length = 0;   // a flip queued for a later substep must not fire after the release
@@ -494,7 +500,7 @@ function noteFact(text) {
   const list = (app.stats.facts ||= []);
   if (!list.includes(k)) { list.push(k); saveStats(app.stats); }
 }
-function now() { return renderClock != null ? renderClock : (performance.now() - clockBase) / 1000; }
+function now() { return renderClock != null ? renderClock : ((paused && pausedAt != null ? pausedAt : performance.now()) - clockBase) / 1000; }
 
 function routeCues() {
   for (const c of G.cues) {
@@ -853,9 +859,9 @@ function frame(ts) {
   if (frameNo % 20 === 0) mixState();
   coachFrame();
   toastFrame();
-  // a resting demo keeps its last picture: the view is drawn once when it starts to rest (and again after a swap of view)
-  const still = resting && restView === view;
-  if (resting) restView = view; else restView = null;
+  // a resting demo or paused game keeps its last picture: the view is drawn once when it freezes (and again after a resize/setting/view swap)
+  const still = (resting || paused) && restView === view;
+  if (resting || paused) restView = view; else restView = null;
   try { render(Math.min(1, acc / TICK), still); renderFails = 0; }
   catch (e) {
     // a throw mid-render leaves the HUD half updated: after 5 in a row say so instead of failing silently
@@ -995,6 +1001,7 @@ window.__game = {
   coach() { return { active: coach.active, armed: coach.armed, step: coach.step, stepId: coach.stepId, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen, shownIds: [...coach.shownIds] }; },
   toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode !== document.body }; },   // tests: the goal toast (W2-S4-05)
   liveState() { return { text: live.textContent, pending: liveQ.map((q) => ({ text: q.text, kind: q.kind })), active: !!liveTimer }; },   // tests: prioritized #live region state (W5-S5-05)
+  timingInfo() { return { acc, timeScale, effects: effects.length, clock: +now().toFixed(4), paused, pausedClock: pausedAt != null }; },   // tests: pause freeze & timing hygiene (W4-P-N01 / W4-S2-03)
   setToday(d) { setToday(d); if (screens.current === 'title') screens.title(); return todayKey(); },
   startDaily() { app.startDaily(); return G.daily; },
   audioList() { return audioList(); },
