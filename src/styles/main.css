@@ -350,7 +350,8 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
 /* the painted backglass is the cabinet's art on a desktop and a phone in landscape; on a phone in portrait it is the header of the title, game-over and initials cards (S4-03) */
 .title-art { display: none; }
 @media (max-aspect-ratio: 4 / 5) {
-  .title-art { display: block; height: 112px; margin: -4px -4px 8px; border-radius: 10px; background: #14121f var(--backglass, none) center 36% / cover no-repeat; box-shadow: inset 0 0 0 1px rgba(212, 175, 55, 0.55), inset 0 -26px 22px -12px rgba(20, 18, 31, 0.9); }
+  /* W2-S5-08: center 16% frames backglass.webp's Ozark ridge (13.3%) and twin-towered Arlington Hotel (17.4%-24.7%) with Central Ave leading up on both 390x844 and 320x568 (center 36% cropped 28%-50%, slicing off Arlington) */
+  .title-art { display: block; height: 112px; margin: -4px -4px 8px; border-radius: 10px; background: #14121f var(--backglass, none) center 16% / cover no-repeat; box-shadow: inset 0 0 0 1px rgba(212, 175, 55, 0.55), inset 0 -26px 22px -12px rgba(20, 18, 31, 0.9); }
   .screen.dialog .title-art { height: 84px; margin-bottom: 8px; }
   .screen.title h1 { padding-inline: 0; }
 }

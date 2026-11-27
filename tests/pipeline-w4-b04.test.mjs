@@ -61,4 +61,35 @@ export const tests = [
       await shot(t, 'w2-s2-04-apron');
     },
   },
+  // ------------------------------------------------------------------------------------------------------ W2-S5-08
+  {
+    name: 'W2-S5-08 portrait mobile .title-art crop frames the Ozark mountain ridge (13.3%) and illuminated Arlington Hotel (17.4%-24.7%) with Central Ave leading up on 390x844 and 320x568',
+    viewports: ['mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.waitForFunction(() => /^url\(/.test(getComputedStyle(document.documentElement).getPropertyValue('--backglass').trim()), null, { timeout: 15000 });
+      await t.game('scene', 'title');
+      for (const [w, h] of [[390, 844], [320, 568]]) {
+        await t.page.setViewportSize({ width: w, height: h });
+        await t.waitFrames(4);
+        const m = await t.page.evaluate(() => {
+          const el = document.querySelector('.screen.title .title-art');
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          // backglass.webp natural ratio is 768 / 1152 = 2 / 3 (cover scales height to width * 1.5)
+          const posY = parseFloat(cs.backgroundPositionY);
+          const imgH = r.width * 1.5;
+          const topPx = (posY / 100) * (imgH - r.height);
+          return { w: r.width, h: r.height, posY, topPct: (100 * topPx) / imgH, botPct: (100 * (topPx + r.height)) / imgH };
+        });
+        const at = `${w}x${h}: `;
+        t.expect(m.w > 240 && m.h >= 80, at + `.title-art visible (${m.w.toFixed(0)}x${m.h.toFixed(0)})`);
+        t.expect(m.topPct <= 14.5, at + `crop top (${m.topPct.toFixed(1)}%) includes Ozark ridge & sky edge (<= 14.5%, posY=${m.posY}%)`);
+        t.expect(m.topPct <= 17.4 && m.botPct >= 25.5, at + `crop (${m.topPct.toFixed(1)}%..${m.botPct.toFixed(1)}%) frames full Arlington Hotel (17.4%..24.7%)`);
+        t.expect(m.botPct >= 31.0, at + `crop bottom (${m.botPct.toFixed(1)}%) includes glowing Central Avenue leading up to Arlington (>= 31%)`);
+        await shot(t, `w2-s5-08-title-${w}x${h}`);
+      }
+      await t.page.setViewportSize({ width: 390, height: 844 });
+    },
+  },
 ];
