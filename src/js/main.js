@@ -1087,6 +1087,7 @@ window.__game = {
   labelInfo() { return view && view.labelInfo ? view.labelInfo() : null; },
   labelLayer() { return !!(view && view.labelInfo && view.labelInfo().length); },
   art2d() { return !!(view2d && view2d.hasArt()); },
+  markers2d() { return view === view2d && view2d.markerInfo ? view2d.markerInfo() : null; },   // tests: the flat table's landmark marks (W3-S1-03)
   highlight() { return view && view.highlightInfo ? view.highlightInfo() : null; },
   viewScreen(x, y, h = 0) { return view.toScreen(x, y, h); },
   viewScale(x, y) { const a = view.toScreen(x, y), b = view.toScreen(x + 100, y); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 100; },

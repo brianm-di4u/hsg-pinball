@@ -93,6 +93,12 @@ export const TOYS = {
   vapors: { x: 138, y: 585, back: 15, scale: [1250, 1250, 1250] },   // W3-P-N02 (OQ-WF7-W2-02): 15 mm behind its scoop's middle (8 before), in the V of its lane, clear of the guides and the hole
   spinner: { x: 36, y: 700, scale: [1000, 1000, 1000], swing: 14, axle: 28 },   // its pivot over a 27 mm ball (W3-S1-02: it was 18, under a ball's top)
 };
+/** Where the Vapors stands for a table centre `cx` and its scoop `vap`: TOYS.vapors.back mm behind the scoop's middle, its front (fx, fy) looking at
+ *  the right flipper, as view3d.js places it (W3-S1-03: the flat table marks it there too). */
+export function vaporsAt(cx, vap) {
+  const fx = 2 * cx - 177.5 - vap.x, fy = 110 - vap.y, L = Math.hypot(fx, fy);
+  return { x: vap.x - (fx / L) * TOYS.vapors.back, y: vap.y - (fy / L) * TOYS.vapors.back, fx: fx / L, fy: fy / L };
+}
 
 // W2-S3-02: an inner metal guide is a 2.2 mm blade, and a ball stops at the wall's own capsule, 8 mm wide. Each blade stands on a bevelled flange:
 // `w` wide at most and never out of the capsule, upright to `lip`, then sloping up to the blade at `top`; its ends reach as far as the capsule
