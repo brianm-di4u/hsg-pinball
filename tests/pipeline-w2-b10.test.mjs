@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, MODES, nextModeIndex, MB_RESTART_SECS, GRACE_SECS, NEAR_MISS, isNearMiss, carryFor } from '../src/js/sim/rules.js';
-import { LAYER } from '../src/js/sim/physics.js';
+import { LAYER, addBall } from '../src/js/sim/physics.js';
 import { buildLamps, lampStates } from '../src/js/sim/lamps.js';
 
 const T = compileTable(spec);
@@ -221,10 +221,13 @@ export const tests = [
       t.equal([G.mode, G.f.modesWon[MODE.coaster]], [null, 1], 'completing orbitTop during orbit grace wins Coaster Hill');
 
       // 5. Grace window caps at GRACE_SECS and still pays near-miss bonus if shot fails
+      // (W6-S3-04: single-ball LAYER.RAMP now pauses the mode clock, so add a second live field ball so the clock runs to m.end while bC rides the ramp)
       G = inPlay(214);
       api.startMode(G, MODE.tower); run(G, 2.4);
       hit(G, 'rampMade'); hit(G, 'rampMade');
       const bC = G.w.balls[0];
+      const bF = addBall(G.w, 250, 500, 0, 0);
+      bF.held = { sw: -2, since: G.t };
       G.mode.end = G.t + 0.05;
       // Keep ball artificially on ramp longer than GRACE_SECS
       for (let i = 0; i < Math.round((GRACE_SECS + 0.4) * 120); i++) {

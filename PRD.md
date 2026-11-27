@@ -47,7 +47,7 @@ rules for high scores. Keyboard, touch and gamepad.
 | 4 | **Tower Climb** | 3 ramp shots climb Woolman → Rix → Mountain Tower (216 ft) | 40,000 × level, 100,000 at the top |
 | 5 | **Tub Race** | Alternate left and right shots (orbit ↔ ramp/Reserve) 5 times | 30,000 per leg |
 | 6 | **Coaster Hill** | Spinner and orbit laps; 4 laps | 35,000 per lap |
-Finishing (or timing out of) a mode marks it played; completing it marks it **won**. A mode the ball drains out of with
+Finishing (or timing out of) a mode marks it played; completing it marks it **won**. A mode's clock pauses while every ball in play is held in a saucer or riding the Mountain Tower ramp or wireform (W6-S3-04). A mode the ball drains out of with
 something made is held over (W1-S2-06): it is the next one the Vapors serves, and it comes back with its count and a full clock. Timing out one shot shy pays a named near-miss bonus (with a brief grace window while a ball is on the ramp or orbit), and a lost mode keeps part of its progress when it cycles back around (W1-S4-07). Three played modes light
 the extra ball at the Vapors once. All six played lights the wizard mode.
 

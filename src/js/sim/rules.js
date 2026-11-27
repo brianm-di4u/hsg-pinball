@@ -124,6 +124,19 @@ function ballInShotFlight(G) {
     return false;
   });
 }
+/** Whether the active mode clock pauses because every live ball is held in a saucer or riding LAYER.RAMP / LAYER.WIRE (W6-S3-04). */
+export function modeClockPaused(G) {
+  if (!G || !G.w || !G.w.balls.length) return false;
+  let live = 0;
+  for (const b of G.w.balls) {
+    if (b.held && b.held.drained) continue;
+    live++;
+    const inSaucer = !!(b.held && b.held.sw >= 0);
+    const onElevated = !b.held && (b.layer === LAYER.RAMP || b.layer === LAYER.WIRE);
+    if (!inSaucer && !onElevated) return false;
+  }
+  return live > 0;
+}
 export const EB_CAP = 2;   // extra balls a game can pay out, from the Fifth Season meter, the Vapors reel and the mode count together (S3-06: there was no limit)
 export const LOCK_RAMPS = [1, 1, 1];   // ramps to light Lock 1, 2, 3: each ramp lights a lock, banked up to 3 (W2-B22 retune, ruling 30; W1-S2-01's 1/2/3 left the Arlington at 10% of games, 1/1/1 is 17%)
 // OQ-WF7-W2-01 (owner, option a): lock 1 is lit when a game starts and when an Arlington multiball ends, on top of LOCK_RAMPS (1/1/1 alone left the Arlington at 17% of balance games)
@@ -974,6 +987,14 @@ function placeOf(m) { const h = m.data.horses; const ahead = h.slice(1).filter((
 function tickMode(G) {
   const m = G.mode;
   if (G.t < m.t0 || m.paused != null) return;
+  // W6-S3-04: pause mode clocks (and rival/hurry-up/sweep timers) while every live ball is saucer-held or riding LAYER.RAMP/LAYER.WIRE
+  if (modeClockPaused(G) && m.data.graceUntil == null) {
+    m.end += TICK;
+    for (const k of ['nextMove', 'nextTick', 'nextShift']) if (m.data[k] != null) m.data[k] += TICK;
+    if (m.data.surge) for (let k = 0; k < m.data.surge.length; k++) m.data.surge[k] += TICK;
+    if (m.data.surge2) for (let k = 0; k < m.data.surge2.length; k++) m.data.surge2[k] += TICK;
+    return;
+  }
   const M = MODES[m.i], rx = roundRemix(G);
   // W1-S4-04 Round 1+: boiling springs slow the active mode clock (capped strictly under 60 s remaining)
   if (rx && rx.boilSlow && isBoiling(G) && m.end - G.t < 58) m.end += rx.boilSlow * TICK;
@@ -1259,7 +1280,7 @@ export function gameState(G) {
     player: { ...G.player },
     features: { ...G.f, spa: [...G.f.spa], row: [...G.f.row], modesPlayed: [...G.f.modesPlayed], modesWon: [...G.f.modesWon], modeCarry: [...G.f.modeCarry], mbs: [...G.f.mbs], modeWins: [...G.f.modeWins], held: G.f.held && JSON.parse(JSON.stringify(G.f.held)) },
     ball: { ...G.ball, lastMajor: { ...G.ball.lastMajor }, mbRestart: G.ball.mbRestart ? { ...G.ball.mbRestart, hit: G.ball.mbRestart.hit ? [...G.ball.mbRestart.hit] : null } : null },
-    mode: G.mode ? { id: G.mode.id, progress: G.mode.progress, need: G.mode.need, phase: G.mode.phase, lit: [...G.mode.lit], left: +modeLeft(G).toFixed(1), paused: G.mode.paused != null, data: JSON.parse(JSON.stringify(G.mode.data)) } : null,
+    mode: G.mode ? { id: G.mode.id, progress: G.mode.progress, need: G.mode.need, phase: G.mode.phase, lit: [...G.mode.lit], left: +modeLeft(G).toFixed(1), paused: G.mode.paused != null, clockPaused: modeClockPaused(G), data: JSON.parse(JSON.stringify(G.mode.data)) } : null,
     mb: G.mb ? { ...G.mb, hit: G.mb.hit ? [...G.mb.hit] : undefined } : null,
     bonus: G.bonus,
     ballsInPlay: ballsInPlay(G),
