@@ -4,7 +4,7 @@
 // (six jazz pieces of 24 to 32 bars) and the ambience beds are played by the collection's audio kit (audiokit.js)
 // from the scores and scenes in music.js, on their own buses under the same master and compressor.
 import { makeAudioKit, measureAudio } from './audiokit.js';
-import { SCORES, MODE_SCORES, scoreFor, SCENES, AMBIENCE_FOR, MUSIC_LEVEL, AMBIENCE_LEVEL } from './music.js';
+import { SCORES, MODE_SCORES, MB_SCORES, scoreFor, SCENES, AMBIENCE_FOR, MUSIC_LEVEL, AMBIENCE_LEVEL } from './music.js';
 
 export const audio = { ctx: null, on: true, music: true, ambience: true, vol: 0.8, sfxVol: 1, musicVol: 1, ambienceVol: 1, muted: false, played: [], audible: [], demoPlayed: [], last: {}, scene: null, mode: null, hold: false, paused: false, kit: null, intensity: 0, params: {}, pans: {}, depths: {}, roll: { n: 0, fs: 0, ts: 0, layer: 0, pan: 0 }, charge: { n: 0, p: 0, hz: 0, inBand: false }, lastDuck: null, dips: 0 };
 
@@ -499,28 +499,29 @@ let pendingMusic = null;
 function flushPendingMusic() {
   if (!pendingMusic || !audio.ctx || !audio.kit) return;
   if ((audio.ctx.state && audio.ctx.state !== 'running') || audio.muted || audio.hold || audio.paused) return;
-  const { name, mode, now } = pendingMusic;
+  const { name, mode, opt } = pendingMusic;
   pendingMusic = null;
-  startMusic(name, mode, now);
+  startMusic(name, mode, opt);
 }
-export function startMusic(name, mode = null, now = false) {
+export function startMusic(name, mode = null, opt = false) {
   audio.scene = name; audio.mode = mode;
   const k = audio.kit;
   if (!k || !audio.ctx) return;
+  const o = opt && typeof opt === 'object' ? { now: !!opt.now, fade: opt.fade ?? 1.6, quantize: opt.quantize || 'bar' } : { now: !!opt, fade: 1.6, quantize: 'bar' };
   const piece = scoreFor(name, mode);
+  const ambKey = mode && AMBIENCE_FOR[name + ':' + mode] ? name + ':' + mode : name;
+  const amb = AMBIENCE_FOR[ambKey];
   const ready = (!audio.ctx.state || audio.ctx.state === 'running') && !audio.muted && !audio.hold && !audio.paused;
   if (!ready) {
-    pendingMusic = { name, mode, now };
+    pendingMusic = { name, mode, opt: o };
     if (!musicOn() || !piece) k.music.stop(1);
-    const amb = AMBIENCE_FOR[mode && AMBIENCE_FOR['mode:' + mode] ? 'mode:' + mode : name];
     if (!ambOn() || !SCENES[amb]) k.amb.stop(1.5);
     if (!k.music.score && !k.amb.scene) k.stop();
     return;
   }
   pendingMusic = null;
-  if (musicOn() && piece) k.music.play(piece, { fade: 1.6, now }); else k.music.stop(1);
-  const amb = AMBIENCE_FOR[mode && AMBIENCE_FOR['mode:' + mode] ? 'mode:' + mode : name];
-  if (ambOn() && SCENES[amb]) k.amb.play(SCENES[amb], { fade: 2.5 }); else k.amb.stop(1.5);
+  if (musicOn() && piece) k.music.play(piece, { fade: o.fade, now: o.now, quantize: o.quantize }); else k.music.stop(1);
+  if (ambOn() && SCENES[amb]) k.amb.play(SCENES[amb], { fade: o.now ? Math.min(1.2, Math.max(0.6, o.fade * 1.5)) : 2.5 }); else k.amb.stop(1.5);
   if (k.music.score || k.amb.scene) { k.scheduleUntil(audio.ctx.currentTime + 0.25); k.start(); } else k.stop();   // the first bar is scheduled now, not on the next timer tick
 }
 export function stopMusic() { pendingMusic = null; audio.scene = null; audio.mode = null; if (audio.kit) { audio.kit.music.stop(1); audio.kit.amb.stop(1.5); audio.kit.stop(); } }
@@ -534,15 +535,17 @@ export function ambienceParam(name, v) { v = Math.max(0, Math.min(1, v)); audio.
 export function audioNow() {
   const k = audio.kit, name = (table, v) => Object.keys(table).find((n) => table[n] === v) || null;
   const modeKey = k ? name(MODE_SCORES, k.music.score) : null;
-  const musicKey = k ? (name(SCORES, k.music.score) || (modeKey ? 'mode' : null)) : null;
-  const musicTrack = k ? (name(SCORES, k.music.score) || (modeKey ? 'mode:' + modeKey : null)) : null;
+  const mbKey = k ? name(MB_SCORES, k.music.score) : null;
+  const musicKey = k ? (name(SCORES, k.music.score) || (modeKey ? 'mode' : mbKey ? 'multiball' : null)) : null;
+  const musicTrack = k ? (name(SCORES, k.music.score) || (modeKey ? 'mode:' + modeKey : mbKey ? 'multiball:' + mbKey : null)) : null;
+  const info = k ? k.music.info() : null;
   return {
     scene: audio.scene, mode: audio.mode, intensity: audio.intensity, held: !!(k && k.held),
     music: musicKey, musicTrack, ambience: k ? name(SCENES, k.amb.scene) : null,
     musicLevel: musicLevel(), sfxLevel: sfxLevel(), masterLevel: masterLevel(), muted: audio.muted, ambienceLevel: ambLevel(),
     ambienceParams: { ...audio.params },
-    bars: k && k.music.info() ? k.music.info().bars : 0,
-    musicAt: k && k.music.info() ? k.music.info().at : null, musicNext: k && k.music.info() ? k.music.info().next : null, clock: audio.ctx ? audio.ctx.currentTime : null,   // when the piece starts, where its next bar starts, and the audio clock
+    bars: info ? info.bars : 0,
+    musicAt: info ? info.at : null, musicNext: info ? info.next : null, musicFade: info ? info.fade : null, musicBarDur: info ? info.barDur : null, clock: audio.ctx ? audio.ctx.currentTime : null,   // when the piece starts, where its next bar starts, fade, bar duration, and the audio clock
   };
 }
 export function audioList() { return { music: Object.keys(SCORES), ambience: Object.keys(SCENES) }; }
@@ -550,7 +553,9 @@ export function audioList() { return { music: Object.keys(SCORES), ambience: Obj
 // OfflineAudioContext and measures it. It never touches the live audio or the settings.
 // vol is the master volume to render at (CL-01); it defaults to the one the game starts with.
 export function audioRender(name, seconds = 60, wav = false, intensity = 0, vol = DEFAULT_VOLUME) {
-  const music = SCORES[name] || (typeof name === 'string' && name.startsWith('mode:') ? MODE_SCORES[name.slice(5)] : null);
+  const music = SCORES[name]
+    || (typeof name === 'string' && name.startsWith('mode:') ? MODE_SCORES[name.slice(5)] : null)
+    || (typeof name === 'string' && name.startsWith('multiball:') ? MB_SCORES[name.slice(10)] : null);
   const scene = SCENES[name];
   if (!music && !scene) return Promise.reject(new Error('unknown piece: ' + name));
   return measureAudio((oc, dest) => {
@@ -684,11 +689,16 @@ export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, second
       const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       dst = route(bus, demo, pan, y);
       let at = 0.05;
-      const underScore = under ? (SCORES[under] || (typeof under === 'string' && under.startsWith('mode:') ? MODE_SCORES[under.slice(5)] : null)) : null;
+      const underScore = under ? (
+        SCORES[under]
+        || (typeof under === 'string' && under.startsWith('mode:') ? MODE_SCORES[under.slice(5)] : null)
+        || (typeof under === 'string' && under.startsWith('multiball:') ? MB_SCORES[under.slice(10)] : null)
+      ) : null;
       if (under && underScore) {
         const kit = makeAudioKit(oc, mg, { seed: 7, music: MUSIC_LEVEL, ambience: AMBIENCE_LEVEL });
         kit.music.intensity(1); kit.music.play(underScore, { at: 0, fade: 0.02 });
-        const bed = SCENES[AMBIENCE_FOR[under]]; if (bed) kit.amb.play(bed, { at: 0, fade: 0.02 });
+        const bedKey = AMBIENCE_FOR[under] || (typeof under === 'string' && under.startsWith('multiball:') ? AMBIENCE_FOR.multiball : null);
+        const bed = SCENES[bedKey]; if (bed) kit.amb.play(bed, { at: 0, fade: 0.02 });
         kit.scheduleUntil(seconds); at = 2;
       }
       for (const cue of [name, ...also]) synth(cue, Math.max(0.15, Math.min(1, v)), at, { n, m, kind });

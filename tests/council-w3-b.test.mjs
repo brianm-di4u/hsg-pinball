@@ -161,14 +161,17 @@ export const tests = [
       await t.page.waitForFunction(() => { const a = window.__game.getState().audio; return a.state === 'running' && a.music === 'main' && a.bars >= 2; }, null, { timeout: 20000 });
       const sw = await t.page.evaluate(() => {
         const g = window.__game, out = {};
-        const a0 = g.getState().audio; out.main = { bars: a0.bars, next: a0.musicNext, clock: a0.clock };
+        const a0 = g.getState().audio; out.main = { bars: a0.bars, next: a0.musicNext, barDur: a0.musicBarDur, clock: a0.clock };
         g.act('mode', 1); g.step(1);
-        const a1 = g.getState().audio; out.mode = { music: a1.music, at: a1.musicAt, clock: a1.clock, bars: a1.bars };
+        const a1 = g.getState().audio; out.mode = { music: a1.music, at: a1.musicAt, fade: a1.musicFade, clock: a1.clock, bars: a1.bars };
         return out;
       });
       t.equal(sw.mode.music, 'mode', 'the mode piece is chosen');
-      t.equal(sw.mode.at, sw.main.next, 'and it starts exactly where the next bar of the old piece would have');
-      t.expect(sw.mode.at > sw.main.clock, 'which is after the moment of the change, so the old bar finishes: ' + sw.main.clock.toFixed(3) + ' then ' + sw.mode.at.toFixed(3));
+      // W4-S5-02: mode entry snaps to the next half-bar boundary (beat 1 or beat 3) instead of waiting a full 2 s bar
+      const halfBar = (sw.main.barDur || 2) / 2;
+      const halfSteps = (sw.main.next - sw.mode.at) / halfBar;
+      t.expect(sw.mode.at <= sw.main.next + 1e-6 && Math.abs(halfSteps - Math.round(halfSteps)) < 1e-4, `and it starts on a half-bar boundary of the old piece (at ${sw.mode.at.toFixed(3)}, next ${sw.main.next.toFixed(3)}, halfBar ${halfBar.toFixed(3)})`);
+      t.expect(sw.mode.at > sw.main.clock && sw.mode.at - sw.main.clock <= halfBar + 0.05, 'which is after the moment of the change and within one half-bar: ' + sw.main.clock.toFixed(3) + ' then ' + sw.mode.at.toFixed(3));
       const back = await t.page.evaluate(() => {
         const g = window.__game; g.act('endMode', false); g.step(1);
         const a = g.getState().audio; return { music: a.music, bars: a.bars };

@@ -101,7 +101,8 @@ export function makeAudioKit(ctx, out, opt = {}) {
       const fb = gain(0.3, d), wet = gain(score.delay ?? 0.18, lp); inp.connect(d); d.connect(fb); d.connect(wet); nodes.push(d, fb, wet);
     }
     bus.gain.setValueAtTime(0.0001, at); bus.gain.linearRampToValueAtTime(1, at + Math.max(fade, 0.02));
-    return { score, bus, lp, inp, nodes, bars: buildBars(score), at, t: at, bar: 0, mem: {}, rh: {}, prev: 4, dir: 1, sigs: new Set(), pitches: new Set(), notes: 0 };
+    const barDur = (60 / (score.bpm * (1 + 0.06 * inten))) * (score.beats || 4);
+    return { score, bus, lp, inp, nodes, bars: buildBars(score), at, t: at, fade, barDur, bar: 0, mem: {}, rh: {}, prev: 4, dir: 1, sigs: new Set(), pitches: new Set(), notes: 0 };
   }
   function genMotif(m, B, spbar, spb) {
     const s = m.score, L = s.lead, classes = L.classes || [0, 1, 2, 4, 5], lo = L.lo ?? -2, hi = L.hi ?? 9;
@@ -175,11 +176,21 @@ export function makeAudioKit(ctx, out, opt = {}) {
   const left = new Map();   // piece -> { bar, mem }: where each piece was left, so coming back to it carries on instead of starting again
   const music = {
     // A change of piece waits for the end of the bar that is playing (cur.t is where the next bar starts), so the old phrase
-    // finishes and the new piece comes in on the beat, crossfading from there. o.at forces a time; o.now takes the first moment.
+    // finishes and the new piece comes in on the beat, crossfading from there. o.at forces a time; o.now takes the first moment;
+    // o.quantize === 'half' snaps to the next half-bar boundary for responsive mode entries (W4-S5-02).
     play(score, o = {}) {
       const now = ctx.currentTime;
       if (cur && cur.score === score) return;
-      const at = o.at ?? (cur && score && !o.now && cur.t > now + 0.03 ? cur.t : now + 0.03), fade = o.fade ?? 1.2;
+      let at;
+      if (o.at != null) at = o.at;
+      else if (!cur || !score || o.now || cur.t <= now + 0.03) at = now + 0.03;
+      else if (o.quantize === 'half') {
+        const half = (cur.barDur || (60 / cur.score.bpm) * (cur.score.beats || 4)) / 2;
+        let cand = cur.t;
+        while (cand - half > now + 0.03) cand -= half;
+        at = cand;
+      } else at = cur.t;
+      const fade = o.fade ?? 1.2;
       if (cur) { if (score) left.set(cur.score, { bar: cur.bar, mem: cur.mem }); retire(cur.bus, cur.nodes, at, fade); }
       cur = score ? mStart(score, at, fade) : null;
       if (cur && left.has(score)) { const l = left.get(score); cur.bar = l.bar; cur.mem = l.mem; }
@@ -190,7 +201,7 @@ export function makeAudioKit(ctx, out, opt = {}) {
     intensity(x) { inten = Math.max(0, Math.min(1, x)); },
     get score() { return cur && cur.score; },
     // For tests: how much the lead has really varied so far.
-    info() { return cur ? { bars: cur.bar, at: cur.at, next: cur.t, formBars: cur.bars.length, distinctBars: cur.sigs.size, notes: cur.notes, pitches: cur.pitches.size } : null; },
+    info() { return cur ? { bars: cur.bar, at: cur.at, next: cur.t, fade: cur.fade, barDur: cur.barDur, formBars: cur.bars.length, distinctBars: cur.sigs.size, notes: cur.notes, pitches: cur.pitches.size } : null; },
   };
 
   // ---------------------------------------------------------------------------------------------- ambience
@@ -243,7 +254,7 @@ export function makeAudioKit(ctx, out, opt = {}) {
   function scheduleUntil(T) {
     const now = ctx.currentTime;
     if (!held) {
-      if (cur) { if (cur.t < now - 0.05) cur.t = now + 0.05; let guard = 0; while (cur.t < T && guard++ < 400) { cur.t += playBar(cur, cur.t); cur.bar++; } }
+      if (cur) { if (cur.t < now - 0.05) cur.t = now + 0.05; let guard = 0; while (cur.t < T && guard++ < 400) { const d = playBar(cur, cur.t); cur.barDur = d; cur.t += d; cur.bar++; } }
       if (scene) for (const sp of scene.spots) {
         if (sp.next < now - 0.05) sp.next = now + rr(0.2, sp.d.every[1]);
         let guard = 0;

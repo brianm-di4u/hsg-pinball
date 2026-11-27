@@ -130,7 +130,37 @@ export const MODE_SCORES = {
     lp: 4900, delay: 0.12,
   }),
 };
-export const scoreFor = (name, mode = null) => (name === 'mode' && mode && MODE_SCORES[mode] ? MODE_SCORES[mode] : SCORES[name] || null);
+export const scoreFor = (name, mode = null) => (
+  name === 'mode' && mode && MODE_SCORES[mode] ? MODE_SCORES[mode]
+    : name === 'multiball' && mode && MB_SCORES[mode] ? MB_SCORES[mode]
+      : SCORES[name] || null
+);
+
+// W4-S5-02 (CD-WF4-04, wf-4 §4.4): subtle Arlington vs. Grand Soak multiball timbre contrast over SCORES.multiball.
+const mbScore = (o) => ({
+  ...SCORES.multiball, ...o,
+  pad: { ...SCORES.multiball.pad, ...o.pad },
+  bass: { ...SCORES.multiball.bass, ...o.bass },
+  comp: { ...SCORES.multiball.comp, ...o.comp },
+  lead: { ...SCORES.multiball.lead, ...o.lead },
+  perc: { ...SCORES.multiball.perc, ...o.perc },
+  perc2: { ...SCORES.multiball.perc2, ...o.perc2 },
+});
+export const MB_SCORES = {
+  // Arlington Multiball: bright ballroom brass stabs over crisp plucked swing
+  arlington: mbScore({
+    comp: { inst: 'brass', at: [1, 3], gain: 0.028, len: 0.28, pan: -0.22 },
+    lead: { inst: 'pluck', gain: 0.095, oct: 1, vary: 0.25, rest: 0.06, lift: true },
+    lp: 4900, delay: 0.11, delayBeats: 0.5,
+  }),
+  // Grand Soak Multiball: warm Bathhouse Row organ comp and sparkling vibraphone lead with lush spa echo
+  soak: mbScore({
+    pad: { inst: 'pad', gain: 0.048 },
+    comp: { inst: 'organ', at: [1, 3], gain: 0.032, len: 0.4, pan: -0.24 },
+    lead: { inst: 'mallet', gain: 0.102, oct: 1, vary: 0.28, rest: 0.06, lift: true },
+    lp: 4300, delay: 0.18, delayBeats: 0.75,
+  }),
+};
 
 // Which ambience goes with which piece, and with which mode (a mode asks for its own).
 export const AMBIENCE_FOR = {
@@ -208,10 +238,19 @@ export const SCENES = {
     beds: [...WATER, { type: 'bandpass', freq: 720, q: 0.5, gain: 0.03, lfo: { rate: 0.13, depth: 0.5 }, param: 'crowd', range: [0.3, 1.5] }, { type: 'bandpass', freq: 1700, q: 0.7, gain: 0.011, lfo: { rate: 0.21, depth: 0.6 }, pan: -0.3, param: 'crowd', range: [0.2, 1.6] }],
     spots: [...DRIPS, { make: 'swell', every: [6, 14], gain: 0.04 }, { make: bugle, every: [16, 30], gain: 0.03, pan: [0.3, 0.6] }],
   },
-  // Raid! 1967: the water thinned out, a low tense hum, coins on a counter.
+  // Raid! 1967: the water thinned out, a low tense hum, subtle noir club murmur, and coins on a counter (accentuated in Phase 2; CD-WF4-06).
   raid: {
-    beds: [WATER[0], { type: 'lowpass', freq: 110, gain: 0.04, lfo: { rate: 0.05, depth: 0.4 } }, WATER[2]],
-    spots: [{ make: coins, every: [3, 8], gain: 0.045, pan: [-0.5, 0.5] }, { make: 'drip', every: [3, 7], gain: 0.03, pan: [-0.7, 0.1] }],
+    beds: [
+      WATER[0],
+      { type: 'lowpass', freq: 110, gain: 0.04, lfo: { rate: 0.05, depth: 0.4 } },
+      { type: 'bandpass', freq: 520, q: 0.85, gain: 0.009, pan: 0.22, lfo: { rate: 0.11, depth: 0.5 } },
+      WATER[2],
+    ],
+    spots: [
+      { make: coins, every: [3, 8], gain: 0.045, pan: [-0.5, 0.5] },
+      { make: coins, every: [2.2, 4.8], gain: 0.048, pan: [-0.6, 0.6], param: 'raid2' },
+      { make: 'drip', every: [3, 7], gain: 0.03, pan: [-0.7, 0.1] },
+    ],
   },
   // Tower Climb: the springs under a mountain wind, and a bell from above.
   tower: {
