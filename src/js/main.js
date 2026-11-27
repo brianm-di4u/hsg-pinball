@@ -51,6 +51,7 @@ const unfreezeClock = () => { if (pausedAt != null) { clockBase += performance.n
 function resetVisualState() {
   timeScale = 1; slowLeft = 0; acc = 0;
   effects.length = 0; prev.clear();
+  hapticAt = 0; hapticPrio = 0;
   unfreezeClock(); lastNow = performance.now(); restView = null;
   if (view3d && view3d.resetVisual) view3d.resetVisual();
 }
@@ -339,35 +340,47 @@ function simTimeFor(ts) {
   const t = now + acc + Math.min(MAX_DT, Math.max(0, (ts - lastNow) / 1000));
   return Math.max(now, t);
 }
-// Haptics (S1-09 / W4-S2-03): weight-tiered pulses on phone (navigator.vibrate) and dual-rumble on gamepad, for tactile
-// hits and climax beats (boil, lock, jackpot, superJackpot, multiball, wizard). Off in demo, pause, reduced motion, or Vibration Off.
+// Haptics (S1-09 / W4-S2-02 / W4-S2-03): weight-tiered pulses on phone (navigator.vibrate) and distinct strong/weak
+// dual-rumble on gamepad, prioritizing heavier hits over the 35 ms gap. Off in demo, pause, reduced motion, or Vibration Off.
 const modeShort = (i) => MODES[i].short[0] + MODES[i].short.slice(1).toLowerCase();   // one short name for a mode: the grid, the plates and the mode line (S2-08)
 const HAPTIC = {
-  flip: { p: 10, s: 0.35, w: 0.20 },
-  bumper: { p: 15, s: 0.55, w: 0.40 },
-  sling: { p: 15, s: 0.55, w: 0.40 },
-  lock: { p: [18, 25, 18], s: 0.70, w: 0.50, hi: true },
-  boil: { p: [20, 25, 25], s: 0.80, w: 0.60, hi: true },
-  jackpot: { p: [20, 30, 30], s: 0.85, w: 0.65, hi: true },
-  superJackpot: { p: [22, 30, 30], s: 0.90, w: 0.70, hi: true },
-  multiball: { p: [20, 30, 30], s: 0.85, w: 0.65, hi: true },
-  wizard: { p: [24, 30, 30], s: 0.95, w: 0.75, hi: true },
-  warning: { p: [20, 40, 20], s: 0.80, w: 0.60 },
-  tilt: { p: [25, 50, 25], s: 1.00, w: 0.80, hi: true },
+  target: { p: 8, s: 0.25, w: 0.35, prio: 1 },
+  flip: { p: 10, s: 0.35, w: 0.20, prio: 2 },
+  plunger: { p: 12, s: 0.45, w: 0.30, prio: 2 },
+  kick: { p: 12, s: 0.45, w: 0.30, prio: 2 },
+  flipHit: { p: 10, pMax: 16, s: 0.40, sMax: 0.65, w: 0.25, wMax: 0.40, minV: 0.35, prio: 2 },
+  bumper: { p: 15, s: 0.55, w: 0.40, prio: 3 },
+  sling: { p: 15, s: 0.55, w: 0.40, prio: 3 },
+  nudge: { p: 18, s: 0.70, w: 0.30, prio: 4 },
+  kickback: { p: [18, 25, 18], s: 0.75, w: 0.50, prio: 5 },
+  lock: { p: [18, 25, 18], s: 0.70, w: 0.50, prio: 5 },
+  boil: { p: [20, 25, 25], s: 0.80, w: 0.60, prio: 6 },
+  warning: { p: [20, 40, 20], s: 0.80, w: 0.60, prio: 6 },
+  jackpot: { p: [20, 30, 30], s: 0.85, w: 0.65, prio: 7 },
+  multiball: { p: [20, 30, 30], s: 0.85, w: 0.65, prio: 7 },
+  superJackpot: { p: [22, 30, 30], s: 0.90, w: 0.70, prio: 8 },
+  wizard: { p: [24, 30, 30], s: 0.95, w: 0.75, prio: 8 },
+  tilt: { p: [25, 50, 25], s: 1.00, w: 0.80, prio: 9 },
 };
 const CLIMAX_CUES = new Set(['boil', 'lock', 'superJackpot', 'jackpot', 'multiball', 'wizard']);
-const HAPTIC_GAP = 35;   // ms between pulses: a bumper frenzy is a buzz, not a queue
-let hapticAt = 0;
-function haptic(name) {
+const NUDGE_DIR = { left: 'nudgeL', right: 'nudgeR', up: 'nudgeU' };
+const HAPTIC_GAP = 35;   // ms between pulses: a bumper frenzy is a buzz, not a queue; heavier hits preempt lighter ones
+let hapticAt = 0, hapticPrio = 0;
+function haptic(name, v = 1) {
   const h = HAPTIC[name];
   if (!h || demo || paused || !app.settings.haptics || reducedMotion()) return;
+  const vel = Math.max(0, Math.min(1, v == null ? 1 : v));
+  if (h.minV != null && vel < h.minV) return;
   const t = performance.now();
-  if (t - hapticAt < HAPTIC_GAP && !h.hi) return;
-  hapticAt = t;
+  if (t - hapticAt < HAPTIC_GAP && h.prio <= hapticPrio) return;
+  hapticAt = t; hapticPrio = h.prio;
+  const u = h.minV != null ? (vel - h.minV) / Math.max(0.01, 1 - h.minV) : 1;
+  const p = h.pMax != null ? Math.round(h.p + (h.pMax - h.p) * u) : h.p;
+  const s = h.sMax != null ? +(h.s + (h.sMax - h.s) * u).toFixed(2) : h.s;
+  const w = h.wMax != null ? +(h.w + (h.wMax - h.w) * u).toFixed(2) : h.w;
   try {
-    const p = h.p;
     const pad = coach.kind === 'pad' && navigator.getGamepads ? [...navigator.getGamepads()].find((g) => g && g.connected && g.vibrationActuator) : null;
-    if (pad) pad.vibrationActuator.playEffect('dual-rumble', { duration: Array.isArray(p) ? p.reduce((a, b) => a + b, 0) : p, strongMagnitude: h.s, weakMagnitude: h.w });
+    if (pad) pad.vibrationActuator.playEffect('dual-rumble', { duration: Array.isArray(p) ? p.reduce((a, b) => a + b, 0) : p, strongMagnitude: s, weakMagnitude: w });
     else if (navigator.vibrate) navigator.vibrate(p);
   } catch { /* haptics are optional */ }
 }
@@ -427,7 +440,7 @@ const input = createInput(tableEl, {
       }
     }
     else if (a === 'plunge') { if (!down && src === 'blur') plungerCancel(G); else plunger(G, down); }
-    else if (down && a.startsWith('nudge')) { coach.note('nudge'); nudge(G, { nudgeL: 'left', nudgeR: 'right', nudgeU: 'up' }[a]); if (!reducedMotion()) effects.push({ k: 'shake', dir: a, t: now() }); }
+    else if (down && a.startsWith('nudge')) { coach.note('nudge'); nudge(G, { nudgeL: 'left', nudgeR: 'right', nudgeU: 'up' }[a]); }
   },
 }, [$('#glass'), $('#side')]);
 // on-screen buttons
@@ -530,8 +543,11 @@ function routeCues() {
         const kind = c.text === 'TILT' ? 'flush' : c.text === 'DANGER' || c.text === 'LAST WARNING' ? 'urgent' : (c.prio || 0) <= 1 ? 'routine' : 'prio';
         announce(msg, kind);
       } break;
-      case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); if (c.name !== 'flip') haptic(c.name); if (CLIMAX_CUES.has(c.name)) effects.push({ k: 'climax', name: c.name, t: now() }); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by where it happened; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
-      case 'flash': case 'steam': case 'spin': case 'kick': case 'kickback': effects.push({ ...c, t: now() }); if (c.k === 'kickback' && !demo && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } break;   // kickback: its solenoid's flash (W3-S4-09)
+      case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name)) effects.push({ k: 'climax', name: c.name, t: now() }); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by where it happened; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
+      case 'flash': case 'steam': case 'spin': case 'kick': effects.push({ ...c, t: now() }); break;
+      case 'kickback': effects.push({ ...c, t: now() }); if (!demo) { haptic('kickback'); if (coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } } break;   // outlane solenoid flasher, camera kick & haptic (W3-S4-09 / W4-S2-02)
+      case 'nudge': if (!demo && !reducedMotion()) effects.push({ k: 'shake', dir: NUDGE_DIR[c.dir] || c.dir || 'nudgeU', t: now() }); break;   // W4-S2-02: only live nudges shake the camera (never tilted or bonus)
+      case 'search': effects.push({ ...c, t: now() }); if (!demo) { const sx = c.at && c.at[0] ? (c.at[0][0] / G.T.width) * 2 - 1 : 0; sfx('kick', 0.7, sx, c); haptic('kick'); } break;   // W4-S2-02: ball search solenoid twitch + audio + haptic
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowLeft = (c.ms || 500) / 1000; if (!demo) slowmoDip(c.ms || 500); } break;
       case 'mode': if (!demo) { startMusic(G.mb ? mbScene(G.mb.kind) : c.on ? 'mode' : 'main', c.on ? c.id : null); mixState(); } break;
       case 'mb': if (!demo) { startMusic(c.on ? mbScene(c.kind) : (G.mode ? 'mode' : 'main'), !c.on && G.mode ? G.mode.id : null); mixState(); } break;

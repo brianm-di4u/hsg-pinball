@@ -911,6 +911,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     cubeCam.renderTarget = cubeRT; M.ball.envMap = cubeRT.texture; cubeAge = 1e9;
   }
   const moodState = { key: 'none', t0: 0, fromC: new THREE.Color('#9fb4ff'), fromK: 1.35, fromH: 0.42, settled: true };
+  let lastMoodScale = 1;
+  const lastFx = (fx, fn) => { for (let i = fx.length - 1; i >= 0; i--) if (fn(fx[i])) return fx[i]; return null; };
 
   // ------------------------------------------------------------------------------------------- balls
   const ballGeo = new THREE.SphereGeometry(BALL_R, 40, 28);
@@ -1245,6 +1247,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (spinPlate) spinPlate.rotation.x = 0;
       moodState.key = 'none'; moodState.t0 = 0;
       moodState.fromC.set('#9fb4ff'); moodState.fromK = 1.35; moodState.fromH = tierName === 'low' ? 0.85 : 0.42; moodState.settled = true;
+      lastMoodScale = 1;
       hemi.color.set('#9fb4ff'); key.intensity = 1.35; hemi.intensity = tierName === 'low' ? 0.85 : 0.42; scene.environmentIntensity = 0.32;
       artState.id = ''; artState.t0 = 0; artState.level = MODE_ART.steady;
       for (const e of Object.values(artPlanes)) { e.a = 0; e.plane.visible = false; e.plane.material.opacity = 0; }
@@ -1261,7 +1264,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         spinVel: +spinVel.toFixed(4),
         spinAngle: +spinAngle.toFixed(4),
         moodKey: moodState.key,
+        moodT0: +moodState.t0.toFixed(4),
+        moodScale: +lastMoodScale.toFixed(4),
         camOffset: b ? [+(camera.position.x - b.x).toFixed(3), +(camera.position.y - b.y).toFixed(3), +(camera.position.z - b.z).toFixed(3)] : [0, 0, 0],
+        targetGlow: Object.fromEntries(targets.map((tg) => [tg.name, +tg.mesh.material.emissiveIntensity.toFixed(3)])),
+        bumperGlow: bumperObjs.map((bp) => +(bp.mats[0] ? bp.mats[0].emissiveIntensity : 0).toFixed(3)),
+        slingGlow: ['L', 'R'].map((s) => +slings[s].material.emissiveIntensity.toFixed(3)),
       };
     },
     draw(G, alpha, lampOn, interp, o) {
@@ -1328,11 +1336,13 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const run = chaseStates(G, o.reduced);
       chase.visible = !!run;
       if (run) { run.forEach((v, i) => chase.setColorAt(i, tmpC.copy(chaseGold).multiplyScalar(1.3 * v))); chase.instanceColor.needsUpdate = true; }
-      // targets flash, drops
+      // targets flash, drops (W4-S2-02: newest-first scan so rapid hits within 250 ms re-flare cleanly)
       const fx = o.effects;
+      const srch = lastFx(fx, (e) => e.k === 'search' && t - e.t >= 0 && t - e.t < 0.16);
+      const srchK = srch ? (o.reduced ? 0.45 : 1 - (t - srch.t) / 0.16) : 0;
       for (const tg of targets) {
         tg.mesh.visible = !G.w.drops[tg.seg];
-        const hit = fx.find((e) => e.k === 'flash' && e.name === tg.name && t - e.t < 0.25);
+        const hit = lastFx(fx, (e) => e.k === 'flash' && e.name === tg.name && t - e.t >= 0 && t - e.t < 0.25);
         tg.mesh.material.emissiveIntensity = hit ? 1.4 * (1 - (t - hit.t) / 0.25) : 0;
       }
       // bumpers: lit from inside in the springs' colour, teal at 100 F to white-gold at 143 F (W3-S2-02), and the pool's light with them
@@ -1341,29 +1351,42 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (capStep !== capShown) { capShown = capStep; decals.repaintCap(thermal(capStep / CAP_STEPS).cap); }   // in steps: a picture is drawn again only when the heat moves a step
       for (const r of ripple) r.mesh.material.color.set(AMBIENT.lake.color).lerp(tmpC.set(th.glow), POOL_WARM * springHeat(G));
       bumperObjs.forEach((b, i) => {
-        const hit = fx.find((e) => e.k === 'flash' && e.name === 'bumper' + (i + 1) && t - e.t < 0.18);
-        const k = hit ? Math.min(1, 2 * (1 - (t - hit.t) / 0.18)) : 0;   // hold, then recover
+        const hit = lastFx(fx, (e) => e.k === 'flash' && e.name === 'bumper' + (i + 1) && t - e.t >= 0 && t - e.t < 0.18);
+        const k = Math.max(hit ? Math.min(1, 2 * (1 - (t - hit.t) / 0.18)) : 0, srchK * 0.4);   // hold, then recover; newest-first re-flare + search solenoid twitch
         for (const m of b.mats) m.emissiveIntensity = 0.3 + k * 3.2;
         if (b.skirt) b.skirt.position.y = -k * BUMPER_SKIRT.drop / 1000;   // only the skirt goes down; the base is bolted to the floor and stays
         if (b.ring) { b.ring.material.opacity = k * 0.75; b.ring.scale.setScalar(1 + (1 - k) * 0.6); }
       });
-      // flashers follow recent big events (including W4-S2-03 non-blocking climax snap-out beats)
+      // flashers follow newest big events (W4-S2-02: newest-first so 3-hit bursts never drop the newest hit; W4-S2-03 climax snap-out beats)
       const CLIMAX_AT = { boil: { x: 264, y: 880 }, lock: { x: 242, y: 745 }, superJackpot: { x: 138, y: 585 }, wizard: { x: 138, y: 585 }, jackpot: { x: 440, y: 720 }, multiball: { x: 242, y: 745 } };
       const snapOut = (age, dur) => { const a = Math.max(0, age); if (a >= dur) return 0; const rise = Math.min(0.03, dur * 0.2); return a < rise ? a / rise : Math.pow(1 - (a - rise) / (dur - rise), 1.8); };
-      const big = fx.filter((e) => ((e.k === 'flash' || e.k === 'kickback') && t - e.t < 0.2) || (e.k === 'climax' && t - e.t < 0.26)).slice(-3);   // a kickback's solenoid fires a flasher at its outlane (W3-S4-09)
-      const flashAt = (e) => (e.k === 'climax' ? CLIMAX_AT[e.name] || { x: CX, y: 600 } : e.k === 'kickback' ? kickers.find((k) => k.side === e.side) || kickers[0] : e.name && e.name.startsWith('bumper') ? bumpers[+e.name[6] - 1] : e.name && e.name.startsWith('sling') ? { x: e.name === 'slingL' ? 118 : 367, y: 260 } : { x: CX, y: 600 });
-      for (const k of kickers) {   // the kicker's own glow: up at once, out over flashS (held steady, then off, under reduced motion)
-        const e = fx.filter((q) => q.k === 'kickback' && q.side === k.side && t - q.t >= 0 && t - q.t < KICKER.flashS).pop();
-        k.glow = e ? (o.reduced ? 1 : 1 - (t - e.t) / KICKER.flashS) : 0; k.mat.emissiveIntensity = 2.2 * k.glow;
+      const big = [], wantFlash = Math.max(flashers.length, Q.glow ? 1 : 0);
+      for (let i = fx.length - 1; i >= 0 && big.length < wantFlash; i--) {
+        const e = fx[i], age = t - e.t;
+        if (age < 0) continue;
+        if (((e.k === 'flash' || e.k === 'kickback') && age < 0.2) || (e.k === 'climax' && age < 0.26) || (e.k === 'search' && age < 0.16)) big.push(e);
+      }
+      const flashAt = (e) => {
+        if (e.k === 'climax') return CLIMAX_AT[e.name] || { x: CX, y: 600 };
+        if (e.k === 'kickback') return kickers.find((k) => k.side === e.side) || kickers[0];
+        if (e.k === 'search') return e.at && e.at[0] ? { x: e.at[0][0], y: e.at[0][1] } : { x: CX, y: 360 };
+        if (e.name && e.name.startsWith('bumper')) return bumpers[+e.name[6] - 1];
+        if (e.name && e.name.startsWith('sling')) return { x: e.name === 'slingL' ? 118 : 367, y: 260 };
+        if (e.name && e.name.startsWith('bh')) { const tg = targets.find((q) => q.name === e.name); if (tg) { const sg = T.segs[tg.seg]; return { x: (sg.ax + sg.bx) / 2, y: (sg.ay + sg.by) / 2 }; } }
+        return { x: CX, y: 600 };
+      };
+      for (const k of kickers) {   // the kicker's own glow: up at once, out over flashS (held steady, then off, under reduced motion) + search solenoid twitch
+        const e = lastFx(fx, (q) => q.k === 'kickback' && q.side === k.side && t - q.t >= 0 && t - q.t < KICKER.flashS);
+        k.glow = Math.max(e ? (o.reduced ? 1 : 1 - (t - e.t) / KICKER.flashS) : 0, srchK * 0.55); k.mat.emissiveIntensity = 2.2 * k.glow;
       }
       flashers.forEach((l, i) => {
         const e = big[i];
         if (!e || o.reduced) { l.intensity = 0; return; }
-        const k = e.k === 'climax' ? snapOut(t - e.t, 0.26) : 1 - (t - e.t) / 0.2, pos = flashAt(e);
-        P(pos.x, pos.y, 70, l.position); l.intensity = (e.k === 'climax' ? 12000 : 9000) * k;
+        const k = e.k === 'climax' ? snapOut(t - e.t, 0.26) : e.k === 'search' ? 1 - (t - e.t) / 0.16 : 1 - (t - e.t) / 0.2, pos = flashAt(e);
+        P(pos.x, pos.y, 70, l.position); l.intensity = (e.k === 'climax' ? 12000 : e.k === 'search' ? 6500 : 9000) * k;
       });
-      const ge = big[big.length - 1];
-      if (Q.glow && ge && !o.reduced) { const k = ge.k === 'climax' ? snapOut(t - ge.t, 0.26) : 1 - (t - ge.t) / 0.2, pos = flashAt(ge); P(pos.x, pos.y, 60, glowSprite.position); glowSprite.material.opacity = (ge.k === 'climax' ? 0.95 : 0.85) * k; glowSprite.scale.setScalar((ge.k === 'climax' ? 185 : 150) * (1.1 - 0.3 * k)); glowSprite.visible = true; }
+      const ge = big[0];
+      if (Q.glow && ge && !o.reduced) { const k = ge.k === 'climax' ? snapOut(t - ge.t, 0.26) : ge.k === 'search' ? 1 - (t - ge.t) / 0.16 : 1 - (t - ge.t) / 0.2, pos = flashAt(ge); P(pos.x, pos.y, 60, glowSprite.position); glowSprite.material.opacity = (ge.k === 'climax' ? 0.95 : ge.k === 'search' ? 0.65 : 0.85) * k; glowSprite.scale.setScalar((ge.k === 'climax' ? 185 : 150) * (1.1 - 0.3 * k)); glowSprite.visible = true; }
       else glowSprite.visible = false;
       const shimmer = (m) => (o.reduced ? 0 : Math.sin(t * 3 + m.id));   // the lit windows and neon: steady, at their middle level, under reduced motion
       for (const m of glowMats) if (m.name && /glass_lit|neon|sign/.test(m.name)) m.emissiveIntensity = (/neon/.test(m.name) ? 1.5 : /sign/.test(m.name) ? 0.85 : 0.9) * (0.88 + 0.12 * shimmer(m));
@@ -1399,25 +1422,28 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         r.mesh.visible = tierName !== 'low';
         if (r.mesh.visible && !o.reduced) { r.tex.offset.x = (r.tex.offset.x + r.speed[0] * vdt) % 1; r.tex.offset.y = (r.tex.offset.y + r.speed[1] * vdt) % 1; }
       }
-      // slingshot plastics flash when they kick
+      // slingshot plastics flash when they kick (W4-S2-02: newest-first scan + ball-search solenoid twitch)
       for (const side of ['L', 'R']) {
         const pl = slings[side];
-        const hit = fx.find((e) => e.k === 'flash' && e.name === 'sling' + side && t - e.t < 0.2);
-        pl.material.emissiveIntensity = SLING_GLOW.rest + (hit ? SLING_GLOW.kick * (1 - (t - hit.t) / 0.2) : 0);
-        pl.position.y = hit ? -1.5 * (1 - (t - hit.t) / 0.2) : 0;
-        for (const sb of slingBands) if (sb.side === side) { const k = hit ? Math.sin(Math.min(1, (t - hit.t) / 0.12) * Math.PI) : 0; sb.mesh.position.set(sb.base.x + sb.n[0] * 4 * k, sb.base.y, sb.base.z - sb.n[1] * 4 * k); }
+        const hit = lastFx(fx, (e) => e.k === 'flash' && e.name === 'sling' + side && t - e.t >= 0 && t - e.t < 0.2);
+        const hk = Math.max(hit ? 1 - (t - hit.t) / 0.2 : 0, srchK * 0.45);
+        pl.material.emissiveIntensity = SLING_GLOW.rest + SLING_GLOW.kick * hk;
+        pl.position.y = -1.5 * hk;
+        for (const sb of slingBands) if (sb.side === side) { const k = Math.max(hit ? Math.sin(Math.min(1, (t - hit.t) / 0.12) * Math.PI) : 0, srchK * 0.45); sb.mesh.position.set(sb.base.x + sb.n[0] * 4 * k, sb.base.y, sb.base.z - sb.n[1] * 4 * k); }
       }
-      // mood lighting per mode and multiball (lerped, never strobing)
+      // mood lighting per mode and multiball (lerped, never strobing; W4-S2-02: anchor moodState.t0 = G.t on every moodKey change)
       const mood = G.mb && !G.mb.cooldown ? { valley: ['#b48cff', 0.35], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] }[G.mb.kind]
         : G.mode ? { soak: ['#8fe6d6', 0.75], derby: ['#ffc070', 0.75], raid: ['#ff8a8a', 0.65], tower: ['#9cc8ff', 0.75], tub: ['#7fe0e8', 0.75], coaster: ['#ff9ad6', 0.75] }[G.mode.id] : null;
       const moodKey = mood ? mood.join() : 'none';
-      if (moodKey !== moodState.key) { moodState.key = moodKey; moodState.t0 = G.mb ? G.mb.t0 : G.mode ? G.mode.t0 - 2.2 : G.t; moodState.fromC.copy(hemi.color); moodState.fromK = key.intensity; moodState.fromH = hemi.intensity; moodState.settled = false; if (Q.cube) cubeAge = 1e9; }
+      if (moodKey !== moodState.key) { moodState.key = moodKey; moodState.t0 = G.t; moodState.fromC.copy(hemi.color); moodState.fromK = key.intensity; moodState.fromH = hemi.intensity; moodState.settled = false; if (Q.cube) cubeAge = 1e9; }
+      if (G.t < moodState.t0) moodState.t0 = G.t;
       const mk = Math.min(1, Math.max(0, (G.t - moodState.t0) / 0.6));
       if (mk === 1 && !moodState.settled) { moodState.settled = true; if (Q.cube) cubeAge = 1e9; }   // the reflection follows the lights: as they begin to change, and as they have
       hemi.color.copy(moodState.fromC).lerp(tmpC.set(mood ? mood[0] : '#9fb4ff'), mk);
       key.intensity = moodState.fromK + (1.35 * (mood ? mood[1] : 1) - moodState.fromK) * mk;
       hemi.intensity = moodState.fromH + ((tierName === 'low' ? 0.85 : 0.42) * (mood ? mood[1] : 1) - moodState.fromH) * mk;
       const moodScale = moodState.fromK / 1.35 + ((mood ? mood[1] : 1) - moodState.fromK / 1.35) * mk;
+      lastMoodScale = moodScale;
       const pulse = !o.reduced && o.effects.some((e) => e.k === 'flash' && /^bumper/.test(e.name || '') && t - e.t < 0.06) ? 1.25 : 1;
       for (const l of giLights) l.intensity = l.userData.base * moodScale * pulse;
       scene.environmentIntensity = 0.32 * moodScale;   // the room reflections dim with the lights
@@ -1466,12 +1492,27 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const base = camera.userData.base;
       if (base) {
         camera.position.copy(base);
-        const kick = fx.filter((e) => e.k === 'flash' && /^bumper/.test(e.name || '') && t - e.t < 0.08).pop();
+        const kick = lastFx(fx, (e) => e.k === 'flash' && /^bumper/.test(e.name || '') && t - e.t >= 0 && t - e.t < 0.08);
         if (kick && !o.reduced) { const k = 1 - (t - kick.t) / 0.08; camera.position.y -= 1.2 * k; }
-        const cl = fx.filter((e) => e.k === 'climax' && t - e.t < 0.18).pop();
+        const kb = lastFx(fx, (e) => e.k === 'kickback' && t - e.t >= 0 && t - e.t < 0.16);
+        if (kb && !o.reduced) { const u = 1 - (t - kb.t) / 0.16, k = u * u; camera.position.y -= 1.8 * k; camera.position.z += 2.0 * k; camera.position.x += (kb.side === 'L' ? 1 : -1) * 1.4 * k; }
+        const cl = lastFx(fx, (e) => e.k === 'climax' && t - e.t >= 0 && t - e.t < 0.18);
         if (cl && !o.reduced) { const k = snapOut(t - cl.t, 0.18); camera.position.y -= 2.4 * k; camera.position.z += 1.6 * k; }
-        const sh = fx.filter((e) => (e.k === 'shake' || e.k === 'tilt') && t - e.t < 0.25).pop();
-        if (sh && !o.reduced) { const k = 1 - (t - sh.t) / 0.25; camera.position.x += Math.sin(t * 90) * 4 * k * (sh.dir === 'nudgeL' ? -1 : 1); camera.position.z -= 3 * k; }
+        const sh = lastFx(fx, (e) => (e.k === 'shake' || e.k === 'tilt') && t - e.t >= 0 && t - e.t < (e.k === 'tilt' ? 0.34 : 0.25));
+        if (sh && !o.reduced) {
+          // W4-S2-02: age-anchored quadratic ease-out recoil in camera space for P(x,y,h) = (x-ox, h, oz-y)
+          // nudgeL (cabinet left -X) -> initial camera +X; nudgeR (+X) -> -X; nudgeU (cabinet up -Z) -> +Z (zero X swing); tilt -> multi-axis shudder
+          const dur = sh.k === 'tilt' ? 0.34 : 0.25, age = Math.max(0, t - sh.t), u = 1 - age / dur, env = u * u;
+          if (sh.k === 'tilt') {
+            camera.position.x += Math.cos(age * 52) * 5.0 * env;
+            camera.position.z += Math.cos(age * 39 + 0.5) * 4.0 * env;
+          } else {
+            const recoil = Math.cos(age * 36) * env, d = sh.dir;
+            if (d === 'nudgeL' || d === 'left') camera.position.x += 4.5 * recoil;
+            else if (d === 'nudgeR' || d === 'right') camera.position.x -= 4.5 * recoil;
+            else camera.position.z += 4.5 * recoil;
+          }
+        }
       }
       // refresh the ball's reflection map (hide balls first so they don't reflect themselves)
       cubeAge++;
