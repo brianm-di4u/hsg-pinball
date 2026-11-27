@@ -3,7 +3,8 @@
 //   node tools/pack-models.mjs            check the GLBs, then write the pack
 //   node tools/pack-models.mjs --check    check them, and that the pack that ships is made of them (npm run verify)
 // Exit 1, and nothing written, when a model the game places is missing or one it never places is there, a part it paints on has no UVs that fill
-// 0..1, a node it moves is gone, a model brings images or is not quantized, or the pack is over its ceilings.
+// 0..1, a node it moves is gone, a model brings images or is not quantized, the flipper or a pop bumper is not the shape the ball meets in
+// table-spa-city.js, or the pack is over its ceilings.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,6 +63,27 @@ if (out.spinner) try {
   if (pivot - R < 0) bad(`the plate's turn goes ${(R - pivot).toFixed(2)} mm under the floor`);
   if (Math.abs(pivot - TOYS.spinner.axle) > 0.05 || Math.abs(Math.round(R) - TOYS.spinner.swing) > 0.5) bad(`its pivot is at ${pivot.toFixed(2)} mm and its plate ${R.toFixed(1)} mm long; hardware.js TOYS.spinner says ${TOYS.spinner.axle} and ${TOYS.spinner.swing}`);
 } catch (e) { problems.push('spinner: its points could not be read: ' + e.message); }
+// W6-S6-04 / W3-S5-04 (CD-WF3-05): the flipper and the pop bumper are the shapes the ball meets in table-spa-city.js. The flipper's rubber reaches
+// the bat's heel and tip and its width and stays inside the capsule of its two circles (as view3d.js places it, at scale 1000); the bumper, drawn at
+// r/25 of its 25 mm toy, meets a ball at the physics circle with its cap and nothing of it reaches into a ball touching that circle.
+const verts = (name) => { const b = Buffer.from(out[name], 'base64'), n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n)), bin = b.subarray(28 + n);
+  return j.nodes.filter((q) => q.mesh != null).flatMap((q) => j.meshes[q.mesh].primitives.map((p) => { const a = j.accessors[p.attributes.POSITION], v = j.bufferViews[a.bufferView], t = q.translation || [0, 0, 0];
+    return { mat: j.materials[p.material].name, pts: Array.from({ length: a.count }, (_, i) => [0, 1, 2].map((c) => (bin.readFloatLE((v.byteOffset || 0) + (a.byteOffset || 0) + i * (v.byteStride || 12) + 4 * c) + t[c]) * 1000)).map(([x, y, z]) => [x, -z, y]) }; })); };
+if (out.flipper) try {
+  const F = spec.flippers[0], all = verts('flipper'), rub = all.filter((p) => p.mat === 'flipper_rubber').flatMap((p) => p.pts), ext = (k, f) => f(...rub.map((q) => q[k]));
+  const b = (F.r0 - F.r1) / F.len, a = Math.sqrt(1 - b * b), past = ([x, y]) => { const u = Math.abs(y), k = a * x - b * u; return k < 0 ? Math.hypot(x, u) - F.r0 : k > a * F.len ? Math.hypot(x - F.len, u) - F.r1 : a * u + b * x - F.r0; };
+  const span = [ext(0, Math.min) + F.r0, ext(0, Math.max) - F.len - F.r1, ext(1, Math.min) + F.r0, ext(1, Math.max) - F.r0], most = Math.max(...all.flatMap((p) => p.pts.map(past)));
+  if (!rub.length || span.some((d) => Math.abs(d) > 0.05)) problems.push(`flipper: its rubber spans ${ext(0, Math.min).toFixed(2)}..${ext(0, Math.max).toFixed(2)} by ${ext(1, Math.min).toFixed(2)}..${ext(1, Math.max).toFixed(2)} mm; the bat is -${F.r0}..${F.len + F.r1} by ±${F.r0}`);
+  if (most > 0.05) problems.push(`flipper: it stands ${most.toFixed(2)} mm outside the bat the ball meets`);
+} catch (e) { problems.push('flipper: its points could not be read: ' + e.message); }
+if (out.bumper) try {
+  const R = spec.circles.find((c) => c.kind === 'BUMPER').r, s = R / 25, pts = verts('bumper').flatMap((p) => p.pts.map(([x, y, z]) => [Math.hypot(x, y) * s, z * s, p.mat]));
+  const into = Math.max(...pts.map(([r, z]) => BALL_R - Math.hypot(R + BALL_R - r, z - BALL_R))), cap = Math.max(...pts.filter((q) => q[2] === 'bumper_cap').map((q) => q[0]));
+  if (into > 0.05) problems.push(`bumper: it reaches ${into.toFixed(2)} mm into a ball touching its ${R} mm circle`);
+  if (!(Math.abs(cap - R) <= 0.05)) problems.push(`bumper: its cap is ${cap.toFixed(2)} mm round, the circle the ball meets ${R}`);
+  const meet = Math.max(0, ...pts.filter(([, z]) => z >= 0 && z <= 2 * BALL_R).map(([r]) => r)), low = Math.min(...pts.map(([, z]) => z));
+  if (meet < R - 0.5 || low < -0.01) problems.push(`bumper: at a ball's height (0..${2 * BALL_R} mm) it is ${meet.toFixed(2)} mm round, not the ${R} mm the ball meets, and its foot is at ${low.toFixed(2)} mm`);
+} catch (e) { problems.push('bumper: its points could not be read: ' + e.message); }
 const view = fs.readFileSync(path.join(GAME, 'src', 'js', 'gfx', 'view3d.js'), 'utf8');
 const placed = [...view.matchAll(/place\('(\w+)'/g)].flatMap(([, n]) => (n === 'bh_' ? BATHHOUSES.map((h) => n + h.toLowerCase()) : [n]));
 for (const n of placed) if (!out[n]) problems.push(`${n}: the game places it and there is no ${n}.glb`);
