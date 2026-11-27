@@ -12,7 +12,7 @@ import { DMD, paintDMD, makeSilhouettes } from './ui/dmd.js';
 import { createInput, applyKeys, customKeys, keyName, KEYS } from './ui/input.js';
 import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
-import { audio, unlock, sfx, setVolumes, startMusic, musicIntensity, ambienceParam, audioList, audioNow, audioRender, cueRender, rollRender, setRoll, setCharge, chargeRender, suspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
+import { audio, unlock, sfx, setVolumes, startMusic, musicIntensity, ambienceParam, audioList, audioNow, audioRender, cueRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
 import { store, loadSettings, saveSettings, loadScores, qualifies, addScore, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, pruneDays, setToday } from './progress.js';
 import { createView2D } from './gfx/view2d.js';
@@ -315,7 +315,7 @@ app.applySettings = (s) => {
 };
 function pause() {
   if (demo || paused || G.scene === 'over') return;
-  paused = true; freezeClock(); acc = 0; suspendAudio();
+  paused = true; freezeClock(); acc = 0; pauseAudio();
   clearLive();   // W5-S5-05: silence stale gameplay callout backlog on pause
   launchPtr = null;
   input.releaseAll('pause', 'pause');   // W4-S2-01: flush touches/mice Maps and resync pad.prev on pause
@@ -332,6 +332,7 @@ window.addEventListener('blur', autoPause);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { autoPause(); suspendAudio(); }
   else if (!paused) resumeAudio();
+  else unsuspendAudio();
 });
 
 // ------------------------------------------------------------------------------------------------- input
@@ -1020,7 +1021,7 @@ window.__game = {
     s.paused = paused || this.paused; s.demo = demo; s.view = view ? view.kind : null; s.tier = view && view.tier ? view.tier : null; s.gfx = view && view.info ? view.info() : null;
     s.lamps = lampStates(G, LAMPS, now(), reducedMotion(), coachStep()); s.lampShow = G.lampShow ? G.lampShow.name : null; s.dmd = { text: dmd.cur ? dmd.cur.text : null, sub: dmd.cur ? dmd.cur.sub : null, queue: dmd.queue.map((q) => q.text), line: demo ? null : statusLine() };
     s.newerSave = newerSave(); s.screen = screens.current; s.settings = { ...app.settings }; s.reduced = reducedMotion(); s.timeScale = timeScale; s.scores = loadScores(demo ? app.scoresBalls() : G.player.ballsPerGame, demo ? app.scoresDiff() : G.difficulty); s.frame = frameNo; s.drawn = drawn; s.resting = demoResting(performance.now());
-    s.audio = { dips: audio.dips, ctx: !!audio.ctx, state: audio.ctx ? audio.ctx.state : null, hold: audio.hold, played: [...audio.played], audible: [...audio.audible], demoPlayed: [...audio.demoPlayed], pans: { ...audio.pans }, roll: { ...audio.roll }, charge: { ...audio.charge }, ...audioNow() };
+    s.audio = { dips: audio.dips, ctx: !!audio.ctx, state: audio.ctx ? audio.ctx.state : null, hold: audio.hold, paused: audio.paused, played: [...audio.played], audible: [...audio.audible], demoPlayed: [...audio.demoPlayed], pans: { ...audio.pans }, roll: { ...audio.roll }, charge: { ...audio.charge }, ...audioNow() };
     return s;
   },
   setState(s) { setGameState(G, s); return true; },

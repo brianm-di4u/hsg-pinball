@@ -6,7 +6,7 @@
 import { makeAudioKit, measureAudio } from './audiokit.js';
 import { SCORES, SCENES, AMBIENCE_FOR, MUSIC_LEVEL, AMBIENCE_LEVEL } from './music.js';
 
-export const audio = { ctx: null, on: true, music: true, ambience: true, vol: 0.8, sfxVol: 1, musicVol: 1, ambienceVol: 1, muted: false, played: [], audible: [], demoPlayed: [], last: {}, scene: null, mode: null, hold: false, kit: null, intensity: 0, params: {}, pans: {}, roll: { n: 0, fs: 0, ts: 0, layer: 0, pan: 0 }, charge: { n: 0, p: 0, hz: 0 }, dips: 0 };
+export const audio = { ctx: null, on: true, music: true, ambience: true, vol: 0.8, sfxVol: 1, musicVol: 1, ambienceVol: 1, muted: false, played: [], audible: [], demoPlayed: [], last: {}, scene: null, mode: null, hold: false, paused: false, kit: null, intensity: 0, params: {}, pans: {}, roll: { n: 0, fs: 0, ts: 0, layer: 0, pan: 0 }, charge: { n: 0, p: 0, hz: 0 }, dips: 0 };
 
 let master, sfxBus, verb, noiseBuf;
 // cx is the context the cue synthesis builds on (the live one, or an offline one while a cue is rendered for a test);
@@ -76,8 +76,18 @@ function makeVerb(c, bus) {
   return hp;
 }
 
-// wake the context from any state but running: Safari on iOS leaves it 'interrupted' after a call or an app switch, not 'suspended'
-const wake = (c) => { if (c.state !== 'running' && c.state !== 'closed') { const p = c.resume(); if (p && p.catch) p.catch(() => {}); } };
+// wake the context from any state but running: Safari on iOS leaves it 'interrupted' after a call or an app switch, not 'suspended'.
+// W4-P-N04: if resume() rejects (non-gesture visibilitychange on iOS) or resolves non-running, re-arm gesture listeners so the next tap restores audio.
+const wake = (c) => {
+  if (c.state === 'running' || c.state === 'closed') return;
+  const rearm = () => { if (!audio.hold && c.state !== 'running' && c.state !== 'closed') armGesture(); };
+  try {
+    const p = c.resume();
+    if (p && p.then) p.then(() => { if (c.state === 'running') flushPendingMusic(); else rearm(); }, rearm);
+    else if (c.state === 'running') flushPendingMusic();
+    else rearm();
+  } catch { rearm(); }
+};
 
 export function unlock() {
   if (audio.ctx) { if (!audio.hold) wake(audio.ctx); return; }
@@ -85,7 +95,10 @@ export function unlock() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     const c = (audio.ctx = new AC()); cx = c;
-    c.onstatechange = () => { if (c.state !== 'running' && c.state !== 'closed' && !audio.hold) armGesture(); };   // the system took the sound away: the next tap or key brings it back
+    c.onstatechange = () => {
+      if (c.state === 'running') flushPendingMusic();
+      else if (c.state !== 'closed' && !audio.hold) armGesture();   // the system took the sound away: the next tap or key brings it back
+    };
     master = masterChain(c, c.destination, masterLevel(), true);
     sfxBus = c.createGain(); sfxBus.gain.value = sfxLevel(); sfxBus.connect(master);
     verb = makeVerb(c, sfxBus);
@@ -94,6 +107,7 @@ export function unlock() {
     dst = sfxBus;
     audio.kit = makeAudioKit(c, master, { seed: (Math.random() * 0xffffff) | 0, music: musicLevel(), ambience: ambLevel() });
     if (audio.hold) { audio.kit.hold(); c.suspend(); }
+    else if (audio.paused || audio.muted) { audio.kit.hold(); }
     if (audio.scene) startMusic(audio.scene, audio.mode);
   } catch { audio.ctx = null; }
 }
@@ -108,17 +122,30 @@ function onGesture() {
 function armGesture() { if (typeof window !== 'undefined' && window.addEventListener) for (const e of GESTURES) window.addEventListener(e, onGesture, true); }
 armGesture();
 
-// silence while paused or hidden: the kit fades its buses and a suspended context stops the clock it schedules
-// from, so nothing is lost or queued
+// W4-P-N04: split in-game Pause (pauseAudio: holds kit, silences roll/charge, keeps ctx awake for UI clicks and Settings previews)
+// from tab-hidden suspension (suspendAudio: strictly document.hidden per hsar-web Hard Constraint #2).
+export function pauseAudio() {
+  audio.paused = true;
+  if (audio.kit) audio.kit.hold();
+  if (roll) roll.set(0, 0, 0, audio.roll.pan);
+  if (charge) charge.set(0);
+}
 export function suspendAudio() {
   audio.hold = true;
   if (audio.kit) audio.kit.hold();
+  if (roll) roll.set(0, 0, 0, audio.roll.pan);
+  if (charge) charge.set(0);
   if (audio.ctx && audio.ctx.state === 'running') audio.ctx.suspend();
+}
+// Returning to a visible tab while in-game Pause is open: wake ctx for UI/Settings previews while keeping kit held.
+export function unsuspendAudio() {
+  audio.hold = false;
+  if (audio.ctx) wake(audio.ctx);
 }
 // The ball save's slow motion (0.35x for about half a second) is heard as well as seen: everything dulls to a muffled 1.2 kHz and opens again over the same
 // time, down in the first third and back up through the rest. Sound effects off means no cinematic beat; a held (paused) game is silent anyway.
 export function slowmoDip(ms = 500) {
-  if (!master || !master.lp || !audio.ctx || !audio.on || audio.hold || audio.muted) return;
+  if (!master || !master.lp || !audio.ctx || !audio.on || audio.hold || audio.paused || audio.muted) return;
   const f = master.lp.frequency, t = audio.ctx.currentTime, d = ms / 1000;
   f.cancelScheduledValues(t); f.setValueAtTime(DIP_OPEN, t);
   f.exponentialRampToValueAtTime(DIP_SHUT, t + d / 3); f.exponentialRampToValueAtTime(DIP_OPEN, t + d);
@@ -126,18 +153,29 @@ export function slowmoDip(ms = 500) {
 }
 export function resumeAudio() {
   audio.hold = false;
+  audio.paused = false;
   if (audio.ctx) wake(audio.ctx);
-  if (audio.kit) audio.kit.release();
+  if (audio.kit && !audio.muted) audio.kit.release();
+  flushPendingMusic();
 }
 
 export function setVolumes({ sound = audio.on, music = audio.music, ambience = audio.ambience, volume = audio.vol, sfxVol = audio.sfxVol, musicVol = audio.musicVol, ambienceVol = audio.ambienceVol, muted = audio.muted } = {}) {
   const switched = music !== audio.music || ambience !== audio.ambience;
+  const wasMuted = audio.muted;
   audio.on = sound; audio.music = music; audio.ambience = ambience; audio.vol = volume; audio.sfxVol = sfxVol; audio.musicVol = musicVol; audio.ambienceVol = ambienceVol; audio.muted = muted;
   if (!audio.ctx) return;
   const t = audio.ctx.currentTime;
   master.gain.setTargetAtTime(masterLevel(), t, 0.05);
   sfxBus.gain.setTargetAtTime(sfxLevel(), t, 0.05);
   audio.kit.music.level(musicLevel()); audio.kit.amb.level(ambLevel());
+  if (muted && !wasMuted) {
+    audio.kit.hold(0.05);
+    if (roll) roll.set(0, 0, 0, audio.roll.pan);
+    if (charge) charge.set(0);
+  } else if (!muted && wasMuted && !audio.hold && !audio.paused) {
+    audio.kit.release(0.15);
+    if (!switched) flushPendingMusic();
+  }
   if (switched) startMusic(audio.scene, audio.mode);   // plays or stops the pieces when a switch changes without restarting on slider drags
 }
 
@@ -247,7 +285,8 @@ export function sfx(name, v = 1, pan = 0, o = {}) {
   if (demo && !DEMO_CUES.has(name)) return;
   const log = demo ? audio.demoPlayed : audio.played; log.push(name); if (log.length > 40) log.shift();
   pan = Math.max(-0.7, Math.min(0.7, pan)); audio.pans[name] = +pan.toFixed(2);
-  if (!audio.ctx || !audio.on || audio.hold) return;
+  if (!audio.ctx || !audio.on || audio.hold || audio.muted) return;
+  if (audio.ctx.state && audio.ctx.state !== 'running') return;   // W4-P-N04: never start nodes while context is suspended
   const t = audio.ctx.currentTime;
   if (LIMIT[name] && audio.last[name] !== undefined && t - audio.last[name] < LIMIT[name]) return;   // the first cue of a name is never limited, whatever the clock says
   audio.last[name] = t;
@@ -363,17 +402,35 @@ function synth(name, v, t, o) {
 
 // ------------------------------------------------------------------------------------------------- music
 // startMusic(name, mode): name is a piece in SCORES; the ambience follows it (a mode asks for its own bed).
-// A switch that is off plays nothing: no node is made for a muted bus.
+// A switch that is off plays nothing: no node is made for a muted bus or a suspended context (W4-P-N04).
+let pendingMusic = null;
+function flushPendingMusic() {
+  if (!pendingMusic || !audio.ctx || !audio.kit) return;
+  if ((audio.ctx.state && audio.ctx.state !== 'running') || audio.muted || audio.hold || audio.paused) return;
+  const { name, mode, now } = pendingMusic;
+  pendingMusic = null;
+  startMusic(name, mode, now);
+}
 export function startMusic(name, mode = null, now = false) {
   audio.scene = name; audio.mode = mode;
   const k = audio.kit;
   if (!k || !audio.ctx) return;
+  const ready = (!audio.ctx.state || audio.ctx.state === 'running') && !audio.muted && !audio.hold && !audio.paused;
+  if (!ready) {
+    pendingMusic = { name, mode, now };
+    if (!musicOn() || !SCORES[name]) k.music.stop(1);
+    const amb = AMBIENCE_FOR[mode && AMBIENCE_FOR['mode:' + mode] ? 'mode:' + mode : name];
+    if (!ambOn() || !SCENES[amb]) k.amb.stop(1.5);
+    if (!k.music.score && !k.amb.scene) k.stop();
+    return;
+  }
+  pendingMusic = null;
   if (musicOn() && SCORES[name]) k.music.play(SCORES[name], { fade: 1.6, now }); else k.music.stop(1);
   const amb = AMBIENCE_FOR[mode && AMBIENCE_FOR['mode:' + mode] ? 'mode:' + mode : name];
   if (ambOn() && SCENES[amb]) k.amb.play(SCENES[amb], { fade: 2.5 }); else k.amb.stop(1.5);
   if (k.music.score || k.amb.scene) { k.scheduleUntil(audio.ctx.currentTime + 0.25); k.start(); } else k.stop();   // the first bar is scheduled now, not on the next timer tick
 }
-export function stopMusic() { audio.scene = null; audio.mode = null; if (audio.kit) { audio.kit.music.stop(1); audio.kit.amb.stop(1.5); audio.kit.stop(); } }
+export function stopMusic() { pendingMusic = null; audio.scene = null; audio.mode = null; if (audio.kit) { audio.kit.music.stop(1); audio.kit.amb.stop(1.5); audio.kit.stop(); } }
 // state the music follows: 0 (a quiet table) to 1 (hurry-up, last seconds, the wizard): the rhythm section and lead lift
 export function musicIntensity(x) { audio.intensity = x; if (audio.kit) audio.kit.music.intensity(x); }
 // a quantity the ambience follows (steam from the spring temperature, the crowd from the race), 0..1
@@ -444,9 +501,9 @@ function makeRoll(c, out) {
 export function setRoll(balls, width, on) {
   if (!audio.ctx || !sfxBus) return;
   try {
-    if (!roll) roll = makeRoll(audio.ctx, sfxBus);
+    const active = on && audio.on && !audio.hold && !audio.paused && !audio.muted && (!audio.ctx.state || audio.ctx.state === 'running');
     let fs = 0, fx = 0, ts = 0, tx = 0, tl = 0;
-    if (on && audio.on && !audio.hold) {
+    if (active) {
       for (const b of balls) {
         if (b.held) continue;
         const sp = Math.hypot(b.vx, b.vy);
@@ -454,7 +511,8 @@ export function setRoll(balls, width, on) {
       }
     }
     const x = ts > fs ? tx : fx, pan = Math.max(-0.7, Math.min(0.7, (x / width) * 2 - 1));
-    roll.set(fs, ts, tl, pan);
+    if (!roll && active) roll = makeRoll(audio.ctx, sfxBus);
+    if (roll) roll.set(fs, ts, tl, pan);
     audio.roll = { n: audio.roll.n + 1, fs: Math.round(fs), ts: Math.round(ts), layer: tl, pan: +pan.toFixed(2) };   // what the voice was last told (the tests read it)
   } catch { /* audio is optional */ }
 }
@@ -484,7 +542,8 @@ function makeCharge(c, out) {
 export function setCharge(p, on) {
   if (!audio.ctx || !sfxBus) return;
   try {
-    const q = on && audio.on && !audio.hold ? Math.max(0, Math.min(1, p)) : 0;
+    const active = on && audio.on && !audio.hold && !audio.paused && !audio.muted && (!audio.ctx.state || audio.ctx.state === 'running');
+    const q = active ? Math.max(0, Math.min(1, p)) : 0;
     if (!charge) { if (!q) return; charge = makeCharge(audio.ctx, sfxBus); }
     charge.set(q);
     audio.charge = { n: audio.charge.n + 1, p: +q.toFixed(3), hz: q ? Math.round(chargeHz(q)) : 0 };

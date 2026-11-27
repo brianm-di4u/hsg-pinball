@@ -1,5 +1,5 @@
 // Pipeline wave 3, batch W3-B07: sonic information & audio engineering (W4-S4-02, W4-S4-01, W4-P-N03, W4-P-N04).
-import { audio, unlock, sfx, stopMusic } from '../src/js/ui/audio.js';
+import { audio, unlock, sfx, setVolumes, startMusic, stopMusic, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio } from '../src/js/ui/audio.js';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick } from '../src/js/sim/rules.js';
@@ -286,6 +286,163 @@ export const tests = [
       t.expect(wizDefault.peak < 0.75, `default-volume wizard+valley stays inside < 0.75 band: ${wizDefault.peak}`);
       t.expect(pileDefault.peak < 0.85, `default-volume 4-cue pile-up avoids old 0.8503 hard clamp: ${pileDefault.peak}`);
       t.expect(pileFull.peak <= 0.851 && pileFull.peak < 1.0, `CD-WF6-01: full-volume 4-cue pile-up stays <= 0.851 with 0 clips: ${pileFull.peak}`);
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-P-N04
+  {
+    name: 'W4-P-N04 iOS Safari tab-switch re-arms gesture on rejected/non-running resume, pauseAudio keeps ctx awake, Mute short-circuits sfx() and holds kit, and suspended contexts have 0 startsWhileSuspended',
+    node: true,
+    async run(t) {
+      const listening = new Set();
+      let startsWhileSuspended = 0, totalStarts = 0;
+      const stub = () => new Proxy(function () {}, { get: (_, k) => (k === 'connect' ? (x) => x : k === Symbol.toPrimitive ? () => 0 : stub()), set: () => true, apply: () => stub() });
+      let curCtx = null;
+      const mkSrc = () => new Proxy({
+        connect(x) { return x; },
+        start() { totalStarts++; if (curCtx && curCtx.state !== 'running') startsWhileSuspended++; },
+        stop() {}, disconnect() {},
+      }, { get: (o, k) => (k in o ? o[k] : stub()), set: () => true });
+      class LifeCtx {
+        constructor() { this.currentTime = 1; this.sampleRate = 8000; this.state = 'running'; this.destination = {}; this.rejects = false; this.staySuspended = false; curCtx = this; }
+        suspend() { this.state = 'suspended'; if (this.onstatechange) this.onstatechange(); return Promise.resolve(); }
+        resume() {
+          if (this.rejects) return Promise.reject(new Error('NotAllowedError'));
+          if (!this.staySuspended) this.state = 'running';
+          return Promise.resolve();
+        }
+        createBuffer(ch, len) { return { getChannelData: () => new Float32Array(len) }; }
+        createGain() { return stub(); } createBiquadFilter() { return stub(); } createDynamicsCompressor() { return stub(); }
+        createWaveShaper() { return stub(); } createConvolver() { return stub(); } createDelay() { return stub(); } createStereoPanner() { return stub(); }
+        createOscillator() { return mkSrc(); }
+        createBufferSource() { return mkSrc(); }
+      }
+      globalThis.window = {
+        AudioContext: LifeCtx,
+        addEventListener: (e) => listening.add(e),
+        removeEventListener: (e) => listening.delete(e),
+      };
+      try {
+        unlock();
+        const c = curCtx;
+        startMusic('title');
+        t.equal(startsWhileSuspended, 0, 'initial start on running ctx has 0 startsWhileSuspended');
+
+        // 1. iOS Safari tab-switch: suspendAudio() sets hold=true & suspends -> resumeAudio() when resume() rejects MUST re-arm gesture listeners!
+        listening.clear();
+        suspendAudio();
+        t.equal(c.state, 'suspended', 'suspendAudio suspends ctx');
+        t.equal(listening.size, 0, 'while hidden, gesture listeners stay unarmed');
+        c.rejects = true;
+        resumeAudio();
+        await new Promise((r) => setTimeout(r, 10));
+        t.expect(['pointerdown', 'keydown', 'touchend', 'click'].every((e) => listening.has(e)), 'iOS rejected resume() re-arms gesture listeners: ' + [...listening]);
+
+        // Also when resume() resolves without reaching running (Safari interrupted/suspended quirk)
+        listening.clear();
+        suspendAudio();
+        c.rejects = false; c.staySuspended = true;
+        resumeAudio();
+        await new Promise((r) => setTimeout(r, 10));
+        t.expect(['pointerdown', 'keydown', 'touchend', 'click'].every((e) => listening.has(e)), 'non-running resolved resume() re-arms gesture listeners: ' + [...listening]);
+        c.staySuspended = false;
+        resumeAudio();
+        await new Promise((r) => setTimeout(r, 10));
+        t.equal(c.state, 'running', 'ctx back to running');
+
+        // 2. pauseAudio() keeps ctx running for UI/Settings previews while holding kit
+        pauseAudio();
+        t.equal(c.state, 'running', 'pauseAudio keeps AudioContext awake');
+        t.equal(audio.kit.held, true, 'pauseAudio holds kit scheduling');
+        const beforeUi = totalStarts;
+        sfx('ui');
+        t.expect(totalStarts > beforeUi, 'UI click plays while paused');
+        // Tab hide while paused suspends ctx, tab show (unsuspendAudio) wakes ctx while keeping kit held
+        suspendAudio();
+        t.equal(c.state, 'suspended', 'tab hide suspends paused ctx');
+        unsuspendAudio();
+        await new Promise((r) => setTimeout(r, 10));
+        t.equal([c.state, audio.kit.held], ['running', true], 'unsuspendAudio wakes ctx while keeping kit held for Pause');
+        resumeAudio();
+        t.equal(audio.kit.held, false, 'resumeAudio releases kit');
+
+        // 3. Mute short-circuits sfx() and holds kit (zero synthesis CPU waste)
+        setVolumes({ muted: true });
+        t.equal(audio.kit.held, true, 'Mute holds kit scheduling');
+        const sMute = totalStarts;
+        sfx('bumper'); sfx('ui');
+        t.equal(totalStarts, sMute, 'Mute short-circuits sfx() with zero started audio nodes');
+        setVolumes({ muted: false });
+        t.equal(audio.kit.held, false, 'Unmute releases kit');
+
+        // 4. Suspended context: setVolumes(), startMusic(), and sfx() produce strictly 0 startsWhileSuspended
+        suspendAudio();
+        startsWhileSuspended = 0;
+        setVolumes({ volume: 0.7 });
+        setVolumes({ music: false }); setVolumes({ music: true });
+        startMusic('main');
+        sfx('ui'); sfx('bumper');
+        t.equal(startsWhileSuspended, 0, '0 startsWhileSuspended across setVolumes/startMusic/sfx on suspended context');
+      } finally {
+        stopMusic();
+        audio.ctx = null; audio.hold = false; audio.paused = false; audio.muted = false; audio.music = true; audio.ambience = true;
+        delete globalThis.window;
+      }
+    },
+  },
+  {
+    name: 'W4-P-N04 live browser: Pause -> Settings slider input plays live audible preview while kit stays held, and toggling non-audio/audio settings has 0 startsWhileSuspended',
+    viewports: ['desktop'],
+    initScript: () => {
+      window.__started = 0;
+      window.__startsWhileSuspended = 0;
+      for (const C of [OscillatorNode, AudioBufferSourceNode]) {
+        const orig = C.prototype.start;
+        C.prototype.start = function (...a) {
+          window.__started++;
+          if (this.context && this.context.state !== 'running') window.__startsWhileSuspended++;
+          return orig.apply(this, a);
+        };
+      }
+    },
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.click('#b-play');
+      await t.page.waitForFunction(() => window.__game.getState().audio.state === 'running', null, { timeout: 10000 });
+      // Open Pause -> Settings
+      await t.page.keyboard.press('Escape');
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+      const sPaused = await t.state();
+      t.equal([sPaused.audio.state, sPaused.audio.held, sPaused.audio.paused], ['running', true, true], 'in-game Pause keeps ctx running while holding kit');
+      await t.page.click('#b-settings');
+      await t.page.waitForSelector('#s-sfxvol');
+      const before = await t.page.evaluate(() => ({ started: window.__started, audible: window.__game.getState().audio.audible.length }));
+      // Drag slider in Pause Settings -> live audible preview fires!
+      await t.page.evaluate(() => {
+        const inp = document.getElementById('s-sfxvol');
+        inp.value = '0.6';
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await t.waitFrames(2);
+      const after = await t.page.evaluate(() => ({ started: window.__started, audible: window.__game.getState().audio.audible.length, sws: window.__startsWhileSuspended }));
+      t.expect(after.started > before.started && after.audible > before.audible, `Pause Settings slider preview plays audibly: started ${before.started}->${after.started}, audible ${before.audible}->${after.audible}`);
+      // Toggle a non-audio setting (balls) -> zero startsWhileSuspended
+      await t.page.selectOption('#s-balls', '5');
+      await t.page.selectOption('#s-balls', '3');
+      // Hide tab -> suspends ctx cleanly, toggling settings while suspended yields 0 startsWhileSuspended
+      await t.page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { get: () => true, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await t.page.waitForFunction(() => window.__game.getState().audio.state === 'suspended', null, { timeout: 5000 });
+      await t.game('applySettings', { ballGlow: false });
+      await t.game('applySettings', { ballGlow: true });
+      const sws = await t.page.evaluate(() => window.__startsWhileSuspended);
+      t.equal(sws, 0, 'startsWhileSuspended is strictly 0 across live Pause, Settings toggles, and hidden tab');
+      await t.page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { get: () => false, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await t.game('applySettings', { sfxVol: 1 });
     },
   },
 ];
