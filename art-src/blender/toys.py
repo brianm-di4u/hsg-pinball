@@ -905,7 +905,7 @@ AO_GROUND = {'tower': 0.0026, 'bumper': 0.0022}
 # W3-S3-09: the buildings add_ao shades that also take the crevices' shade and the weather (the Row takes both in bake()). The tower's base and the
 # bumpers keep the ground's shade only (W3-S2-03): what they colour has no roof or cornice, and their roofs and caps (the deck, the cap) are parts
 # the game moves or paints, which carry no vertex colour.
-WEATHERED = {'arlington'}
+WEATHERED = {'arlington', 'vapors'}
 # ...but not these parts of them: the Arlington's tile fascia under its roofs (already the shadow's colour) and its canopy's iron. Shading them too would
 # give their points a colour of their own in the GLB, over the Arlington's 60 KB (W3-S3-09: 61.8 KB with them, 59.2 without).
 UNWORN = {'red_tile_shadow', 'iron'}

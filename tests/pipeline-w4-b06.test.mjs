@@ -178,5 +178,19 @@ export const tests = [
       t.equal(T.filter((q) => q.col && even(q)).length, 0, 'and none is one even colour');
     },
   },
+  {
+    name: 'W3-S3-09 the Vapors\' roof, canopy and stone tops carry the weather and their crevices\' shade: every top over the ground\'s shade is coloured, none one even colour, the marquee and neon untouched',
+    node: true,
+    async run(t) {
+      const toys = read('art-src', 'blender', 'toys.py');
+      t.expect(/^WEATHERED = \{[^}]*'vapors'/m.test(toys), 'toys.py weathers the Vapors');
+      const all = tris('vapors'), T = all.filter((q) => q.n[2] > 0.9 && Math.min(...q.p.map((v) => v[2])) > GROUND_MM && !/glass|neon|sign_panel/.test(q.mat));
+      t.expect(T.length >= 40 && T.every((q) => q.col), `its ${T.length} tops (stone, canopy, sign body, brass, starburst) carry a colour in their vertices (none did before: they were left white and dropped)`);
+      const mean = T.filter((q) => q.col).flatMap((q) => q.col.map(grey)).reduce((a, b, _, l) => a + b / l.length, 0);
+      t.expect(mean < 0.95, 'and are darker than they were laid, on average ' + mean.toFixed(3));
+      t.equal(T.filter((q) => q.col && even(q)).length, 0, 'none is one even colour');
+      t.expect(all.filter((q) => /neon|sign_panel/.test(q.mat)).every((q) => !q.col), 'the neon and the marquee\'s panel carry no colour of their own (the game paints and lights them)');
+    },
+  },
   ...(process.env.B06_PICTURES ? pictures : []),
 ];
