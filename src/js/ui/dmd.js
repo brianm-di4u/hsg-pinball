@@ -27,6 +27,9 @@ export function textWidth(s, scale = 1) { return s.length * 6 * scale - scale; }
 // Derby Day's horses (W3-S1-04: they were 5×5 squares): 7×5 dots facing the finish, head up, in two steps of a gallop (the first under reduced
 // motion); each row 7 bits, the left column the high bit
 export const HORSE = [[3, 70, 60, 34, 65], [3, 70, 60, 20, 36]];
+// W4-S1-03: in full motion a horse that has left the gate kicks up dust (dim dots behind its hooves, swapping with its step), and yours leans a
+// dot forward (head and neck) for the first `leanMs` of the race callout, which the game shows as you surge. None of it under reduced motion.
+export const DERBY_FX = { leanMs: 280, dustFrom: 5 };
 
 export class DMD {
   constructor() {
@@ -234,8 +237,10 @@ export class DMD {
       this.text(names[i], 0, y, 1, i === 0 ? 3 : 2);
       const len = Math.round((h[i] / 100) * 100);
       for (let x = 0; x < 100; x += 4) this.px(22 + x, y + 6, 1);
-      const rows = HORSE[this.still ? 0 : Math.floor(age / 120 + i) % 2], x0 = Math.max(18, 22 + len - 6);   // its nose at its place on the track
-      for (let r = 0; r < 5; r++) for (let k = 0; k < 7; k++) if (rows[r] & (64 >> k)) this.px(x0 + k, y + 1 + r, i === 0 ? 3 : 2);
+      const step = this.still ? 0 : Math.floor(age / 120 + i) % 2, rows = HORSE[step], x0 = Math.max(18, 22 + len - 6);   // its nose at its place on the track
+      const lean = !this.still && i === 0 && age < DERBY_FX.leanMs ? 1 : 0;
+      for (let r = 0; r < 5; r++) for (let k = 0; k < 7; k++) if (rows[r] & (64 >> k)) this.px(x0 + k + (r < 2 ? lean : 0), y + 1 + r, i === 0 ? 3 : 2);
+      if (!this.still && len >= DERBY_FX.dustFrom) { this.px(x0 - 1 - step, y + 5, 1); this.px(x0 - 2 + step, y + 4, 1); }
     }
     this.px(125, 0); for (let y = 0; y < 32; y += 2) this.px(125, y, 2);
   }

@@ -77,6 +77,41 @@ export const tests = [
     },
   },
   {
+    name: 'W4-S1-03 the name flash eases in, holds and eases out; the mode paintings cross-fade on a smoothstep; Derby horses kick up dust and lean into a surge, all still under reduced motion',
+    node: true,
+    async run(t) {
+      const nf = fn('nameFlashAlpha'), nr = fn('nameFlashRise'), N = V3.NAME_FLASH;
+      t.expect(!!nf && !!nr, 'view3d exports nameFlashAlpha and nameFlashRise');
+      if (nf && nr) {
+        t.expect(nf(N.inS / 2) > 0.8, 'half way through its 80 ms entrance it is mostly in (cubic ease-out): ' + nf(N.inS / 2).toFixed(3));
+        t.equal([nf(N.inS), nf(N.inS + N.holdS - 0.001)], [1, 1], 'full for its hold');
+        t.expect(nf(N.inS + N.holdS + N.outS / 4) > 0.8 && Math.abs(nf(N.inS + N.holdS + N.outS / 2) - 0.5) < 1e-9 && nf(N.inS + N.holdS + N.outS) === 0, 'and leaves on a smoothstep');
+        t.expect(nr(0.25) > N.rise * 0.8 && nr(0.5) === N.rise, 'it rises on an ease-out: ' + nr(0.25).toFixed(2) + ' mm at 0.25 s');
+        t.expect(nr(0.25, true) === 0, 'and not at all under reduced motion');
+      }
+      const sm = fn('smooth01');
+      t.expect(!!sm && sm(0.25) < 0.16 && sm(0.5) === 0.5 && sm(1) === 1 && sm(0) === 0, 'the paintings\' cross-fade is a smoothstep');
+      // the Derby race on the display
+      const horses = [40, 63, 20, 0], c = { text: 'DERBY DAY', sub: 'YOU 2ND · 40%', ms: 900, prio: 2, anim: { kind: 'derby', horses } };
+      const at = (stillOn, age) => { const d = new DM.DMD(); d.push(c); d.frame(0, () => {}, stillOn); d.frame(age, () => {}, stillOn); return d.buf; };
+      const W = DM.DW;
+      const lane = (buf, i, lvl) => { const y = 1 + i * 8, pts = []; for (let r = y + 1; r <= y + 5; r++) for (let x = 18; x < 125; x++) if (lvl(buf[r * W + x])) pts.push([x, r]); return pts; };
+      const nose = (i) => Math.max(18 + 6, 22 + Math.round(horses[i]));
+      for (const i of [0, 1, 2]) {
+        const dust = lane(at(false, 60), i, (v) => v === 1).filter(([x]) => x < nose(i) - 6);
+        t.expect(dust.length >= 1 && dust.length <= 4, `horse ${i + 1} kicks up dust behind it in full motion: ${JSON.stringify(dust)}`);
+        t.equal(lane(at(true, 60), i, (v) => v === 1).length, 0, `horse ${i + 1}: no dust under reduced motion`);
+      }
+      t.equal(lane(at(false, 60), 3, (v) => v === 1).length, 0, 'a horse still at the gate raises none');
+      const top = (buf, i) => lane(buf, i, (v) => v >= 2).filter(([, r]) => r <= 1 + i * 8 + 2);
+      const lean = top(at(false, 60), 0), upright = top(at(false, 480), 0);
+      t.expect(lean.length && lean.length === upright.length && lean.every(([x, r], j) => x === upright[j][0] + 1 && r === upright[j][1]), 'your horse leans a dot forward as the surge starts and stands up after: ' + JSON.stringify({ lean, upright }));
+      t.equal(top(at(false, 60), 1), top(at(false, 480), 1), 'the others run upright');
+      t.equal(Array.from(at(true, 60)).join(''), Array.from(at(true, 480)).join(''), 'and under reduced motion the race stands still');
+    },
+  },
+  // ------------------------------------------------------------------------------------------------ Browser
+  {
     name: 'W4-S1-01 3D: a hit holds the skirt down then lets it up without passing its rest; the gate swings open for the launch, falls shut and bounces, and simply shuts under reduced motion',
     async run(t) {
       await still(t);
@@ -159,6 +194,58 @@ export const tests = [
       const r = await ride(true), rl = r.findIndex((q, i) => i > 0 && q.layer === LAYER.FIELD && r[i - 1].layer !== LAYER.FIELD);
       t.expect(rl > 0 && r.slice(rl).every((q) => Math.abs(q.drawn - BALL_R) < 0.01), 'under reduced motion it is simply on the floor');
       await t.game('applySettings', { motion: 'full' });
+      await t.game('act', 'clock', null);
+    },
+  },
+  {
+    name: 'W4-S1-03 3D and 2D: the name flash eases in and out, a mode painting\'s ring follows its smoothstep, and the flat table\'s spinner turns when it is hit and settles upright',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state();
+      if (s0.view === '3d') {
+        const N = V3.NAME_FLASH;
+        const nm = await t.page.evaluate((n) => {
+          const g = window.__game, at = (ms) => { g.act('clock', ms); g.step(0); return +g.nameInfo().opacity.toFixed(3); };
+          at(1000000); g.act('placeBall', 300, 400, 0, 0); g.act('switch', 'bhHale'); g.step(2);
+          return { in: at(1000000 + 1000 * n.inS / 2), out: at(1000000 + 1000 * (n.inS + n.holdS + n.outS / 4)), mid: at(1000000 + 1000 * (n.inS + n.holdS + n.outS / 2)) };
+        }, N);
+        t.expect(nm.in > 0.8, 'half way into its entrance the name is mostly in: ' + nm.in);
+        t.expect(nm.out > 0.8 && Math.abs(nm.mid - 0.5) < 0.02, 'a quarter into its exit it is still mostly there, half at half: ' + JSON.stringify(nm));
+        await t.page.evaluate(() => { const g = window.__game; g.act('clock', 1010000); g.step(0); g.act('placeBall', 300, 400, 0, 0); g.act('switch', 'bhOzark'); g.step(2); g.act('clock', 1010040); g.step(0); });
+        await shot(t, 'name-flash-40ms');
+        const fade = await t.page.evaluate(() => {
+          const g = window.__game, out = []; let ms = 1020000;
+          g.act('clock', ms); g.step(0); g.act('mode', 1); g.step(0);
+          for (let i = 0; i < 14; i++) { ms += 50; g.act('clock', ms); g.step(0); const m = g.modeInfo(); out.push([m.art.derby, m.ring]); }
+          g.act('endMode', false);
+          return out;
+        });
+        const sm = fn('smooth01') || ((u) => u), mid = fade.filter(([a]) => a > 0.15 && a < 0.85);
+        t.log('art, ring: ' + JSON.stringify(fade));
+        t.expect(mid.length >= 3 && mid.every(([a, r]) => Math.abs(r - sm(a) * V3.MODE_ART.frame) < 0.01), 'the ring and the painting follow a smoothstep of the fade');
+        t.expect(mid.some(([a, r]) => r < a * V3.MODE_ART.frame - 0.03), 'which starts slower than a straight ramp');
+      }
+      // the flat table's spinner
+      await t.game('act', 'tier', '2d'); await t.waitFrames(3);
+      const sp = await t.page.evaluate(() => {
+        const g = window.__game, at = (ms) => { g.act('clock', ms); g.step(0); const v = g.vfxInfo(); return v && v.spin ? { ...v.spin } : null; };
+        const rest = at(1100000); g.act('switch', 'spinner', 'spinner', 36); g.step(1);
+        const fast = at(1100030);
+        let flips = 0, prev = fast ? fast.vel : 0, last = null;
+        for (let k = 1; k <= 160; k++) { last = at(1100030 + k * 25); if (last && prev && last.vel && Math.sign(last.vel) !== Math.sign(prev)) flips++; if (last) prev = last.vel; }
+        g.applySettings({ motion: 'reduced' });
+        at(1200000); g.act('switch', 'spinner', 'spinner', 36); g.step(1);
+        const red = at(1200030);
+        g.applySettings({ motion: 'full' });
+        return { rest, fast, last, flips, red };
+      });
+      t.expect(sp.rest && sp.rest.angle === 0, 'the 2D view reports its spinner, upright at rest: ' + JSON.stringify(sp.rest));
+      t.expect(sp.fast && Math.abs(sp.fast.vel) > 2 && sp.fast.angle !== 0, 'a hit sets it turning: ' + JSON.stringify(sp.fast));
+      t.expect(sp.last && sp.last.angle === 0 && sp.last.vel === 0, 'and it settles upright: ' + JSON.stringify(sp.last));
+      t.expect(sp.red && sp.red.angle === 0, 'under reduced motion it stays upright');
+      await t.page.evaluate(() => { const g = window.__game; g.act('clock', 1300000); g.step(0); g.act('switch', 'spinner', 'spinner', 36); g.step(1); g.act('clock', 1300045); g.step(0); });
+      await shot(t, 'spinner-2d');
+      await t.game('act', 'tier', s0.tier || 'high'); await t.waitFrames(3);
       await t.game('act', 'clock', null);
     },
   },

@@ -10,7 +10,7 @@ import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
-import { snapOut, snapFade } from './view2d.js';
+import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep } from './view2d.js';
 
 export const SPARK_MAX = 48;   // W4-S3-02: pooled single-draw-call burst spark cap (zero per-frame allocations, off under reduced motion)
 
@@ -208,6 +208,16 @@ export function ballLandZ(age, h) {
   if (age < L.fall) { const u = age / L.fall; return h * (1 - u * u); }
   return L.bounce * Math.min(1, h / L.from) * Math.sin(Math.PI * (age - L.fall) / (L.dur - L.fall));
 }
+// W4-S1-03: eased curves for the overlays that ramped at a constant rate: the bathhouse name flash and the mode paintings' cross-fade
+export const easeOutCubic = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : 1 - (1 - u) * (1 - u) * (1 - u));
+export const smooth01 = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
+/** A bathhouse name flash's opacity `age` s after its hit: cubic ease-out in, held, smoothstep out. */
+export function nameFlashAlpha(age) {
+  const N = NAME_FLASH;
+  return age < 0 ? 0 : age < N.inS ? easeOutCubic(age / N.inS) : age < N.inS + N.holdS ? 1 : 1 - smooth01((age - N.inS - N.holdS) / N.outS);
+}
+/** How far (mm) it has risen: a cubic ease-out over 0.5 s; none under reduced motion. */
+export const nameFlashRise = (age, reduced = false) => (reduced ? 0 : NAME_FLASH.rise * easeOutCubic(age / 0.5));
 // W6-S5-07: articulated mechanical toy motion constants (base-pivoted standups, corner-anchored slings, pendulum spinner, plunger anticipation/rebound, saucer drop-in & kickPrep rattle).
 export const TARGET_RECOIL = { deg: 9, rad: (9 * Math.PI) / 180, dur: 0.18, snap: 0.025 };
 export function targetRecoilRad(age) {
@@ -217,7 +227,8 @@ export function targetRecoilRad(age) {
   return TARGET_RECOIL.rad * Math.exp(-18 * dt) * Math.cos(44 * dt);
 }
 export const SLING_FLEX = { bow: 5.0, dur: 0.12, tiltRad: 0.065, tiltDur: 0.16 };
-export const SPINNER_PENDULUM = { gravity: 48, damp: 2.2, flutterDamp: 4.5, settleAngle: 0.015, settleVel: 0.08 };
+// W4-S1-03: the pendulum lives in view2d.js now, shared with the flat table's spinner
+export { SPINNER_PENDULUM };
 export const PLUNGER_ANIM = { autoDur: 0.18, reboundDur: 0.12, reboundAmp: 6.5, cancelDur: 0.09 };
 export const SAUCER_ANIM = { easeDur: 0.085, drop: 5.5, rattle: 1.1, popDur: 0.07, popZ: 3.5 };
 
@@ -801,6 +812,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const spinPlate = spinner ? spinner.getObjectByName('spinner_plate') : null;
   if (spinner) spinner.traverse((n) => { if (n.isMesh && n.material.name === 'chrome') { n.material.roughness = 0.5; n.material.envMapIntensity = 0.2; } });
   let spinAngle = 0, spinVel = 0;
+  const spinSt = { angle: 0, vel: 0 };   // spinnerStep's scratch (no allocation a frame)
   const gateFall = { at: -1, from: 0 };   // W4-S1-01: when the lane gate began to fall shut (view clock) and from what angle
   let plungerPrevPull = 0, plungerCancelFrom = 0, plungerCancelAt = -10, lastPlungerVis = 0;
   const CAP_STEPS = 12; let capShown = 0;   // the bumper caps' heat, in twelfths from 100 F to 143 F; drawn cold at first
@@ -1223,7 +1235,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   function nameFlash(fx, t, reduced, w) {
     const e = lastFx(fx, (q) => q.k === 'flash' && /^bh/.test(q.name || '') && t - q.t >= 0 && t - q.t < NAME_FLASH.inS + NAME_FLASH.holdS + NAME_FLASH.outS);
     if (!e) { nameSprite.visible = false; nameShown = ''; return; }
-    const age = t - e.t, N = NAME_FLASH, a = age < N.inS ? age / N.inS : age < N.inS + N.holdS ? 1 : 1 - (age - N.inS - N.holdS) / N.outS;
+    const age = t - e.t, N = NAME_FLASH, a = nameFlashAlpha(age);   // W4-S1-03: eased in, held, eased out (it ramped at a constant rate)
     const tg = targets.find((q) => q.name === e.name); if (!tg) { nameSprite.visible = false; return; }
     const sg = T.segs[tg.seg], mx = (sg.ax + sg.bx) / 2, my = (sg.ay + sg.by) / 2;
     const house = e.name.slice(2).toUpperCase();
@@ -1231,7 +1243,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const hmm = Math.max(34, N.px / Math.max(0.2, cssPerMm(mx, my, w)) / 0.55), hw = hmm * nameSprite.material.map.userData.aspect / 2;   // tall enough that the type is N.px CSS pixels high
     nameSprite.scale.set(hw * 2, hmm, 1);
     const right = mx > CX, x = Math.max(N.edge[0] + hw, Math.min(N.edge[1] - hw, mx));
-    P(right ? Math.max(x, CX + N.clear + hw) : Math.min(x, CX - N.clear - hw), right ? N.at.R : N.at.L, N.lift + (reduced ? 0 : N.rise * Math.min(1, age / 0.5)), nameSprite.position);
+    P(right ? Math.max(x, CX + N.clear + hw) : Math.min(x, CX - N.clear - hw), right ? N.at.R : N.at.L, N.lift + nameFlashRise(age, reduced), nameSprite.position);
     nameSprite.material.opacity = Math.max(0, Math.min(1, a)); nameSprite.visible = true;
   }
 
@@ -1754,14 +1766,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (o.reduced) {
         spinVel = 0; spinAngle = 0;
       } else if (vdt > 0 && (spinVel !== 0 || spinAngle !== 0)) {
-        const SP = SPINNER_PENDULUM, steps = Math.max(1, Math.ceil(vdt / 0.01)), h = vdt / steps;
-        for (let s = 0; s < steps; s++) {
-          const damp = SP.damp + (Math.abs(spinVel) < 6 ? SP.flutterDamp : 0);
-          spinVel += (-SP.gravity * Math.sin(spinAngle) - damp * spinVel) * h;
-          spinAngle += spinVel * h;
-        }
-        const rem = Math.atan2(Math.sin(spinAngle), Math.cos(spinAngle));
-        if (Math.abs(spinVel) < SP.settleVel && Math.abs(rem) < SP.settleAngle) { spinVel = 0; spinAngle = 0; }
+        spinSt.angle = spinAngle; spinSt.vel = spinVel; spinnerStep(spinSt, vdt); spinAngle = spinSt.angle; spinVel = spinSt.vel;
       }
       if (spinPlate) spinPlate.rotation.x = spinAngle;
       // the lane gate: a ball going out holds it open, then it swings shut
@@ -1868,8 +1873,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         artState.level = o.reduced ? level : artState.level + (level - artState.level) * Math.min(1, dt / MODE_ART.settleS);
         artTint.value = 1 - MODE_ART.mood * (1 - moodScale);
         let most = 0;
-        for (let ai = 0; ai < artList.length; ai++) { const [id, e] = artList[ai], goal = id === shown ? 1 : 0; e.a += Math.max(-k, Math.min(k, goal - e.a)); e.plane.visible = e.a > 0.004; e.plane.material.opacity = e.a * artState.level; most = Math.max(most, e.a); }
-        artRing.material.opacity = most * MODE_ART.frame; artRing.visible = most > 0.004;
+        for (let ai = 0; ai < artList.length; ai++) { const [id, e] = artList[ai], goal = id === shown ? 1 : 0; e.a += Math.max(-k, Math.min(k, goal - e.a)); e.plane.visible = e.a > 0.004; e.plane.material.opacity = smooth01(e.a) * artState.level; most = Math.max(most, e.a); }
+        artRing.material.opacity = smooth01(most) * MODE_ART.frame; artRing.visible = most > 0.004;   // W4-S1-03: the cross-fade on a smoothstep (e.a is its linear clock)
         const lvl = Math.max(0, Math.min(3, (G.f && G.f.towerLevel) || 0)), f = G.f || {};
         prog.tower += (lvl - prog.tower) * ke;
         if (tw) { const i = Math.floor(prog.tower), j = Math.min(3, i + 1), u = prog.tower - i, mix = (arr) => arr[i] + (arr[j] - arr[i]) * u, drops = towerDrops(prog.tower); twParts.forEach((o, k) => { o.position.y = twAt[k] - drops[Math.min(k, 2)] / 1000; }); twDeck.scale.setScalar(mix(MODE_ART.towerDeck)); prog.towerGlow = mix(MODE_ART.towerGlass); for (const m of beaconMats) m.emissiveIntensity = mix(MODE_ART.towerBeacon); if (towerHalo) { const cr = mix(MODE_ART.towerCrown); towerHalo.position.y = 102 - drops[2]; towerHalo.scale.setScalar(mix(MODE_ART.towerCrownSize)); towerHalo.material.opacity = cr; towerHalo.visible = cr > 0.004; } }

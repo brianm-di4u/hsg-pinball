@@ -23,6 +23,25 @@ export function snapFade(u) {
   return Math.pow(1 - u, 2.2);
 }
 
+// W6-S5-07: the Central Ave spinner's plate is a pendulum: a hit sets it turning, gravity pulls it back upright and the low-speed flutter is
+// damped, so it always settles hanging straight. W4-S1-03: shared here so the flat table's spinner turns as the 3D one does (view3d re-exports it).
+export const SPINNER_PENDULUM = { gravity: 48, damp: 2.2, flutterDamp: 4.5, settleAngle: 0.015, settleVel: 0.08 };
+/** Advance a spinner `st` ({ angle, vel }, rad and rad/s) by `vdt` seconds of view time. */
+export function spinnerStep(st, vdt) {
+  if (!(vdt > 0) || (st.vel === 0 && st.angle === 0)) return st;
+  const SP = SPINNER_PENDULUM, steps = Math.max(1, Math.ceil(vdt / 0.01)), h = vdt / steps;
+  for (let i = 0; i < steps; i++) {
+    const damp = SP.damp + (Math.abs(st.vel) < 6 ? SP.flutterDamp : 0);
+    st.vel += (-SP.gravity * Math.sin(st.angle) - damp * st.vel) * h;
+    st.angle += st.vel * h;
+  }
+  const rem = Math.atan2(Math.sin(st.angle), Math.cos(st.angle));
+  if (Math.abs(st.vel) < SP.settleVel && Math.abs(rem) < SP.settleAngle) { st.vel = 0; st.angle = 0; }
+  return st;
+}
+// W4-S1-03: the flat spinner: its plate (mm) seen from above, edge-on while it hangs, its depth growing with |sin| of its turn
+export const SPINNER_2D = { plate: 14, color: '#c9ced6', edge: '#c9a050' };
+
 const RIM_LIT = 0.55;   // S2-10: a lamp at this brightness or more counts as lit for the white rim
 // W2-S1-05: lower-field darkening under Ball highlight (matching view3d HIGHLIGHT.floorDark / floorTo)
 export const FLOOR_DARK = 0.40;
@@ -59,7 +78,9 @@ export function createView2D(canvas, T, lamps) {
   const labelList = allLabels(lamps);
   let labels = null, labelsFor = '', floorGrad = null;
   let lastHl = { rims: 0, ghosts: 0, floorDark: 0, rimColors: [], trailPts: [] };
-  let lastVfx = { active: 0, rings: 0, lastAt: null };
+  let lastVfx = { active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 } };
+  const spin2d = { angle: 0, vel: 0 }, spinTrig = T.triggers.find((q) => q.name === 'spinner');   // W4-S1-03
+  let lastT2d = null;
   // W4-S3-03: 6-sample per-ball world-position ring buffer (cleared on spawn, saucer capture, or teleport)
   const TRAIL_GHOSTS = 6, TRAIL_RING = TRAIL_GHOSTS + 1;
   const trails2d = new Map();
@@ -154,7 +175,7 @@ export function createView2D(canvas, T, lamps) {
     labelInfo() { const cssPerMm = s / dpr; return labelList.map((l) => { const sc = labelScale(cssPerMm, l.size, l.cap); return { text: l.text, size: l.size, scale: sc, px: l.size * sc * cssPerMm }; }); },
     highlightInfo() { return { ...lastHl }; },
     vfxInfo() { return { ...lastVfx }; },
-    resetVisual() { lastVfx = { active: 0, rings: 0, lastAt: null }; trails2d.clear(); },
+    resetVisual() { lastVfx = { active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 } }; trails2d.clear(); spin2d.angle = spin2d.vel = 0; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
@@ -234,6 +255,23 @@ export function createView2D(canvas, T, lamps) {
         ctx.fillStyle = '#05040a'; ctx.beginPath(); ctx.arc(X(h.x), Y(h.y), h.r * s, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = h.vis === 'scoop' ? PALETTE_2D.scoopRim : PALETTE_2D.saucerRim; ctx.lineWidth = Math.max(1, 1.5 * s); ctx.stroke();
       }
+      // W4-S1-03: the Central Ave spinner turns when it is hit and settles hanging straight (still under reduced motion), as in 3D
+      {
+        const fx2 = opts.effects || [], tn = opts.t || 0, vdt2 = lastT2d == null ? 0 : Math.min(0.1, Math.max(0, tn - lastT2d)) * (opts.timeScale ?? 1);
+        if (lastT2d != null && tn < lastT2d) { spin2d.angle = spin2d.vel = 0; }
+        lastT2d = tn;
+        for (const e of fx2) if (e.k === 'spin' && !e.used2d) { e.used2d = true; spin2d.vel += e.n * 3.5 * (e.dir || 1); }
+        if (opts.reduced) spin2d.angle = spin2d.vel = 0; else spinnerStep(spin2d, vdt2);
+        if (spinTrig) {
+          const d = SPINNER_2D.plate * Math.sin(spin2d.angle);
+          ctx.strokeStyle = PALETTE_2D.wall; ctx.lineWidth = Math.max(1, 1.2 * s);
+          ctx.beginPath(); ctx.moveTo(X(spinTrig.ax), Y(spinTrig.ay)); ctx.lineTo(X(spinTrig.bx), Y(spinTrig.by)); ctx.stroke();
+          if (Math.abs(d) > 0.3) {
+            ctx.fillStyle = SPINNER_2D.color; ctx.strokeStyle = SPINNER_2D.edge; ctx.lineWidth = Math.max(1, 0.8 * s);
+            ctx.beginPath(); ctx.moveTo(X(spinTrig.ax + 3), Y(spinTrig.ay)); ctx.lineTo(X(spinTrig.bx - 3), Y(spinTrig.by)); ctx.lineTo(X(spinTrig.bx - 3), Y(spinTrig.by + d)); ctx.lineTo(X(spinTrig.ax + 3), Y(spinTrig.ay + d)); ctx.closePath(); ctx.fill(); ctx.stroke();
+          } else { ctx.strokeStyle = SPINNER_2D.edge; ctx.lineWidth = Math.max(1.5, 2 * s); ctx.beginPath(); ctx.moveTo(X(spinTrig.ax + 3), Y(spinTrig.ay)); ctx.lineTo(X(spinTrig.bx - 3), Y(spinTrig.by)); ctx.stroke(); }
+        }
+      }
       if (opts.debug) for (const t of T.triggers) { ctx.strokeStyle = t.layer ? '#fff' : '#2ec4b6'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(X(t.ax), Y(t.ay)); ctx.lineTo(X(t.bx), Y(t.by)); ctx.stroke(); ctx.setLineDash([]); }
       // plunger
       const p = G.w.plunger;
@@ -299,7 +337,7 @@ export function createView2D(canvas, T, lamps) {
         }
         ctx.restore();
       }
-      lastVfx = { active: vfxActive, rings: vfxRings, lastAt: vfxAt };
+      lastVfx = { active: vfxActive, rings: vfxRings, lastAt: vfxAt, spin: { angle: +spin2d.angle.toFixed(4), vel: +spin2d.vel.toFixed(4) } };
       // balls (W4-S3-03: 6-sample world-position ring-buffer trails + lowest-Y multiball threat rim priority)
       let rims = 0, ghosts = 0;
       const rimColors = [], trailPts = [];
