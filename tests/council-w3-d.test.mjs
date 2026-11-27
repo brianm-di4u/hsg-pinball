@@ -136,7 +136,7 @@ export const tests = [
       const chain = [];
       for (let i = 0; i < 12; i++) { shot(G, i % 2 ? 'reserve' : 'orbitTop'); chain.push(...combos()); run(G, 0.5); }
       t.equal(chain.length, 11, 'eleven of the twelve shots were inside the window of the one before: ' + chain.length);
-      t.equal(JSON.stringify(chain.slice(0, 5)), JSON.stringify([['2-WAY COMBO', 20000], ['3-WAY COMBO', 40000], ['4-WAY COMBO', 60000], ['5-WAY COMBO', 80000], ['6-WAY COMBO', 100000]]), 'the ladder climbs by 20,000 to 100,000: ' + JSON.stringify(chain.slice(0, 5)));
+      t.equal(JSON.stringify(chain.slice(0, 5)), JSON.stringify([['CROSS 2-WAY COMBO', 30000], ['CROSS 3-WAY COMBO', 50000], ['CROSS 4-WAY COMBO', 70000], ['CROSS 5-WAY COMBO', 90000], ['CROSS 6-WAY COMBO', 100000]]), 'cross-table orbit/reserve ladder adds +10,000 (W1-S2-05) and still caps at 100,000: ' + JSON.stringify(chain.slice(0, 5)));
       t.expect(chain.slice(0, 9).every(([, v]) => v <= 100000), 'unboiled combos cap at 100,000: ' + Math.max(...chain.slice(0, 9).map((c) => c[1])));
       t.expect(chain.every(([, v]) => v <= 200000), 'with W1-S4-01 3-way+ combo heat triggering 2x Boil on the 9th 3-way+ combo, capped combos pay at most 200,000: ' + Math.max(...chain.map((c) => c[1])));
       t.equal(COMBO_MAX, 5, 'the constant says 5');

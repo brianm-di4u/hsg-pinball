@@ -105,9 +105,9 @@ export const tests = [
       const bh1 = measure(true, (G) => { const s = G.player.score; hit(G, 'bhSuperior', 'target'); const a = G.player.score - s; hit(G, 'bhSuperior', 'target'); return [a, G.player.score - s - a]; });
       t.equal([bh0, bh1], [[3000, 500], [6000, 1000]], 'Boil doubles Bathhouse Row unhit and repeat points');
 
-      // Combos (2-way: 20k -> 40k)
+      // Combos (cross-table orbit->reserve adds +10k with W1-S2-05: 30k -> 60k)
       const cb = (boil) => measure(boil, (G) => { hit(G, 'orbitTop'); run(G, 0.3); const s = G.player.score; hit(G, 'reserve'); return G.player.score - s - 5000; });
-      t.equal([cb(false), cb(true)], [20000, 40000], 'Boil doubles combo points');
+      t.equal([cb(false), cb(true)], [30000, 60000], 'Boil doubles combo points');
 
       // Modes (Soak bath: 15k -> 30k; Tower ramp step 1: 40k -> 80k)
       const soakStep = (boil) => measure(boil, (G) => { api.startMode(G, MODE.soak); run(G, 2.4); const s = G.player.score; hit(G, 'bh' + BATHHOUSES[G.mode.lit[0]], 'target'); return G.player.score - s; });

@@ -52,7 +52,7 @@ rules for high scores. Keyboard, touch and gamepad.
 | Arlington lock | centre saucer behind the Row | when lit, locks a ball (3 locks start **Arlington Multiball**); scores a wizard shot during Valley of the Vapors; otherwise 2,500 and kicks out. Lock 1 is lit at the start of each game and after each Arlington Multiball (`OQ-WF7-W2-01`) |
 | Slingshots | | 110 |
 | Inlanes / outlanes | | 1,000 / 5,000 |
-| Combos | ramp, orbit or Reserve within 3 s of another major shot | 20,000 × combo count (capped at 5× / 100,000 unboiled; 2× during Boil); 3-way+ combos warm springs +5 °F and light Mystery |
+| Combos | ramp, orbit or Reserve within 3 s of another major shot (Vapors or Arlington Lock cash in an active chain) | 20,000 × combo count + 10,000 cross-table bonus when switching sides (capped at 5× / 100,000 unboiled; 2× during Boil); 3-way+ combos warm springs +5 °F and light Mystery |
 
 ### 4.2 Modes (started at the Vapors, rotating start each game; one at a time, 40–45 s each)
 | # | Mode | Goal | Award |

@@ -78,6 +78,7 @@ export const LADDER = { ebWins: 2, wizardWins: 4, bonusWon: 15000, bonusPlayed: 
 const winsOf = (f) => f.modesWon.reduce((a, b) => a + b, 0);
 const modeBonusOf = (f) => winsOf(f) * LADDER.bonusWon + (f.modesPlayed.reduce((a, b) => a + b, 0) + (f.held ? 1 : 0) - winsOf(f)) * LADDER.bonusPlayed;
 export const COMBO_MAX = 5;   // the most a combo pays: 20,000 x 5 = 100,000 (a 6-way); another major shot inside the 3 s window keeps paying that
+export const COMBO_CROSS_BONUS = 10000;   // W1-S2-05: cross-table bonus when side !== last.side (still capped at 20,000 x COMBO_MAX unboiled; 2x during Boil)
 export const BONUS_STEP = 0.45;   // S5-16: the display shows one part of the end-of-ball bonus every 0.45 s, and the count is sounded on the same beat
 const STAND_GAP = 2, STAND_STEPS = 7;   // S5-15: a standup hit within 2 s of the last climbs one step of the pitch ladder, up to 7 steps
 const BONUS_SECS = 2.6, BONUS_TILTED_SECS = 1.2, BONUS_SKIP_AFTER = 0.8;   // the end-of-ball count: 2.6 s for every ball and not skippable before S1-06; a tilted ball says NO BONUS for 1.2 s
@@ -151,7 +152,7 @@ function addEbLit(G) {
 }
 export const SPRINGS = ['DISPLAY SPRING', 'SPRING NO. 46', 'HOT WATER CASCADE'];
 const SHOOTER = { x: 498.5, y: 104 };
-const MAJOR = { rampMade: 'R', orbitTop: 'L', reserve: 'R' };
+export const MAJOR = { rampMade: 'R', orbitTop: 'L', reserve: 'R', vapors: 'L', lock: 'C' };
 const MYSTERY = [
   { id: 'pts10', w: 24, label: '10,000 POINTS' },
   { id: 'pts25', w: 16, label: '25,000 POINTS' },
@@ -659,17 +660,30 @@ function advanceLockRamps(G, fromRamp = true) {
   return false;
 }
 
-function major(G, name) {
+// W1-S2-05: extend/cash a 3 s major-shot combo chain (including Ramp/Orbit/Reserve -> Vapors or Arlington Lock) with a cross-table bonus when side !== last.side
+function comboShot(G, name, { cash = false } = {}) {
   const f = G.f, side = MAJOR[name];
-  // combos: another major shot within 3 s
+  if (!side) return 0;
   const last = G.ball.lastMajor;
+  let awarded = 0;
   if (G.t - last.t < 3) {
     G.ball.combo = Math.min(COMBO_MAX, G.ball.combo + 1);   // S3-10: it grew without a cap (a 10-way combo paid 200,000)
     if (G.ball.combo >= 2) { addSpringHeat(G, HEAT.combo); f.mysteryLit = true; }   // W1-S4-01: 3-way+ combos warm springs (+5 F); W6-S3-02: earn Mystery at The Vapors
-    const v = score(G, 20000 * G.ball.combo * boilMult(G));
-    dmd(G, (G.ball.combo + 1) + '-WAY COMBO', fmt(v), 1100, 2); sound(G, 'combo', 1, undefined, { n: G.ball.combo });
+    const cross = !!(last.side && side !== last.side);
+    const base = Math.min(20000 * COMBO_MAX, 20000 * G.ball.combo + (cross ? COMBO_CROSS_BONUS : 0));
+    awarded = score(G, base * boilMult(G));
+    dmd(G, (cross ? 'CROSS ' : '') + (G.ball.combo + 1) + '-WAY COMBO', fmt(awarded), 1100, 2);
+    sound(G, 'combo', 1, undefined, { n: G.ball.combo });
   } else G.ball.combo = 0;
-  G.ball.lastMajor = { t: G.t, side };
+  // Saucers capture the ball, so vapors/lock cash an active chain without opening a saucer-to-saucer chain
+  G.ball.lastMajor = cash ? { t: -10, side: '' } : { t: G.t, side };
+  if (cash) G.ball.combo = 0;
+  return awarded;
+}
+
+function major(G, name) {
+  const f = G.f;
+  comboShot(G, name);
   if (name === 'rampMade') {
     f.ramps++;
     score(G, 10000 + 5000 * f.towerLevel);
@@ -735,6 +749,7 @@ function vapors(G, e) {
   const f = G.f, h = G.T.holes.find((q) => q.name === 'vapors');
   sound(G, 'saucer');
   score(G, 5000);
+  comboShot(G, 'vapors', { cash: true });
   const kick = (secs) => holdThen(G, e.ball, secs, h.kickAngle, h.kickSpeed);
   // priorities: super jackpot, raid hurry-up, wizard, grand soak, extra ball, mode start, mystery
   if (G.mb && G.mb.kind === 'soak' && G.mb.superLit) {
@@ -819,6 +834,7 @@ export function mystery(G, forced) {
 function lockHole(G, e) {
   const f = G.f, h = G.T.holes.find((q) => q.name === 'lock');
   sound(G, 'saucer');
+  comboShot(G, 'lock', { cash: true });
   if (G.mode) modeEvent(G, 'lock');
   // W1-S5-02: Valley of the Vapors flashes arrowLock during ALL SHOTS LIT, so Arlington lock hole scores a wizard shot too
   if (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) {
