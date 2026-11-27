@@ -165,5 +165,18 @@ export const tests = [
       t.expect(flat < 50, `over the eight houses ${flat} of ${n} tops are one even colour (75 before the weather)`);
     },
   },
+  {
+    name: 'W3-S3-09 the Arlington\'s tile roofs, cornices and copings carry the weather and their crevices\' shade: every top over the ground\'s shade is coloured, none white, none one even colour',
+    node: true,
+    async run(t) {
+      const toys = read('art-src', 'blender', 'toys.py');
+      t.expect(/^WEATHERED = \{[^}]*'arlington'/m.test(toys) && /UNWORN = \{'red_tile_shadow', 'iron'\}/.test(toys), 'toys.py weathers the Arlington, all but its tile fascia and its canopy\'s iron');
+      const T = tris('arlington').filter((q) => q.n[2] > 0.9 && Math.min(...q.p.map((v) => v[2])) > GROUND_MM && !/glass|red_tile_shadow|iron/.test(q.mat));
+      t.expect(T.length >= 40 && T.every((q) => q.col), `its ${T.length} tops (tile, brick, stone) carry a colour in their vertices (4 did before; the rest were left white and dropped)`);
+      const light = Math.max(...T.filter((q) => q.col).flatMap((q) => q.col.map(grey)));
+      t.expect(light < 0.99, 'none is left at full colour: the lightest is ' + light.toFixed(3));
+      t.equal(T.filter((q) => q.col && even(q)).length, 0, 'and none is one even colour');
+    },
+  },
   ...(process.env.B06_PICTURES ? pictures : []),
 ];
