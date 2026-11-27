@@ -145,8 +145,8 @@ export const tests = [
     async run(t) {
       await firstTip(t);
       await t.waitForAnimations();
-      const portrait = await box(t, '#coach'), at0 = await t.page.evaluate(() => document.querySelector('#coach').parentNode.tagName);
-      t.equal(at0, 'BODY', 'portrait: the tip is the page\'s own');
+      const portrait = await box(t, '#coach'), at0 = await t.page.evaluate(() => document.querySelector('#coach').parentNode.id);
+      t.equal(at0, 'table', 'portrait: the tip is mounted inside #table (W5-S3-02)');
       for (const [w, h] of LANDSCAPE) for (const scale of [1, 1.3]) {
         await t.page.setViewportSize({ width: w, height: h }); await t.game('applySettings', { textScale: scale }); await t.waitFrames(5);
         t.expect((await t.game('coach')).shown, 'the tip is up');

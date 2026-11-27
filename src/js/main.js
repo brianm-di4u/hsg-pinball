@@ -513,10 +513,10 @@ function coachFrame() {
   const show = coach.active && !paused && !screens.current;
   if (show !== uiCache.coach) { uiCache.coach = show; coachEl.hidden = !show; document.body.classList.toggle('coaching', show); }
 }
-// on a phone in landscape the tip is part of the side column, under the buttons, so it never covers the arch (W2-S3-04)
+// desktop & portrait: mounted inside #table so the tip sits cleanly below .side without hardcoded pixel offsets; phone landscape: in #side under the buttons (W2-S3-04, W5-S3-02)
 function dockCoach() {
-  const home = matchMedia('(max-height: 520px) and (min-aspect-ratio: 4 / 5)').matches ? $('#side') : document.body;
-  if (coachEl.parentNode !== home) home.insertBefore(coachEl, home === document.body ? live : null);
+  const home = matchMedia('(max-height: 520px) and (min-aspect-ratio: 4 / 5)').matches ? $('#side') : tableEl;
+  if (coachEl.parentNode !== home) home.appendChild(coachEl);
 }
 
 // the key names the cabinet hint, the table's screen-reader line and the first-game tips show: the usual ones, or the player's own
@@ -605,13 +605,13 @@ function toastFrame() {
   if (toastNow && screens.current) { toastQ.unshift(toastNow); pumpToast(); return; }   // a dialog came over it: it waits, and shows whole again after
   if (!toastNow && toastQ.length && !toastHeld()) pumpToast();
   if (!toastNow) return;
-  const top = touchChip() && !coachEl.hidden ? Math.round(coachEl.getBoundingClientRect().bottom + 6) + 'px' : '';   // portrait: under the tip, not over it
+  const top = touchChip() && !coachEl.hidden ? Math.round(coachEl.getBoundingClientRect().bottom - tableEl.getBoundingClientRect().top + 6) + 'px' : '';   // portrait: under the tip, inside #table (W5-S3-02)
   if (toastEl.style.top !== top) toastEl.style.top = top;
 }
 function dropToasts() { toastQ.length = 0; pumpToast(); }
-// on a desktop and a phone in landscape the toast sits in the side column, over the key hints (or the mode list), never on the table
+// desktop & phone landscape: in the side column off the playfield; portrait: inside #table cleanly below .side (W2-S4-05, W5-S3-02)
 function dockToast() {
-  const home = touchChip() ? document.body : $('#side .info');
+  const home = touchChip() ? tableEl : $('#side .info');
   if (toastEl.parentNode !== home) home.appendChild(toastEl);
 }
 function earn(ids) {
@@ -1048,7 +1048,7 @@ window.__game = {
   viewScreen(x, y, h = 0) { return view.toScreen(x, y, h); },
   viewScale(x, y) { const a = view.toScreen(x, y), b = view.toScreen(x + 100, y); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 100; },
   coach() { return { active: coach.active, armed: coach.armed, step: coach.step, stepId: coach.stepId, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen, shownIds: [...coach.shownIds] }; },
-  toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode !== document.body }; },   // tests: the goal toast (W2-S4-05)
+  toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode === $('#side .info') }; },   // tests: the goal toast (W2-S4-05, W5-S3-02)
   liveState() { return { text: live.textContent, pending: liveQ.map((q) => ({ text: q.text, kind: q.kind })), active: !!liveTimer }; },   // tests: prioritized #live region state (W5-S5-05)
   timingInfo() { return { acc, timeScale: +timeScale.toFixed(4), slowLeft: +slowLeft.toFixed(4), effects: effects.length, clock: +now().toFixed(4), paused, pausedClock: pausedAt != null, visual: view3d && view3d.visualInfo ? view3d.visualInfo() : null }; },   // tests: pause freeze & timing hygiene (W4-P-N01 / W4-S2-03)
   inputInfo() { return { ...input.state(), launchHeld: launchPtr !== null }; },   // tests: multi-input state-machine hygiene (W4-S2-01)

@@ -293,7 +293,7 @@ export const tests = [
     async run(t) {
       await t.waitIdle(30000);
       await t.page.evaluate(() => window.__game.applySettings({ textScale: 1.3 }));
-      const v = await t.page.evaluate(() => ({ coach: parseFloat(getComputedStyle(document.querySelector('#coach')).top), toast: parseFloat(getComputedStyle(document.querySelector('#toast')).top), side: document.querySelector('#side').getBoundingClientRect().bottom, grid: document.querySelector('#modegrid').getBoundingClientRect().bottom }));
+      const v = await t.page.evaluate(() => { const tt = document.querySelector('#table').getBoundingClientRect().top; return { coach: tt + parseFloat(getComputedStyle(document.querySelector('#coach')).top), toast: tt + parseFloat(getComputedStyle(document.querySelector('#toast')).top), side: document.querySelector('#side').getBoundingClientRect().bottom, grid: document.querySelector('#modegrid').getBoundingClientRect().bottom }; });
       t.expect(v.coach >= v.side - 1 && v.toast >= v.side - 1, 'both start below it: ' + JSON.stringify(v));
       await t.page.evaluate(() => window.__game.applySettings({ textScale: 1 }));
     },
