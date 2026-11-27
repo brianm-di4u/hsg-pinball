@@ -576,10 +576,23 @@ def bh_lamar():
 ROW_GLOSS = {'red_tile', 'red_tile_shadow', 'green_tile', 'dome_buff', 'dome_tan', 'dome_cream', 'dome_ochre', 'turquoise_tile', 'copper', 'copper_patina', 'bronze', 'brass', 'gold',
              'skylight_cobalt', 'skylight_amber', 'glass_dark'}
 AO_DIRS = [(math.cos(i * 2.399963) * math.sqrt(1 - z * z), math.sin(i * 2.399963) * math.sqrt(1 - z * z), z) for i, z in ((i, 1 - (i + 0.5) / 24) for i in range(24))]   # 24 ways up and out, spread evenly
+# W3-S3-09: the weather, in the vertex colour too (no UVs, no textures: CD-WF3-01). What looks up over the ground's shade (a roof, a dome, the top
+# of a cornice, a coping, a sill) has held the soot and the rain, so it is darker than the wall under it, and unevenly: by a smooth noise over the
+# model's own space, `cell` metres across. Its share is how far the face looks up past `face` (none on a wall, all on a flat top), and it darkens by
+# `least` to all of `up` of that, as the noise says. It scales the colour (the patina darkens, it does not repaint), and glass, neon and the sign
+# keep theirs (NO_AO). CREVICE: the shade of what stands close by, as bake() gives the Row (24 ways round a point that meet the model within `reach`).
+WEATHER = {'cell': 0.003, 'up': 0.2, 'face': 0.35, 'least': 0.4}
+CREVICE = {'reach': 0.003, 'dark': 0.5}
+def weather(co, nz):
+    from mathutils import noise
+    if co.z < GROUND or nz <= WEATHER['face']: return 1.0
+    u = min(1.0, (nz - WEATHER['face']) / (1 - WEATHER['face'])); u = u * u * (3 - 2 * u)
+    g = max(0.0, min(1.0, 0.5 + 0.5 * noise.noise(Vector(co) / WEATHER['cell'])))
+    return 1 - WEATHER['up'] * u * (WEATHER['least'] + (1 - WEATHER['least']) * g)
 
 def bake(ob, reach=0.003, dark=0.5):
     """Colour times shade into the vertices (COLOR_0), and the materials down to bh_body, bh_gloss and glass_lit. The shade is the ground's, as add_ao
-    gives it, times what stands close by: the share of 24 directions round the face that meet the house within `reach`."""
+    gives it, times what stands close by: the share of 24 directions round the face that meet the house within `reach`, times the weather (W3-S3-09)."""
     from mathutils.bvhtree import BVHTree
     me = ob.data; old = [m.name for m in me.materials]
     tree = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices for p in me.polygons])
@@ -594,7 +607,7 @@ def bake(ob, reach=0.003, dark=0.5):
             else:
                 v = me.vertices[me.loops[li].vertex_index].co; at = v.lerp(c, 0.12) + n * 0.00004
                 hit = sum(1 for x, y, z in AO_DIRS if tree.ray_cast(at, t1 * x + t2 * y + n * z, reach)[0] is not None)
-                t = min(1.0, v.z / GROUND); k = (0.5 + 0.5 * t * t * (3 - 2 * t)) * (1 - dark * hit / len(AO_DIRS))
+                t = min(1.0, v.z / GROUND); k = (0.5 + 0.5 * t * t * (3 - 2 * t)) * (1 - dark * hit / len(AO_DIRS)) * weather(v, n.z)
             ca.data[li].color = (1, 1, 1, 1) if name == 'glass_lit' else (base[0] * k, base[1] * k, base[2] * k, 1.0)
         slot.append(2 if name == 'glass_lit' else 1 if name in ROW_GLOSS else 0)
     me.materials.clear()
@@ -889,6 +902,13 @@ AO_MODELS = {'bh_superior', 'bh_hale', 'bh_maurice', 'bh_fordyce', 'bh_quapaw', 
 # it, not from its own foot under the stone: the tower's legs from the first step of its rock (TOWER_ROCK, 2.6 mm), a bumper from its tufa collar
 # (BUMPER_COLLAR, 2.2 mm), so its base's rim and the foot of its body take it; the skirt, which a hit pulls down, takes none
 AO_GROUND = {'tower': 0.0026, 'bumper': 0.0022}
+# W3-S3-09: the buildings add_ao shades that also take the crevices' shade and the weather (the Row takes both in bake()). The tower's base and the
+# bumpers keep the ground's shade only (W3-S2-03): what they colour has no roof or cornice, and their roofs and caps (the deck, the cap) are parts
+# the game moves or paints, which carry no vertex colour.
+WEATHERED = set()
+# ...but not these parts of them: the Arlington's tile fascia under its roofs (already the shadow's colour) and its canopy's iron. Shading them too would
+# give their points a colour of their own in the GLB, over the Arlington's 60 KB (W3-S3-09: 61.8 KB with them, 59.2 without).
+UNWORN = {'red_tile_shadow', 'iron'}
 ROW = {m[0] for m in MODELS if m[0].startswith('bh_')}   # these get bake() in place of add_ao()
 UV_PARTS = {'bumper': 'bumper_cap', 'spinner': 'spinner_plate', 'vapors': 'sign_panel', 'flipper': 'flipper_body'}   # the game's code puts a picture on these: they must carry UVs that fill 0..1
 NO_AO = {'glass_lit', 'glass_dark', 'neon_turquoise', 'neon_coral', 'sign_panel', 'skylight_cobalt', 'skylight_amber'}
@@ -900,9 +920,10 @@ def tint(name):
     a, b = srgb(M[name][0]), srgb(M[TINTS[name]][0])
     return tuple(min(1.0, x / y) for x, y in zip(a, b))
 
-def add_ao(ob, h=0.0032, floor=0.5, ground=0.0):
+def add_ao(ob, h=0.0032, floor=0.5, ground=0.0, weathered=False):
     """Vertex-colour ground occlusion (COLOR_0): darken toward the base, from `ground` over its foot; glass, neon and the sign stay white.
-    A face in a TINTS material moves to its base material, its colour band in the vertex colour."""
+    A face in a TINTS material moves to its base material, its colour band in the vertex colour. `weathered` (W3-S3-09): times the crevices'
+    shade and the weather, both taken at the point and its own normal, so a point that faces share keeps one colour (no point is split)."""
     me = ob.data
     ca = me.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
     me.color_attributes.active_color = ca
@@ -910,13 +931,25 @@ def add_ao(ob, h=0.0032, floor=0.5, ground=0.0):
     skip = {i for i, m in enumerate(me.materials) if m and m.name in NO_AO}
     names = [m.name if m else None for m in me.materials]
     band = {i: (names.index(TINTS[n]), tint(n)) for i, n in enumerate(names) if n in TINTS and TINTS[n] in names}
+    own = {}
+    if weathered:
+        from mathutils.bvhtree import BVHTree
+        tree = BVHTree.FromPolygons([v.co for v in me.vertices], [p.vertices for p in me.polygons])
+    def worn(vi):   # the crevices' shade times the weather at a point
+        if vi not in own:
+            v = me.vertices[vi]; n = v.normal; t1 = n.orthogonal().normalized(); t2 = n.cross(t1); at = v.co + n * 0.00004
+            hit = sum(1 for x, y, z in AO_DIRS if tree.ray_cast(at, t1 * x + t2 * y + n * z, CREVICE['reach'])[0] is not None)
+            own[vi] = (1 - CREVICE['dark'] * hit / len(AO_DIRS)) * weather(v.co - Vector((0, 0, zmin)), n.z)
+        return own[vi]
     for p in me.polygons:
         k = (1.0, 1.0, 1.0)
         if p.material_index in band: p.material_index, k = band[p.material_index]
         for li in p.loop_indices:
             if p.material_index in skip: c = 1.0
             else:
-                t = max(0.0, min(1.0, (me.vertices[me.loops[li].vertex_index].co.z - zmin - ground) / h)); c = floor + (1 - floor) * t * t * (3 - 2 * t)
+                vi = me.loops[li].vertex_index
+                t = max(0.0, min(1.0, (me.vertices[vi].co.z - zmin - ground) / h)); c = floor + (1 - floor) * t * t * (3 - 2 * t)
+                if weathered and names[p.material_index] not in UNWORN: c *= worn(vi)
             ca.data[li].color = (c * k[0], c * k[1], c * k[2], 1.0)
 
 def export(name, objs):
@@ -992,7 +1025,7 @@ def build():
         EAVE = None
         objs = res if res else [finalize(name)]
         if name in ROW: bake(objs[0])
-        elif name in AO_MODELS: add_ao(objs[0], ground=AO_GROUND.get(name, 0.0))
+        elif name in AO_MODELS: add_ao(objs[0], ground=AO_GROUND.get(name, 0.0), weathered=name in WEATHERED)
         tris = 0
         for o in objs: o.data.calc_loop_triangles(); tris += len(o.data.loop_triangles)
         print('built %-14s %5d tris' % (name, tris))
