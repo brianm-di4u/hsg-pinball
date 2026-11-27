@@ -108,7 +108,7 @@ export const tests = [
       outlane(G, 'outL');
       t.expect(dmds(G, 'KICKBACK').length === 1, 'the callout says KICKBACK');
       t.expect(G.cues.some((c) => c.k === 'kickback' && c.side === 'L'), 'and a kickback cue carries the side');
-      t.expect(G.cues.some((c) => c.k === 'sound' && c.name === 'save'), 'with the save sound');
+      t.expect(G.cues.some((c) => c.k === 'sound' && c.name === 'kickback' && c.x != null), 'with the panned kickback solenoid sound (W4-S4-03)');
       t.equal(G.w.balls.length, 1, 'one ball on the table: the old one is gone and a new one is in the shooter lane');
       t.expect(G.w.balls[0].x > 480, 'in the shooter lane');
       t.equal(G.ball.kb.outL, 1, 'one used on the left');

@@ -218,15 +218,15 @@ export const tests = [
       const sk = sounds(G, 'skillOn');
       t.expect(sk.length === 1 && sk[0].x === 356 + 40 * G.ball.skillLane, 'the skill-shot window pings from the lit lane');
       t.equal(sounds(G, 'saveEnd').length, 0, 'no warning yet');
-      run(G, 8.5);
+      run(G, 9.6);
       const se = sounds(G, 'saveEnd');
-      t.equal(se.length, 1, 'one warning as the window runs out');
-      t.expect(Math.abs(se[0].t - (t0 + 8)) < 0.2, `it comes 2 s before the end (at ${(se[0].t - t0).toFixed(2)} s of 10)`);
+      t.equal(se.map((c) => c.n), [3, 2, 1], 'three per-second warnings as the window runs out (W4-S4-03)');
+      t.expect(Math.abs(se[0].t - (t0 + 7)) < 0.2, `the first pip comes 3 s before the end (at ${(se[0].t - t0).toFixed(2)} s of 10)`);
       G.cues.length = 0; run(G, 3);
       t.equal(sounds(G, 'saveEnd').length, 0, 'and not again');
       // a longer window starts the warning afresh
-      G.cues.length = 0; mystery(G, 'save'); run(G, 14);
-      t.equal(sounds(G, 'saveEnd').length, 1, 'a Mystery ball save warns before it ends too');
+      G.cues.length = 0; mystery(G, 'save'); run(G, 15.5);
+      t.equal(sounds(G, 'saveEnd').map((c) => c.n), [3, 2, 1], 'a Mystery ball save warns 3-2-1 before it ends too');
     },
   },
   {

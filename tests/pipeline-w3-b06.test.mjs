@@ -110,7 +110,7 @@ export const tests = [
       await t.game('pause');
       await t.game('setState', { ball: { inLane: false, saveUntil: 0, searchAt: 0 } });
       await t.page.evaluate(() => { window.__vib.length = 0; });
-      const kicks0 = (await t.state()).audio.played.filter((x) => x === 'kick').length;
+      const search0 = (await t.state()).audio.played.filter((x) => x === 'ballSearch').length;
       await t.game('act', 'clock', 11000);
       // Hold ball still at (250, 500) until b.still > 5 s fires real rules.js ball search
       const srch = await t.page.evaluate(() => {
@@ -126,7 +126,7 @@ export const tests = [
         return { s: g.getState(), hw: g.hardwareInfo(), ti: g.timingInfo(), vib: window.__vib.slice(), ticks: 650 };
       });
       t.expect(srch.ticks > 590 && srch.ticks < 650, 'ball search fired after 5 s stillness (tick ' + srch.ticks + ')');
-      t.expect(srch.s.audio.played.filter((x) => x === 'kick').length > kicks0, 'ball search plays solenoid kick audio');
+      t.expect(srch.s.audio.played.filter((x) => x === 'ballSearch').length > search0, 'ball search plays dedicated ballSearch solenoid audio (W4-S4-03)');
       t.expect(srch.vib.includes(12), 'ball search triggers 12 ms solenoid haptic: ' + JSON.stringify(srch.vib));
       t.expect(srch.ti.visual.bumperGlow[0] > 0.8 && srch.ti.visual.slingGlow[0] > 0.5 && srch.hw.kickers[0].glow > 0.5, 'ball search twitches bumpers, slings, and kickers: ' + JSON.stringify({ b: srch.ti.visual.bumperGlow, s: srch.ti.visual.slingGlow, k: srch.hw.kickers }));
       t.expect(srch.hw.flash.lights.length > 0, 'ball search fires solenoid flasher');

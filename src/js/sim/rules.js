@@ -162,7 +162,7 @@ function resetPlayer(G) {
     boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0], held: null, modeCarry: [0, 0, 0, 0, 0, 0] };   // this game's tallies, for the records and goals (progress.js)
   // lockLit mirrors locksLit > 0 as an enumerable boolean so older saves, hooks and tests stay compatible with stackable locksLit (W1-S2-01)
   Object.defineProperty(G.f, 'lockLit', { enumerable: true, configurable: true, get() { return this.locksLit > 0; }, set(v) { this.locksLit = v ? Math.max(1, this.locksLit) : 0; } });
-  G.ball = { saveUntil: 0, saving: false, saveWarned: 0, launched: false, skillLane: -1, skillUntil: 0, inLane: false, fed: false, kicks: [],
+  G.ball = { saveUntil: 0, saving: false, saveWarned: 0, saveTickSec: 0, launched: false, skillLane: -1, skillUntil: 0, inLane: false, fed: false, kicks: [],
     lastMajor: { t: -10, side: '' }, combo: 0, switches: 0, searchAt: 0, kb: { outL: 0, outR: 0 }, mbRestart: null };
   G.mode = null;
   G.mb = null;
@@ -176,7 +176,7 @@ function dmd(G, text, sub = '', ms = 1600, prio = 1, anim = null) { cue(G, { k: 
 // A sound cue. x is where it happened on the table (the sound is panned by it); the cues of things the ball does take the
 // x of the event being handled (evX) unless given one. o: { n, m } the step of a ladder or countdown and the mode.
 let evX = null;
-const POSITIONAL = new Set(['bumper', 'sling', 'wall', 'clack', 'rollover', 'target', 'spinner', 'switch', 'outlane', 'rampEnter', 'rampMade', 'wireDrop', 'orbit', 'saucer', 'kick', 'lock', 'drain', 'flipHit', 'modeHit']);
+const POSITIONAL = new Set(['bumper', 'sling', 'wall', 'clack', 'rollover', 'target', 'spinner', 'switch', 'outlane', 'rampEnter', 'rampMade', 'wireDrop', 'orbit', 'saucer', 'kick', 'lock', 'drain', 'flipHit', 'modeHit', 'valleyHit', 'wrongSide', 'kickback', 'ballSearch', 'tiltClick']);
 function sound(G, name, v = 1, x, o) {
   if (x === undefined) x = POSITIONAL.has(name) ? evX : null;
   cue(G, { k: 'sound', name, v, x, ...o });
@@ -223,7 +223,7 @@ function serve(G) {
   G.ball.inLane = true; G.ball.launched = false; G.ball.fed = false; G.ball.switches = 0;   // fed: the table has put a ball in the lane since this serve
   G.ball.skillLane = G.rng.int(3);
   G.ball.lastMajor = { t: -10, side: '' }; G.ball.combo = 0;   // S3-10: a new ball starts with no combo window open
-  G.ball.saveUntil = 0; G.ball.saving = false; G.ball.saveWarned = 0; G.ball.kb = { outL: 0, outR: 0 }; G.ball.mbRestart = null;
+  G.ball.saveUntil = 0; G.ball.saving = false; G.ball.saveWarned = 0; G.ball.saveTickSec = 0; G.ball.kb = { outL: 0, outR: 0 }; G.ball.mbRestart = null;
   cue(G, { k: 'serve', ball: b.id });
   return b;
 }
@@ -234,7 +234,8 @@ const singleBall = (G) => !G.mb && ballsInPlay(G) <= 1;   // no multiball or pos
 // the cue follows after a moment (delay, in seconds) so it does not land on top of the launch or a fanfare; null for none
 function startBallSave(G, secs, delay = 0.2) {
   if (secs <= 0) return;
-  G.ball.saveUntil = Math.max(G.ball.saveUntil, G.t + secs);
+  const next = Math.max(G.ball.saveUntil, G.t + secs);
+  if (next > G.ball.saveUntil) { G.ball.saveUntil = next; G.ball.saveTickSec = 0; }
   if (delay != null) after(G, delay, () => sound(G, 'saveOn'));
 }
 
@@ -260,6 +261,7 @@ function onDrain(G, ballId) {
   if (b) removeBall(G.w, b);
   const left = ballsInPlay(G);
   if (!G.player.tilted && (G.t < G.ball.saveUntil || (G.settings.practice && left === 0))) {
+    G.ball.saveWarned = G.ball.saveUntil;   // W4-S4-03: cancel any remaining per-second saveEnd pips once the save triggers
     dmd(G, 'BALL SAVED', '', 1400, 3); sound(G, 'save'); cue(G, { k: 'slowmo', ms: 500, others: left });   // a saved ball gets only the relief cue, not the drain under it
     autoLaunch(G, 0.9);
     return;
@@ -344,6 +346,7 @@ function gameOver(G) {
   cue(G, { k: 'over', score: p.score, match: p.match, won, difficulty: G.difficulty, balls: p.ballsPerGame });
   dmd(G, 'GAME OVER', fmt(p.score), 2500, 3);
   sound(G, 'gameOver');
+  if (won) sound(G, 'knocker', 1, null);   // W4-S4-03: classic EM cabinet knocker on Match win
   show(G, 'attract', 3000);
 }
 
@@ -366,9 +369,12 @@ export function tick(G) {
 function perTick(G) {
   const p = G.player, f = G.f;
   p.bob = Math.max(0, p.bob - tune(G).bobDecay * TICK);
-  if (f.boilUntil && G.t > f.boilUntil) { f.boilUntil = 0; f.springTemp = 120; dmd(G, 'SPRINGS COOL TO 120°F', '', 1200); }
-  const sv = G.ball;
-  if (sv.launched && !p.tilted && sv.saveUntil > G.t && sv.saveUntil - G.t <= 2 && sv.saveWarned !== sv.saveUntil) { sv.saveWarned = sv.saveUntil; sound(G, 'saveEnd'); }
+  if (f.boilUntil && G.t > f.boilUntil) { f.boilUntil = 0; f.springTemp = 120; dmd(G, 'SPRINGS COOL TO 120°F', '', 1200); sound(G, 'boilCool', 1, null); }
+  const sv = G.ball, saveLeft = sv.saveUntil - G.t;
+  if (sv.launched && !p.tilted && saveLeft > 0 && saveLeft <= 3 && sv.saveWarned !== sv.saveUntil) {
+    const sec = Math.ceil(saveLeft);   // W4-S4-03: per-second countdown driven from perTick() so drain/save/tilt cancels remaining pips
+    if (sv.saveTickSec !== sec) { sv.saveTickSec = sec; sound(G, 'saveEnd', 1, null, { n: sec }); }
+  } else if (sv.saveTickSec && (saveLeft <= 0 || saveLeft > 3)) sv.saveTickSec = 0;
   if (G.mode) tickMode(G);
   if (G.mb) tickMultiball(G);
   if (sv.mbRestart) {
@@ -396,6 +402,7 @@ function perTick(G) {
     if (G.t > G.ball.searchAt) {
       G.ball.searchAt = G.t + 2;
       cue(G, { k: 'search', at: free.map((b) => [Math.round(b.x), Math.round(b.y), b.layer]) });
+      sound(G, 'ballSearch', 1, free[0] ? free[0].x : null);
       for (const b of free) { b.vx += (G.rng.next() - 0.5) * 900; b.vy += 500 + G.rng.next() * 400; b.still = 0; }
     }
   }
@@ -458,7 +465,7 @@ function sw(G, name, e) {
     if (!b) { sound(G, 'outlane'); dmd(G, 'OUTLANE', '5,000', 900); return; }
     G.ball.kb[name]++;
     removeBall(G.w, b);
-    dmd(G, 'KICKBACK', left > 1 ? 'ANOTHER ON THIS SIDE' : 'NONE LEFT THIS SIDE', 1400, 3); sound(G, 'save', 1, b.x); cue(G, { k: 'kickback', side: name === 'outL' ? 'L' : 'R' });
+    dmd(G, 'KICKBACK', left > 1 ? 'ANOTHER ON THIS SIDE' : 'NONE LEFT THIS SIDE', 1400, 3); sound(G, 'kickback', 1, b.x); cue(G, { k: 'kickback', side: name === 'outL' ? 'L' : 'R' });
     autoLaunch(G, 0.9);
     return;
   }
@@ -544,7 +551,7 @@ function bathhouse(G, i, e) {
     const v = score(G, Math.round(20000 * Math.max(1, ballsInPlay(G)) * (G.mb.mult || 1) * boilMult(G)));
     G.mb.hit[i] = 1; f.jackpots++;
     dmd(G, 'JACKPOT: ' + name.toUpperCase(), fmt(v), 1200, 2); sound(G, 'jackpot');
-    if (G.mb.hit.every(Boolean) && !G.mb.superLit) { G.mb.superLit = true; dmd(G, 'SUPER JACKPOT LIT', 'SHOOT THE VAPORS', 1800, 3); }
+    if (G.mb.hit.every(Boolean) && !G.mb.superLit) { G.mb.superLit = true; dmd(G, 'SUPER JACKPOT LIT', 'SHOOT THE VAPORS', 1800, 3); sound(G, 'jpLit', 1, null, { n: 1 }); }
     if (G.mode) modeEvent(G, 'bh', i);   // W1-S2-02: a mode running under Grand Soak (Bathhouse Soak, the Raid's lit targets) still counts the house
     return;
   }
@@ -648,11 +655,11 @@ function major(G, name) {
   } else if (name === 'orbitTop') {
     f.orbits++;
     score(G, 7500); sound(G, 'orbit');
-    if (G.mb && G.mb.kind === 'arlington' && !G.mb.jackpotLit) { G.mb.jackpotLit = true; dmd(G, 'JACKPOT IS LIT', 'SHOOT THE RAMP', 1200, 2); }
+    if (G.mb && G.mb.kind === 'arlington' && !G.mb.jackpotLit) { G.mb.jackpotLit = true; dmd(G, 'JACKPOT IS LIT', 'SHOOT THE RAMP', 1200, 2); sound(G, 'jpLit', 1, null, { n: 0 }); }
     else if (!G.mode && f.orbits % 4 === 1) dmd(G, 'CENTRAL AVENUE', fact(G.rng.pick(['scotch', 'fifth', 'oaklawn', 'holiday', 'festival', 'valleySt', 'creek', 'greatSt'])), 1600, 1);
   } else if (name === 'reserve') {
     score(G, 5000); sound(G, 'orbit');
-    if (G.mb && G.mb.kind === 'arlington' && !G.mb.jackpotLit) { G.mb.jackpotLit = true; dmd(G, 'JACKPOT IS LIT', 'SHOOT THE RAMP', 1200, 2); }
+    if (G.mb && G.mb.kind === 'arlington' && !G.mb.jackpotLit) { G.mb.jackpotLit = true; dmd(G, 'JACKPOT IS LIT', 'SHOOT THE RAMP', 1200, 2); sound(G, 'jpLit', 1, null, { n: 0 }); }
     else if (!G.mode && !G.mb && f.reserves++ % 3 === 0) dmd(G, 'RESERVE STREET', fact(f.reserves % 2 ? 'jug' : 'leased'), 1400, 1);   // S4-05: the street has something to say
   }
   if (G.mode) modeEvent(G, name);
@@ -923,7 +930,7 @@ function modeEvent(G, kind, arg) {
       score(G, Math.round(modeWorth(G, 30000, true) * extra)); boilSustain(G, rx); modeHit(G, m.progress);
       dmd(G, 'TUB RACE LEG ' + m.progress, 'NOW SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 1000, 2);
       if (m.progress >= m.need) { dmd(G, 'TUB RACE WON', fact('tubs'), 2200, 3); endMode(G, true); }
-    } else { dmd(G, 'WRONG SIDE', 'SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 700, 1); sound(G, 'switch'); }
+    } else { dmd(G, 'WRONG SIDE', 'SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 700, 1); sound(G, 'wrongSide'); }
   } else if (M.id === 'coaster' && (kind === 'orbitTop' || kind === 'spin' || kind === 'rampMade')) {
     if (kind === 'spin') { m.data.spins += arg; if (m.data.spins < 25) return; m.data.spins = 0; }
     const drop = kind === 'rampMade';
@@ -946,7 +953,7 @@ function tickMode(G) {
   const M = MODES[m.i], rx = roundRemix(G);
   // W1-S4-04 Round 1+: boiling springs slow the active mode clock (capped strictly under 60 s remaining)
   if (rx && rx.boilSlow && isBoiling(G) && m.end - G.t < 58) m.end += rx.boilSlow * TICK;
-  if (M.id === 'soak' && G.t > m.data.nextMove) { m.data.at = soakNext(m.data.at, m.data.dir || 1); m.lit = soakPair(m.data.at); m.data.nextMove = G.t + (m.data.dwell || SOAK.dwell); }
+  if (M.id === 'soak' && G.t > m.data.nextMove) { m.data.at = soakNext(m.data.at, m.data.dir || 1); m.lit = soakPair(m.data.at); m.data.nextMove = G.t + (m.data.dwell || SOAK.dwell); sound(G, 'soakStep', 1, null, { n: m.data.at }); }
   if (M.id === 'raid' && m.phase === 1 && m.data.shiftEvery && G.t > m.data.nextShift) {
     // W1-S4-04 Round 1+: Raid targets shift south along Bathhouse Row every shiftEvery seconds
     m.lit = m.lit.map((idx) => (idx + 1) % 8);
@@ -1114,6 +1121,8 @@ function valleyShot(G, name) {
   const v = WIZARD.shot * effMult;
   mb.total += v; mb.shots++;
   score(G, v);
+  sound(G, 'valleyHit', 1, undefined, { n: Math.min(8, mb.shots) });
+  if (mb.shots === 6 && !mb.superCollect) sound(G, 'valleyReady', 1, null);
   dmd(G, 'VALLEY OF THE VAPORS', fmt(mb.total) + (mb.superCollect ? ' · SUPER' : mb.shots >= 6 ? ' · VAPORS' : ''), 900, 2);
 }
 
@@ -1162,7 +1171,7 @@ function endMultiball(G, lastBall = false) {
 // ------------------------------------------------------------------------------------------------- player input
 export function flipper(G, side, down, at) {
   if (down && G.scene === 'bonus' && skipBonus(G)) return;   // before the tilt check: a tilted ball's NO BONUS can be skipped too
-  if (G.player.tilted && down) return;
+  if (G.player.tilted && down) { if (G.scene === 'game') sound(G, 'tiltClick', 1, flipX(G, side)); return; }
   let wasHeld = false;
   if (!down) {
     const q = G.w.pending.filter((p) => p.key === side);
@@ -1193,7 +1202,8 @@ export function nudge(G, dir) {
   const n = tune(G).nudge, v = { left: [-n, 60], right: [n, 60], up: [0, 300] }[dir] || [0, 300];
   physNudge(G.w, v[0], v[1]);
   cue(G, { k: 'nudge', dir });
-  sound(G, 'nudge');
+  const nx = dir === 'left' ? G.T.width * 0.2 : dir === 'right' ? G.T.width * 0.8 : null;
+  sound(G, 'nudge', 1, nx);
   const p = G.player;
   p.bob += 1;
   if (p.bob > 2.0) {

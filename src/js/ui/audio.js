@@ -6,7 +6,7 @@
 import { makeAudioKit, measureAudio } from './audiokit.js';
 import { SCORES, SCENES, AMBIENCE_FOR, MUSIC_LEVEL, AMBIENCE_LEVEL } from './music.js';
 
-export const audio = { ctx: null, on: true, music: true, ambience: true, vol: 0.8, sfxVol: 1, musicVol: 1, ambienceVol: 1, muted: false, played: [], audible: [], demoPlayed: [], last: {}, scene: null, mode: null, hold: false, paused: false, kit: null, intensity: 0, params: {}, pans: {}, roll: { n: 0, fs: 0, ts: 0, layer: 0, pan: 0 }, charge: { n: 0, p: 0, hz: 0 }, dips: 0 };
+export const audio = { ctx: null, on: true, music: true, ambience: true, vol: 0.8, sfxVol: 1, musicVol: 1, ambienceVol: 1, muted: false, played: [], audible: [], demoPlayed: [], last: {}, scene: null, mode: null, hold: false, paused: false, kit: null, intensity: 0, params: {}, pans: {}, roll: { n: 0, fs: 0, ts: 0, layer: 0, pan: 0 }, charge: { n: 0, p: 0, hz: 0, inBand: false }, lastDuck: null, dips: 0 };
 
 let master, sfxBus, verb, noiseBuf;
 // cx is the context the cue synthesis builds on (the live one, or an offline one while a cue is rendered for a test);
@@ -129,12 +129,14 @@ export function pauseAudio() {
   if (audio.kit) audio.kit.hold();
   if (roll) roll.set(0, 0, 0, audio.roll.pan);
   if (charge) charge.set(0);
+  chargeInBand = false;
 }
 export function suspendAudio() {
   audio.hold = true;
   if (audio.kit) audio.kit.hold();
   if (roll) roll.set(0, 0, 0, audio.roll.pan);
   if (charge) charge.set(0);
+  chargeInBand = false;
   if (audio.ctx && audio.ctx.state === 'running') audio.ctx.suspend();
 }
 // Returning to a visible tab while in-game Pause is open: wake ctx for UI/Settings previews while keeping kit held.
@@ -172,6 +174,7 @@ export function setVolumes({ sound = audio.on, music = audio.music, ambience = a
     audio.kit.hold(0.05);
     if (roll) roll.set(0, 0, 0, audio.roll.pan);
     if (charge) charge.set(0);
+    chargeInBand = false;
   } else if (!muted && wasMuted && !audio.hold && !audio.paused) {
     audio.kit.release(0.15);
     if (!switched) flushPendingMusic();
@@ -271,12 +274,18 @@ const MODE_VOICE = [{ root: 72, wave: 'sine' }, { root: 67, wave: 'square' }, { 
 const LADDER = [0, 2, 4, 7, 9, 12, 14, 16];   // major pentatonic, two octaves, by progress
 const LADDER_RATIO = (n) => 2 ** (LADDER[Math.max(0, Math.min(LADDER.length - 1, n | 0))] / 12);   // the pitch ratio of step n of the pentatonic ladder
 const LIT = [[523, 659, 784], [784, 988, 1319, 1568], [392, 523, 659, 784, 1047]];   // lock, extra ball, wizard
-const BIG = new Set(['jackpot', 'superJackpot', 'skill', 'complete', 'modeWon', 'extraBall', 'multiball', 'wizard', 'boil', 'lock', 'gameOver', 'start', 'achieve']);
+// W4-S4-03: per-cue dynamic music ducking [db, ms] scaled to each fanfare/warning duration (400-1600 ms)
+const DUCK = {
+  jpLit: [5, 450], knocker: [6, 450], valleyReady: [6, 500], achieve: [5, 550], lock: [6, 550],
+  skill: [6, 600], start: [6, 650], hurry: [6, 700], modeStart: [6, 750], jackpot: [7, 850],
+  modeWon: [6, 950], boil: [7, 1100], multiball: [7, 1100], gameOver: [7, 1100], extraBall: [7, 1150],
+  tilt: [8, 1200], complete: [7, 1300], superJackpot: [8, 1400], wizard: [8, 1600],
+};
 // The attract demo plays the table with the sound of the table (S1-20): the contact cues at DEMO_GAIN of their level, through the same
 // rate limits, and none of the fanfares, which belong to a game the player is playing.
 const DEMO_GAIN = 0.35;
 const DEMO_CUES = new Set(['flip', 'flipDown', 'flipStop', 'flipHit', 'bumper', 'sling', 'wall', 'clack', 'target', 'rollover', 'spinner', 'switch', 'plunger', 'plungerHit', 'launch', 'kick', 'saucer', 'rampEnter', 'rampMade', 'wireDrop', 'orbit']);
-const LIMIT = { bumper: 0.045, wall: 0.03, spinner: 0.025, switch: 0.03, rollover: 0.04, target: 0.04, clack: 0.04, flipHit: 0.03 };
+const LIMIT = { bumper: 0.045, wall: 0.03, spinner: 0.025, switch: 0.03, rollover: 0.04, target: 0.04, clack: 0.04, flipHit: 0.03, tiltClick: 0.06, bandTick: 0.08 };
 
 // pan: -0.7 (left) to 0.7 (right), from where the thing happened on the table; o: { n, m } the step of a ladder or a
 // countdown and the mode a cue belongs to. The reverb send stays centred.
@@ -291,7 +300,8 @@ export function sfx(name, v = 1, pan = 0, o = {}) {
   if (LIMIT[name] && audio.last[name] !== undefined && t - audio.last[name] < LIMIT[name]) return;   // the first cue of a name is never limited, whatever the clock says
   audio.last[name] = t;
   v = Math.max(0.15, Math.min(1, v));
-  if (BIG.has(name) && audio.kit) audio.kit.music.duck(6, 400);
+  const dk = DUCK[name];
+  if (dk && !demo && audio.kit) { audio.kit.music.duck(dk[0], dk[1]); audio.lastDuck = { name, db: dk[0], ms: dk[1] }; }
   try {
     dst = route(sfxBus, demo, pan);
     synth(name, v, t, o);
@@ -356,7 +366,8 @@ function synth(name, v, t, o) {
       tone(f * J(), t, 0.12, mv.wave, 0.4); tone(f * 1.5 * J(), t + 0.05, 0.16, mv.wave, 0.32, 0, sfxBus, 1); break;
     }
     case 'saveOn': tone(520 * J(), t, 0.16, 'triangle', LV.cue, 520); tone(1568 * J(), t + 0.12, 0.14, 'sine', LV.cue * 0.6, 0, sfxBus, 1); break;
-    case 'saveEnd': for (let k = 0; k < 3; k++) { tone(1319 * J(10), t + k * 0.9, 0.07, 'square', LV.cue * 0.47); noise(t + k * 0.9, 0.02, 0.05, 4000); } break;
+    // W4-S4-03: single per-second pip driven from rules.js perTick() so remaining pips cancel immediately on drain/save
+    case 'saveEnd': { const f = (o.n === 1 ? 1568 : 1319) * J(10); tone(f, t, 0.07, 'square', LV.cue * 0.80); noise(t, 0.02, 0.08, 4000); break; }
     case 'hurryTick': tone((1100 + 900 * (o.n || 0)) * J(), t, 0.035, 'square', LV.cue); noise(t, 0.015, 0.12, 4000); break;
     case 'countTick': tone((o.n === 1 ? 1568 : 1175) * J(10), t, 0.06, 'square', LV.cue); if (o.n === 1) tone(2093, t + 0.07, 0.09, 'square', LV.cue * 0.8); break;
     case 'multUp': { const f = 392 * 2 ** (Math.min(5, o.n || 1) / 4); tone(f * J(), t, 0.12, 'square', LV.cue * 0.8); tone(f * 1.5 * J(), t + 0.08, 0.16, 'square', LV.cue * 0.7); tone(f * 2 * J(), t + 0.16, 0.22, 'triangle', LV.cue * 0.9, 0, sfxBus, 1); break; }
@@ -395,6 +406,67 @@ function synth(name, v, t, o) {
     case 'gameOver': [392, 349, 330, 262].forEach((f, k) => tone(f, t + k * 0.22, 0.4, 'triangle', 0.12, 0, sfxBus, 1)); break;
     // a goal reached: a bright three-note rise with a bell body underneath, a little different each time (W4-S4-01: routine/secondary ~0.26)
     case 'achieve': [784, 988, 1319].forEach((f, k) => { tone(f * J(10), t + k * 0.1, 0.34, 'triangle', LV.cue * 0.46, 0, sfxBus, 1); tone(f * 2 * J(10), t + k * 0.1, 0.2, 'sine', LV.cue * 0.17, 0, sfxBus, 1); }); tone(392 * J(10), t, 0.5, 'sine', LV.cue * 0.29); break;
+    // W4-S4-03: dedicated non-vocal gameplay cues (CD-WF0-08: zero speech)
+    case 'valleyHit': {
+      const r = LADDER_RATIO((o.n || 1) - 1);
+      thunk(t, 120 * jf(), 0.20 * jg());
+      tone(440 * r * J(12), t, 0.14, 'triangle', 0.24 * G(0.8), 0, sfxBus, 1, { a: 0.002 });
+      tone(660 * r * J(12), t + 0.045, 0.18, 'sine', 0.18 * G(0.8), 0, sfxBus, 1, { a: 0.003 });
+      break;
+    }
+    case 'valleyReady':
+      [587, 880, 1175, 1760].forEach((f, k) => bell(t + k * 0.075, f * J(10), 0.55, 0.18));
+      sweep(t, 0.35, 1400, 4800, 0.09, 1.3, sfxBus, 1, { a: 0.08 });
+      break;
+    case 'jpLit': {
+      const notes = o.n ? [659, 880, 1047, 1319] : [523, 659, 1047];
+      notes.forEach((f, k) => {
+        tone(f * J(10), t + k * 0.07, 0.22, 'triangle', 0.23 * G(0.8), 0, sfxBus, 1, { a: 0.003 });
+        tone(f * 2 * J(10), t + k * 0.07, 0.14, 'sine', 0.09 * G(0.8), 0, sfxBus, 1);
+      });
+      break;
+    }
+    case 'wrongSide':
+      tone(285 * J(12), t, 0.12, 'sawtooth', 0.23 * G(0.8), -55, sfxBus, 0, { a: 0.003, lp: 2000 });
+      tone(215 * J(12), t + 0.11, 0.16, 'square', 0.20 * G(0.8), -45, sfxBus, 0, { a: 0.003, lp: 1800 });
+      break;
+    case 'tiltClick':
+      noise(t, 0.018, 0.22 * jg(), 2200 * jf(), 'bandpass', 2.0);
+      tone(140 * jf(), t, 0.025, 'sine', 0.16 * jg(), -35, sfxBus, 0, { a: 0.0015 });
+      break;
+    case 'ballSearch':
+      [0, 0.085, 0.17].forEach((dt, k) => {
+        thunk(t + dt, (92 + k * 14) * jf(), 0.26 * jg());
+        noise(t + dt, 0.02, 0.16 * jg(), (2800 + k * 300) * jf(), 'bandpass', 1.6);
+      });
+      break;
+    case 'boilCool':
+      sweep(t, 0.65, 3200, 620, 0.24 * G(0.8), 1.4, sfxBus, 1, { a: 0.06, d: 0.18, s: 0.55, r: 0.28 });
+      tone(220 * J(10), t + 0.04, 0.55, 'sine', 0.10 * G(0.8), -90, sfxBus, 1, { a: 0.06 });
+      break;
+    case 'kickback':
+      thunk(t, 105 * jf(), 0.52 * jg());
+      noise(t, 0.03, 0.32 * jg(), 3200 * jf(), 'bandpass', 1.4);
+      tone(494 * J(12), t + 0.015, 0.11, 'square', 0.20 * G(0.8), 240, sfxBus, 1, { a: 0.002, lp: 3200 });
+      tone(988 * J(12), t + 0.07, 0.18, 'triangle', 0.27 * G(0.8), 0, sfxBus, 1, { a: 0.002 });
+      break;
+    case 'soakStep': {
+      const f = 520 * (1 + (o.n || 0) * 0.045) * J(10);
+      tone(f, t, 0.055, 'sine', 0.14 * G(0.8), 90, sfxBus, 1, { a: 0.002 });
+      tone(f * 2, t, 0.03, 'triangle', 0.05 * G(0.8), 0, sfxBus, 0, { a: 0.0015 });
+      break;
+    }
+    case 'bandTick':
+      tone(1480 * J(10), t, 0.045, 'triangle', 0.14 * G(0.8), 0, sfxBus, 1, { a: 0.0015 });
+      tone(2960 * J(10), t, 0.025, 'sine', 0.07 * G(0.8), 0, sfxBus, 0, { a: 0.0015 });
+      noise(t, 0.012, 0.07 * G(0.8), 4200 * J(12), 'highpass', 0.9);
+      break;
+    case 'knocker':
+      tone(135 * jf(), t, 0.085, 'sine', 0.46 * jg(), -78, sfxBus, 0, { a: 0.0015 });
+      noise(t, 0.055, 0.46 * jg(), 760 * jf(), 'bandpass', 1.1, sfxBus, 1);
+      noise(t, 0.022, 0.34 * jg(), 2800 * jf(), 'bandpass', 1.6, sfxBus, 1);
+      tone(420 * jf(), t, 0.032, 'triangle', 0.19 * jg(), -220, sfxBus, 0, { a: 0.0015 });
+      break;
     case 'ui': tone(880, t, 0.04, 'triangle', 0.08); break;
     case 'uiBack': tone(520, t, 0.05, 'triangle', 0.08); break;
   }
@@ -523,7 +595,7 @@ export function setRoll(balls, width, on) {
 // effects bus; lo and hi are the pitch (Hz) at no pull and a full one.
 export const CHARGE = { gain: 0.1, lo: 70, hi: 230 };
 const chargeHz = (p) => CHARGE.lo + (CHARGE.hi - CHARGE.lo) * Math.pow(p, 1.3);
-let charge = null;
+let charge = null, chargeInBand = false;
 function makeCharge(c, out) {
   const o1 = c.createOscillator(), o2 = c.createOscillator(), g1 = c.createGain(), g2 = c.createGain();
   o1.type = 'sine'; o2.type = 'triangle'; g1.gain.value = 0; g2.gain.value = 0;
@@ -538,15 +610,18 @@ function makeCharge(c, out) {
     },
   };
 }
-// p: the pull (0..1); on: false silences it (not holding, paused, demo, no game). audio.charge is what the voice was last told.
-export function setCharge(p, on) {
+// p: the pull (0..1); on: false silences it (not holding, paused, demo, no game); band: optional [lo, hi] lit SKILL_LANES range (W4-S4-03).
+export function setCharge(p, on, band = null) {
   if (!audio.ctx || !sfxBus) return;
   try {
     const active = on && audio.on && !audio.hold && !audio.paused && !audio.muted && (!audio.ctx.state || audio.ctx.state === 'running');
     const q = active ? Math.max(0, Math.min(1, p)) : 0;
+    const inBand = !!(active && band && q >= band[0] && q <= band[1]);
+    if (inBand && !chargeInBand) sfx('bandTick', 1, 0.7);
+    chargeInBand = inBand;
     if (!charge) { if (!q) return; charge = makeCharge(audio.ctx, sfxBus); }
     charge.set(q);
-    audio.charge = { n: audio.charge.n + 1, p: +q.toFixed(3), hz: q ? Math.round(chargeHz(q)) : 0 };
+    audio.charge = { n: audio.charge.n + 1, p: +q.toFixed(3), hz: q ? Math.round(chargeHz(q)) : 0, inBand };
   } catch { /* audio is optional */ }
 }
 // the charge tone over a scripted pull (0 to full over the first half, held, then let go), for a test
