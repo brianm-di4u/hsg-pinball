@@ -66,13 +66,25 @@ export const tests = [
           const x0 = Math.max(0, Math.round(Math.min(a[0], b[0]) * dpr)), y0 = Math.max(0, Math.round(Math.min(a[1], b[1]) * dpr));
           const x1 = Math.min(c.width - 1, Math.round(Math.max(a[0], b[0]) * dpr)), y1 = Math.min(c.height - 1, Math.round(Math.max(a[1], b[1]) * dpr));
           const d = ctx.getImageData(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1)).data;
-          let sum = 0, max = 0, gold = 0, n = d.length / 4;
+          let sum = 0, max = 0, brass = 0, n = d.length / 4;
           for (let i = 0; i < d.length; i += 4) {
             const yv = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
             sum += yv; if (yv > max) max = yv;
-            if (d[i] > 200 && d[i + 1] > 160 && d[i + 2] < 160) gold++;
+            // SPA CITY inlaid brass #8e743b (142, 116, 59) since W2-S1-04 (b141447); Ruling 59 tight probe
+            if (Math.abs(d[i] - 142) <= 8 && Math.abs(d[i + 1] - 116) <= 8 && Math.abs(d[i + 2] - 59) <= 8) brass++;
           }
-          return { mean: sum / n, max, gold };
+          return { mean: sum / n, max, brass };
+        };
+        const boxColor = (xA, yA, xB, yB, rgb, tol) => {
+          const a = g.viewScreen(xA, yB), b = g.viewScreen(xB, yA);
+          const x0 = Math.max(0, Math.round(Math.min(a[0], b[0]) * dpr)), y0 = Math.max(0, Math.round(Math.min(a[1], b[1]) * dpr));
+          const x1 = Math.min(c.width - 1, Math.round(Math.max(a[0], b[0]) * dpr)), y1 = Math.min(c.height - 1, Math.round(Math.max(a[1], b[1]) * dpr));
+          const d = ctx.getImageData(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1)).data;
+          let hits = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            if (Math.abs(d[i] - rgb[0]) <= tol && Math.abs(d[i + 1] - rgb[1]) <= tol && Math.abs(d[i + 2] - rgb[2]) <= tol) hits++;
+          }
+          return hits;
         };
         return {
           hl: g.highlight(),
@@ -87,7 +99,9 @@ export const tests = [
           bumperCenter: pxAt(150, 878),
           bumperInner: pxAt(150 + 15, 878),
           bumperOuter: pxAt(150 + 21, 878),
-          spaCityGold: patchLum(256, 528, 35).gold,
+          spaCityBrass: boxColor(198, 514, 315, 542, [142, 116, 59], 8),
+          lockPx: boxColor(218, 600, 267, 620, [255, 126, 112], 25),
+          thermalPx: boxColor(66, 685, 86, 785, [255, 176, 138], 25),
           lower: [patchLum(175, 255, 7).mean, patchLum(310, 255, 7).mean, patchLum(242, 195, 7).mean],
           upper: patchLum(215, 920, 7).mean,
         };
@@ -96,10 +110,11 @@ export const tests = [
       const lumOf = ([R, G, B]) => 0.2126 * R + 0.7152 * G + 0.0722 * B;
       const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
-      // 1. Labels composited
+      // 1. Labels composited (Ruling 59: SPA CITY inlaid brass #8e743b inside its box + LOCK and THERMAL SPRINGS)
       t.equal(readOn.labelLayer, true, '2D labelLayer() is true');
       t.expect(readOn.labelCount >= 32, 'all playfield labels are registered in 2D: ' + readOn.labelCount);
-      t.expect(readOn.spaCityGold >= 15, 'SPA CITY gold lettering pixels rendered on 2D canvas: ' + readOn.spaCityGold);
+      t.expect(readOn.spaCityBrass >= 40, 'SPA CITY inlaid brass (#8e743b) lettering pixels rendered on 2D canvas: ' + readOn.spaCityBrass);
+      t.expect(readOn.lockPx >= 8 && readOn.thermalPx >= 20, `LOCK (${readOn.lockPx}) and THERMAL SPRINGS (${readOn.thermalPx}) pixels rendered on 2D canvas`);
 
       // 2. Hidden arlingtonBlock (vis: 'none') skipped
       t.expect(dist(readOn.pondPx, [98, 112, 130]) > 15 && dist(readOn.pondPx, [184, 192, 204]) > 15,
