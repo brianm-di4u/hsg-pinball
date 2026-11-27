@@ -2,9 +2,11 @@
 // (W1-S2-05 Ramp->Vapors/Lock combo cash-ins & cross-table side bonus; W1-S4-06 Fifth Season overflow & modeEvent lock hook; W1-S1-04 verified already_done in ebbf92e).
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
-import { createGame, newGame, tick, api, MAJOR, COMBO_MAX, COMBO_CROSS_BONUS, HEAT, MODES } from '../src/js/sim/rules.js';
+import { createGame, newGame, tick, api, MAJOR, COMBO_MAX, COMBO_CROSS_BONUS, HEAT, MODES, EB_CAP, FIFTH_BONUS } from '../src/js/sim/rules.js';
+import { buildLamps, lampStates } from '../src/js/sim/lamps.js';
 
 const T = compileTable(spec);
+const L = buildLamps();
 const MODE = Object.fromEntries(MODES.map((m, i) => [m.id, i]));
 
 function inPlay(seed = 41) {
@@ -104,9 +106,125 @@ export const tests = [
       t.expect(/Vapors/.test(text) && /Arlington Lock/.test(text), 'Help combo copy names Vapors and Arlington Lock cash-ins: ' + text);
       t.expect(/switching sides/i.test(text) && /10,000/.test(text), 'Help combo copy names +10,000 switching-sides bonus');
       t.expect(/3 seconds/.test(text) && /100,000/.test(text) && /2× during Boil/.test(text), 'Help keeps 3 s window, 100,000 cap, and 2x Boil copy');
+      t.expect(/50,000 Fifth Season bonus/.test(text), 'Help Scoring copy documents 50,000 Fifth Season bonus past EB_CAP');
       if (t.viewport === 'mobile') await t.page.click('#ht-b');
       await t.waitFrames(2);
       await t.checkLayout();
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W1-S4-06
+  {
+    name: 'W1-S4-06 Fifth Season converts each 300 spins past EB_CAP into 50,000 FIFTH SEASON BONUS (2x during Boil, fifth0..2 lamps progress, never lights 3rd EB) and 5x S-P-A pays 25,000 + +10 F',
+    node: true,
+    async run(t) {
+      t.equal(FIFTH_BONUS, 50000, 'FIFTH_BONUS constant is 50,000');
+
+      // 1. Fifth Season past EB_CAP: 40 spins per full-speed spinner hit (2800 / 70 = 40)
+      const G = inPlay(201);
+      G.player.eb = EB_CAP;
+      G.f.ebsLit = 0;
+      G.f.fifth = 0;
+      G.lampShow = null;
+      // 3 hits = 120 spins -> fifth0 lights (100+), no bonus yet, no EB lit
+      for (let i = 0; i < 3; i++) hit(G, 'spinner', { speed: 2800 });
+      t.equal([G.f.fifth, G.f.ebLit], [120, false], 'past EB_CAP fifth meter advances to 120 without lighting EB');
+      const ls = lampStates(G, L, 0.1);
+      t.equal([ls.fifth0, ls.fifth1, ls.fifth2], [1, 0, 0], 'fifth0 lights at 120 spins past EB_CAP');
+
+      // 5 more hits = +200 -> 320 spins -> triggers FIFTH SEASON BONUS (50,000), carries 20 remainder, never lights EB
+      G.cues.length = 0;
+      const s0 = G.player.score;
+      for (let i = 0; i < 5; i++) hit(G, 'spinner', { speed: 2800 });
+      t.equal(G.f.fifth, 20, 'remainder 20 spins preserved after 320 - 300');
+      t.equal(G.f.ebLit, false, 'never lights a 3rd extra ball past EB_CAP');
+      t.equal(G.player.score - s0, 200 * 100 + FIFTH_BONUS, 'pays spinner score + 50,000 FIFTH SEASON BONUS');
+      t.expect(G.cues.some((c) => c.k === 'dmd' && c.text === 'FIFTH SEASON BONUS' && c.sub === '50,000'), 'DMD announces FIFTH SEASON BONUS 50,000');
+
+      // 2. Active 143 F Boil doubles FIFTH SEASON BONUS to 100,000 on the next 300-spin cycle
+      G.f.springTemp = 143; G.f.boilUntil = G.t + 30;
+      G.cues.length = 0;
+      const sBoil = G.player.score;
+      for (let i = 0; i < 7; i++) hit(G, 'spinner', { speed: 2800 });   // 20 + 280 = 300
+      t.equal(G.f.fifth, 0, 'second 300-spin cycle wraps cleanly to 0');
+      t.equal(G.player.score - sBoil, 280 * 100 + FIFTH_BONUS * 2, 'Boil doubles FIFTH SEASON BONUS to 100,000');
+      t.expect(G.cues.some((c) => c.k === 'dmd' && c.text === 'FIFTH SEASON BONUS' && c.sub === '100,000'), 'DMD announces 100,000 during Boil');
+
+      // 3. S-P-A completion at 5x awards 25,000 + +10 F spring heat (part already landed in 2f3b90a)
+      const S = inPlay(202);
+      S.player.bonusX = 5; S.f.spa = [1, 1, 0]; S.f.springTemp = 110; S.cues.length = 0;
+      const sSpa = S.player.score;
+      hit(S, 'laneA', { t: 'roll' });
+      t.equal(S.player.score - sSpa, 1000 + 25000, '5x S-P-A completion pays 25,000 overflow (+1,000 rollover)');
+      t.equal(S.f.springTemp, 110 + HEAT.spa + HEAT.spaOverflow, '5x S-P-A completion adds +2 F rollover + +10 F overflow');
+    },
+  },
+  {
+    name: 'W1-S4-06 lockHole() dispatches kind === "lock" into modeEvent() with a high-skill center-shot bonus in every mode (Derby double advance, Raid instant lead + Phase 2 boost, Soak/Tower/Tub/Coaster)',
+    node: true,
+    async run(t) {
+      // 1. Derby Day: double race advance (+36% vs normal +18%) and 45,000 score
+      const D = inPlay(301); D.f.locksLit = 0;
+      api.startMode(D, MODE.derby); run(D, 2.4); D.cues.length = 0;
+      const sD = D.player.score;
+      sink(D, 'lock');
+      t.equal([D.mode.progress, D.mode.data.horses[0]], [36, 36], 'Derby lock shot grants double race advance (+36%)');
+      t.equal(D.player.score - sD, 45000 + 2500, 'Derby lock shot pays 45,000 mode bonus (+2,500 saucer)');
+      t.expect(D.cues.some((c) => c.k === 'dmd' && c.text === 'DERBY SURGE'), 'DMD announces DERBY SURGE');
+
+      // 2. Raid! 1967 Phase 1: instant lead removes a lit target and advances progress; 3rd lead enters Phase 2 with >= 12 s clock; Phase 2 lock boosts hurry-up value & clock (<= 58 s)
+      const R = inPlay(302); R.f.locksLit = 0;
+      api.startMode(R, MODE.raid); run(R, 2.4); R.cues.length = 0;
+      const lit0 = R.mode.lit.length;
+      const sR = R.player.score;
+      sink(R, 'lock');
+      t.equal([R.mode.progress, R.mode.lit.length], [1, lit0 - 1], 'Raid Phase 1 lock spots an instant lead');
+      t.equal(R.player.score - sR, 30000 + 2500, 'Raid Phase 1 lock pays 30,000 (+2,500 saucer)');
+      t.expect(R.cues.some((c) => c.k === 'dmd' && c.text === 'ARLINGTON LEAD'), 'DMD announces ARLINGTON LEAD');
+      sink(R, 'lock'); sink(R, 'lock');
+      t.equal(R.mode.phase, 2, '3rd Raid lead via lock transitions into Phase 2 Hurry Up');
+      const val0 = R.mode.data.value, end0 = R.mode.end, sR2 = R.player.score;
+      R.cues.length = 0;
+      sink(R, 'lock');
+      t.equal(R.player.score - sR2, 25000 + 2500, 'Raid Phase 2 lock pays direct 25,000 bonus (+2,500 saucer)');
+      t.expect(Math.abs(R.mode.data.value - val0) < 100 && Math.abs(R.mode.end - end0) < 0.02, 'Raid Phase 2 lock keeps hurry-up value and clock intact while saucer-held');
+      t.expect(R.cues.some((c) => c.k === 'dmd' && c.text === 'ARLINGTON BONUS'), 'DMD announces ARLINGTON BONUS');
+
+      // 3. Bathhouse Soak: Arlington Soak spots 1 bath (+25,000)
+      const S = inPlay(303); S.f.locksLit = 0;
+      api.startMode(S, MODE.soak); run(S, 2.4); S.cues.length = 0;
+      const sS = S.player.score;
+      sink(S, 'lock');
+      t.equal([S.mode.progress, S.f.bathsTotal], [1, 1], 'Soak lock spots a bath');
+      t.equal(S.player.score - sS, 25000 + 2500, 'Soak lock pays 25,000 (+2,500 saucer)');
+      t.expect(S.cues.some((c) => c.k === 'dmd' && c.text === 'ARLINGTON SOAK'), 'DMD announces ARLINGTON SOAK');
+
+      // 4. Tower Climb: lock advances a tower level (+50,000 * level)
+      const Tw = inPlay(304); Tw.f.locksLit = 0;
+      api.startMode(Tw, MODE.tower); run(Tw, 2.4); Tw.cues.length = 0;
+      const sTw = Tw.player.score;
+      sink(Tw, 'lock');
+      t.equal(Tw.mode.progress, 1, 'Tower Climb lock advances progress');
+      t.equal(Tw.player.score - sTw, 50000 + 2500, 'Tower Climb lock pays 50,000 (+2,500 saucer)');
+
+      // 5. Tub Race: lock acts as a wild leg regardless of wanted side (+40,000, no WRONG SIDE)
+      const Tb = inPlay(305); Tb.f.locksLit = 0;
+      api.startMode(Tb, MODE.tub); run(Tb, 2.4);
+      Tb.mode.data.want = 'L'; Tb.cues.length = 0;
+      const sTb = Tb.player.score;
+      sink(Tb, 'lock');
+      t.equal(Tb.mode.progress, 1, 'Tub Race lock scores a wild leg even when want === L');
+      t.equal(Tb.player.score - sTb, 40000 + 2500, 'Tub Race lock pays 40,000 (+2,500 saucer)');
+      t.expect(!Tb.cues.some((c) => c.k === 'sound' && c.name === 'wrongSide'), 'Tub Race lock never fires wrongSide');
+
+      // 6. Coaster Hill: lock scores an express lap (+50,000)
+      const C = inPlay(306); C.f.locksLit = 0;
+      api.startMode(C, MODE.coaster); run(C, 2.4); C.cues.length = 0;
+      const sC = C.player.score;
+      sink(C, 'lock');
+      t.equal(C.mode.progress, 1, 'Coaster Hill lock scores an express lap');
+      t.equal(C.player.score - sC, 50000 + 2500, 'Coaster Hill lock pays 50,000 (+2,500 saucer)');
+      t.expect(C.cues.some((c) => c.k === 'dmd' && c.text === 'COASTER EXPRESS 1'), 'DMD announces COASTER EXPRESS 1');
     },
   },
 ];

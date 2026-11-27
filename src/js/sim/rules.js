@@ -139,6 +139,7 @@ export function modeClockPaused(G) {
   return live > 0;
 }
 export const EB_CAP = 2;   // extra balls a game can pay out, from the Fifth Season meter, the Vapors reel and the mode count together (S3-06: there was no limit)
+export const FIFTH_BONUS = 50000;   // W1-S4-06: repeatable Fifth Season overflow reward every 300 spins once EB_CAP is reached (2x during Boil)
 export const LOCK_RAMPS = [1, 1, 1];   // ramps to light Lock 1, 2, 3: each ramp lights a lock, banked up to 3 (W2-B22 retune, ruling 30; W1-S2-01's 1/2/3 left the Arlington at 10% of games, 1/1/1 is 17%)
 // OQ-WF7-W2-01 (owner, option a): lock 1 is lit when a game starts and when an Arlington multiball ends, on top of LOCK_RAMPS (1/1/1 alone left the Arlington at 17% of balance games)
 function lightFirstLock(G) { const f = G.f; if (f.locks === 0 && f.locksLit === 0) f.locksLit = 1; }
@@ -633,12 +634,23 @@ function spinner(G, e) {
   const f = G.f;
   const spins = Math.max(1, Math.min(40, Math.round(e.speed / 70)));
   f.spins += spins;
-  if (!f.ebLit && ebOpen(G)) f.fifth += spins;   // the meter rests while an extra ball waits to be collected, and once the game's limit is reached
+  if (!f.ebLit) f.fifth += spins;   // rests while an extra ball waits to be collected; past EB_CAP fills toward Fifth Season Bonus (W1-S4-06)
   score(G, 100 * spins);
   cue(G, { k: 'spin', n: spins, dir: e.dir });
   sound(G, 'spinner', Math.min(1, spins / 20));
   if (G.mode && G.mode.id === 'coaster') modeEvent(G, 'spin', spins);
-  if (f.fifth >= 300 && !f.ebLit && ebOpen(G)) { f.fifth = 0; if (addEbLit(G)) { dmd(G, 'FIFTH SEASON', 'EXTRA BALL IS LIT', 2000, 3); sound(G, 'lit', 1, null, { n: 1 }); } }
+  if (f.fifth >= 300 && !f.ebLit) {
+    if (ebOpen(G) && addEbLit(G)) {
+      f.fifth = 0;
+      dmd(G, 'FIFTH SEASON', 'EXTRA BALL IS LIT', 2000, 3);
+      sound(G, 'lit', 1, null, { n: 1 });
+    } else {
+      f.fifth -= 300;
+      const v = score(G, FIFTH_BONUS * boilMult(G));
+      dmd(G, 'FIFTH SEASON BONUS', fmt(v), 2000, 3);
+      sound(G, 'lit', 1, null, { n: 1 });
+    }
+  }
 }
 
 function addLockLit(G, fromRamp = false) {
@@ -962,30 +974,40 @@ function modeEvent(G, kind, arg) {
   const m = G.mode;
   if (!m || G.t < m.t0 || m.paused != null) return;
   const M = MODES[m.i], rx = roundRemix(G);
-  if (M.id === 'soak' && kind === 'bh' && m.lit.includes(arg)) {
+  if (M.id === 'soak' && ((kind === 'bh' && m.lit.includes(arg)) || kind === 'lock')) {
+    const isLock = kind === 'lock';
     m.progress++; G.f.bathsTotal++;
-    score(G, modeWorth(G, 15000, true)); boilSustain(G, rx);
-    dmd(G, 'BATH ' + m.progress + ' OF ' + m.need, BATHHOUSES[arg].toUpperCase(), 1000, 2); modeHit(G, m.progress);
-    if (rx && rx.soakReverse) m.data.dir = -(m.data.dir || 1);
-    const dir = m.data.dir || 1, max = 8 - SOAK.lit;
-    m.data.at = dir > 0 ? (arg + 1 > max ? 0 : arg + 1) : (arg - SOAK.lit < 0 ? max : arg - SOAK.lit);
-    m.lit = soakPair(m.data.at); m.data.nextMove = G.t + (m.data.dwell || SOAK.dwell);
-  } else if (M.id === 'derby' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve')) {
-    const step = rx && rx.derbyBoilBoost && isBoiling(G) ? rx.derbyBoilBoost : 18;
+    const v = score(G, modeWorth(G, isLock ? 25000 : 15000, true)); boilSustain(G, rx);
+    dmd(G, isLock ? 'ARLINGTON SOAK' : 'BATH ' + m.progress + ' OF ' + m.need, isLock ? 'BATH ' + m.progress + ' OF ' + m.need + ' · ' + fmt(v) : BATHHOUSES[arg].toUpperCase(), 1000, 2); modeHit(G, m.progress);
+    if (!isLock) {
+      if (rx && rx.soakReverse) m.data.dir = -(m.data.dir || 1);
+      const dir = m.data.dir || 1, max = 8 - SOAK.lit;
+      m.data.at = dir > 0 ? (arg + 1 > max ? 0 : arg + 1) : (arg - SOAK.lit < 0 ? max : arg - SOAK.lit);
+      m.lit = soakPair(m.data.at); m.data.nextMove = G.t + (m.data.dwell || SOAK.dwell);
+    }
+  } else if (M.id === 'derby' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve' || kind === 'lock')) {
+    const isLock = kind === 'lock';
+    const baseStep = rx && rx.derbyBoilBoost && isBoiling(G) ? rx.derbyBoilBoost : 18;
+    const step = isLock ? baseStep * 2 : baseStep;   // W1-S4-06: Arlington center shot awards double race advance
     m.data.horses[0] = Math.min(100, m.data.horses[0] + step); m.progress = m.data.horses[0];
-    score(G, modeWorth(G, 25000, true)); boilSustain(G, rx); modeHit(G, Math.round(m.progress / 12.5));
-    dmd(G, 'DERBY DAY', 'YOU ' + placeOf(m) + ' · ' + Math.round(m.progress) + '%', 900, 2, { kind: 'derby', horses: [...m.data.horses] });
+    score(G, modeWorth(G, isLock ? 45000 : 25000, true)); boilSustain(G, rx); modeHit(G, Math.round(m.progress / 12.5));
+    dmd(G, isLock ? 'DERBY SURGE' : 'DERBY DAY', 'YOU ' + placeOf(m) + ' · ' + Math.round(m.progress) + '%', 900, 2, { kind: 'derby', horses: [...m.data.horses] });
   } else if (M.id === 'raid') {
-    if (m.phase === 1 && kind === 'bh' && m.lit.includes(arg)) {
-      m.lit = m.lit.filter((q) => q !== arg); m.progress++;
-      score(G, modeWorth(G, 20000, true)); boilSustain(G, rx); modeHit(G, m.progress);
+    if (m.phase === 1 && ((kind === 'bh' && m.lit.includes(arg)) || (kind === 'lock' && m.lit.length > 0))) {
+      const isLock = kind === 'lock';
+      const target = isLock ? m.lit[0] : arg;
+      m.lit = m.lit.filter((q) => q !== target); m.progress++;
+      score(G, modeWorth(G, isLock ? 30000 : 20000, true)); boilSustain(G, rx); modeHit(G, m.progress);
       if (m.data.shiftEvery) m.data.nextShift = G.t + m.data.shiftEvery;
-      dmd(G, 'CLUB LEAD FOUND', m.progress + ' OF ' + m.need, 1000, 2);
+      dmd(G, isLock ? 'ARLINGTON LEAD' : 'CLUB LEAD FOUND', m.progress + ' OF ' + m.need, 1000, 2);
       if (m.progress >= m.need) {
         m.phase = 2; m.data.value = worth(G, 200000); m.data.nextTick = G.t + 1.5;
         m.end = Math.max(m.end, G.t + RAID_HURRY_SECS);   // W1-P-N03: a third target made late still leaves time to reach the Vapors
         dmd(G, 'HURRY UP', 'SHOOT THE VAPORS', 1600, 3); sound(G, 'hurry');
       }
+    } else if (m.phase === 2 && kind === 'lock') {
+      const v = score(G, modeWorth(G, 25000, true)); boilSustain(G, rx); modeHit(G, m.need);
+      dmd(G, 'ARLINGTON BONUS', fmt(v), 1000, 2);
     } else if (m.phase === 2 && kind === 'vapors') {
       const base = Math.round(m.data.value / 1000) * 1000;
       const v = score(G, Math.round(base * stackMult(G) * boilMult(G)));
@@ -995,28 +1017,37 @@ function modeEvent(G, kind, arg) {
       after(G, 2.4, () => dmd(G, 'AFTER THE RAID', slots, 1800, 1));
       endMode(G, true);
     }
-  } else if (M.id === 'tower' && kind === 'rampMade') {
+  } else if (M.id === 'tower' && (kind === 'rampMade' || kind === 'lock')) {
+    const isLock = kind === 'lock';
     m.progress++;
     if (rx && rx.towerHeat) addSpringHeat(G, rx.towerHeat);   // W1-S4-04 Round 3+: Hot Tower ramps warm the springs
-    const v = score(G, modeWorth(G, 40000 * m.progress, true)); boilSustain(G, rx);
-    dmd(G, ['WOOLMAN TOWER', 'RIX TOWER', 'MOUNTAIN TOWER'][Math.min(2, m.progress - 1)], fmt(v), 1500, 2, 'tower'); sound(G, 'towerUp');
+    const v = score(G, modeWorth(G, (isLock ? 50000 : 40000) * m.progress, true)); boilSustain(G, rx);
+    dmd(G, ['WOOLMAN TOWER', 'RIX TOWER', 'MOUNTAIN TOWER'][Math.min(2, m.progress - 1)], (isLock ? 'LOCK · ' : '') + fmt(v), 1500, 2, 'tower'); sound(G, 'towerUp');
     if (m.progress >= m.need) { score(G, modeWorth(G, 100000, false)); dmd(G, 'TOP OF THE TOWER', fact('tower'), 2200, 3); endMode(G, true); }
-  } else if (M.id === 'tub' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve')) {
-    const side = MAJOR[kind];
-    if (!m.data.want || side === m.data.want) {
-      m.progress++; m.data.want = side === 'L' ? 'R' : 'L';
+  } else if (M.id === 'tub' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve' || kind === 'lock')) {
+    if (kind === 'lock') {
+      m.progress++;
       const extra = rx && rx.tubBoilBonus && isBoiling(G) ? 1 + rx.tubBoilBonus : 1;
-      score(G, Math.round(modeWorth(G, 30000, true) * extra)); boilSustain(G, rx); modeHit(G, m.progress);
-      dmd(G, 'TUB RACE LEG ' + m.progress, 'NOW SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 1000, 2);
+      score(G, Math.round(modeWorth(G, 40000, true) * extra)); boilSustain(G, rx); modeHit(G, m.progress);
+      dmd(G, 'TUB RACE LEG ' + m.progress, 'ARLINGTON WILD SHOT', 1000, 2);
       if (m.progress >= m.need) { dmd(G, 'TUB RACE WON', fact('tubs'), 2200, 3); endMode(G, true); }
-    } else { dmd(G, 'WRONG SIDE', 'SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 700, 1); sound(G, 'wrongSide'); }
-  } else if (M.id === 'coaster' && (kind === 'orbitTop' || kind === 'spin' || kind === 'rampMade')) {
+    } else {
+      const side = MAJOR[kind];
+      if (!m.data.want || side === m.data.want) {
+        m.progress++; m.data.want = side === 'L' ? 'R' : 'L';
+        const extra = rx && rx.tubBoilBonus && isBoiling(G) ? 1 + rx.tubBoilBonus : 1;
+        score(G, Math.round(modeWorth(G, 30000, true) * extra)); boilSustain(G, rx); modeHit(G, m.progress);
+        dmd(G, 'TUB RACE LEG ' + m.progress, 'NOW SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 1000, 2);
+        if (m.progress >= m.need) { dmd(G, 'TUB RACE WON', fact('tubs'), 2200, 3); endMode(G, true); }
+      } else { dmd(G, 'WRONG SIDE', 'SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 700, 1); sound(G, 'wrongSide'); }
+    }
+  } else if (M.id === 'coaster' && (kind === 'orbitTop' || kind === 'spin' || kind === 'rampMade' || kind === 'lock')) {
     if (kind === 'spin') { m.data.spins += arg; if (m.data.spins < 25) return; m.data.spins = 0; }
-    const drop = kind === 'rampMade';
-    const gain = drop && rx && rx.coasterBoilDouble && isBoiling(G) ? 2 : 1;
+    const drop = kind === 'rampMade', isLock = kind === 'lock';
+    const gain = (drop || isLock) && rx && rx.coasterBoilDouble && isBoiling(G) ? 2 : 1;
     m.progress = Math.min(m.need, m.progress + gain);
-    score(G, modeWorth(G, drop ? 45000 : 35000, true)); boilSustain(G, rx); modeHit(G, m.progress);
-    dmd(G, (drop ? 'COASTER DROP ' : 'COASTER LAP ') + m.progress, (gain > 1 ? '2X BOIL · ' : drop ? 'BONUS · ' : '') + 'OF ' + m.need, 900, 2);
+    score(G, modeWorth(G, isLock ? 50000 : drop ? 45000 : 35000, true)); boilSustain(G, rx); modeHit(G, m.progress);
+    dmd(G, (isLock ? 'COASTER EXPRESS ' : drop ? 'COASTER DROP ' : 'COASTER LAP ') + m.progress, (gain > 1 ? '2X BOIL · ' : isLock ? 'LOCK · ' : drop ? 'BONUS · ' : '') + 'OF ' + m.need, 900, 2);
     if (m.progress >= m.need) { dmd(G, 'COASTER HILL DONE', fact('coaster'), 2200, 3); endMode(G, true); }
   }
   if (M.id === 'soak' && m.progress >= m.need) { score(G, modeWorth(G, 50000, false)); dmd(G, 'A FULL COURSE', fact('baths21'), 2200, 3); endMode(G, true); }

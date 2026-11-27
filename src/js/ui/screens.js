@@ -503,7 +503,7 @@ export function createScreens(root, app) {
                 <li><b>Bathhouse Row:</b> hit all eight, ${BATHHOUSES.join(', ')}, to light <b>Grand Soak</b> multiball (a second Row while lit boosts it to 1.5×).</li>
                 <li><b>Mountain Tower ramp:</b> each ramp lights a lock and every 3 raise the tower.</li>
                 <li><b>The Arlington:</b> lock 3 balls for <b>Arlington Multiball</b>. Jackpots on the ramp grow with Tower level, and stacking a mode with multiball adds 50% to mode steps. Dropping to one ball in Arlington or Grand Soak gives 10 seconds to shoot the Arlington or the Vapors to restart it once.</li>
-                <li><b>Central Avenue orbit:</b> the spinner fills the Fifth Season meter for an extra ball.</li>
+                <li><b>Central Avenue orbit:</b> the spinner fills the Fifth Season meter for an extra ball (or a 50,000 bonus every 300 spins past the cap).</li>
                 <li><b>Kickbacks:</b> a ball that rolls down an outlane after the ball save has run out is sent back to the shooter lane, once a side each ball on Standard. Table difficulty in Settings changes how many.</li>
                 <li><b>The Vapors</b> scoop starts modes, collects what's lit, or pays a mystery award once lit (Reserve Street, S·P·A, or a 3-way+ combo).</li>
               </ul>
@@ -524,7 +524,7 @@ export function createScreens(root, app) {
               <ul id="help-scoring">
                 <li><b>Combo:</b> a second big shot (ramp, orbit or Reserve Street, or cashing into the Vapors or Arlington Lock) within 3 seconds pays 20,000 times the chain plus 10,000 for switching sides, up to ${fmt(20000 * COMBO_MAX)} (2× during Boil; 3-way+ heats the springs and lights Mystery).</li>
                 <li><b>Modes:</b> every step pays 15,000 or more, and most pay 50,000 to 200,000 more for finishing.</li>
-                <li><b>Extra ball:</b> 300 spins fill the Fifth Season meter. At most ${EB_CAP === 2 ? 'two' : EB_CAP} extra balls a game.</li>
+                <li><b>Extra ball:</b> 300 spins fill the Fifth Season meter. At most ${EB_CAP === 2 ? 'two' : EB_CAP} extra balls a game (every 300 spins after pays a 50,000 Fifth Season bonus).</li>
                 <li><b>Bonus</b> at the end of each ball: 2,000 a bathhouse, 10,000 a tower level, ${fmt(LADDER.bonusWon)} a mode won (${fmt(LADDER.bonusPlayed)} if only played) and 10 a spin, times the S·P·A multiplier.</li>
                 <li><b>Match:</b> a score that ends in the match number is a match, stamped in your records.</li>
                 <li><b>Beat the table:</b> the display shows the next high score to pass.</li>

@@ -375,7 +375,8 @@ export const tests = [
     async run(t) {
       const G = fresh(4); G.player.eb = 2;
       for (let i = 0; i < 20; i++) hit(G, 'spinner');
-      t.expect(!G.f.ebLit && G.f.fifth === 0, 'at the limit the meter neither fills nor lights: lit ' + G.f.ebLit + ', meter ' + G.f.fifth);
+      // W1-S4-06: past EB_CAP the Fifth Season meter never lights a 3rd extra ball, and converts each 300 spins into a 50,000 FIFTH SEASON BONUS
+      t.expect(!G.f.ebLit && G.cues.some((c) => c.k === 'dmd' && c.text === 'FIFTH SEASON BONUS'), 'at the limit the meter never lights another extra ball and pays FIFTH SEASON BONUS every 300 spins: lit ' + G.f.ebLit + ', meter ' + G.f.fifth);
       const picks = new Set();
       for (let i = 0; i < 400; i++) picks.add(mystery(G));
       t.expect(!picks.has('eb') && picks.size >= 5, 'the Vapors reel never draws the extra ball: ' + [...picks].join(','));
