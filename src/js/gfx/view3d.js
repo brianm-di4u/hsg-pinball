@@ -83,14 +83,14 @@ export const TOY_FINISH = {
   glass_lit: { emissive: '#ffc46a', emissiveIntensity: 0.9, glow: 1 },
   neon_turquoise: { emissive: 'own', emissiveIntensity: 2.2, glow: 1 },
   neon_coral: { emissive: 'own', emissiveIntensity: 2.2, glow: 1 },
-  bumper_body: { emissive: '#3fe0c5', emissiveIntensity: 0.35, color: '#1f7f78', opacity: 0.72, roughness: 0.15 },   // translucent spring-water teal, lit from inside
-  bumper_cap: { map: 'cap', envMapIntensity: 0.3, color: '#ffffff', roughness: 0.6 },
-  bumper_base: { envMapIntensity: 0.2, roughness: 0.45 },
+  bumper_body: { emissive: '#3fe0c5', emissiveIntensity: 0.35 },   // toys.py's translucent spring-water teal, lit from inside
+  bumper_cap: { map: 'cap', envMapIntensity: 0.3 },
+  bumper_base: { envMapIntensity: 0.2 },
   sign_panel: { map: 'sign', emissiveMap: 'sign', emissive: '#ffffff', emissiveIntensity: 0.85, glow: 1, color: '#ffffff' },
   spinner_plate: { map: 'spinner', envMapIntensity: 0.2, color: '#f0ece2', metalness: 0, roughness: 0.75 },
   flipper_body: { map: 'flipper', color: '#ffffff', roughness: 0.36 },
   chrome: { envMapIntensity: 0.45 },   // toys.py's chrome is metal 1 (glTF's default), roughness 0.12
-  'bumper chrome': { envMapIntensity: 0.2, roughness: 0.45 },
+  'bumper chrome': { envMapIntensity: 0.2 },   // toys.py's OWN_FINISH: brushed, roughness 0.45
   'spinner chrome': { envMapIntensity: 0.2, roughness: 0.5 },
 };
 // A ball's contact shadow (W3-S2-01, W2-S1-11): on the floor a tight dark centered contact collar (`field`, `size` * BALL_R, `offset` mm) so the

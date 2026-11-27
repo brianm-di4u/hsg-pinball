@@ -77,11 +77,22 @@ M = {  # name: (hex, metallic, roughness, coat, emission, alpha)
     'vapors_stone': ('#D9CBB0', 0, 0.8), 'vapors_stone_dark': ('#B5A385', 0, 0.82), 'hedge': ('#3F5E34', 0, 0.9), 'terrazzo': ('#D8D0C2', 0, 0.4), 'canopy_white': ('#F4F2EC', 0, 0.45), 'sign_body': ('#24434F', 0.2, 0.45),
     'sign_panel': ('#F2EEE4', 0, 0.4), 'starburst_gold': ('#D9B44A', 1, 0.3),
     'neon_turquoise': ('#40E0D0', 0, 0.3, 0, 1.0), 'neon_coral': ('#FF6F61', 0, 0.3, 0, 1.0),
-    'bumper_base': ('#141414', 0, 0.4), 'chrome': ('#E6E8EA', 1, 0.12),
-    'bumper_body': ('#F4EEDC', 0, 0.25, 0, 0, 0.8), 'bumper_cap': ('#F3EFE6', 0, 0.35, 0.4),
+    # W3-S3-16: the toys' finish as the game draws it (view3d.js set these at runtime before): the bumper's spring-water teal body (the
+    # cold colour of its thermal(), which colours it in play), its white cap under the cap's picture, its base's sheen
+    'bumper_base': ('#141414', 0, 0.45), 'chrome': ('#E6E8EA', 1, 0.12),
+    'bumper_body': ('#1F7F78', 0, 0.15, 0, 0, 0.72), 'bumper_cap': ('#FFFFFF', 0, 0.6, 0.4),
     'flipper_body': ('#F5F3EE', 0, 0.3, 0.5), 'flipper_rubber': ('#C8202A', 0, 0.65),
     'spinner_plate': ('#E9E6DF', 0.3, 0.35), 'beacon': ('#D9A640', 0, 0.35),
 }
+# W3-S3-16: a toy's own finish of a material it shares with other toys (one datablock a name, so it is set as each toy is exported):
+# {toy: {material: roughness}}. The bumpers' chrome skirt is brushed, so it does not mirror the bright playfield beside the cap.
+OWN_FINISH = {'bumper': {'chrome': 0.45}}
+def own_finish(name):
+    for mn in {k for d in OWN_FINISH.values() for k in d}:
+        if mn in _mats:
+            b = next(n for n in _mats[mn].node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+            b.inputs['Roughness'].default_value = OWN_FINISH.get(name, {}).get(mn, M[mn][2])
+
 def mt(name):
     p = list(M[name]) + [None, 0, 0.5, 0, 0, 1.0][len(M[name]):]
     return mat(name, p[0], p[1], p[2], p[3], p[4], p[5])
@@ -1029,6 +1040,7 @@ def build():
         tris = 0
         for o in objs: o.data.calc_loop_triangles(); tris += len(o.data.loop_triangles)
         print('built %-14s %5d tris' % (name, tris))
+        own_finish(name)
         export(name, objs)
 
 # ---------- verification: read every GLB back ----------

@@ -35,6 +35,10 @@ const DRAWN = {
 // What toys.py now writes into each GLB for those parts (glTF: base colour in linear light with its alpha, metallic (1 when left out), roughness).
 // A model is listed here by the commit that re-exported it.
 const AUTHORED = {
+  'bumper bumper_body': { color: '1f7f78', opacity: 0.72, roughness: 0.15, metalness: 0 },
+  'bumper bumper_cap': { color: 'ffffff', roughness: 0.6, metalness: 0 },
+  'bumper bumper_base': { color: '141414', roughness: 0.45, metalness: 0 },
+  'bumper chrome': { color: 'e6e8ea', roughness: 0.45, metalness: 1 },
 };
 const FACTORS = ['color', 'opacity', 'transparent', 'roughness', 'metalness'];   // a GLB carries these: TOY_FINISH may not set them for an authored part
 
