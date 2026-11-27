@@ -159,4 +159,141 @@ export const tests = [
       t.expect(visRes.scheduled.some((ms) => ms >= 5000 && ms <= 6500), 'confirmOn reschedules remaining timeout when tab returns: ' + JSON.stringify(visRes.scheduled));
     },
   },
+  // ---------------------------------------------------------------------------------------------- W5-S4-02
+  {
+    name: 'W5-S4-02 Bathhouse Brass-Detent motion tokens, <50 ms :active tactile press depression & transitions across controls, interruptible 180 ms modal transitions (instant under reduced motion), armed confirmOn pulse + depleting bar, and in-place DOM updates in scores() and entry()',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t);
+      await t.game('applySettings', { tipsSeen: true, motion: 'full' });
+      await t.game('scene', 'title');
+      await t.waitFrames(2);
+
+      // 1. Shared motion tokens on :root + active/hover/transition rules in stylesheet
+      const cssCheck = await t.page.evaluate(() => {
+        const rs = getComputedStyle(document.documentElement);
+        const tokens = {
+          durPress: rs.getPropertyValue('--dur-press').trim(),
+          durUi: rs.getPropertyValue('--dur-ui').trim(),
+          durModal: rs.getPropertyValue('--dur-modal').trim(),
+          easeSnap: rs.getPropertyValue('--ease-snap').trim(),
+          easeSettle: rs.getPropertyValue('--ease-settle').trim(),
+        };
+        const rules = [];
+        for (const sheet of document.styleSheets) {
+          try {
+            for (const r of sheet.cssRules) rules.push(r.cssText);
+          } catch { /* ignore */ }
+        }
+        const joined = rules.join('\n');
+        const btnCs = getComputedStyle(document.getElementById('b-play'));
+        const mgCs = getComputedStyle(document.querySelector('#modegrid li'));
+        const launchCs = getComputedStyle(document.getElementById('b-launch'));
+        const scrCs = getComputedStyle(document.querySelector('.screen'));
+        const scrsCs = getComputedStyle(document.getElementById('screens'));
+        return {
+          tokens,
+          hasBtnActive: /\.btn:active[^{]*\{[^}]*translateY\(1px\)[^}]*scale\(0\.985\)/.test(joined),
+          hasSelectActive: /select:active[^{]*\{[^}]*translateY\(1px\)[^}]*scale\(0\.985\)/.test(joined),
+          hasThumbActive: /slider-thumb[^{]*\{[^}]*transition/.test(joined) && /:active::-webkit-slider-thumb/.test(joined),
+          hasLaunchActive: /\.btn\.launch\.ready:active/.test(joined),
+          btnTrans: btnCs.transitionProperty,
+          mgTrans: mgCs.transitionProperty,
+          launchTrans: launchCs.transitionProperty,
+          screenAnim: [scrCs.animationName, scrCs.animationDuration],
+          screensAnim: [scrsCs.animationName, scrsCs.animationDuration],
+        };
+      });
+      t.equal(cssCheck.tokens, {
+        durPress: '70ms',
+        durUi: '140ms',
+        durModal: '180ms',
+        easeSnap: 'cubic-bezier(0.2, 0.9, 0.3, 1)',
+        easeSettle: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      }, 'shared Bathhouse Brass-Detent motion tokens defined on :root');
+      t.equal([cssCheck.hasBtnActive, cssCheck.hasSelectActive, cssCheck.hasThumbActive, cssCheck.hasLaunchActive], [true, true, true, true], ':active press depression and thumb/launch transitions present');
+      t.expect(/transform/.test(cssCheck.btnTrans) && /border-color/.test(cssCheck.btnTrans), '.btn has transform & border-color transitions: ' + cssCheck.btnTrans);
+      t.expect(/border-color/.test(cssCheck.mgTrans) && /transform/.test(cssCheck.mgTrans), '.mode-grid li has state transitions: ' + cssCheck.mgTrans);
+      t.expect(/transform/.test(cssCheck.launchTrans), '#b-launch has transform transition: ' + cssCheck.launchTrans);
+      t.equal(cssCheck.screenAnim, ['screen-in', '0.18s'], '.screen runs 180 ms scale/fade modal entrance');
+      t.equal(cssCheck.screensAnim, ['screens-in', '0.18s'], '.screens runs 180 ms backdrop fade entrance');
+
+      // Verify < 50 ms live :active depression on pointerdown
+      const playBox = await t.page.locator('#b-play').boundingBox();
+      await t.page.mouse.move(playBox.x + playBox.width / 2, playBox.y + playBox.height / 2);
+      await t.page.mouse.down();
+      const activeStyle = await t.page.evaluate(() => {
+        const b = document.getElementById('b-play'), cs = getComputedStyle(b);
+        return { matchesActive: b.matches(':active'), dur: cs.transitionDuration, shadow: cs.boxShadow };
+      });
+      await t.page.mouse.up();
+      t.equal(activeStyle.matchesActive, true, 'pointerdown puts #b-play into :active');
+      t.expect(parseFloat(activeStyle.dur) <= 0.05 && parseFloat(activeStyle.dur) > 0, ':active depression duration is < 50 ms (' + activeStyle.dur + ')');
+      t.expect(/inset/.test(activeStyle.shadow), ':active applies inset highlight shadow: ' + activeStyle.shadow);
+
+      // 2. Reduced motion disables modal & armed animations instantaneously
+      await t.game('applySettings', { motion: 'reduced' });
+      await t.game('scene', 'settings');
+      const redModal = await t.page.evaluate(() => {
+        const sc = getComputedStyle(document.querySelector('.screen')), wr = getComputedStyle(document.getElementById('screens'));
+        const sel = getComputedStyle(document.getElementById('s-sound'));
+        return { scAnim: sc.animationName, wrAnim: wr.animationName, selTrans: sel.transitionDuration };
+      });
+      t.equal(redModal, { scAnim: 'none', wrAnim: 'none', selTrans: '0s' }, 'body.reduced renders instant modals and disables control transitions');
+      await t.game('applySettings', { motion: 'full' });
+
+      // 3. confirmOn() .armed pulse + depleting countdown bar on Pause Quit button
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('scene', 'pause');
+      await t.waitFrames(2);
+      await t.page.click('#b-quit');
+      const armedCheck = await t.page.evaluate(() => {
+        const b = document.getElementById('b-quit');
+        const cs = getComputedStyle(b), af = getComputedStyle(b, '::after');
+        return {
+          armed: b.classList.contains('armed'),
+          confirmMs: b.style.getPropertyValue('--confirm-ms').trim(),
+          btnAnim: cs.animationName,
+          barAnim: af.animationName,
+          barDur: af.animationDuration,
+          barH: parseFloat(af.height),
+        };
+      });
+      t.equal([armedCheck.armed, armedCheck.confirmMs, armedCheck.btnAnim, armedCheck.barAnim, armedCheck.barDur], [true, '6500ms', 'armed-pulse', 'armed-drain', '6.5s'], 'confirmOn arms with pulse + depleting countdown bar');
+      t.expect(armedCheck.barH >= 2, 'depleting bar has visible height: ' + armedCheck.barH);
+      await shot(t, 'w5-s4-02-pause-armed');
+      await t.checkLayout();
+
+      // 4. In-place DOM updates in screens.scores() (no modal section rebuild on 3/5-ball or difficulty toggle)
+      await t.game('scene', 'scores');
+      await t.waitFrames(2);
+      await t.page.evaluate(() => { window.__scoresSec = document.querySelector('#screens .screen'); window.__scoresTable = document.querySelector('.scores'); });
+      await t.page.click('[data-balls="5"]');
+      await t.page.click('[data-diff="expert"]');
+      const scoresInPlace = await t.page.evaluate(() => ({
+        sameSec: document.querySelector('#screens .screen') === window.__scoresSec,
+        sameTable: document.querySelector('.scores') === window.__scoresTable,
+        active5: document.querySelector('[data-balls="5"]').getAttribute('aria-pressed'),
+        activeExp: document.querySelector('[data-diff="expert"]').getAttribute('aria-pressed'),
+      }));
+      t.equal(scoresInPlace, { sameSec: true, sameTable: true, active5: 'true', activeExp: 'true' }, 'screens.scores() patches tbody & tab states in place without rebuilding modal DOM');
+
+      // 5. In-place DOM updates in screens.entry() (no modal section rebuild on ▲/▼ arrow steps)
+      await t.game('newGame', { balls: 3, seed: 7 });
+      await t.game('pause');
+      await t.game('setState', { player: { ball: 3, score: 9999990 }, ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'entry', null, { timeout: 8000 });
+      await t.page.evaluate(() => { window.__entrySec2 = document.querySelector('#screens .screen'); window.__entrySpans2 = [...document.querySelectorAll('.initials .ini span')]; });
+      await t.page.click('[data-up="0"]');
+      const entryInPlace = await t.page.evaluate(() => ({
+        sameSec: document.querySelector('#screens .screen') === window.__entrySec2,
+        sameSpans: [...document.querySelectorAll('.initials .ini span')].every((s, i) => s === window.__entrySpans2[i]),
+        letters: [...document.querySelectorAll('.initials .ini span')].map((s) => s.textContent).join(''),
+      }));
+      t.equal(entryInPlace, { sameSec: true, sameSpans: true, letters: 'BAA' }, 'screens.entry() patches letter spans in place without rebuilding modal DOM');
+      await shot(t, 'w5-s4-02-entry');
+    },
+  },
 ];

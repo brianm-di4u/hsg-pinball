@@ -154,7 +154,8 @@ export function createScreens(root, app) {
       if (!armed) return;
       clearTimeout(timer); timer = 0; armed = false; armedEnd = 0; remaining = 0;
       n.textContent = label;
-      n.classList.remove('armed');
+      n.classList.remove('armed', 'armed-paused');
+      n.style.removeProperty('--confirm-ms');
       if (say && app.announce) app.announce('Cancelled', 'flush');
     };
     const onEsc = (e) => {
@@ -164,6 +165,7 @@ export function createScreens(root, app) {
     };
     const onVis = () => {
       if (!armed) return;
+      n.classList.toggle('armed-paused', document.hidden);
       if (document.hidden) {
         if (timer) { remaining = Math.max(50, armedEnd - performance.now()); clearTimeout(timer); timer = 0; }
       } else if (!timer && remaining > 0) {
@@ -180,6 +182,7 @@ export function createScreens(root, app) {
       if (armed) { disarm(false); fn(); return; }
       armed = true;
       n.textContent = prompt;
+      n.style.setProperty('--confirm-ms', CONFIRM_MS + 'ms');
       n.classList.add('armed');
       if (app.announce) app.announce(prompt, 'flush');
       remaining = CONFIRM_MS;
