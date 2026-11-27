@@ -1240,9 +1240,33 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       camera.position.set(look.x + Math.sin(yaw) * Math.sin(pitch) * d, look.y + Math.cos(pitch) * d, look.z + Math.cos(yaw) * Math.sin(pitch) * d);
       camera.lookAt(look); camera.userData.base = camera.position.clone(); placePullScale();
     },
+    resetVisual() {
+      spinVel = 0; spinAngle = 0;
+      if (spinPlate) spinPlate.rotation.x = 0;
+      moodState.key = 'none'; moodState.t0 = 0;
+      moodState.fromC.set('#9fb4ff'); moodState.fromK = 1.35; moodState.fromH = tierName === 'low' ? 0.85 : 0.42; moodState.settled = true;
+      hemi.color.set('#9fb4ff'); key.intensity = 1.35; hemi.intensity = tierName === 'low' ? 0.85 : 0.42; scene.environmentIntensity = 0.32;
+      artState.id = ''; artState.t0 = 0; artState.level = MODE_ART.steady;
+      for (const e of Object.values(artPlanes)) { e.a = 0; e.plane.visible = false; e.plane.material.opacity = 0; }
+      artRing.visible = false; artRing.material.opacity = 0;
+      nameSprite.visible = false; nameShown = '';
+      for (const l of flashers) l.intensity = 0;
+      glowSprite.visible = false; glowSprite.material.opacity = 0;
+      if (camera.userData.base) camera.position.copy(camera.userData.base);
+      if (Q.cube) cubeAge = 1e9;
+    },
+    visualInfo() {
+      const b = camera.userData.base;
+      return {
+        spinVel: +spinVel.toFixed(4),
+        spinAngle: +spinAngle.toFixed(4),
+        moodKey: moodState.key,
+        camOffset: b ? [+(camera.position.x - b.x).toFixed(3), +(camera.position.y - b.y).toFixed(3), +(camera.position.z - b.z).toFixed(3)] : [0, 0, 0],
+      };
+    },
     draw(G, alpha, lampOn, interp, o) {
       canvas.style.visibility = 'visible';
-      const t = o.t, dt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t;
+      const t = o.t, dt = Math.min(0.1, Math.max(0, t - lastT)), vdt = dt * (o.timeScale ?? 1); lastT = t;
       // governor (ignore long frames from test stepping; a test opts in with window.__GOVERNOR__ to measure what a player gets)
       if (!window.__TEST__ || window.__GOVERNOR__) {
         const act = gov.push(dt, tierName, view.canStepUp ? view.canStepUp() : true);
@@ -1323,9 +1347,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         if (b.skirt) b.skirt.position.y = -k * BUMPER_SKIRT.drop / 1000;   // only the skirt goes down; the base is bolted to the floor and stays
         if (b.ring) { b.ring.material.opacity = k * 0.75; b.ring.scale.setScalar(1 + (1 - k) * 0.6); }
       });
-      // flashers follow recent big events
-      const big = fx.filter((e) => (e.k === 'flash' || e.k === 'kickback') && t - e.t < 0.2).slice(-3);   // a kickback's solenoid fires a flasher at its outlane (W3-S4-09)
-      const flashAt = (e) => (e.k === 'kickback' ? kickers.find((k) => k.side === e.side) || kickers[0] : e.name && e.name.startsWith('bumper') ? bumpers[+e.name[6] - 1] : e.name && e.name.startsWith('sling') ? { x: e.name === 'slingL' ? 118 : 367, y: 260 } : { x: CX, y: 600 });
+      // flashers follow recent big events (including W4-S2-03 non-blocking climax snap-out beats)
+      const CLIMAX_AT = { boil: { x: 264, y: 880 }, lock: { x: 242, y: 745 }, superJackpot: { x: 138, y: 585 }, wizard: { x: 138, y: 585 }, jackpot: { x: 440, y: 720 }, multiball: { x: 242, y: 745 } };
+      const snapOut = (age, dur) => { const a = Math.max(0, age); if (a >= dur) return 0; const rise = Math.min(0.03, dur * 0.2); return a < rise ? a / rise : Math.pow(1 - (a - rise) / (dur - rise), 1.8); };
+      const big = fx.filter((e) => ((e.k === 'flash' || e.k === 'kickback') && t - e.t < 0.2) || (e.k === 'climax' && t - e.t < 0.26)).slice(-3);   // a kickback's solenoid fires a flasher at its outlane (W3-S4-09)
+      const flashAt = (e) => (e.k === 'climax' ? CLIMAX_AT[e.name] || { x: CX, y: 600 } : e.k === 'kickback' ? kickers.find((k) => k.side === e.side) || kickers[0] : e.name && e.name.startsWith('bumper') ? bumpers[+e.name[6] - 1] : e.name && e.name.startsWith('sling') ? { x: e.name === 'slingL' ? 118 : 367, y: 260 } : { x: CX, y: 600 });
       for (const k of kickers) {   // the kicker's own glow: up at once, out over flashS (held steady, then off, under reduced motion)
         const e = fx.filter((q) => q.k === 'kickback' && q.side === k.side && t - q.t >= 0 && t - q.t < KICKER.flashS).pop();
         k.glow = e ? (o.reduced ? 1 : 1 - (t - e.t) / KICKER.flashS) : 0; k.mat.emissiveIntensity = 2.2 * k.glow;
@@ -1333,20 +1359,20 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       flashers.forEach((l, i) => {
         const e = big[i];
         if (!e || o.reduced) { l.intensity = 0; return; }
-        const k = 1 - (t - e.t) / 0.2, pos = flashAt(e);
-        P(pos.x, pos.y, 70, l.position); l.intensity = 9000 * k;
+        const k = e.k === 'climax' ? snapOut(t - e.t, 0.26) : 1 - (t - e.t) / 0.2, pos = flashAt(e);
+        P(pos.x, pos.y, 70, l.position); l.intensity = (e.k === 'climax' ? 12000 : 9000) * k;
       });
       const ge = big[big.length - 1];
-      if (Q.glow && ge && !o.reduced) { const k = 1 - (t - ge.t) / 0.2, pos = flashAt(ge); P(pos.x, pos.y, 60, glowSprite.position); glowSprite.material.opacity = 0.85 * k; glowSprite.scale.setScalar(150 * (1.1 - 0.3 * k)); glowSprite.visible = true; }
+      if (Q.glow && ge && !o.reduced) { const k = ge.k === 'climax' ? snapOut(t - ge.t, 0.26) : 1 - (t - ge.t) / 0.2, pos = flashAt(ge); P(pos.x, pos.y, 60, glowSprite.position); glowSprite.material.opacity = (ge.k === 'climax' ? 0.95 : 0.85) * k; glowSprite.scale.setScalar((ge.k === 'climax' ? 185 : 150) * (1.1 - 0.3 * k)); glowSprite.visible = true; }
       else glowSprite.visible = false;
       const shimmer = (m) => (o.reduced ? 0 : Math.sin(t * 3 + m.id));   // the lit windows and neon: steady, at their middle level, under reduced motion
       for (const m of glowMats) if (m.name && /glass_lit|neon|sign/.test(m.name)) m.emissiveIntensity = (/neon/.test(m.name) ? 1.5 : /sign/.test(m.name) ? 0.85 : 0.9) * (0.88 + 0.12 * shimmer(m));
       // spinner
       for (const e of fx) if (e.k === 'spin' && !e.used) { e.used = true; spinVel += e.n * 3.5 * (e.dir || 1); }
-      spinVel *= Math.pow(0.25, dt); spinAngle += spinVel * dt;
+      spinVel *= Math.pow(0.25, vdt); spinAngle += spinVel * vdt;
       if (spinPlate) spinPlate.rotation.x = spinAngle;
       // the lane gate: a ball going out holds it open, then it swings shut
-      flap.rotation.x = gateOpen(interp.balls) ? GATE.open : o.reduced || flap.rotation.x < 0.01 ? 0 : flap.rotation.x * Math.exp(-GATE.closeRate * dt);
+      flap.rotation.x = gateOpen(interp.balls) ? GATE.open : o.reduced || flap.rotation.x < 0.01 ? 0 : flap.rotation.x * Math.exp(-GATE.closeRate * vdt);
       // plunger
       const pl = G.w.plunger, ps = plungerSpan(pl);
       P(plX, pl.y - pl.pull - PLUNGER.tip / 2, PLUNGER.z, plungerTip.position);
@@ -1358,7 +1384,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         veil = false;
         const puffs = fx.filter((e) => e.k === 'steam' && t - e.t < 0.05).map((e) => e.i);
         for (let i = 0; i < Q.steam; i++) {
-          sLife[i] += dt * (0.35 + (i % 7) * 0.04);
+          sLife[i] += vdt * (0.35 + (i % 7) * 0.04);
           if (sLife[i] > 1) { sLife[i] = 0; sSrc[i] = (puffs.length && steamRnd() < 0.6) ? puffs[0] : (i * 7 + Math.floor(t * 3)) % steamSources.length; }
           steamAt(i, t);
         }
@@ -1371,7 +1397,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       // the lake: the two layers of light drift past each other (still under reduced motion, hidden on the lowest tier)
       for (const r of ripple) {
         r.mesh.visible = tierName !== 'low';
-        if (r.mesh.visible && !o.reduced) { r.tex.offset.x = (r.tex.offset.x + r.speed[0] * dt) % 1; r.tex.offset.y = (r.tex.offset.y + r.speed[1] * dt) % 1; }
+        if (r.mesh.visible && !o.reduced) { r.tex.offset.x = (r.tex.offset.x + r.speed[0] * vdt) % 1; r.tex.offset.y = (r.tex.offset.y + r.speed[1] * vdt) % 1; }
       }
       // slingshot plastics flash when they kick
       for (const side of ['L', 'R']) {
@@ -1442,6 +1468,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         camera.position.copy(base);
         const kick = fx.filter((e) => e.k === 'flash' && /^bumper/.test(e.name || '') && t - e.t < 0.08).pop();
         if (kick && !o.reduced) { const k = 1 - (t - kick.t) / 0.08; camera.position.y -= 1.2 * k; }
+        const cl = fx.filter((e) => e.k === 'climax' && t - e.t < 0.18).pop();
+        if (cl && !o.reduced) { const k = snapOut(t - cl.t, 0.18); camera.position.y -= 2.4 * k; camera.position.z += 1.6 * k; }
         const sh = fx.filter((e) => (e.k === 'shake' || e.k === 'tilt') && t - e.t < 0.25).pop();
         if (sh && !o.reduced) { const k = 1 - (t - sh.t) / 0.25; camera.position.x += Math.sin(t * 90) * 4 * k * (sh.dir === 'nudgeL' ? -1 : 1); camera.position.z -= 3 * k; }
       }

@@ -190,7 +190,7 @@ const MODE_VOICE = [{ root: 72, wave: 'sine' }, { root: 67, wave: 'square' }, { 
 const LADDER = [0, 2, 4, 7, 9, 12, 14, 16];   // major pentatonic, two octaves, by progress
 const LADDER_RATIO = (n) => 2 ** (LADDER[Math.max(0, Math.min(LADDER.length - 1, n | 0))] / 12);   // the pitch ratio of step n of the pentatonic ladder
 const LIT = [[523, 659, 784], [784, 988, 1319, 1568], [392, 523, 659, 784, 1047]];   // lock, extra ball, wizard
-const BIG = new Set(['jackpot', 'superJackpot', 'skill', 'complete', 'modeWon', 'extraBall', 'multiball', 'wizard', 'boil', 'gameOver', 'start', 'achieve']);
+const BIG = new Set(['jackpot', 'superJackpot', 'skill', 'complete', 'modeWon', 'extraBall', 'multiball', 'wizard', 'boil', 'lock', 'gameOver', 'start', 'achieve']);
 // The attract demo plays the table with the sound of the table (S1-20): the contact cues at DEMO_GAIN of their level, through the same
 // rate limits, and none of the fanfares, which belong to a game the player is playing.
 const DEMO_GAIN = 0.35;
@@ -261,7 +261,7 @@ function synth(name, v, t, o) {
     // a super jackpot (and the Valley collected): the run of ten notes over a long sub drop and a cymbal-like swell, ending on a bell
     case 'superJackpot': thunk(t, 52, 0.4 * CEREMONY); tone(55, t, 1.2, 'sine', 0.26 * CEREMONY, -20, sfxBus, 1); sweep(t + 0.1, 1.4, 700, 6000, 0.12 * CEREMONY, 0.9, sfxBus, 1); for (let k = 0; k < 10; k++) tone(523 * Math.pow(2, (k % 5) / 4), t + k * 0.08, 0.22, 'square', 0.09 * CEREMONY, 0, sfxBus, 1); bell(t + 0.8, 1047, 1, 0.18); break;
     case 'spa': [659, 784, 988].forEach((f, k) => tone(f, t + k * 0.09, 0.2, 'triangle', 0.13, 0, sfxBus, 1)); break;
-    case 'boil': for (let k = 0; k < 12; k++) tone(300 + Math.random() * 600, t + k * 0.05, 0.08, 'sine', 0.07, 200); noise(t, 1.0, 0.07, 1500, 'highpass', 0.7, sfxBus, 1); break;
+    case 'boil': tone(65, t, 0.35, 'sine', 0.16, -22, sfxBus, 1); for (let k = 0; k < 12; k++) tone(300 + Math.random() * 600, t + k * 0.05, 0.08, 'sine', 0.07, 200); noise(t, 1.0, 0.07, 1500, 'highpass', 0.7, sfxBus, 1); break;
     // Bathhouse Row complete: a slow peal of four bells over a low thump
     case 'complete': thunk(t, 100, 0.25 * CEREMONY); [523, 659, 784, 1047].forEach((f, k) => bell(t + k * 0.16, f, 1, 0.2)); break;
     // a mode won: three quick notes and a held chord, da-da-da-DAAH

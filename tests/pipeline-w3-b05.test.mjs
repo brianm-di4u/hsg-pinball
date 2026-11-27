@@ -159,4 +159,107 @@ export const tests = [
       t.equal([sTilt.dmd.text, sTilt.dmd.queue.length], ['TILT', 0], 'TILT immediately replaces active climax with empty queue (no pre-Tilt replay)');
     },
   },
+  // ---------------------------------------------------------------------------------------------- W4-S2-03
+  {
+    name: 'W4-S2-03 ball-save slowmo keeps slowmoDip and smooth 180 ms ease without stretching 0.9 s autoLaunch, slowLeft survives pause, climax beats stay 1.0x with VFX/haptics, and resetVisualState clears session bleed',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.mouse.click(20, 400);
+      await t.page.waitForFunction(() => window.__game.getState().audio.ctx, null, { timeout: 10000 });
+      await t.game('applySettings', { tipsSeen: true, motion: 'full', haptics: true });
+      await t.page.evaluate(() => {
+        window.__vib = [];
+        Object.defineProperty(navigator, 'vibrate', { configurable: true, value: (p) => { window.__vib.push(p); return true; } });
+        window.__game.slowmo = true;
+      });
+
+      // 1. Lone ball save: slowmoDip fires, timeScale starts at 0.35, slowLeft survives a 650 ms pause without expiring,
+      //    and resumes with smooth ease-out back to 1.0 without stretching autoLaunch's 0.9 s relaunch
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      const s0 = await t.state();
+      const dips0 = s0.audio.dips;
+      await t.game('setState', { ball: { saveUntil: s0.t + 60, inLane: false, launched: true } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 10);
+      const afterDrain = await t.page.evaluate(() => ({ s: window.__game.getState(), ti: window.__game.timingInfo() }));
+      t.equal(afterDrain.s.audio.dips, dips0 + 1, 'CD-WF4-07: ball-save slowmoDip still plays');
+      t.equal(afterDrain.ti.timeScale, 0.35, 'visual relief starts at 0.35');
+      t.expect(afterDrain.ti.slowLeft > 0.45 && afterDrain.ti.slowLeft <= 0.5, 'pause-safe slowLeft initialized: ' + afterDrain.ti.slowLeft);
+
+      // Real pause for 650 ms (> 500 ms slowmo window): slowLeft must NOT expire on wall clock
+      await t.game('resume');
+      await t.page.keyboard.press('Escape');
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+      const slBeforePause = (await t.game('timingInfo')).slowLeft;
+      await t.page.waitForTimeout(650);
+      const slDuringPause = (await t.game('timingInfo')).slowLeft;
+      t.equal(slDuringPause, slBeforePause, 'slowLeft does not expire during 650 ms wall-clock pause: ' + slDuringPause + ' vs ' + slBeforePause);
+
+      // Unpause: monitor real-time autoLaunch delivery + smooth timeScale ramp (intermediate values between 0.35 and 1.0)
+      const launchRes = await t.page.evaluate(async () => {
+        const g = window.__game;
+        const scales = [];
+        const t0 = performance.now();
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true }));
+        let launchedAt = null;
+        while (performance.now() - t0 < 2200) {
+          await new Promise((r) => requestAnimationFrame(r));
+          const ti = g.timingInfo();
+          scales.push(ti.timeScale);
+          const s = g.getState();
+          if (launchedAt == null && s.physics.balls.some((b) => !b.held && b.y > 160)) launchedAt = performance.now() - t0;
+          if (launchedAt != null && ti.timeScale === 1) break;
+        }
+        return { launchedAt, scales, endScale: g.timingInfo().timeScale };
+      });
+      t.expect(launchRes.scales.some((v) => v > 0.36 && v < 0.99), 'timeScale eases smoothly back over final 180 ms (no hard snap): ' + JSON.stringify([...new Set(launchRes.scales)].slice(0, 10)));
+      t.equal(launchRes.endScale, 1, 'timeScale settles cleanly at 1.0');
+      t.expect(launchRes.launchedAt != null && launchRes.launchedAt < 1120, 'autoLaunch 0.9 s relaunch is NOT stretched by slowmo (~0.9 s, got ' + Math.round(launchRes.launchedAt) + ' ms)');
+
+      // 2. Climax beats (Boil / Lock / Super Jackpot) keep timeScale === 1.0 (CD-WF4-01) with VFX flasher, camera micro-kick, and weighted haptics
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('setState', { ball: { inLane: false, saveUntil: 0 }, features: { springTemp: 141, boilUntil: 0 } });
+      await t.page.evaluate(() => { window.__vib.length = 0; });
+      await t.game('act', 'switch', 'bumper1', 'bumper', 150);
+      await t.game('step', 2);
+      const boilState = await t.page.evaluate(() => ({
+        ti: window.__game.timingInfo(),
+        hw: window.__game.hardwareInfo(),
+        vib: window.__vib.slice(),
+      }));
+      t.equal(boilState.ti.timeScale, 1, 'CD-WF4-01: 143 F Boil keeps timeScale === 1.0 (zero physics hit-stop)');
+      t.expect(boilState.hw.flash.lights.length > 0 || !!boilState.hw.flash.glow, 'Boil fires snap-out climax VFX flasher');
+      t.expect(boilState.ti.visual && boilState.ti.visual.camOffset[1] < -0.5, 'Boil delivers non-blocking camera micro-kick: ' + JSON.stringify(boilState.ti.visual && boilState.ti.visual.camOffset));
+      t.expect(boilState.vib.some((p) => Array.isArray(p) && p.length === 3), 'Boil delivers weighted haptic pulse: ' + JSON.stringify(boilState.vib));
+
+      // 3. resetVisualState() on app.start() and startDemo() clears timeScale, slowLeft, acc, effects[], spinVel, and moodState
+      await t.game('act', 'mode', 1);
+      await t.game('act', 'switch', 'spinner', 'spinner', 36);
+      await t.game('setState', { ball: { saveUntil: 999, inLane: false, launched: true } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 10);
+      const dirty = await t.game('timingInfo');
+      t.expect(dirty.timeScale < 1 && dirty.slowLeft > 0 && dirty.effects > 0 && dirty.visual.spinVel !== 0 && dirty.visual.moodKey !== 'none', 'dirty state populated before restart: ' + JSON.stringify(dirty));
+
+      await t.game('scene', 'game');   // triggers app.start() -> resetVisualState()
+      const cleanStart = await t.game('timingInfo');
+      t.equal([cleanStart.timeScale, cleanStart.slowLeft, cleanStart.acc, cleanStart.effects, cleanStart.visual.spinVel, cleanStart.visual.moodKey], [1, 0, 0, 0, 0, 'none'], 'app.start() clears all transient visual/timing state: ' + JSON.stringify(cleanStart));
+
+      // Re-dirty and quit to title (startDemo())
+      await t.game('pause');
+      await t.game('act', 'mode', 2);
+      await t.game('act', 'switch', 'spinner', 'spinner', 36);
+      await t.game('setState', { ball: { saveUntil: 999, inLane: false, launched: true } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 10);
+      await t.game('scene', 'title');   // triggers startDemo() -> resetVisualState()
+      const cleanDemo = await t.game('timingInfo');
+      t.equal([cleanDemo.timeScale, cleanDemo.slowLeft, cleanDemo.acc, cleanDemo.effects, cleanDemo.visual.spinVel, cleanDemo.visual.moodKey], [1, 0, 0, 0, 0, 'none'], 'startDemo() clears all transient visual/timing state: ' + JSON.stringify(cleanDemo));
+
+      await t.page.evaluate(() => { window.__game.slowmo = false; });
+    },
+  },
 ];

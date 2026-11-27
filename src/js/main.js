@@ -43,10 +43,17 @@ const app = {
 
 let G = createGame(T, { seed: TEST ? 1 : (Date.now() & 0xffff) });
 let beat = [];   // the high-score table of the game being played, best first: the display shows the next score to pass (S3-13)
-let demo = true, bot = null, paused = false, acc = 0, lastNow = performance.now(), timeScale = 1, slowUntil = 0;
+let demo = true, bot = null, paused = false, acc = 0, lastNow = performance.now(), timeScale = 1, slowLeft = 0;
+const SLOW_EASE = 0.18;   // final 180 ms ease-out back to 1.0x visual relief (W4-S2-03)
 let renderClock = null, clockBase = 0, pausedAt = null, view = null, view2d = null, view3d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0, overShow = null, overReadyAt = 0;
 const freezeClock = () => { if (pausedAt == null) pausedAt = performance.now(); };
 const unfreezeClock = () => { if (pausedAt != null) { clockBase += performance.now() - pausedAt; pausedAt = null; } };
+function resetVisualState() {
+  timeScale = 1; slowLeft = 0; acc = 0;
+  effects.length = 0; prev.clear();
+  unfreezeClock(); lastNow = performance.now(); restView = null;
+  if (view3d && view3d.resetVisual) view3d.resetVisual();
+}
 const cancelOver = () => { clearTimeout(overTimer); overTimer = 0; overShow = null; overReadyAt = 0; };
 // The attract demo is a live game: it rests (no sim, no redraw, the last picture stays up) while the player reads a menu, under
 // reduced motion, and once nobody has touched the page for DEMO_REST_MS. Any key, tap or pointer movement wakes it. (S6-09)
@@ -193,9 +200,8 @@ function sizeDMD() {
 
 // ------------------------------------------------------------------------------------------------- game control
 function startDemo() {
-  unfreezeClock();
+  resetVisualState();
   demo = true;
-  acc = 0; lastNow = performance.now(); restView = null;
   cancelOver();   // a finished game's entry or game-over card must not open over the title
   G = createGame(T, { seed: TEST ? 3 : (Date.now() & 0xffff) });
   newGame(G, { balls: 3, practice: true });
@@ -221,8 +227,8 @@ app.isDaily = () => !!G.daily;
 app.start = (resume = null, o = {}) => {
   unlock(); resumeAudio();
   clearLive();   // W5-S5-05: flush any stale screen-reader backlog before a new/resumed game starts
-  unfreezeClock();
-  demo = false; bot = null; paused = false; acc = 0; lastNow = performance.now(); restView = null;
+  resetVisualState();
+  demo = false; bot = null; paused = false;
   const daily = resume ? resume.daily : o.daily ? todayKey() : null;   // the daily table: dealt from the date, fixed rules
   G = createGame(T, { seed: daily ? dailySeed(daily) : TEST ? 1 : (Date.now() & 0xffffff) });
   G.daily = daily; G.earnedNow = [];
@@ -330,25 +336,38 @@ document.addEventListener('visibilitychange', () => {
 // past the end of the frame that will run it.
 function simTimeFor(ts) {
   const now = G.w.tick * TICK;
-  const t = now + acc + Math.min(MAX_DT, Math.max(0, (ts - lastNow) / 1000)) * timeScale;
+  const t = now + acc + Math.min(MAX_DT, Math.max(0, (ts - lastNow) / 1000));
   return Math.max(now, t);
 }
-// Haptics (S1-09): a short pulse on a phone (navigator.vibrate) or a rumble on a gamepad, for what a hand would feel: a flip, a bumper,
-// a sling, a nudge warning and a tilt. Off in the demo, while paused, under reduced motion and with the Vibration switch off.
-// Nobody here can feel it, so the tests watch the calls.
+// Haptics (S1-09 / W4-S2-03): weight-tiered pulses on phone (navigator.vibrate) and dual-rumble on gamepad, for tactile
+// hits and climax beats (boil, lock, jackpot, superJackpot, multiball, wizard). Off in demo, pause, reduced motion, or Vibration Off.
 const modeShort = (i) => MODES[i].short[0] + MODES[i].short.slice(1).toLowerCase();   // one short name for a mode: the grid, the plates and the mode line (S2-08)
-const HAPTIC = { flip: 10, bumper: 15, sling: 15, warning: [20, 40, 20], tilt: [25, 50, 25] };   // ms of pulse (and gap)
+const HAPTIC = {
+  flip: { p: 10, s: 0.35, w: 0.20 },
+  bumper: { p: 15, s: 0.55, w: 0.40 },
+  sling: { p: 15, s: 0.55, w: 0.40 },
+  lock: { p: [18, 25, 18], s: 0.70, w: 0.50, hi: true },
+  boil: { p: [20, 25, 25], s: 0.80, w: 0.60, hi: true },
+  jackpot: { p: [20, 30, 30], s: 0.85, w: 0.65, hi: true },
+  superJackpot: { p: [22, 30, 30], s: 0.90, w: 0.70, hi: true },
+  multiball: { p: [20, 30, 30], s: 0.85, w: 0.65, hi: true },
+  wizard: { p: [24, 30, 30], s: 0.95, w: 0.75, hi: true },
+  warning: { p: [20, 40, 20], s: 0.80, w: 0.60 },
+  tilt: { p: [25, 50, 25], s: 1.00, w: 0.80, hi: true },
+};
+const CLIMAX_CUES = new Set(['boil', 'lock', 'superJackpot', 'jackpot', 'multiball', 'wizard']);
 const HAPTIC_GAP = 35;   // ms between pulses: a bumper frenzy is a buzz, not a queue
 let hapticAt = 0;
 function haptic(name) {
-  const p = HAPTIC[name];
-  if (!p || demo || paused || !app.settings.haptics || reducedMotion()) return;
+  const h = HAPTIC[name];
+  if (!h || demo || paused || !app.settings.haptics || reducedMotion()) return;
   const t = performance.now();
-  if (t - hapticAt < HAPTIC_GAP && name !== 'tilt') return;
+  if (t - hapticAt < HAPTIC_GAP && !h.hi) return;
   hapticAt = t;
   try {
+    const p = h.p;
     const pad = coach.kind === 'pad' && navigator.getGamepads ? [...navigator.getGamepads()].find((g) => g && g.connected && g.vibrationActuator) : null;
-    if (pad) pad.vibrationActuator.playEffect('dual-rumble', { duration: Array.isArray(p) ? p.reduce((a, b) => a + b, 0) : p, strongMagnitude: 0.5, weakMagnitude: 0.5 });
+    if (pad) pad.vibrationActuator.playEffect('dual-rumble', { duration: Array.isArray(p) ? p.reduce((a, b) => a + b, 0) : p, strongMagnitude: h.s, weakMagnitude: h.w });
     else if (navigator.vibrate) navigator.vibrate(p);
   } catch { /* haptics are optional */ }
 }
@@ -511,9 +530,9 @@ function routeCues() {
         const kind = c.text === 'TILT' ? 'flush' : c.text === 'DANGER' || c.text === 'LAST WARNING' ? 'urgent' : (c.prio || 0) <= 1 ? 'routine' : 'prio';
         announce(msg, kind);
       } break;
-      case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); if (c.name !== 'flip') haptic(c.name); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by where it happened; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
+      case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); if (c.name !== 'flip') haptic(c.name); if (CLIMAX_CUES.has(c.name)) effects.push({ k: 'climax', name: c.name, t: now() }); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by where it happened; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
       case 'flash': case 'steam': case 'spin': case 'kick': case 'kickback': effects.push({ ...c, t: now() }); if (c.k === 'kickback' && !demo && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } break;   // kickback: its solenoid's flash (W3-S4-09)
-      case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowUntil = performance.now() + 500; if (!demo) slowmoDip(c.ms || 500); } break;
+      case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowLeft = (c.ms || 500) / 1000; if (!demo) slowmoDip(c.ms || 500); } break;
       case 'mode': if (!demo) { startMusic(G.mb ? mbScene(G.mb.kind) : c.on ? 'mode' : 'main', c.on ? c.id : null); mixState(); } break;
       case 'mb': if (!demo) { startMusic(c.on ? mbScene(c.kind) : (G.mode ? 'mode' : 'main'), !c.on && G.mode ? G.mode.id : null); mixState(); } break;
       case 'serve': if (!demo) { announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.', 'prio'); if (!c.resumed) { if (G.player.ball === 1 && !G.player.score) clearResume(); else saveResume(G.player, G.f, G.settings.practice, G.difficulty, G.daily, G.rng.state(), G.ball.skillLane); } } break;
@@ -844,11 +863,17 @@ function frame(ts) {
   lastNow = ts;
   // W5-S5-04: poll gamepad after updating lastNow so simTimeFor(ts) lands on substep 0 of this frame (zero +1-frame lag)
   input.pollPad(ts);
-  if (slowUntil && ts > slowUntil) { timeScale = 1; slowUntil = 0; }
   const resting = demoResting(ts);
   const running = !paused && !resting && !(TEST && window.__game.paused);
   if (running) {
-    acc += dt * timeScale;
+    // W4-S2-03: pause-safe visual relief countdown with smooth 180 ms ease-out; physics & autoLaunch stay at 1.0x (CD-WF4-01)
+    if (slowLeft > 0) {
+      slowLeft = Math.max(0, slowLeft - dt);
+      if (slowLeft <= 0) timeScale = 1;
+      else if (slowLeft < SLOW_EASE) { const u = 1 - slowLeft / SLOW_EASE; timeScale = 0.35 + 0.65 * (u * u * (3 - 2 * u)); }
+      else timeScale = 0.35;
+    }
+    acc += dt;
     let n = 0;
     while (acc >= TICK && n < 24) { capturePrev(); if (bot) bot(); tick(G); routeCues(); acc -= TICK; n++; }
     if (n >= 24) acc = 0;
@@ -884,7 +909,7 @@ function render(alpha, still = false) {
   const rimOn = app.settings.litRim ? steadyRimStates(G, LAMPS, step) : null;
   const interp = interpolated(alpha);
   if (view && !still) drawn++;
-  if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
+  if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, timeScale, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
   while (effects.length && t - effects[0].t > 2) effects.shift();
   dmd.frame(t * 1000, dmdBase, reduced);
   // repaint the dot canvas only when a dot changed (4,096 dots is real work on a phone)
@@ -1001,7 +1026,7 @@ window.__game = {
   coach() { return { active: coach.active, armed: coach.armed, step: coach.step, stepId: coach.stepId, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen, shownIds: [...coach.shownIds] }; },
   toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode !== document.body }; },   // tests: the goal toast (W2-S4-05)
   liveState() { return { text: live.textContent, pending: liveQ.map((q) => ({ text: q.text, kind: q.kind })), active: !!liveTimer }; },   // tests: prioritized #live region state (W5-S5-05)
-  timingInfo() { return { acc, timeScale, effects: effects.length, clock: +now().toFixed(4), paused, pausedClock: pausedAt != null }; },   // tests: pause freeze & timing hygiene (W4-P-N01 / W4-S2-03)
+  timingInfo() { return { acc, timeScale: +timeScale.toFixed(4), slowLeft: +slowLeft.toFixed(4), effects: effects.length, clock: +now().toFixed(4), paused, pausedClock: pausedAt != null, visual: view3d && view3d.visualInfo ? view3d.visualInfo() : null }; },   // tests: pause freeze & timing hygiene (W4-P-N01 / W4-S2-03)
   setToday(d) { setToday(d); if (screens.current === 'title') screens.title(); return todayKey(); },
   startDaily() { app.startDaily(); return G.daily; },
   audioList() { return audioList(); },
@@ -1028,7 +1053,7 @@ window.__game = {
     else if (name === 'over') { if (demo) app.start(); api.endMode(G, false); G.scene = 'over'; screens.over(G.player.score, 0, false, null, false, didOf()); }
     return screens.current || G.scene;
   },
-  newGame(o = {}) { if (o.balls) app.settings.balls = o.balls; if (o.difficulty) app.settings.difficulty = o.difficulty; app.start(); if (o.seed != null) { G = createGame(T, { seed: o.seed }); newGame(G, { balls: o.balls || 3, practice: o.practice != null ? !!o.practice : app.settings.practice, difficulty: app.settings.difficulty, seed: o.seed }); beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty); dmd.queue.length = 0; dmd.cur = null; } return true; },
+  newGame(o = {}) { if (o.balls) app.settings.balls = o.balls; if (o.difficulty) app.settings.difficulty = o.difficulty; app.start(); if (o.seed != null) { resetVisualState(); G = createGame(T, { seed: o.seed }); newGame(G, { balls: o.balls || 3, practice: o.practice != null ? !!o.practice : app.settings.practice, difficulty: app.settings.difficulty, seed: o.seed }); beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty); dmd.queue.length = 0; dmd.cur = null; } return true; },
   act(name, ...a) {
     const w = G.w;
     switch (name) {
