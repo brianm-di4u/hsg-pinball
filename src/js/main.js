@@ -281,10 +281,20 @@ app.start = (resume = null, o = {}) => {
 app.continueGame = () => { const r = loadResume(); if (r) app.start(r); };
 app.restart = () => app.start(null, { daily: !!G.daily });
 app.startDaily = () => app.start(null, { daily: true });
-// what the Records screen and the title show, read fresh from the saves
-app.progress = () => { const today = todayKey(), daily = loadDaily(today); return { stats: app.stats, rank: rankOf(app.stats.score), daily, today, streak: streakOf(daily.days, today) }; };
+// W6-S2-02: merge the live ranked game's tally into the displayed stats when Records or progress() reads mid-game,
+// without mutating app.stats (so recordGame() never double-counts and quitting abandons uncommitted points cleanly).
+function liveStats() {
+  const st = app.stats;
+  if (demo || !G || G.scene === 'over' || G.settings.practice) return st;
+  const merged = addTally(st, gameTally(G));
+  const diff = G.difficulty || 'standard';
+  const best = { ...st.best, [diff]: Math.max(st.best[diff] || 0, G.player.score) };
+  return { ...st, ...merged, best };
+}
+// what the Records screen and the title show, read fresh from the saves (plus the active ranked game's live tally when open mid-game)
+app.progress = () => { const today = todayKey(), daily = loadDaily(today), stats = liveStats(); return { stats, rank: rankOf(stats.score), daily, today, streak: streakOf(daily.days, today) }; };
 app.resume = () => { resumeAudio(); unfreezeClock(); paused = false; acc = 0; restView = null; screens.close(); document.body.dataset.scene = demo ? 'title' : 'game'; lastNow = performance.now(); tableEl.focus({ preventScroll: true }); };
-app.quit = () => { clearLive(); resumeAudio(); unfreezeClock(); paused = false; acc = 0; coach.disarm(); screens.title(); startDemo(); };
+app.quit = () => { clearLive(); resumeAudio(); unfreezeClock(); paused = false; acc = 0; coach.disarm(); startDemo(); screens.title(); };
 // the speaker button and the M key: silence everything for this visit (nothing in the saved settings changes)
 const muteBtn = $('#b-mute');
 const syncMuteBtn = (btn, muted) => {
@@ -1078,7 +1088,7 @@ window.__game = {
   pause() { this.paused = true; return true; },
   resume() { this.paused = false; lastNow = performance.now(); return true; },
   scene(name) {
-    if (name === 'title') { resumeAudio(); screens.title(); startDemo(); }
+    if (name === 'title') { resumeAudio(); startDemo(); screens.title(); }
     else if (name === 'game') { app.start(); }
     else if (name === 'settings') screens.settings('title');
     else if (name === 'help') screens.help('title');

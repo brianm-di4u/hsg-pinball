@@ -676,7 +676,7 @@ export function createScreens(root, app) {
         });
       }
       fits();
-      on('#b-back', () => S.title());
+      on('#b-back', () => (back === 'pause' ? S.pause() : S.title()));
     },
     over(score, match, won, res, practice, did) {
       focusStack.length = 0;
