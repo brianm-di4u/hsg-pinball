@@ -649,6 +649,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // shooter lane floor and apron
   // apron: enamelled steel with gold deco trim, two instruction cards and a dark drain notch between the flippers
   const apronCards = [];
+  let apronScrollwork = false;
   const apronTex = (() => {
     const c = document.createElement('canvas'); c.width = 1024; c.height = 144;
     const g = c.getContext('2d'), k = 1024 / 462;
@@ -661,18 +662,69 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     g.fillStyle = '#050409'; g.beginPath(); g.moveTo(nx0, 0); g.lineTo(nx1, 0); g.lineTo(nx1 - 30, 90); g.lineTo(nx0 + 30, 90); g.closePath(); g.fill();
     g.strokeStyle = '#d4af37'; g.lineWidth = 3; g.stroke();
     // instruction cards (W6-S2-03): on touch screens the right apron sits under #b-launch, so keep THE VAPORS / STARTS MODES
-    // on the unobstructed left apron; on desktop upgrade the redundant left card to live rules (OQ-WF7-W2-01 + W1-S4-01)
+    // on the unobstructed left apron and decorate the right wing with subtle gilded Art Deco scrollwork (W2-S2-04);
+    // on desktop upgrade the redundant left card to live rules (OQ-WF7-W2-01 + W1-S4-01)
     const card = (side, x, w, lines) => {
       g.fillStyle = '#efe4c8'; g.fillRect(x, 30, w, 84); g.strokeStyle = '#7a5a20'; g.lineWidth = 2; g.strokeRect(x + 4, 34, w - 8, 76);
       g.fillStyle = '#2a1a10'; g.textAlign = 'center';
       lines.forEach(([t, f], i) => { g.font = f; g.fillText(t, x + w / 2, 66 + i * 30, w - 20); });
       apronCards.push({ side, lines: lines.map(([t]) => t) });
     };
+    const decoScrollwork = (x, y, w, h) => {
+      const cx = x + w / 2, cy = y + h / 2, cut = 11;
+      g.save();
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      // notched Art Deco hairline frame (keeps (cx, y+10) dark enamelled violet for W6-S2-03 rightCream check)
+      g.strokeStyle = 'rgba(212,175,55,0.44)'; g.lineWidth = 1.6;
+      g.beginPath();
+      g.moveTo(x + cut, y + 2); g.lineTo(x + w - cut, y + 2); g.lineTo(x + w - 2, y + cut);
+      g.lineTo(x + w - 2, y + h - cut); g.lineTo(x + w - cut, y + h - 2); g.lineTo(x + cut, y + h - 2);
+      g.lineTo(x + 2, y + h - cut); g.lineTo(x + 2, y + cut); g.closePath(); g.stroke();
+      // stepped corner ornaments
+      g.strokeStyle = 'rgba(255,216,119,0.48)'; g.lineWidth = 1.4;
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        const px = cx + sx * (w / 2 - 12), py = cy + sy * (h / 2 - 12);
+        g.beginPath(); g.moveTo(px - sx * 16, py); g.lineTo(px, py); g.lineTo(px, py - sy * 10); g.stroke();
+      }
+      // central Deco sunburst fan & diamond jewel
+      const fy = cy + 16;
+      g.strokeStyle = 'rgba(212,175,55,0.52)'; g.lineWidth = 1.6;
+      for (let i = -3; i <= 3; i++) {
+        const a = -Math.PI / 2 + i * 0.34, r1 = i === 0 ? 32 : Math.abs(i) === 1 ? 30 : Math.abs(i) === 2 ? 27 : 23;
+        g.beginPath(); g.moveTo(cx + Math.cos(a) * 11, fy + Math.sin(a) * 11); g.lineTo(cx + Math.cos(a) * r1, fy + Math.sin(a) * r1); g.stroke();
+      }
+      for (const r of [18, 31]) { g.beginPath(); g.arc(cx, fy, r, -Math.PI * 0.88, -Math.PI * 0.12); g.stroke(); }
+      g.fillStyle = 'rgba(212,175,55,0.68)';
+      g.beginPath(); g.moveTo(cx, fy - 7); g.lineTo(cx + 9, fy); g.lineTo(cx, fy + 7); g.lineTo(cx - 9, fy); g.closePath(); g.fill();
+      // symmetrical gilded S-scroll volutes & filigree diamond accents
+      g.strokeStyle = 'rgba(212,175,55,0.58)'; g.lineWidth = 2;
+      for (const s of [-1, 1]) {
+        g.beginPath();
+        g.moveTo(cx + s * 38, cy + 14);
+        g.bezierCurveTo(cx + s * 56, cy - 18, cx + s * 84, cy - 18, cx + s * 104, cy + 4);
+        g.bezierCurveTo(cx + s * 116, cy + 16, cx + s * 130, cy + 6, cx + s * 124, cy - 6);
+        g.stroke();
+        g.beginPath();
+        g.moveTo(cx + s * 42, cy + 20);
+        g.bezierCurveTo(cx + s * 68, cy + 24, cx + s * 96, cy + 22, cx + s * 132, cy + 12);
+        g.stroke();
+        g.beginPath();
+        g.moveTo(cx + s * 50, cy - 16);
+        g.bezierCurveTo(cx + s * 74, cy - 26, cx + s * 106, cy - 24, cx + s * 132, cy - 12);
+        g.stroke();
+        g.fillStyle = 'rgba(255,216,119,0.62)';
+        const dx = cx + s * 76;
+        g.beginPath(); g.moveTo(dx, cy - 5); g.lineTo(dx + 6, cy); g.lineTo(dx, cy + 5); g.lineTo(dx - 6, cy); g.closePath(); g.fill();
+      }
+      g.restore();
+    };
     const apronHead = `700 24px ${DISPLAY}`, apronSub = `700 19px ${SANS_FONT}`;
     decals.font.used.apron = apronHead; decals.font.used.apronSub = apronSub;
     const vaporsCard = [['THE VAPORS', `700 26px ${DISPLAY}`], ['STARTS MODES', apronSub]];
     if (matchMedia('(pointer: coarse)').matches) {
       card('L', 40, 300, vaporsCard);
+      decoScrollwork(684, 30, 300, 84);
+      apronScrollwork = true;
     } else {
       card('L', 40, 300, [['RAMP LIGHTS LOCK', apronHead], ['143°F = 2X BOIL', apronSub]]);
       card('R', 684, 300, vaporsCard);
@@ -1449,7 +1501,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       plunger: (() => { scene.updateMatrixWorld(); const y = (o) => { const b = new THREE.Box3().setFromObject(o); return [+(oz - b.max.z).toFixed(2), +(oz - b.min.z).toFixed(2)]; }; return { rod: y(plungerRod), spring: y(plungerSpring), tip: y(plungerTip), plate: y(plungerPlate), squeeze: +plungerSpring.scale.y.toFixed(2) }; })(),
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
       fonts: { ready: fontsReady, loaded: decals.font.loaded, used: { ...decals.font.used } },
-      apron: { cards: apronCards.map((c) => ({ side: c.side, lines: [...c.lines] })), leftCream: apronTex.image.getContext('2d').getImageData(190, 40, 1, 1).data[0] > 200, rightCream: apronTex.image.getContext('2d').getImageData(834, 40, 1, 1).data[0] > 200 },
+      apron: (() => {
+        const ctx = apronTex.image.getContext('2d'), d = ctx.getImageData(688, 32, 292, 80).data;
+        let gold = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] > 105 && d[i + 1] > 85 && d[i] > d[i + 2] + 28) gold++;
+        return { cards: apronCards.map((c) => ({ side: c.side, lines: [...c.lines] })), leftCream: ctx.getImageData(190, 40, 1, 1).data[0] > 200, rightCream: ctx.getImageData(834, 40, 1, 1).data[0] > 200, rightScrollwork: apronScrollwork, rightGoldPx: gold };
+      })(),
       flash: { lights: flashers.filter((l) => l.intensity > 0).map((l) => [+(l.position.x + ox).toFixed(1), +(oz - l.position.z).toFixed(1), Math.round(l.intensity)]), glow: glowSprite.visible ? [+(glowSprite.position.x + ox).toFixed(1), +(oz - glowSprite.position.z).toFixed(1), +glowSprite.material.opacity.toFixed(2)] : null } }; },
     /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, the lowest point of it, and its flare on the floor (mm up, opacity). */
     bumperInfo() { scene.updateMatrixWorld(); const capAt = '#' + Array.from(decals.cap.image.getContext('2d').getImageData(60, 128, 1, 1).data.slice(0, 3), (v) => v.toString(16).padStart(2, '0')).join(''); return bumperObjs.map((b) => ({ emblem: b.emblem, capOwn: !!b.cap && b.cap.map === decals.caps[CAP_EMBLEMS.indexOf(b.emblem)] && bumperObjs.filter((q) => q.cap === b.cap).length === 1, capFont: decals.font.used.cap, capFontLoaded: decals.font.loaded, body: b.body.length ? '#' + b.body[0].emissive.getHexString() : null, cap: capAt, capStep: capShown, toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y, flare: [+b.ring.position.y.toFixed(2), +b.ring.material.opacity.toFixed(3)] })); },
