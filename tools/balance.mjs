@@ -6,7 +6,7 @@
 //   --tune kickbacks=0,saveSecs=10   override a number of the Standard tuning (rules.js STANDARD) for this run
 //   --fixed    every game starts its mode ladder at Soak (the game before CL-02); by default the start rotates, as it does for a player
 //   --ladder   the skill ladder 0.4, 0.6, 0.8, 0.95 in one table      --check   exit 1 if the targets are missed
-//   npm run balance  is  node tools/balance.mjs --check
+//   npm run balance  is  node tools/balance.mjs --ladder;  npm run balance:check  is  node tools/balance.mjs --check (npm run sim and npm run verify run it too)
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, MODES, STANDARD } from '../src/js/sim/rules.js';

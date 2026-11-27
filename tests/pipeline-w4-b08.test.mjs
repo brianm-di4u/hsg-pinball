@@ -131,5 +131,16 @@ export const tests = [
       }
     },
   },
+  {
+    name: 'W3-S5-04 tools/balance.mjs says what each npm script that runs it does, as package.json has it',
+    node: true,
+    async run(t) {
+      const scripts = JSON.parse(read('package.json')).scripts, head = read('tools', 'balance.mjs').split('\n').filter((l) => l.startsWith('//'));
+      const said = [...head.join('\n').matchAll(/npm run ([\w:]+)\s+is\s+(node tools\/balance\.mjs[^;(\n]*?)\s*(?:;|\(|$)/gm)].map(([, k, cmd]) => [k, cmd.trim()]);
+      t.expect(said.length >= 2, 'it names the scripts: ' + JSON.stringify(said));
+      for (const [k, cmd] of said) t.equal(cmd, scripts[k], `npm run ${k}`);
+      for (const [k, cmd] of Object.entries(scripts)) if (/^node tools\/balance\.mjs/.test(cmd)) t.expect(said.some(([q]) => q === k), `the header names npm run ${k} (${cmd})`);
+    },
+  },
   ...(process.env.B08_PICTURES ? pictures : []),
 ];
