@@ -468,7 +468,7 @@ export function createScreens(root, app) {
               <tr><th>Plunger</th><td>Hold ${keyList('plunge')}, then release (longer = stronger). A quick tap launches.</td></tr>
               <tr><th>Nudge</th><td>${keyList('nudgeL')} (left) · ${keyList('nudgeR')} (right) · ${keyList('nudgeU')}. Too many and the table tilts. Keys can be changed in Settings.</td></tr>
               <tr><th>Pause</th><td>Esc · P · the menu button</td></tr>
-              <tr><th>Mouse</th><td>Click the lower left or right half of the table to flip; click the top strip or middle-click to nudge.</td></tr>
+              <tr><th>Mouse</th><td>Click the lower left or right half of the table to flip. A click in the top part of the table (left, middle or right) or a middle-click nudges; repeated nudges earn tilt warnings, then a tilt.</td></tr>
               <tr><th>Gamepad</th><td>Bumpers or triggers flip, A plunges, Y or a flick of the stick nudges, Start pauses. In menus the D-pad moves, Left/Right switches tabs, LB/RB or right stick scrolls, A presses, B goes back.</td></tr>
               <tr><th>Mute</th><td>M · the speaker button</td></tr>
               <tr><th>Tip</th><td>On Windows, Z and / work best: while one Shift is held, Windows hides the other Shift's release.</td></tr>`;
@@ -487,7 +487,7 @@ export function createScreens(root, app) {
             <table class="keys"><tbody>${app.touch ? `
               <tr><th>Flippers</th><td>Tap and hold the lower left or right half of the table</td></tr>
               <tr><th>Plunger</th><td>Hold Launch, then let go (longer = stronger). A quick tap launches.</td></tr>
-              <tr><th>Nudge</th><td>Tap the top strip (left, middle or right), or tap two fingers together on one side. Too many and the table tilts.</td></tr>
+              <tr><th>Nudge</th><td>Tap the top part of the table (left, middle or right), or tap two fingers together on one side. Repeated nudges earn tilt warnings, then a tilt.</td></tr>
               <tr><th>Pause</th><td>The menu button</td></tr>
               <tr><th>Mute</th><td>The speaker button</td></tr>` : kbRows}
             </tbody></table>

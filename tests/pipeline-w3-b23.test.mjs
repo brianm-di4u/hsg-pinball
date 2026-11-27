@@ -3,6 +3,7 @@
 // (2) Ruling 51a: since dd8352e the first-game tip sits inside #table, so a press on its Skip button also reached the table's input: in the top 28%
 //     it nudged (desktop S4-02's 73% was that nudge's camera shake in its 'before' frame), and on a phone the touch's preventDefault ate the click.
 // (3) Ruling 26 for W5-S5-04: how long the upper-table nudge strip and the <=60 ms same-side chord can refuse a flip, on touch and with a mouse.
+// (4) Help says in plain words that a tap or click in the top part of the table nudges (CD-WF5-03) and that repeated nudges earn tilt warnings.
 
 // The flat table's lettering canvases are the canvases ensureLabels (view2d.js) asks paintLabels for; `document.fonts.ready` is held back until the test
 // lets it go, and every fillText is counted per canvas, so a repaint is seen as more text painted into a canvas that was there before.
@@ -194,6 +195,24 @@ export const tests = [
         t.equal([mouse.lateFresh, mouse.stripFlips, mouse.longestMs.chord], [0, 0, 0], `seed ${seed}, mouse: every lower click flipped at once and no strip click did`);
         t.expect(mouse.longestMs.strip > 0 && mouse.longestMs.strip <= holdMax, `seed ${seed}, mouse: the longest refusal (${mouse.longestMs.strip} ms) is one click in the strip, held at most ${holdMax} ms`);
       }
+    },
+  },
+  {
+    name: 'W5-S5-04 / CD-WF5-03 Help says that a tap or click in the top part of the table nudges, and that repeated nudges earn tilt warnings; so does the table screen-reader help',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('scene', 'help');
+      await t.page.waitForSelector('#hp-a');
+      const rows = await t.page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#hp-a > table.keys > tbody > tr')].map((r) => [r.querySelector('th').textContent, r.querySelector('td').textContent])));   // the first table: touch rows on a phone
+      const mouseRow = await t.page.evaluate(() => { const r = [...document.querySelectorAll('#hp-a tr')].find((q) => q.querySelector('th') && q.querySelector('th').textContent === 'Mouse'); return r ? r.querySelector('td').textContent : null; });
+      t.expect(/click in the top part of the table .*nudges/.test(mouseRow) && /repeated nudges earn tilt warnings/.test(mouseRow), 'the Mouse line: ' + mouseRow);
+      if (t.viewport === 'mobile') t.expect(/^Tap the top part of the table/.test(rows.Nudge || '') && /Repeated nudges earn tilt warnings/.test(rows.Nudge || ''), 'the touch Nudge line: ' + rows.Nudge);
+      const sr = await t.page.evaluate(() => document.getElementById('table-help').textContent);
+      t.expect(/tap or click in the top part of the table nudges, and repeated nudges earn tilt warnings/.test(sr) && /lower left or right half of the table to flip/.test(sr), 'the table screen-reader help: ' + sr);
+      if (t.viewport === 'mobile') await t.page.click('#h-kb-wrap > summary');
+      await t.page.evaluate(() => { const m = [...document.querySelectorAll('#hp-a th')].find((q) => q.textContent === 'Mouse'); if (m) m.scrollIntoView({ block: 'center' }); });
+      await t.shot('w3-b23-help-nudge');
+      t.expect(!/top strip/.test(await t.page.evaluate(() => document.getElementById('hp-a').textContent)), 'no Help line still speaks of a "top strip" the player cannot see');
     },
   },
 ];
