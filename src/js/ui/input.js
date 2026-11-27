@@ -86,8 +86,11 @@ export function createInput(target, handlers, wings = []) {
   const NUDGE_MS = 60;
   const NUDGE_STRIP_H = 0.28;
   const stripDir = (relX) => (relX < 1 / 3 ? 'nudgeL' : relX > 2 / 3 ? 'nudgeR' : 'nudgeU');
+  // a press on a button that sits on the table (the first-game tips' Skip, inside #table since W5-S3-02) is the button's: it neither flips nor nudges
+  const onButton = (e) => e.target !== target && !!(e.target && e.target.closest && e.target.closest('button'));
   const ts = (e) => {
     if (!handlers.touchActive || !handlers.touchActive()) return;
+    if (onButton(e)) return;
     if (e.currentTarget !== target && (!handlers.wingsActive || !handlers.wingsActive() || (e.target.closest && e.target.closest('button')))) return;
     const r = target.getBoundingClientRect();
     for (const t of e.changedTouches) {
@@ -118,7 +121,7 @@ export function createInput(target, handlers, wings = []) {
     e.preventDefault();
   };
   const te = (e) => {
-    if (e.currentTarget !== target && ![...e.changedTouches].some((t) => touches.has(t.identifier))) return;   // a button's own touch
+    if ((e.currentTarget !== target || onButton(e)) && ![...e.changedTouches].some((t) => touches.has(t.identifier))) return;   // a button's own touch
     for (const t of e.changedTouches) {
       const rec = touches.get(t.identifier);
       if (!rec) continue;
@@ -139,6 +142,7 @@ export function createInput(target, handlers, wings = []) {
   target.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
   target.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse' || !handlers.touchActive || !handlers.touchActive()) return;
+    if (onButton(e)) return;
     if (e.button === 1) {
       handlers.action('nudgeU', true, e.timeStamp, 'mouse');
       e.preventDefault();
