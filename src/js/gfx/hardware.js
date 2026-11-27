@@ -154,7 +154,9 @@ export const LOCK_LAMP = { standby: 0.62, lit: 1.2, halo: 0.5, size: 44 };
 // W3-S4-09: the plunger's housing. A brass strike plate stands across the shooter lane at the cabinet's front (y 0 to `t`), the rod runs from it
 // to the back of the tip, and a coil spring round the rod is squeezed between the two as the plunger is pulled. Nothing of it is drawn in front of
 // y 0: the rod was a fixed 40 mm behind the tip, so at a full pull it reached y -8, through the front of the cabinet.
-export const PLUNGER = { tip: 8, rod: 5, z: 14, plate: { y: 0, t: 3, w: 30, h: 26 }, spring: { r: 6.6, wire: 0.75, turns: 9 } };
+// W3-S1-05: the housing's brass collar, a turned bushing on the plate's back that the rod runs through: `len` mm from the plate, `r0` round at the
+// plate and `r1` at its far end, wider than the spring (whose first turn it hides, as a real housing does) and well inside the lane and the tip's reach.
+export const PLUNGER = { tip: 8, rod: 5, z: 14, plate: { y: 0, t: 3, w: 30, h: 26 }, spring: { r: 6.6, wire: 0.75, turns: 9 }, collar: { len: 5, r0: 9.2, r1: 7.9 } };
 /** Where the plunger's rod and spring run (table y, from the plate to the back of the tip) for a pull (mm), and how far the spring is squeezed (1 at rest). */
 export function plungerSpan(pl, pull = pl.pull) {
   const from = PLUNGER.plate.y + PLUNGER.plate.t, to = pl.y - pull - PLUNGER.tip, rest = pl.y - PLUNGER.tip - from;

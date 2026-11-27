@@ -932,6 +932,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   })();
   const plungerPlate = nm(new THREE.Mesh(new THREE.BoxGeometry(PP.w, PP.h, PP.t), M.lacquerTop), 'plunger-plate');
   plungerPlate.position.copy(P(plX, PP.y + PP.t / 2, PP.h / 2)); plungerPlate.castShadow = plungerPlate.receiveShadow = true; scene.add(plungerPlate);
+  // W3-S1-05: the housing's brass collar on the plate's back, round the rod and the spring's first turn (its wide end on the plate)
+  const PC = PLUNGER.collar, plungerCollar = nm(new THREE.Mesh(new THREE.CylinderGeometry(PC.r0, PC.r1, PC.len, 24), M.lacquerTop), 'plunger-collar');
+  plungerCollar.rotation.x = Math.PI / 2; plungerCollar.position.copy(P(plX, PP.y + PP.t + PC.len / 2, PLUNGER.z)); plungerCollar.castShadow = plungerCollar.receiveShadow = true; scene.add(plungerCollar);
   // the kickers (W3-S4-09): a brass plate in each outlane's floor; it and a flasher light up when it gives a ball back
   const kickers = kickerAt(T).map((k) => {
     const mat = new THREE.MeshStandardMaterial({ color: '#c9a23f', roughness: 0.35, metalness: 0.85, envMapIntensity: 0.6, emissive: new THREE.Color('#ffb24a'), emissiveIntensity: 0 });
@@ -1527,7 +1530,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     },
     /** For tests: how far the lane gate's flap is open (radians), and which parts of the scoop and the saucer there are, which hole wears a picture, how bright the lock's lamps and their light are,, the colours of the wire and the ramp's mouth, where the plunger's parts lie (table y) and how bright the kickers are. */
     hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null, font: decals.font.used.bat, fontLoaded: decals.font.loaded }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])),
-      plunger: (() => { scene.updateMatrixWorld(); const y = (o) => { const b = new THREE.Box3().setFromObject(o); return [+(oz - b.max.z).toFixed(2), +(oz - b.min.z).toFixed(2)]; }; return { rod: y(plungerRod), spring: y(plungerSpring), tip: y(plungerTip), plate: y(plungerPlate), squeeze: +plungerSpring.scale.y.toFixed(2) }; })(),
+      plunger: (() => { scene.updateMatrixWorld(); const y = (o) => { const b = new THREE.Box3().setFromObject(o); return [+(oz - b.max.z).toFixed(2), +(oz - b.min.z).toFixed(2)]; }; return { rod: y(plungerRod), spring: y(plungerSpring), tip: y(plungerTip), plate: y(plungerPlate), collar: plungerCollar.parent === scene && plungerCollar.visible ? y(plungerCollar) : null, squeeze: +plungerSpring.scale.y.toFixed(2) }; })(),
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
       fonts: { ready: fontsReady, loaded: decals.font.loaded, used: { ...decals.font.used } },
       apron: (() => {
@@ -1557,6 +1560,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         ghosts: ballPool.reduce((n, B) => n + B.ghosts.filter((g) => g.visible).length, 0),
         floorDark: pfDark.value,
         rimColors: ballPool.filter((B) => B.rim.visible).map((B) => '#' + B.rim.material.color.getHexString()),
+        rimOpacity: ballPool.filter((B) => B.rim.visible).map((B) => +B.rim.material.opacity.toFixed(3)),
         trailPts: ballPool.filter((B) => B.m.visible).map((B) => B.ghosts.filter((g) => g.visible).map((g) => [+(g.position.x + ox).toFixed(1), +(oz - g.position.z).toFixed(1)])),
       };
     },
@@ -1709,7 +1713,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
           if (activeBalls >= 2 && !b.held) {
             const isThreat = b.id === threatId;
             B.rim.material.color.set(isThreat ? HIGHLIGHT.rimThreat : HIGHLIGHT.rimUpper);
-            B.rim.material.opacity = isThreat ? HIGHLIGHT.rim : HIGHLIGHT.rim * 0.85;
+            B.rim.material.opacity = HIGHLIGHT.rim;   // W3-S1-05: the lowest ball is told by its warmer tint alone; no other ball's rim is dimmed
           } else {
             B.rim.material.color.set(HIGHLIGHT.rimSingle);
             B.rim.material.opacity = HIGHLIGHT.rim;

@@ -42,6 +42,8 @@ export function spinnerStep(st, vdt) {
 // W4-S1-03: the flat spinner: its plate (mm) seen from above, edge-on while it hangs, its depth growing with |sin| of its turn
 export const SPINNER_2D = { plate: 14, color: '#c9ced6', edge: '#c9a050' };
 
+// W3-S1-05: a ball's rim glow on the flat table, as bright on every ball (view3d HIGHLIGHT.rim)
+export const RIM_2D = 0.55;
 const RIM_LIT = 0.55;   // S2-10: a lamp at this brightness or more counts as lit for the white rim
 // W2-S1-05: lower-field darkening under Ball highlight (matching view3d HIGHLIGHT.floorDark / floorTo)
 export const FLOOR_DARK = 0.40;
@@ -80,7 +82,7 @@ export function createView2D(canvas, T, lamps) {
   if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
     document.fonts.ready.then(() => { labelsFor = ''; }, () => {});   // W5-S2-02: once Rokkitt is in, the lettering is painted again (into the same canvas, ensureLabels)
   }
-  let lastHl = { rims: 0, ghosts: 0, floorDark: 0, rimColors: [], trailPts: [] };
+  let lastHl = { rims: 0, ghosts: 0, floorDark: 0, rimColors: [], rimOpacity: [], trailPts: [] };
   let lastVfx = { active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 } };
   const spin2d = { angle: 0, vel: 0 }, spinTrig = T.triggers.find((q) => q.name === 'spinner');   // W4-S1-03
   let lastT2d = null;
@@ -343,7 +345,7 @@ export function createView2D(canvas, T, lamps) {
       lastVfx = { active: vfxActive, rings: vfxRings, lastAt: vfxAt, spin: { angle: +spin2d.angle.toFixed(4), vel: +spin2d.vel.toFixed(4) } };
       // balls (W4-S3-03: 6-sample world-position ring-buffer trails + lowest-Y multiball threat rim priority)
       let rims = 0, ghosts = 0;
-      const rimColors = [], trailPts = [];
+      const rimColors = [], rimOpacity = [], trailPts = [];
       let activeBalls = 0, threatId = -1, lowestY = Infinity;
       for (let i = 0; i < interp.balls.length; i++) {
         const q = interp.balls[i];
@@ -379,8 +381,8 @@ export function createView2D(canvas, T, lamps) {
           }
           const isThreat = activeBalls >= 2 && !b.held && b.id === threatId;
           const rimCol = activeBalls >= 2 && !b.held ? (isThreat ? '#ffd080' : '#cfe4ff') : '#fff1d0';
-          rimColors.push(rimCol);
-          ctx.globalAlpha = activeBalls >= 2 && !b.held && !isThreat ? 0.47 : 0.55;
+          rimColors.push(rimCol); rimOpacity.push(RIM_2D);
+          ctx.globalAlpha = RIM_2D;   // W3-S1-05: the lowest ball is told by its warmer tint alone; no other ball's rim is dimmed
           ctx.strokeStyle = rimCol; ctx.lineWidth = r * 0.35; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), r * 1.3, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
         }
         trailPts.push(bPts);
@@ -388,7 +390,7 @@ export function createView2D(canvas, T, lamps) {
         gg.addColorStop(0, '#ffffff'); gg.addColorStop(0.5, '#b9c2cc'); gg.addColorStop(1, '#5b6270');
         ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), r, 0, Math.PI * 2); ctx.fill();
       }
-      lastHl = { rims, ghosts, floorDark: opts.highlight ? FLOOR_DARK : 0, rimColors, trailPts };
+      lastHl = { rims, ghosts, floorDark: opts.highlight ? FLOOR_DARK : 0, rimColors, rimOpacity, trailPts };
     },
   };
   return view;
