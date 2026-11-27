@@ -41,7 +41,7 @@ export const tests = [
         t.equal(heard(G), x === 1 ? ticks(parts) : [...ticks(parts), ['bonusX', x]], 'at ' + x + 'x the count has its ' + parts + ' ticks' + (x === 1 ? ' and no multiplier hit' : ' and the hit with its value'));
       }
       const K = fresh(3); K.player.tilted = true; drain(K);
-      t.expect(K.cues.some((c) => c.k === 'sound' && c.name === 'bonus') && !K.cues.some((c) => c.name === 'bonusTick'), 'a tilted ball keeps its one old sound');
+      t.expect(K.cues.some((c) => c.k === 'sound' && c.name === 'noBonus') && !K.cues.some((c) => c.name === 'bonus' || c.name === 'bonusTick'), 'a tilted ball plays the descending noBonus cue instead of bonus/bonusTick (W4-S4-01)');
       const S = fresh(3); drain(S); run(S, 0.9); S.cues.length = 0; flipper(S, 'L', true); flipper(S, 'L', false); run(S, 3);
       t.equal(heard(S).length, 0, 'a skipped count at 3x leaves no tick or hit to sound later');
     },

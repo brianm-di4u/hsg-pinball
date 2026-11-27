@@ -265,7 +265,7 @@ const bell = (t, f, dur, g) => { const c = CEREMONY * g; tone(f, t, dur, 'sine',
 const pair = (f, t, dur, type, g, o = null) => { tone(f * 0.997, t, dur, type, CEREMONY * g, 0, sfxBus, 1, o); tone(f * 1.003, t, dur, type, CEREMONY * g, 0, sfxBus, 1, o); };   // a voice doubled and detuned by about 5 cents each way
 
 // peak gains of the quiet foley cues (each measured: cueRender in the test hooks) and of the new event cues
-const LV = { rollover: 0.25, spinner: 0.2, switch: 0.28, rampEnter: 0.8, wireDrop: 0.3, launch: 0.6, cue: 0.45 };
+const LV = { rollover: 0.25, spinner: 0.2, switch: 0.28, rampEnter: 0.34, wireDrop: 0.3, launch: 0.6, cue: 0.45 };
 const RAMP_SWEEP = 0.55;   // seconds: about the time a shot takes from the ramp mouth to the top
 const MODE_VOICE = [{ root: 72, wave: 'sine' }, { root: 67, wave: 'square' }, { root: 76, wave: 'triangle' }, { root: 69, wave: 'triangle' }, { root: 64, wave: 'sawtooth' }, { root: 71, wave: 'square' }];   // by mode: soak, derby, raid, tower, tub, coaster
 const LADDER = [0, 2, 4, 7, 9, 12, 14, 16];   // major pentatonic, two octaves, by progress
@@ -325,7 +325,7 @@ function synth(name, v, t, o) {
     case 'spinner': for (let k = 0; k < Math.round(3 + v * 8); k++) tone((1400 - k * 40) * J(10), t + k * 0.035, 0.02, 'square', LV.spinner); break;
     case 'switch': tone(1200 * J(), t, 0.025, 'square', LV.switch); break;
     case 'outlane': [392, 330, 262].forEach((f, k) => { tone(f, t + k * 0.08, 0.13, 'square', 0.21, 0, sfxBus, 0, { lp: 2800 }); tone(f / 2, t + k * 0.08, 0.13, 'triangle', 0.11); }); break;
-    case 'rampEnter': sweep(t, RAMP_SWEEP, 300, 1700, LV.rampEnter, 2, sfxBus, 0, { a: 0.16 }); tone(110 * J(), t, RAMP_SWEEP, 'sine', LV.rampEnter * 0.5, 120, sfxBus, 0, { a: 0.16 }); break;
+    case 'rampEnter': sweep(t, RAMP_SWEEP, 300, 1700, LV.rampEnter, 1.6, sfxBus, 0, { a: 0.16 }); tone(110 * J(), t, RAMP_SWEEP, 'sine', LV.rampEnter * 0.55, 120, sfxBus, 0, { a: 0.16 }); break;
     case 'rampMade': [523, 659, 784, 1047].forEach((f, k) => tone(f, t + k * 0.06, 0.15, 'triangle', 0.28, 0, sfxBus, 1)); break;
     case 'wireDrop': tone(2200 * J(), t, 0.06, 'triangle', LV.wireDrop); noise(t, 0.08, LV.wireDrop, 3500); break;
     case 'orbit': tone(392, t, 0.12, 'sawtooth', 0.24, 400, sfxBus, 0, { lp: 3200 }); tone(587, t + 0.1, 0.14, 'triangle', 0.26, 0, sfxBus, 1); break;
@@ -339,7 +339,7 @@ function synth(name, v, t, o) {
     // a skill shot: a quick sparkle run up and a shimmer of noise
     case 'skill': [1319, 1568, 1760, 2093, 2637].forEach((f, k) => { tone(f * J(10), t + k * 0.05, 0.3, 'sine', 0.2 * CEREMONY, 0, sfxBus, 1); tone(f * 2, t + k * 0.05, 0.12, 'sine', 0.05 * CEREMONY); }); sweep(t, 0.4, 2000, 7000, 0.14 * CEREMONY, 1.2, sfxBus, 1); break;
     // a jackpot: two brass hits (G then C held) over a sub drop
-    case 'jackpot': thunk(t, 62, 0.62 * CEREMONY); [392, 523].forEach((f, k) => { const at = t + k * 0.16, d = k ? 0.6 : 0.18; pair(f * J(10), at, d, 'sawtooth', 0.175, { a: 0.012, d: 0.06, s: 0.72, r: k ? 0.22 : 0.06, lp: 2800 }); tone(f / 2, at, d, 'square', 0.12 * CEREMONY, 0, sfxBus, 0, { a: 0.01, d: 0.05, s: 0.68, r: k ? 0.2 : 0.05, lp: 2200 }); }); sweep(t + 0.16, 0.7, 500, 3200, 0.14 * CEREMONY, 1, sfxBus, 1); break;
+    case 'jackpot': thunk(t, 62, 0.56 * CEREMONY); [392, 523].forEach((f, k) => { const at = t + k * 0.16, d = k ? 0.6 : 0.18; pair(f * J(10), at, d, 'sawtooth', 0.17, { a: 0.012, d: 0.06, s: 0.72, r: k ? 0.22 : 0.06, lp: 2800 }); tone(f / 2, at, d, 'square', 0.115 * CEREMONY, 0, sfxBus, 0, { a: 0.01, d: 0.05, s: 0.68, r: k ? 0.2 : 0.05, lp: 2200 }); }); sweep(t + 0.16, 0.7, 500, 3200, 0.13 * CEREMONY, 1, sfxBus, 1); break;
     // a super jackpot (and the Valley collected): the run of ten notes over a long sub drop and a cymbal-like swell, ending on a bell
     case 'superJackpot': thunk(t, 52, 0.34 * CEREMONY); tone(55, t, 1.2, 'sine', 0.22 * CEREMONY, -20, sfxBus, 0, { a: 0.008, d: 0.15, s: 0.72, r: 0.35 }); sweep(t + 0.1, 1.4, 700, 6000, 0.10 * CEREMONY, 0.9, sfxBus, 1, { a: 0.25 }); for (let k = 0; k < 10; k++) tone(523 * Math.pow(2, (k % 5) / 4), t + k * 0.08, 0.22, 'square', 0.075 * CEREMONY, 0, sfxBus, 1, { a: 0.004, d: 0.05, s: 0.65, r: 0.08, lp: 3800 }); bell(t + 0.8, 1047, 1, 0.15); break;
     case 'spa': [659, 784, 988].forEach((f, k) => tone(f, t + k * 0.09, 0.2, 'triangle', 0.28, 0, sfxBus, 1)); break;
@@ -361,12 +361,12 @@ function synth(name, v, t, o) {
     case 'countTick': tone((o.n === 1 ? 1568 : 1175) * J(10), t, 0.06, 'square', LV.cue); if (o.n === 1) tone(2093, t + 0.07, 0.09, 'square', LV.cue * 0.8); break;
     case 'multUp': { const f = 392 * 2 ** (Math.min(5, o.n || 1) / 4); tone(f * J(), t, 0.12, 'square', LV.cue * 0.8); tone(f * 1.5 * J(), t + 0.08, 0.16, 'square', LV.cue * 0.7); tone(f * 2 * J(), t + 0.16, 0.22, 'triangle', LV.cue * 0.9, 0, sfxBus, 1); break; }
     case 'mbEnd': [784, 659, 523, 392].forEach((f, k) => tone(f * J(10), t + k * 0.11, 0.2, 'triangle', LV.cue * 0.8, 0, sfxBus, 1)); thunk(t + 0.4, 70, 0.3); break;
-    case 'vaporsClear': tone(220, t, 0.9, 'sawtooth', LV.cue * 0.8, -110, sfxBus, 0, { a: 0.02, d: 0.15, s: 0.68, r: 0.3, lp: 2400 }); sweep(t, 0.9, 1600, 300, LV.cue * 0.8, 1, sfxBus, 1); break;
+    case 'vaporsClear': tone(220, t, 0.9, 'sawtooth', LV.cue * 0.52, -110, sfxBus, 0, { a: 0.02, d: 0.15, s: 0.68, r: 0.3, lp: 2400 }); sweep(t, 0.9, 1600, 300, LV.cue * 0.52, 1, sfxBus, 1); break;
     case 'lit': (LIT[o.n] || LIT[0]).forEach((f, k) => tone(f * J(10), t + k * 0.09, 0.26, o.n === 2 ? 'sawtooth' : 'triangle', LV.cue * 0.7, 0, sfxBus, 1)); break;
     case 'skillOn': tone(1760 * J(), t, 0.07, 'sine', LV.cue * 0.9); tone(2349 * J(), t + 0.09, 0.1, 'sine', LV.cue * 0.7, 0, sfxBus, 1); break;
     case 'rivalPass': thunk(t, 125 * J(), 0.4); thunk(t + 0.1, 105 * J(), 0.36); break;
     case 'payPts': for (let k = 0; k < (o.n ? 4 : 2); k++) { tone(1319 * J(), t + k * 0.07, 0.05, 'square', LV.cue * 0.7); tone(1760 * J(), t + k * 0.07 + 0.035, 0.07, 'square', LV.cue * 0.6, 0, sfxBus, 1); } break;
-    case 'payHeat': sweep(t, 0.9, 300, 1800, LV.cue * 1.5, 1.5, sfxBus, 1, { a: 0.32 }); tone(300, t, 0.9, 'triangle', LV.cue * 0.5, 600, sfxBus, 1, { a: 0.32, d: 0.12, s: 0.72, r: 0.22 }); break;
+    case 'payHeat': sweep(t, 0.9, 300, 1800, LV.cue * 0.95, 1.4, sfxBus, 1, { a: 0.32 }); tone(300, t, 0.9, 'triangle', LV.cue * 0.36, 600, sfxBus, 1, { a: 0.32, d: 0.12, s: 0.72, r: 0.22 }); break;
     case 'modeEnd': [523, 440, 349].forEach((f, k) => tone(f, t + k * 0.12, 0.2, 'triangle', 0.1)); break;
     case 'hurry': for (let k = 0; k < 6; k++) tone(k % 2 ? 880 : 660, t + k * 0.1, 0.09, 'square', 0.26, 0, sfxBus, 0, { lp: 3200 }); break;
     case 'towerUp': [392, 494, 587, 784].forEach((f, k) => tone(f, t + k * 0.08, 0.2, 'triangle', 0.25, 0, sfxBus, 1)); break;
