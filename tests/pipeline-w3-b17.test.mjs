@@ -1,4 +1,4 @@
-// Pipeline wave 3, batch W3-B17: WF-5 ui_ecosystem (W5-S2-01 semantic tokens, unified focus ring, tab/control states, gilded #boot-error, em-scaled skill marks).
+// Pipeline wave 3, batch W3-B17: WF-5 ui_ecosystem (W5-S2-01 semantic tokens/states + W5-S2-02 display/canvas typography, Art Deco SVG icon kit, 5-shape Help insert legend, portrait mode-pip HUD).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -188,6 +188,201 @@ export const tests = [
       t.expect(sk130.lblB <= sk130.skT + 1.5, 'Launch label stays clear of .skill marks at 130%: ' + sk130.lblB.toFixed(1) + ' <= ' + sk130.skT.toFixed(1));
       await shot(t, 'w5-s2-01-launch-130');
       await t.game('applySettings', { textScale: 1 });
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W5-S2-02
+  {
+    name: 'W5-S2-02 Rokkitt Bold 700 lock, unified logo lockup, tabular-nums, canvas/3D font alignment + fonts.ready, 2px Art Deco SVG icon kit, 5-shape Help insert legend, and portrait mode-pip HUD',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t);
+      await t.game('applySettings', { tipsSeen: true, motion: 'full', textScale: 1 });
+
+      // 1. Static source guards: zero 800/900 on var(--display), zero Futura/Brush Script/standalone Georgia in playfield.js & view3d.js
+      const mainCss = fs.readFileSync(path.join(GAME, 'src', 'styles', 'main.css'), 'utf8');
+      const playfieldSrc = fs.readFileSync(path.join(GAME, 'src', 'js', 'gfx', 'playfield.js'), 'utf8');
+      const view3dSrc = fs.readFileSync(path.join(GAME, 'src', 'js', 'gfx', 'view3d.js'), 'utf8');
+      const fauxDisplay = [...mainCss.matchAll(/[^}\n]*\b(800|900)\b[^}\n]*var\(--display\)/g)].map((m) => m[0].trim());
+      t.equal(fauxDisplay, [], 'zero 800/900 faux-bold weights on var(--display) in main.css (CD-WF0-03)');
+      for (const [label, src] of [['playfield.js', playfieldSrc], ['view3d.js', view3dSrc]]) {
+        t.expect(!/\bFutura\b|Brush Script|Century Gothic|Segoe Script|Trebuchet MS/.test(src), `${label} contains no off-brand Futura/Brush Script/Trebuchet font stacks`);
+        t.expect(!/'bold\s+\d+px\s+Georgia/.test(src), `${label} contains no standalone Georgia canvas font strings`);
+      }
+
+      // 2. Live CSS: unified logo lockup (#boot, .glass-title, .screen.title), Rokkitt Bold 700, tabular-nums, #b-menu 2px SVG icon
+      const typo = await t.page.evaluate(() => {
+        const pick = (sel) => {
+          const n = document.querySelector(sel);
+          if (!n) return null;
+          const cs = getComputedStyle(n);
+          return { family: cs.fontFamily, weight: cs.fontWeight, color: cs.color, shadow: cs.textShadow, num: cs.fontVariantNumeric };
+        };
+        const menuBtn = document.getElementById('b-menu');
+        const menuSvg = menuBtn.querySelector('svg.ico-menu');
+        const menuStrokes = menuSvg ? [...menuSvg.querySelectorAll('[stroke-width]')].map((p) => p.getAttribute('stroke-width')) : [];
+        return {
+          bootS: pick('#boot .t-small'),
+          bootB: pick('#boot .t-big'),
+          glassS: pick('.glass-title .t-small'),
+          glassB: pick('.glass-title .t-big'),
+          titleS: pick('.screen.title .t-small'),
+          titleB: pick('.screen.title .t-big'),
+          modeLine: pick('#modeline'),
+          callout: pick('#callout'),
+          calloutB: pick('#callout b'),
+          h2: pick('.screen h2'),
+          menuText: menuBtn.textContent.trim(),
+          menuHasSvg: !!menuSvg,
+          menuStrokes,
+        };
+      });
+      for (const [label, s] of [['boot .t-small', typo.bootS], ['boot .t-big', typo.bootB], ['glass .t-small', typo.glassS], ['glass .t-big', typo.glassB], ['title .t-small', typo.titleS], ['title .t-big', typo.titleB], ['callout b', typo.calloutB]]) {
+        t.equal(s.weight, '700', `${label} locked to font-weight 700`);
+        t.expect(/Rokkitt/i.test(s.family), `${label} uses Rokkitt display face: ${s.family}`);
+      }
+      t.equal(typo.bootS.color, typo.titleS.color, '#boot and .screen.title .t-small share logo color token');
+      t.equal(typo.bootS.shadow, typo.titleS.shadow, '#boot and .screen.title .t-small share logo shadow token');
+      t.equal(typo.bootB.color, typo.titleB.color, '#boot and .screen.title .t-big share logo color token');
+      t.equal(typo.bootB.shadow, typo.titleB.shadow, '#boot and .screen.title .t-big share logo shadow token');
+      t.equal(typo.glassB.color, typo.titleB.color, '.glass-title and .screen.title .t-big share logo color token');
+      t.equal(typo.glassB.shadow, typo.titleB.shadow, '.glass-title and .screen.title .t-big share logo shadow token');
+      t.expect(/tabular-nums/.test(typo.modeLine.num), '#modeline uses tabular-nums: ' + typo.modeLine.num);
+      t.expect(/tabular-nums/.test(typo.callout.num), '#callout uses tabular-nums: ' + typo.callout.num);
+      t.equal(typo.menuHasSvg, true, '#b-menu uses inline Art Deco <svg class="ico-menu">');
+      t.expect(!typo.menuText.includes('☰'), '#b-menu has no raw Unicode hamburger ☰: ' + typo.menuText);
+      t.expect(typo.menuStrokes.length > 0 && typo.menuStrokes.every((w) => w === '2'), '#b-menu icon uses 2px stroke: ' + JSON.stringify(typo.menuStrokes));
+
+      // 3. 3D view awaited document.fonts.ready and painted bat, cap, sign, apron, name in Rokkitt Bold + unified geometric sans
+      const s0 = await t.state();
+      t.equal(s0.view, '3d', '3D view is active under GPU test harness');
+      const hw = await t.game('hardwareInfo');
+      t.expect(hw && hw.fonts && hw.fonts.ready && hw.fonts.loaded, '3D view awaited document.fonts.ready before texture painting: ' + JSON.stringify(hw && hw.fonts));
+      for (const key of ['bat', 'cap', 'sign', 'apron', 'name']) {
+        t.expect(/^(700|bold)\s+.*Rokkitt/.test(hw.fonts.used[key] || ''), `3D ${key} decal uses Rokkitt Bold: ${hw.fonts.used[key]}`);
+      }
+      for (const key of ['signSub', 'apronSub']) {
+        t.expect(/(700|bold)\s+.*Avenir Next/.test(hw.fonts.used[key] || ''), `3D ${key} decal uses unified geometric sans: ${hw.fonts.used[key]}`);
+      }
+
+      // 4. Help: .screen h3 in Rokkitt Bold 700, .keys td tabular-nums, 5-shape playfield insert legend (CD-WF4-03), zero raw ☰
+      await t.game('scene', 'help');
+      await t.page.waitForSelector('#help-legend', { state: 'attached' });
+      if (t.viewport === 'mobile') await t.page.click('#ht-b');
+      const helpCheck = await t.page.evaluate(() => {
+        const h3 = document.querySelector('#hp-b h3'), td = document.querySelector('.keys td');
+        const leg = document.getElementById('help-legend');
+        const items = [...leg.querySelectorAll('li')].map((li) => {
+          const svg = li.querySelector('svg.ico-ins');
+          const strokes = svg ? [...svg.querySelectorAll('[stroke-width]')].map((p) => p.getAttribute('stroke-width')) : [];
+          return { shape: li.dataset.shape, text: li.textContent.trim(), hasSvg: !!svg, strokes };
+        });
+        return {
+          h3Family: getComputedStyle(h3).fontFamily,
+          h3Weight: getComputedStyle(h3).fontWeight,
+          tdNum: getComputedStyle(td).fontVariantNumeric,
+          legendVisible: leg.getBoundingClientRect().height > 20,
+          items,
+          helpHasHamburger: document.getElementById('screens').textContent.includes('☰'),
+        };
+      });
+      t.expect(/Rokkitt/i.test(helpCheck.h3Family) && helpCheck.h3Weight === '700', '.screen h3 uses Rokkitt Bold 700: ' + JSON.stringify([helpCheck.h3Family, helpCheck.h3Weight]));
+      t.expect(/tabular-nums/.test(helpCheck.tdNum), '.keys td uses tabular-nums: ' + helpCheck.tdNum);
+      t.equal(helpCheck.legendVisible, true, '#help-legend is visible in Help');
+      t.equal(helpCheck.items.map((x) => x.shape), ['arrow', 'circle', 'star', 'rect', 'triangle'], 'Help insert legend lists all 5 playfield insert shapes (CD-WF4-03)');
+      t.expect(helpCheck.items.every((x) => x.hasSvg && x.strokes.every((w) => w === '2')), 'every insert legend shape uses a 2px-stroke inline SVG icon');
+      t.equal(helpCheck.helpHasHamburger, false, 'Help touch controls text contains no raw ☰');
+      const helpContrast = await t.contrastReport({ selector: '#screens' });
+      t.equal(helpContrast.fails.length, 0, 'Help with 5-shape insert legend passes WCAG contrast: ' + JSON.stringify(helpContrast.fails.slice(0, 3)));
+      await t.page.locator('#help-legend').scrollIntoViewIfNeeded();
+      await shot(t, 'w5-s2-02-help-legend');
+
+      // 5. Records: .goals & .scrapbook use 2px SVG pip icons (no ::before ○/●), .cal li tabular-nums
+      await t.game('scene', 'records');
+      await t.page.waitForSelector('.cal li');
+      const calNum = await t.page.locator('.cal li').first().evaluate((li) => getComputedStyle(li).fontVariantNumeric);
+      t.expect(/tabular-nums/.test(calNum), '.cal li uses tabular-nums: ' + calNum);
+      if (t.viewport === 'mobile') await t.page.click('#rt-b');
+      const recIcons = await t.page.evaluate(() => {
+        const gLi = document.querySelector('.goals li');
+        const sLi = document.querySelector('.scrapbook li');
+        const gSvg = gLi.querySelector('svg.ico-pip'), sSvg = sLi.querySelector('svg.ico-pip');
+        return {
+          gHasSvg: !!gSvg,
+          sHasSvg: !!sSvg,
+          gBefore: getComputedStyle(gLi, '::before').content,
+          sBefore: getComputedStyle(sLi, '::before').content,
+          gStroke: gSvg ? gSvg.querySelector('[stroke-width]')?.getAttribute('stroke-width') : null,
+        };
+      });
+      t.equal([recIcons.gHasSvg, recIcons.sHasSvg, recIcons.gBefore, recIcons.sBefore, recIcons.gStroke], [true, true, 'none', 'none', '2'], 'Records goals & scrapbook use 2px SVG pip icons instead of ::before ○/●');
+      const recContrast = await t.contrastReport({ selector: '#screens' });
+      t.equal(recContrast.fails.length, 0, 'Records with SVG pip icons passes WCAG contrast: ' + JSON.stringify(recContrast.fails.slice(0, 3)));
+      await shot(t, 'w5-s2-02-records-icons');
+
+      // 6. Initials Entry: [data-up]/[data-down] use 2px SVG chevron icons (no raw ▲/▼ inside buttons), Match stamp uses 2px SVG star icons (no raw ★)
+      await t.game('newGame', { balls: 3, seed: 7 });
+      await t.game('pause');
+      await t.game('step', 30);
+      await t.game('setState', { player: { ball: 3, score: 9999900 }, ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 450);
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'entry', null, { timeout: 10000 });
+      const entryCheck = await t.page.evaluate(() => {
+        const up = document.querySelector('[data-up="0"]'), dn = document.querySelector('[data-down="0"]');
+        const stamp = document.getElementById('o-stamp');
+        return {
+          upSvg: !!up.querySelector('svg.ico-up'),
+          dnSvg: !!dn.querySelector('svg.ico-down'),
+          upStroke: up.querySelector('[stroke-width]')?.getAttribute('stroke-width'),
+          dnStroke: dn.querySelector('[stroke-width]')?.getAttribute('stroke-width'),
+          upText: up.textContent.trim(),
+          dnText: dn.textContent.trim(),
+          stampStars: stamp ? stamp.querySelectorAll('svg.ico-star').length : 0,
+          stampText: stamp ? stamp.textContent : '',
+          iniWeight: getComputedStyle(document.querySelector('.ini span')).fontWeight,
+          bigScoreWeight: getComputedStyle(document.querySelector('.big-score')).fontWeight,
+        };
+      });
+      t.equal([entryCheck.upSvg, entryCheck.dnSvg, entryCheck.upStroke, entryCheck.dnStroke], [true, true, '2', '2'], 'Initials [data-up]/[data-down] use 2px SVG icons');
+      t.equal([entryCheck.upText, entryCheck.dnText], ['', ''], 'Initials buttons contain no raw ▲/▼ text');
+      t.equal(entryCheck.stampStars, 2, 'Match stamp uses 2 inline SVG star icons');
+      t.expect(!entryCheck.stampText.includes('★'), 'Match stamp contains no raw ★ Unicode star');
+      t.equal([entryCheck.iniWeight, entryCheck.bigScoreWeight], ['700', '700'], '.ini span and .big-score locked to weight 700');
+      await t.page.click('[data-up="0"]');
+      t.equal(await t.page.locator('.ini span').first().textContent(), 'B', 'clicking SVG [data-up] button advances initial A -> B');
+      await shot(t, 'w5-s2-02-initials-match');
+      await t.page.click('#b-ok');
+
+      // 7. Portrait mobile mode pips paired with active/next mode label and 2-win Extra Ball notch
+      if (t.viewport === 'mobile') {
+        await t.game('newGame', { balls: 3, seed: 9 });
+        await t.game('pause');
+        await t.game('step', 40);
+        const hud = await t.page.evaluate(() => {
+          const ml = document.getElementById('modeline');
+          const mg = document.getElementById('modegrid');
+          const after = getComputedStyle(mg, '::after');
+          const mlR = ml.getBoundingClientRect(), mgR = mg.getBoundingClientRect();
+          const pips = [...mg.querySelectorAll('li')].map((li) => ({ w: Math.round(li.getBoundingClientRect().width), h: Math.round(li.getBoundingClientRect().height) }));
+          return {
+            line: ml.textContent.trim(),
+            ebProp: mg.style.getPropertyValue('--eb').trim(),
+            afterBorder: after.borderTopWidth,
+            mlBottom: mlR.bottom,
+            mgTop: mgR.top,
+            pips,
+          };
+        });
+        t.expect(/Next\s+Soak/i.test(hud.line), 'portrait #modeline pairs mode pips with next mode label: ' + hud.line);
+        t.expect(hud.ebProp !== '' && parseFloat(hud.afterBorder) > 0, 'portrait #modegrid displays 2-win Extra Ball notch: ' + JSON.stringify(hud));
+        t.equal(hud.pips.length, 6, 'portrait #modegrid shows 6 mode pips');
+        await t.game('setState', { features: { modeWins: [1, 1, 0, 0, 0, 0], ebLitByModes: true } });
+        await t.game('step', 2);
+        const ebDone = await t.page.locator('#modegrid').evaluate((mg) => mg.classList.contains('eb-done'));
+        t.equal(ebDone, true, '2-win Extra Ball notch fills (.eb-done) when 2 modes are won');
+        await shot(t, 'w5-s2-02-mobile-hud');
+      }
     },
   },
 ];

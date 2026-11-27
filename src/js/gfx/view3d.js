@@ -3,7 +3,7 @@
 // watchdog) and the post chain follows hsg-football post3d.js (HDR target, bloom with a high threshold so only lamps
 // glow). Geometry for walls, ramp and wire is generated from the physics table so the picture always matches play.
 import { K, BALL_R, LAYER } from '../sim/physics.js';
-import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE } from './playfield.js';
+import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE, DISPLAY_FONT, SANS_FONT } from './playfield.js';
 import { allLabels, labelScale } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
@@ -39,8 +39,8 @@ export const LAMP_GAIN = { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0
 export const BLOOM = { strength: 0.48, radius: 0.3, threshold: 1.25 };
 // A slingshot's plastic (W3-S2-02): calm at rest, a quiet area of the table (it glowed at 0.25), and it flares by `kick` when it kicks.
 export const SLING_GLOW = { rest: 0.12, kick: 2.2 };
-// The lettering painted on the toys (the bats' name, the bumpers' 143°F) is in the game's display face, Rokkitt Bold (CD-WF0-03), as the headings are.
-export const DISPLAY = 'Rokkitt, Georgia, serif';
+// The lettering painted on the toys (the bats' name, the bumpers' 143°F, marquee, apron, name flash) is in the game's display face, Rokkitt Bold (CD-WF0-03 / W5-S2-02), paired with one geometric sans stack.
+export const DISPLAY = DISPLAY_FONT;
 // A flipper's body is the bat less this all round (mm): its crimson rubber stands that far out of it (toys.py FLIP_PROUD, W3-S1-01).
 export const FLIP_INSET = 1.7;
 // Each Thermal Springs bumper's cap has a sign of its own round the shared 143°F (W3-S1-04), the first bumper the first.
@@ -340,6 +340,17 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     steelFlap: new THREE.MeshStandardMaterial({ color: '#9aa2ad', roughness: 0.35, metalness: 1, envMapIntensity: 0.6 }),
   };
 
+  // W5-S2-02: await Rokkitt Bold before painting canvas textures (decals, playfield, apron, pull scale, labels)
+  let fontsReady = true;
+  if (typeof document !== 'undefined' && document.fonts) {
+    try {
+      await Promise.race([
+        Promise.all([document.fonts.load(`700 16px ${DISPLAY}`), document.fonts.ready]),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]);
+      fontsReady = document.fonts.check(`700 16px ${DISPLAY}`);
+    } catch { /* ignore if font API rejects */ }
+  }
   const decals = makeDecals(THREE), soft = softTexture(THREE);   // one soft disc for every glow, halo and shadow
 
   // ------------------------------------------------------------------------------------------- playfield
@@ -653,8 +664,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       g.fillStyle = '#2a1a10'; g.textAlign = 'center';
       lines.forEach(([t, f], i) => { g.font = f; g.fillText(t, x + w / 2, 66 + i * 30); });
     };
-    if (!matchMedia('(pointer: coarse)').matches) card(40, 300, [['SPA CITY', 'bold 30px Georgia, serif'], ['PINBALL', 'bold 22px Georgia, serif']]);
-    if (!matchMedia('(pointer: coarse)').matches) card(684, 300, [['THE VAPORS', 'bold 26px Georgia, serif'], ['STARTS MODES', 'bold 20px Georgia, serif']]);
+    const apronHead = `700 30px ${DISPLAY}`, apronSub = `700 22px ${SANS_FONT}`;
+    decals.font.used.apron = apronHead; decals.font.used.apronSub = apronSub;
+    if (!matchMedia('(pointer: coarse)').matches) card(40, 300, [['SPA CITY', apronHead], ['PINBALL', apronSub]]);
+    if (!matchMedia('(pointer: coarse)').matches) card(684, 300, [['THE VAPORS', `700 26px ${DISPLAY}`], ['STARTS MODES', `700 19px ${SANS_FONT}`]]);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
   })();
   M.apron.map = apronTex; M.apron.color.set('#ffffff'); M.apron.metalness = 0.35; M.apron.roughness = 0.42;
@@ -1219,7 +1232,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
 
   // the bathhouse name flash: one sprite, its picture swapped for the house that was hit
   const nameTex = {};
-  const nameFont = '800 84px Futura, "Century Gothic", "Trebuchet MS", sans-serif';
+  const nameFont = `700 84px ${DISPLAY}`;
+  decals.font.used.name = nameFont;
   const nameTexture = (name) => nameTex[name] || (nameTex[name] = (() => {
     const c = document.createElement('canvas'), g = c.getContext('2d'); g.font = nameFont;
     c.width = Math.ceil(g.measureText(name).width) + 2 * NAME_FLASH.pad + 12; c.height = 128;   // as wide as the name (W2-S4-05)
@@ -1425,6 +1439,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null, font: decals.font.used.bat, fontLoaded: decals.font.loaded }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])),
       plunger: (() => { scene.updateMatrixWorld(); const y = (o) => { const b = new THREE.Box3().setFromObject(o); return [+(oz - b.max.z).toFixed(2), +(oz - b.min.z).toFixed(2)]; }; return { rod: y(plungerRod), spring: y(plungerSpring), tip: y(plungerTip), plate: y(plungerPlate), squeeze: +plungerSpring.scale.y.toFixed(2) }; })(),
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
+      fonts: { ready: fontsReady, loaded: decals.font.loaded, used: { ...decals.font.used } },
       flash: { lights: flashers.filter((l) => l.intensity > 0).map((l) => [+(l.position.x + ox).toFixed(1), +(oz - l.position.z).toFixed(1), Math.round(l.intensity)]), glow: glowSprite.visible ? [+(glowSprite.position.x + ox).toFixed(1), +(oz - glowSprite.position.z).toFixed(1), +glowSprite.material.opacity.toFixed(2)] : null } }; },
     /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, the lowest point of it, and its flare on the floor (mm up, opacity). */
     bumperInfo() { scene.updateMatrixWorld(); const capAt = '#' + Array.from(decals.cap.image.getContext('2d').getImageData(60, 128, 1, 1).data.slice(0, 3), (v) => v.toString(16).padStart(2, '0')).join(''); return bumperObjs.map((b) => ({ emblem: b.emblem, capOwn: !!b.cap && b.cap.map === decals.caps[CAP_EMBLEMS.indexOf(b.emblem)] && bumperObjs.filter((q) => q.cap === b.cap).length === 1, capFont: decals.font.used.cap, capFontLoaded: decals.font.loaded, body: b.body.length ? '#' + b.body[0].emissive.getHexString() : null, cap: capAt, capStep: capShown, toy: b.o.position.y, skirt: b.skirt ? b.skirt.position.y * b.o.scale.y : null, lit: b.mats.map((m) => m.emissiveIntensity), still: b.o.children.filter((n) => n !== b.skirt).map((n) => n.position.y), low: new THREE.Box3().setFromObject(b.o).min.y, flare: [+b.ring.position.y.toFixed(2), +b.ring.material.opacity.toFixed(3)] })); },
@@ -2017,15 +2032,15 @@ function makeDecals(THREE) {
   };
   const caps = CAP_EMBLEMS.map((kind) => lettered(256, 256, (g, w) => paintCap(g, w, capCols, kind))), cap = caps[0];
   const repaintCap = (cols) => { capCols = cols; caps.forEach((t) => t.userData.paint()); };
-  // the Vapors marquee: a wide horizontal panel facing the player
-  const sign = tex(512, 150, (g, w, h) => {
+  // the Vapors marquee: a wide horizontal panel facing the player (W5-S2-02: unified Rokkitt Bold + geometric sans)
+  const sign = lettered(512, 150, (g, w, h) => {
     g.fillStyle = '#1a0f22'; g.fillRect(0, 0, w, h);
     g.translate(0, h); g.scale(1, -1);   // the marquee's UVs run bottom-up
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.shadowColor = '#ff5f7a'; g.shadowBlur = 14; g.fillStyle = '#ffd0d8'; g.font = 'italic bold 46px "Brush Script MT", "Segoe Script", cursive';
+    g.shadowColor = '#ff5f7a'; g.shadowBlur = 14; g.fillStyle = '#ffd0d8'; g.font = `italic 700 44px ${SANS_FONT}`; font.used.signSub = g.font;
     g.fillText('The', w * 0.17, h * 0.5);
-    g.shadowColor = '#3fffe8'; g.fillStyle = '#d8fffa'; g.font = 'bold 96px Futura, "Century Gothic", "Trebuchet MS", sans-serif';
-    g.fillText('VAPORS', w * 0.6, h * 0.54);
+    g.shadowColor = '#3fffe8'; g.fillStyle = '#d8fffa'; g.font = `700 96px ${DISPLAY}`; font.used.sign = g.font;
+    g.fillText('VAPORS', w * 0.6, h * 0.54, w * 0.68);
   });
   const spinner = tex(256, 96, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, w, 0); gr.addColorStop(0, '#1d3550'); gr.addColorStop(0.5, '#2f5878'); gr.addColorStop(1, '#1d3550');

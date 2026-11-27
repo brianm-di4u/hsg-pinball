@@ -77,6 +77,9 @@ export function createView2D(canvas, T, lamps) {
   let paint = null, paintImg = null, paintFor = '';
   const labelList = allLabels(lamps);
   let labels = null, labelsFor = '', floorGrad = null;
+  if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => { labelsFor = ''; }, () => {});
+  }
   let lastHl = { rims: 0, ghosts: 0, floorDark: 0, rimColors: [], trailPts: [] };
   let lastVfx = { active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 } };
   const spin2d = { angle: 0, vel: 0 }, spinTrig = T.triggers.find((q) => q.name === 'spinner');   // W4-S1-03

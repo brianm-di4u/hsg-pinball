@@ -8,6 +8,24 @@ import { GOAL_LINE } from './coach.js';
 import { KEYS, REBIND, ACTION_NAME, keyList, keyName, keyOwner, customKeys } from './input.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// W5-S2-02: shared 2px-stroke Art Deco inline <svg> icon kit (replaces raw Unicode controls & provides the 5-shape playfield insert legend)
+const ICO = {
+  mute: [20, 'ico-mute', '<path d="M3 9v6h4l5 4V5L7 9H3z" fill="currentColor"/><path class="waves" d="M15.5 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="slash" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'],
+  up: [18, 'ico-up', '<path d="M5 14l7-7 7 7M9 18h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'],
+  down: [18, 'ico-down', '<path d="M5 10l7 7 7-7M9 6h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'],
+  star: [16, 'ico-star', '<polygon points="12,3 14.7,8.7 21,9.5 16.4,13.9 17.6,20.2 12,17.1 6.4,20.2 7.6,13.9 3,9.5 9.3,8.7" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>'],
+  pip: [14, 'ico-pip', '<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/>'],
+  pipOn: [14, 'ico-pip ico-pip-on', '<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/><polygon points="12,8 16,12 12,16 8,12" fill="currentColor"/>'],
+  insArrow: [18, 'ico-ins ico-ins-arrow', '<polygon points="20,12 7,18 10,12 7,6" fill="rgba(255,216,119,0.22)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>'],
+  insCircle: [18, 'ico-ins ico-ins-circle', '<circle cx="12" cy="12" r="7" fill="rgba(255,216,119,0.22)" stroke="currentColor" stroke-width="2"/>'],
+  insStar: [18, 'ico-ins ico-ins-star', '<polygon points="12,3.5 14.5,8.8 20.3,9.6 16.1,13.6 17.1,19.4 12,16.6 6.9,19.4 7.9,13.6 3.7,9.6 9.5,8.8" fill="rgba(255,216,119,0.22)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>'],
+  insRect: [18, 'ico-ins ico-ins-rect', '<rect x="3" y="7" width="18" height="10" rx="1.5" fill="rgba(255,216,119,0.22)" stroke="currentColor" stroke-width="2"/>'],
+  insTri: [18, 'ico-ins ico-ins-tri', '<polygon points="12,4 20.5,18.5 3.5,18.5" fill="rgba(255,216,119,0.22)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>'],
+};
+const ico = (name) => {
+  const [sz, cls, body] = ICO[name];
+  return `<svg class="ico ${cls}" viewBox="0 0 24 24" width="${sz}" height="${sz}" aria-hidden="true">${body}</svg>`;
+};
 const fmt = (n) => Number(n).toLocaleString('en-US');
 const DIFF_OPTS = [['easy', 'Easy'], ['standard', 'Standard'], ['expert', 'Expert']];
 const DIFF_HINT = {
@@ -49,7 +67,7 @@ function didLine(d) {
 }
 
 // a match (S3-11): the game-over card stamps it and the records count it; a practice game is not recorded, so it is not stamped
-const matchStamp = (score, won, practice) => (won && !practice ? `<p class="match-stamp" id="o-stamp" role="status"><span aria-hidden="true">★</span> MATCH <span aria-hidden="true">★</span><small>${fmt(score)} ends in the match number: added to your records</small></p>` : '');
+const matchStamp = (score, won, practice) => (won && !practice ? `<p class="match-stamp" id="o-stamp" role="status">${ico('star')} MATCH ${ico('star')}<small>${fmt(score)} ends in the match number: added to your records</small></p>` : '');
 
 export function createScreens(root, app) {
   let current = null;
@@ -141,7 +159,7 @@ export function createScreens(root, app) {
   // W5-S1-17: 1-tap Mute icon button inside Title and Pause headers (synced with #b-mute and audio.muted)
   const modalMuteHtml = () => {
     const muted = !!(app.isMuted && app.isMuted());
-    return `<button type="button" id="b-modal-mute" class="btn icon modal-mute${muted ? ' muted' : ''}" aria-label="${muted ? 'Sound is off: turn it back on' : 'Mute all sound'}" aria-pressed="${muted}" title="Mute (M)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3z" fill="currentColor"/><path class="waves" d="M15.5 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="slash" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>`;
+    return `<button type="button" id="b-modal-mute" class="btn icon modal-mute${muted ? ' muted' : ''}" aria-label="${muted ? 'Sound is off: turn it back on' : 'Mute all sound'}" aria-pressed="${muted}" title="Mute (M)">${ico('mute')}</button>`;
   };
   const bindModalMute = () => { const mb = root.querySelector('#b-modal-mute'); if (mb) mb.addEventListener('click', () => { app.toggleMute(); }); };
   // a destructive button (W5-S5-05 / W5-P-N04): first tap arms with coral warning styling and an explicit #live announcement;
@@ -470,7 +488,7 @@ export function createScreens(root, app) {
               <tr><th>Flippers</th><td>Tap and hold the lower left or right half of the table</td></tr>
               <tr><th>Plunger</th><td>Hold Launch, then let go (longer = stronger). A quick tap launches.</td></tr>
               <tr><th>Nudge</th><td>Tap the top strip (left, middle or right), or tap two fingers together on one side. Too many and the table tilts.</td></tr>
-              <tr><th>Pause</th><td>The ☰ button</td></tr>
+              <tr><th>Pause</th><td>The menu button</td></tr>
               <tr><th>Mute</th><td>The speaker button</td></tr>` : kbRows}
             </tbody></table>
             ${app.touch ? `<details class="disclosure" id="h-kb-wrap"><summary class="disclosure-sum">Keyboard, mouse &amp; gamepad</summary><div class="disclosure-body"><table class="keys"><tbody>${kbRows}</tbody></table></div></details>` : ''}
@@ -488,6 +506,14 @@ export function createScreens(root, app) {
                 <li><b>Central Avenue orbit:</b> the spinner fills the Fifth Season meter for an extra ball.</li>
                 <li><b>Kickbacks:</b> a ball that rolls down an outlane after the ball save has run out is sent back to the shooter lane, once a side each ball on Standard. Table difficulty in Settings changes how many.</li>
                 <li><b>The Vapors</b> scoop starts modes, collects what's lit, or pays a mystery award once lit (Reserve Street, S·P·A, or a 3-way+ combo).</li>
+              </ul>
+              <h3>Playfield insert shapes</h3>
+              <ul class="insert-legend" id="help-legend">
+                <li data-shape="arrow">${ico('insArrow')}<span><b>Arrow</b> — lit shot</span></li>
+                <li data-shape="circle">${ico('insCircle')}<span><b>Circle</b> — progress &amp; modes</span></li>
+                <li data-shape="star">${ico('insStar')}<span><b>Star</b> — award, save or wizard</span></li>
+                <li data-shape="rect">${ico('insRect')}<span><b>Bar</b> — bathhouse &amp; heat</span></li>
+                <li data-shape="triangle">${ico('insTri')}<span><b>Triangle</b> — bonus multiplier</span></li>
               </ul>
             </div>
             <div class="hp-b-modes">
@@ -618,13 +644,13 @@ export function createScreens(root, app) {
           <div>
             <div class="rp rp-b" id="rp-b"${portrait ? ' role="tabpanel" aria-labelledby="rt-b"' : ''}>
             <h3>Goals (${nGoals} of ${GOALS.length})</h3>
-            <ul class="goals">${GOALS.map((g) => `<li class="${have(g.id) ? 'got' : 'todo'}"><b>${esc(g.name)}</b> <span class="small">${have(g.id) ? 'earned ' + niceDate(have(g.id)) : 'not yet'}</span><br><span class="small">${esc(g.text)}</span></li>`).join('')}</ul>
+            <ul class="goals">${GOALS.map((g) => `<li class="${have(g.id) ? 'got' : 'todo'}">${ico(have(g.id) ? 'pipOn' : 'pip')}<b>${esc(g.name)}</b> <span class="small">${have(g.id) ? 'earned ' + niceDate(have(g.id)) : 'not yet'}</span><br><span class="small">${esc(g.text)}</span></li>`).join('')}</ul>
             <p class="small">Practice games are not recorded. Records stay in this browser.</p>
             </div>
             <div class="rp rp-c" id="rp-c"${portrait ? ' role="tabpanel" aria-labelledby="rt-c"' : ''}>
             <h3>Hot Springs Scrapbook (${nFacts} of ${factKeys.length})</h3>
             <p class="small">Sourced town facts spotted on the display during ranked games.</p>
-            <ul class="scrapbook" id="r-scrapbook">${factKeys.map((k, i) => seenFacts.has(k) ? `<li class="got"><b>${esc(FACTS[k].text)}</b></li>` : `<li class="todo">Fact #${i + 1} · not yet discovered</li>`).join('')}</ul>
+            <ul class="scrapbook" id="r-scrapbook">${factKeys.map((k, i) => seenFacts.has(k) ? `<li class="got">${ico('pipOn')}<b>${esc(FACTS[k].text)}</b></li>` : `<li class="todo">${ico('pip')}Fact #${i + 1} · not yet discovered</li>`).join('')}</ul>
             </div>
           </div>
         </div>
@@ -695,7 +721,7 @@ export function createScreens(root, app) {
         ${summary(res, true)}
         ${res ? matchStamp(score, res.matched, false) : ''}
         <p>Enter your initials</p>
-        <div class="initials" role="group" aria-label="Initials">${letters.map((l, i) => `<div class="ini ${i === pos ? 'on' : ''}"><button type="button" class="btn sm" data-up="${i}" aria-label="Letter ${i + 1} next">▲</button><span aria-live="polite">${l === ' ' ? '_' : l}</span><button type="button" class="btn sm" data-down="${i}" aria-label="Letter ${i + 1} previous">▼</button></div>`).join('')}</div>
+        <div class="initials" role="group" aria-label="Initials">${letters.map((l, i) => `<div class="ini ${i === pos ? 'on' : ''}"><button type="button" class="btn sm" data-up="${i}" aria-label="Letter ${i + 1} next">${ico('up')}</button><span aria-live="polite">${l === ' ' ? '_' : l}</span><button type="button" class="btn sm" data-down="${i}" aria-label="Letter ${i + 1} previous">${ico('down')}</button></div>`).join('')}</div>
         <p class="hint" id="e-hint">${app.touch ? 'Tap ▲ and ▼ to pick each letter · tap OK to save' : 'Type your initials, or use ↑ ↓ and ← →' + (cycleKeys() ? ' (' + cycleKeys() + ')' : '') + ' · Enter confirms'}</p>
         <div class="menu"><button type="button" id="b-ok" class="btn primary" autofocus>OK</button></div>
       </section>`);

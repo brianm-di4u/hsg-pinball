@@ -7,8 +7,11 @@ import { SKILL_LANES } from '../sim/physics.js';
 import { allLabels, grownCentre } from '../sim/labels.js';
 import { rollovers, RESERVE_INLAY, CHEVRONS, chevronX, ARL_PAVING, RESERVE_KERB, RESERVE_FOUNTAIN, CENTRAL_AVE } from './hardware.js';
 
-const FONT = '"Futura", "Century Gothic", "Avenir Next", "Trebuchet MS", system-ui, sans-serif';
-const SERIF = '"Rockwell", "Bookman Old Style", Georgia, "Times New Roman", serif';
+// W5-S2-02 / CD-WF0-03: unified canvas typography — Rokkitt Bold (display) + one geometric sans stack matching CSS --font / --display
+export const DISPLAY_FONT = '"Rokkitt", "Rockwell", "Bookman Old Style", Georgia, serif';
+export const SANS_FONT = '"Avenir Next", "Segoe UI", "Helvetica Neue", system-ui, sans-serif';
+const FONT = SANS_FONT;
+const SERIF = DISPLAY_FONT;
 
 export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
   const W = Math.round(T.width * pxPerMm), H = Math.round(T.height * pxPerMm);
@@ -208,7 +211,7 @@ export function paintPullScale(T, pxPerMm) {
   const p = T.plunger, k = pxPerMm, y = (f) => f * p.maxPull * k;
   const cv = document.createElement('canvas'); cv.width = Math.round((PULL_SCALE.x1 - PULL_SCALE.x0) * k); cv.height = Math.round(p.maxPull * k);
   const g = cv.getContext('2d'), X = (x) => (x - PULL_SCALE.x0) * k;
-  g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 0.9 * k; g.font = `800 ${6.4 * k}px ${FONT}`;
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 0.9 * k; g.font = `700 ${6.4 * k}px ${FONT}`;
   const all = SKILL_LANES.flat(), y0 = y(Math.min(...all) - 0.03), y1 = y(Math.max(...all) + 0.03);
   g.fillStyle = 'rgba(16,10,8,0.9)'; for (const x of [482.6, 507.6]) g.fillRect(X(x), y0, 6.6 * k, y1 - y0);   // a dark strip each side, over the wood and its keylines
   SKILL_LANES.forEach(([lo, hi], i) => {
@@ -233,9 +236,10 @@ export function paintLabels(T, lamps, pxPerMm = 2, scaleOf = () => 1, list = all
   const label = (txt, x, y, size, color = '#f2e6c8', angle = 0, font = FONT, weight = 700, spacing = 0.12, plate = false, maxW = 0, grow = null, f = 1) => {
     [x, y] = grownCentre({ x, y, size, plate, grow }, f); size *= f; maxW *= f;
     g.save(); g.translate(X(x), Y(y)); g.rotate(-angle);
-    g.font = `${weight} ${size * k}px ${font}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const wt = font === SERIF ? 700 : weight;
+    g.font = `${wt} ${size * k}px ${font}`; g.textAlign = 'center'; g.textBaseline = 'middle';
     // shrink to fit a slot (bathhouse names share the bank's width)
-    if (maxW) { const w0 = g.measureText(txt).width + size * k * 0.9; if (w0 > maxW * k) { size *= (maxW * k) / w0; g.font = `${weight} ${size * k}px ${font}`; } }
+    if (maxW) { const w0 = g.measureText(txt).width + size * k * 0.9; if (w0 > maxW * k) { size *= (maxW * k) / w0; g.font = `${wt} ${size * k}px ${font}`; } }
     if ('letterSpacing' in g) g.letterSpacing = `${size * k * spacing}px`;
     if (plate) { const tw = g.measureText(txt).width + size * k * spacing * txt.length, ph = size * k * 1.5, pw = tw + size * k * 0.9; g.fillStyle = 'rgba(10,8,18,0.78)'; g.beginPath(); g.roundRect ? g.roundRect(-pw / 2, -ph / 2, pw, ph, ph * 0.3) : g.rect(-pw / 2, -ph / 2, pw, ph); g.fill(); g.strokeStyle = 'rgba(212,175,55,0.55)'; g.lineWidth = 0.5 * k; g.stroke(); }
     g.lineWidth = size * k * 0.22; g.strokeStyle = 'rgba(8,6,14,0.85)'; g.strokeText(txt, 0, 0);
