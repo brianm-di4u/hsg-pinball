@@ -1,0 +1,112 @@
+// Pipeline wave 3, batch W3-B16 (WF-4 animation craft): W4-S1-01 the pop bumper's skirt held down by its solenoid then let up on a
+// critically damped spring, and the shooter lane's gate falling shut and bouncing off its stop; W4-S1-02 a ball leaving the wire or a ramp
+// lands with a small bounce in the picture (z 8 -> 0 -> 2.2 -> 0 mm), the simulation untouched; W4-S1-03 the bathhouse name flash and the mode
+// paintings' cross-fade eased instead of ramped at a constant rate, the Derby race's horses kicking up dust and leaning into a surge, and
+// the flat (2D) table's spinner turning when it is hit. Everything else these three findings ask for was already built in wave 3
+// (W6-S5-07 4ddbf23, W5-S5-16 ef8c9fb, W4-S3-02 ab7d4c2) or in wave 2 (the skirt and spinner models, the tower's staged levels, 7x5 horses).
+// The module namespaces are read at run time, so this file loads on the tree before the batch too (to show what it catches there).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compileTable } from '../src/js/sim/table.js';
+import { spec } from '../src/js/sim/table-spa-city.js';
+import { K, BALL_R, LAYER } from '../src/js/sim/physics.js';
+import * as V3 from '../src/js/gfx/view3d.js';
+import * as DM from '../src/js/ui/dmd.js';
+
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const T = compileTable(spec);
+const TAG = process.env.W3B16_TAG || 'after';   // pictures taken on the tree before the batch are tagged 'before'
+const shot = async (t, name) => {
+  const d = path.resolve(GAME, 'screenshots', 'w3-b16', t.viewport);
+  fs.mkdirSync(d, { recursive: true });
+  await t.page.screenshot({ path: path.join(d, name + '-' + TAG + '.png') });
+};
+const still = async (t, seed = 5) => {
+  await t.waitIdle(30000);
+  await t.game('applySettings', { motion: 'full', tipsSeen: true });
+  await t.game('newGame', { seed }); await t.game('pause'); await t.game('step', 241);
+};
+const fn = (name) => (typeof V3[name] === 'function' ? V3[name] : null);
+const series = (f, from, to, step) => { const out = []; for (let a = from; a <= to + 1e-9; a += step) out.push(f(a)); return out; };
+
+export const tests = [
+  {
+    name: 'W4-S1-01 the skirt is held down 25 ms then lets up on a critically damped spring (no overshoot); the gate falls shut and bounces off its stop',
+    node: true,
+    async run(t) {
+      const k = fn('bumperSkirtK'), S = V3.BUMPER_SKIRT;
+      t.expect(!!k, 'view3d exports bumperSkirtK');
+      if (k) {
+        t.equal([k(0), k(S.snap)], [1, 1], 'down at the hit and held for the solenoid\'s ' + S.snap * 1000 + ' ms');
+        t.expect(Math.abs(S.snap - 0.025) < 1e-9 && Math.abs(S.settle - 0.13) < 1e-9, 'snap 25 ms, spring 130 ms: ' + JSON.stringify(S));
+        const v = series(k, S.snap, S.snap + S.settle + 0.02, 0.0025);
+        t.expect(v.every((x, i) => x >= 0 && x <= 1 && (i === 0 || x <= v[i - 1] + 1e-12)), 'then it only rises, never past its rest: ' + v.map((x) => x.toFixed(3)).join(' '));
+        const half = S.snap + v.findIndex((x) => x < 0.5) * 0.0025;
+        t.expect(half - S.snap < S.settle * 0.4, 'an ease-out: half way up in the first 40% of the spring (' + ((half - S.snap) * 1000).toFixed(0) + ' ms)');
+        t.expect(k(0.13) > 0 && k(S.snap + S.settle) === 0 && k(1) === 0 && k(-0.01) === 0, 'still a little down at 130 ms, up by 155 ms');
+      }
+      const g = fn('gateCloseAngle'), B = V3.GATE_BOUNCE;
+      t.expect(!!g, 'view3d exports gateCloseAngle');
+      if (g) {
+        const from = 1.25, v = series((a) => g(from, a), 0, B.end + 0.05, 0.002);
+        t.equal(v[0], from, 'it starts from where the ball left it');
+        t.expect(v.every((x) => x >= 0 && x <= from), 'never past shut, never further open');
+        const firstShut = v.findIndex((x) => x < 0.02), rebound = Math.max(...v.slice(firstShut, firstShut + 120));
+        t.expect(firstShut > 0 && firstShut * 0.002 <= B.first + 0.004, 'it meets its stop ' + (firstShut * 2) + ' ms after the ball has gone');
+        t.expect(rebound > 0.12 && rebound < 0.5, 'and bounces back off it: ' + rebound.toFixed(3) + ' rad');
+        t.equal(g(from, B.end), 0, 'and lies still after ' + B.end * 1000 + ' ms');
+      }
+    },
+  },
+  {
+    name: 'W4-S1-01 3D: a hit holds the skirt down then lets it up without passing its rest; the gate swings open for the launch, falls shut and bounces, and simply shuts under reduced motion',
+    async run(t) {
+      await still(t);
+      const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      const scale = T.circles.find((c) => c.kind === K.BUMPER).r / 25, D = V3.BUMPER_SKIRT.drop * scale;
+      await t.game('act', 'camera', { x: 150, y: 890, dist: 330, pitch: 0.9, yaw: 0 });
+      const sk = await t.page.evaluate(() => {
+        const g = window.__game, at = (ms) => { g.act('clock', ms); g.step(0); return g.bumperInfo()[1].skirt; };
+        at(900000); g.act('switch', 'bumper2'); g.step(2);
+        const out = {};
+        for (const ms of [0, 20, 40, 60, 90, 120, 140, 160, 300]) out[ms] = at(900000 + ms);
+        return out;
+      });
+      t.log('skirt (mm) by ms: ' + JSON.stringify(sk));
+      t.expect(Math.abs(sk[0] + D) < 0.01 && Math.abs(sk[20] + D) < 0.01, 'down its full ' + D.toFixed(2) + ' mm at the hit and still at 20 ms: ' + [sk[0], sk[20]]);
+      t.expect(sk[40] > -D && sk[60] > sk[40] && sk[90] > sk[60] && sk[120] >= sk[90], 'then it comes up, all the way rising');
+      t.expect(Object.values(sk).every((v) => v <= 0) && sk[160] === 0 && sk[300] === 0, 'never above its rest, and up by 160 ms');
+      await t.page.evaluate(() => { const g = window.__game; g.act('clock', 910000); g.step(0); g.act('switch', 'bumper2'); g.step(2); g.act('clock', 910045); g.step(0); });
+      await shot(t, 'skirt-45ms');
+      // the gate: sampled at the game's own 120 Hz with the render clock following
+      await t.game('act', 'camera', { x: 490, y: 850, dist: 300, pitch: 0.8, yaw: -0.2 });
+      const run = (reduced) => t.page.evaluate(async (red) => {
+        const g = window.__game;
+        g.applySettings({ motion: red ? 'reduced' : 'full' });
+        g.newGame({ balls: 3, seed: 5 }); g.pause(); g.step(241);
+        let ms = red ? 960000 : 950000; g.act('clock', ms); g.step(0);
+        g.act('plunge', 0.8);
+        const out = [];
+        for (let i = 0; i < 160; i++) { ms += 1000 / 120; g.act('clock', Math.round(ms)); g.step(1); out.push(+g.hardwareInfo().gate.toFixed(4)); }
+        return out;
+      }, reduced);
+      const gate = await run(false);
+      const open = gate.findIndex((v) => v > 1.2), shut = open < 0 ? -1 : gate.findIndex((v, i) => i > open && v < 0.03);
+      const rebound = shut < 0 ? 0 : Math.max(...gate.slice(shut, shut + 40));
+      t.log('gate (rad) by step: ' + gate.join(' '));
+      t.expect(open > 0, 'it swings open for the launch: step ' + open);
+      t.expect(shut > open && rebound > 0.1, 'falls to its stop at step ' + shut + ' and bounces back ' + rebound.toFixed(3) + ' rad');
+      t.expect(gate.every((v) => v >= 0) && gate.slice(-10).every((v) => v === 0), 'and then lies shut (exactly 0)');
+      // a picture in the bounce
+      const peak = shut + gate.slice(shut, shut + 40).indexOf(rebound);
+      await t.page.evaluate((n) => { const g = window.__game; g.applySettings({ motion: 'full' }); g.newGame({ balls: 3, seed: 5 }); g.pause(); g.step(241); let ms = 970000; g.act('clock', ms); g.step(0); g.act('plunge', 0.8); for (let i = 0; i <= n; i++) { ms += 1000 / 120; g.act('clock', Math.round(ms)); g.step(1); } }, peak);
+      await shot(t, 'gate-bounce');
+      const red = await run(true);
+      const rOpen = red.findIndex((v) => v > 1.2), rAfter = red.slice(rOpen).find((v) => v < 1.2);
+      t.expect(rOpen > 0 && rAfter === 0 && red.slice(rOpen).every((v) => v === 0 || v > 1.2), 'under reduced motion it is open, then shut, with nothing between');
+      await t.game('applySettings', { motion: 'full' });
+      await t.game('act', 'clock', null);
+    },
+  },
+];

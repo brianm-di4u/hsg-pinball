@@ -176,7 +176,27 @@ export const LANDMARKS = {
 };
 
 // A hit on a pop bumper pulls its skirt down, in its own mm: from 4 above the floor, so it stops short of it (W3-S5-01: the whole toy sank 6 mm, base and all).
-export const BUMPER_SKIRT = { drop: 3.5 };
+// W4-S1-01: the solenoid holds it down `snap` s, then its spring lets it up over `settle` s, critically damped (`w` per s): fast at first,
+// easing into its rest and never past it (the skirt has no room above its rest). It followed the glow's fade before, 180 ms from the hit.
+export const BUMPER_SKIRT = { drop: 3.5, snap: 0.025, settle: 0.13, w: 40 };
+/** How far down a bumper's skirt is, 0 to 1 of BUMPER_SKIRT.drop, `age` s after its hit. */
+export function bumperSkirtK(age) {
+  const S = BUMPER_SKIRT;
+  if (!(age >= 0) || age >= S.snap + S.settle) return 0;
+  if (age <= S.snap) return 1;
+  const x = age - S.snap, u = x / S.settle;
+  return (1 + S.w * x) * Math.exp(-S.w * x) * (1 - u * u);
+}
+// W4-S1-01: the shooter lane's gate falls shut from where the ball left it and bounces off its stop: it first meets the stop `first` s after
+// the ball has gone, each bounce lower (`decay` per s, hardware.js's GATE.closeRate), and lies still after `end` s. It shrank toward shut, without a bounce, before.
+export const GATE_BOUNCE = { first: 0.09, decay: GATE.closeRate, end: 0.6 };
+/** The gate's angle (rad) `age` s after the last ball let it go from `from` rad. */
+export function gateCloseAngle(from, age) {
+  const B = GATE_BOUNCE;
+  if (!(age >= 0)) return from;
+  if (age >= B.end) return 0;
+  return from * Math.exp(-B.decay * age) * Math.abs(Math.cos((Math.PI / 2) * (age / B.first)));
+}
 // W6-S5-07: articulated mechanical toy motion constants (base-pivoted standups, corner-anchored slings, pendulum spinner, plunger anticipation/rebound, saucer drop-in & kickPrep rattle).
 export const TARGET_RECOIL = { deg: 9, rad: (9 * Math.PI) / 180, dur: 0.18, snap: 0.025 };
 export function targetRecoilRad(age) {
@@ -770,6 +790,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const spinPlate = spinner ? spinner.getObjectByName('spinner_plate') : null;
   if (spinner) spinner.traverse((n) => { if (n.isMesh && n.material.name === 'chrome') { n.material.roughness = 0.5; n.material.envMapIntensity = 0.2; } });
   let spinAngle = 0, spinVel = 0;
+  const gateFall = { at: -1, from: 0 };   // W4-S1-01: when the lane gate began to fall shut (view clock) and from what angle
   let plungerPrevPull = 0, plungerCancelFrom = 0, plungerCancelAt = -10, lastPlungerVis = 0;
   const CAP_STEPS = 12; let capShown = 0;   // the bumper caps' heat, in twelfths from 100 F to 143 F; drawn cold at first
   // plunger (W3-S4-09): a brass strike plate across the lane at the cabinet's front, the rod from it to the tip, and a spring round the rod that the
@@ -1420,6 +1441,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     resetVisual() {
       spinVel = 0; spinAngle = 0;
       if (spinPlate) spinPlate.rotation.x = 0;
+      flap.rotation.x = 0; gateFall.at = -1;
       plungerPrevPull = 0; plungerCancelFrom = 0; plungerCancelAt = -10; lastPlungerVis = 0;
       for (const tg of targets) tg.mesh.rotation.x = 0;
       for (const sb of slingBands) setSlingFlex(sb, 0);
@@ -1635,7 +1657,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const u = hit ? (t - hit.t) / 0.18 : 1;
         const k = Math.max(hit ? snapFade(u) : 0, srchK * 0.4);   // W4-S3-02: shared non-linear snapFade + snapOut ring (zero 90 ms freeze)
         for (const m of b.mats) m.emissiveIntensity = 0.3 + k * 3.2;
-        if (b.skirt) b.skirt.position.y = -k * BUMPER_SKIRT.drop / 1000;   // only the skirt goes down; the base is bolted to the floor and stays
+        // only the skirt goes down; the base is bolted to the floor and stays. W4-S1-01: held down by the solenoid, then up on its spring (bumperSkirtK)
+        if (b.skirt) b.skirt.position.y = -Math.max(hit ? bumperSkirtK(t - hit.t) : 0, srchK * 0.4) * BUMPER_SKIRT.drop / 1000;
         if (b.ring) { b.ring.material.opacity = k * 0.85; b.ring.scale.setScalar(hit ? 0.72 + 1.15 * snapOut(u) : 1 + srchK * 0.3); }
       });
       // flashers follow newest big events (W4-S2-02: newest-first so 3-hit bursts never drop the newest hit; W4-S3-02 snapOut/snapFade + exact flashAt)
@@ -1725,7 +1748,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       }
       if (spinPlate) spinPlate.rotation.x = spinAngle;
       // the lane gate: a ball going out holds it open, then it swings shut
-      flap.rotation.x = gateOpen(interp.balls) ? GATE.open : o.reduced || flap.rotation.x < 0.01 ? 0 : flap.rotation.x * Math.exp(-GATE.closeRate * vdt);
+      // W4-S1-01: it falls shut from where the last ball left it and bounces off its stop (gateCloseAngle); shut at once under reduced motion
+      if (gateOpen(interp.balls)) { flap.rotation.x = GATE.open; gateFall.at = -1; }
+      else if (o.reduced || flap.rotation.x === 0) { flap.rotation.x = 0; gateFall.at = -1; }
+      else { if (gateFall.at < 0 || t < gateFall.at) { gateFall.at = t; gateFall.from = flap.rotation.x; } flap.rotation.x = gateCloseAngle(gateFall.from, t - gateFall.at); }
       // plunger (W6-S5-07: compressing coil + autoPull pre-cue + 120 ms release rebound + 90 ms cancel return glide, strictly clamped to [0, maxPull])
       const pl = G.w.plunger;
       const hitPl = lastFx(fx, (e) => e.k === 'plungerHit' && t - e.t >= 0 && t - e.t < PLUNGER_ANIM.reboundDur);
