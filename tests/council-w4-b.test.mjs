@@ -304,9 +304,9 @@ export const tests = [
       const H = fresh(); drain(H);
       const at = []; for (let i = 0; i < Math.round(BONUS_STEP * (parts + 1) * 120) + 20; i++) { tick(H); for (const c of H.cues) if (c.k === 'sound' && /^bonus/.test(c.name)) at.push([c.name, +(H.t - H.bonus.t0).toFixed(3)]); H.cues.length = 0; }
       t.expect(at.every(([, s], k) => Math.abs(s - k * BONUS_STEP) < 0.03), 'each lands within 30 ms of its part on the display: ' + JSON.stringify(at));
-      // a tilted ball says NO BONUS with the old single sound; skipping the count silences what is left
+      // a tilted ball says NO BONUS with its descending power-down cue (W4-S4-01: noBonus replaced legacy ascending bonus); skipping the count silences what is left
       const K = fresh(); K.player.tilted = true; drain(K);
-      t.expect(K.cues.some((c) => c.k === 'sound' && c.name === 'bonus') && !K.cues.some((c) => c.name === 'bonusTick'), 'a tilted ball keeps the one old sound and has no ticks');
+      t.expect(K.cues.some((c) => c.k === 'sound' && c.name === 'noBonus') && !K.cues.some((c) => c.name === 'bonusTick' || c.name === 'bonus'), 'a tilted ball plays descending noBonus and has no ticks or ascending bonus');
       const S = fresh(); drain(S); run(S, 0.9); S.cues.length = 0;
       flipper(S, 'L', true); flipper(S, 'L', false); run(S, 3);
       t.equal(S.cues.filter((c) => c.k === 'sound' && /^bonus/.test(c.name)).length, 0, 'skipping the count after 0.9 s leaves no tick or hit to sound later');

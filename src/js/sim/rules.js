@@ -297,7 +297,7 @@ function endBall(G) {
   G.scene = 'bonus';
   if (!p.tilted) p.score += total;
   cue(G, { k: 'bonus', ...G.bonus });
-  if (p.tilted) sound(G, 'bonus');
+  if (p.tilted) sound(G, 'noBonus');
   else {
     // one tick for each part as the display shows it, rising, and a hit when the multiplier is applied (the same beat as main.js's bonus lines)
     const b = G.bonus;

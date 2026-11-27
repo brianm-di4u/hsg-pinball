@@ -1,5 +1,8 @@
 // Pipeline wave 3, batch W3-B07: sonic information & audio engineering (W4-S4-02, W4-S4-01, W4-P-N03, W4-P-N04).
 import { audio, unlock, sfx, stopMusic } from '../src/js/ui/audio.js';
+import { compileTable } from '../src/js/sim/table.js';
+import { spec } from '../src/js/sim/table-spa-city.js';
+import { createGame, newGame, tick } from '../src/js/sim/rules.js';
 
 function makeGraphSpy() {
   const nodes = [];
@@ -159,6 +162,77 @@ export const tests = [
         t.equal(silent.peak, 0, `${name} at sfxVol=0 has zero wet reverb leak (peak ${silent.peak})`);
         t.expect(normal.peak > 0.15, `${name} at sfxVol=1 still sounds normally (peak ${normal.peak})`);
       }
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-S4-01
+  {
+    name: 'W4-S4-01 tilted NO BONUS emits descending noBonus groan (never ascending bonus arpeggio) and nudge synthesizes layered 95->48 Hz cabinet thud + 350 Hz knock',
+    node: true,
+    async run(t) {
+      const T = compileTable(spec);
+      const G = createGame(T, { seed: 9 });
+      newGame(G, { balls: 3, seed: 9 });
+      G.cues.length = 0;
+      G.player.tilted = true;
+      G.ball.saveUntil = 0; G.ball.inLane = false; G.ball.launched = true;
+      G.w.events.push({ t: 'drain', ball: G.w.balls[0].id, x: 240 });
+      tick(G);
+      const soundNames = G.cues.filter((c) => c.k === 'sound').map((c) => c.name);
+      t.expect(soundNames.includes('noBonus'), 'tilted drain emits noBonus: ' + soundNames.join(','));
+      t.expect(!soundNames.includes('bonus'), 'tilted drain never emits ascending bonus arpeggio');
+
+      // Verify noBonus descends in frequency and nudge has 95->48 Hz body + 350 Hz bandpass knock
+      const { Ctx, nodes } = makeGraphSpy();
+      globalThis.window = { AudioContext: Ctx };
+      try {
+        unlock();
+        const b0 = nodes.length;
+        sfx('noBonus');
+        const nbOscs = nodes.slice(b0).filter((n) => n.kind === 'osc');
+        t.expect(nbOscs.length >= 2, 'noBonus synthesizes layered oscillators');
+        t.expect(nbOscs.every((o) => {
+          const s = o.fCalls.find((x) => x[0] === 'set'), r = o.fCalls.find((x) => x[0] === 'exp');
+          return s && r && r[1] < s[1];
+        }), 'every noBonus oscillator descends in pitch');
+
+        const n0 = nodes.length;
+        sfx('nudge');
+        const nNodes = nodes.slice(n0);
+        const body = nNodes.find((n) => n.kind === 'osc' && n.type === 'sine');
+        const knock = nNodes.find((n) => n.kind === 'biquad' && n.type === 'bandpass' && n.frequency.value >= 250 && n.frequency.value <= 450);
+        t.expect(!!body && !!knock, 'nudge layers sine cabinet-thud body with ~350 Hz bandpass knock');
+      } finally {
+        stopMusic();
+        audio.ctx = null;
+        audio.hold = false;
+        delete globalThis.window;
+      }
+    },
+  },
+  {
+    name: 'W4-S4-01 4-tier loudness hierarchy at default vol 0.8 (Climax 0.34-0.44, Hazards 0.26-0.36, Primary 0.18-0.28, Routine wall<=0.22 / saveEnd~0.24 / achieve~0.26)',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.page.waitForFunction(() => window.__game && window.__game.cueRender, null, { timeout: 60000 });
+      const med = async (name, opts = {}, reps = 5) => {
+        const ps = [];
+        for (let i = 0; i < reps; i++) ps.push((await t.page.evaluate(([n, o]) => window.__game.cueRender(n, o), [name, { seconds: 2.5, ...opts }])).peak);
+        ps.sort((a, b) => a - b);
+        return ps[Math.floor(ps.length / 2)];
+      };
+      const tier1 = ['wizard', 'superJackpot', 'jackpot', 'multiball', 'extraBall', 'boil', 'complete'];
+      const tier2 = ['tilt', 'warning', 'outlane', 'hurry', 'save', 'nudge'];
+      const tier3 = ['flip', 'bumper', 'sling', 'target', 'combo', 'rampMade', 'orbit', 'towerUp', 'spa'];
+      const res = {};
+      for (const n of [...tier1, ...tier2, ...tier3, 'wall', 'saveEnd', 'achieve', 'noBonus']) res[n] = await med(n);
+      t.log('W4-S4-01 median peaks (vol 0.8): ' + JSON.stringify(res));
+      for (const n of tier1) t.expect(res[n] >= 0.34 && res[n] <= 0.44, `Tier 1 ${n} in [0.34, 0.44]: ${res[n]}`);
+      for (const n of tier2) t.expect(res[n] >= 0.26 && res[n] <= 0.36, `Tier 2 ${n} in [0.26, 0.36]: ${res[n]}`);
+      for (const n of tier3) t.expect(res[n] >= 0.18 && res[n] <= 0.28, `Tier 3 ${n} in [0.18, 0.28]: ${res[n]}`);
+      t.expect(res.wall <= 0.22 && res.wall >= 0.15, `Tier 4 wall in [0.15, 0.22]: ${res.wall}`);
+      t.expect(res.saveEnd >= 0.20 && res.saveEnd <= 0.26, `Tier 4 saveEnd near 0.24: ${res.saveEnd}`);
+      t.expect(res.achieve >= 0.22 && res.achieve <= 0.28, `Tier 4 achieve near 0.26: ${res.achieve}`);
+      t.expect(res.noBonus >= 0.22 && res.noBonus <= 0.34, `noBonus audible in hazard range: ${res.noBonus}`);
     },
   },
 ];
