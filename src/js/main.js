@@ -444,7 +444,7 @@ const input = createInput(tableEl, {
         coach.note('flip');
         // the flip is heard and felt now, not on the next sim step (S5-20): its cue is taken out of the queue so it does not sound twice
         const at = G.cues.findIndex((c, k) => k >= n && c.k === 'sound' && c.name === 'flip');
-        if (at >= 0) { const c = G.cues.splice(at, 1)[0]; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); haptic('flip'); }   // only a flip that happened (not on a tilted table)
+        if (at >= 0) { const c = G.cues.splice(at, 1)[0]; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c) }); haptic('flip'); }   // only a flip that happened (not on a tilted table)
       }
     }
     else if (a === 'plunge') { if (!down && src === 'blur') plungerCancel(G); else plunger(G, down); }
@@ -542,6 +542,7 @@ function noteFact(text) {
   if (!list.includes(k)) { list.push(k); saveStats(app.stats); }
 }
 function now() { return renderClock != null ? renderClock : ((uiFrozen() && pausedAt != null ? pausedAt : performance.now()) - clockBase) / 1000; }
+const depthOf = (c) => (c && c.y != null ? Math.max(0, Math.min(1, c.y / G.T.height)) : null);
 
 function routeCues() {
   for (const c of G.cues) {
@@ -552,7 +553,7 @@ function routeCues() {
         const kind = c.text === 'TILT' ? 'flush' : c.text === 'DANGER' || c.text === 'LAST WARNING' ? 'urgent' : (c.prio || 0) <= 1 ? 'routine' : 'prio';
         announce(msg, kind);
       } break;
-      case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name)) effects.push({ k: 'climax', name: c.name, x: c.x, kind: G.mb ? G.mb.kind : null, t: now() }); else if (BURST_CUES.has(c.name)) effects.push({ k: 'burst', name: c.name, x: c.x, lane: G.ball.skillLane, t: now() }); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by where it happened; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
+      case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c), demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c) }); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name)) effects.push({ k: 'climax', name: c.name, x: c.x, kind: G.mb ? G.mb.kind : null, t: now() }); else if (BURST_CUES.has(c.name)) effects.push({ k: 'burst', name: c.name, x: c.x, lane: G.ball.skillLane, t: now() }); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by x, subtle depth attenuation by y; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
       case 'flash': case 'steam': case 'spin': case 'kick': effects.push({ ...c, t: now() }); break;
       case 'kickback': effects.push({ ...c, t: now() }); if (!demo) { haptic('kickback'); if (coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } } break;   // outlane solenoid flasher, camera kick & haptic (W3-S4-09 / W4-S2-02)
       case 'nudge': if (!demo && !reducedMotion()) effects.push({ k: 'shake', dir: NUDGE_DIR[c.dir] || c.dir || 'nudgeU', t: now() }); break;   // W4-S2-02: only live nudges shake the camera (never tilted or bonus)
@@ -1034,7 +1035,7 @@ window.__game = {
     s.paused = paused || this.paused; s.demo = demo; s.view = view ? view.kind : null; s.tier = view && view.tier ? view.tier : null; s.gfx = view && view.info ? view.info() : null;
     s.lamps = lampStates(G, LAMPS, now(), reducedMotion(), coachStep()); s.lampShow = G.lampShow ? G.lampShow.name : null; s.dmd = { text: dmd.cur ? dmd.cur.text : null, sub: dmd.cur ? dmd.cur.sub : null, queue: dmd.queue.map((q) => q.text), line: demo ? null : statusLine() };
     s.newerSave = newerSave(); s.screen = screens.current; s.settings = { ...app.settings }; s.reduced = reducedMotion(); s.timeScale = timeScale; s.scores = loadScores(demo ? app.scoresBalls() : G.player.ballsPerGame, demo ? app.scoresDiff() : G.difficulty); s.frame = frameNo; s.drawn = drawn; s.resting = demoResting(performance.now());
-    s.audio = { dips: audio.dips, ctx: !!audio.ctx, state: audio.ctx ? audio.ctx.state : null, hold: audio.hold, paused: audio.paused, played: [...audio.played], audible: [...audio.audible], demoPlayed: [...audio.demoPlayed], pans: { ...audio.pans }, roll: { ...audio.roll }, charge: { ...audio.charge }, lastDuck: audio.lastDuck ? { ...audio.lastDuck } : null, ...audioNow() };
+    s.audio = { dips: audio.dips, ctx: !!audio.ctx, state: audio.ctx ? audio.ctx.state : null, hold: audio.hold, paused: audio.paused, played: [...audio.played], audible: [...audio.audible], demoPlayed: [...audio.demoPlayed], pans: { ...audio.pans }, depths: { ...audio.depths }, roll: { ...audio.roll }, charge: { ...audio.charge }, lastDuck: audio.lastDuck ? { ...audio.lastDuck } : null, ...audioNow() };
     return s;
   },
   setState(s) { setGameState(G, s); return true; },

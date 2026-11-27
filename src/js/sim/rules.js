@@ -195,15 +195,20 @@ function resetPlayer(G) {
 // ------------------------------------------------------------------------------------------------- cues
 function cue(G, c) { G.cues.push({ t: G.t, ...c }); }
 function dmd(G, text, sub = '', ms = 1600, prio = 1, anim = null) { cue(G, { k: 'dmd', text, sub, ms, prio, anim }); G.callouts.push(text); if (G.callouts.length > 8) G.callouts.shift(); }
-// A sound cue. x is where it happened on the table (the sound is panned by it); the cues of things the ball does take the
-// x of the event being handled (evX) unless given one. o: { n, m } the step of a ladder or countdown and the mode.
-let evX = null;
-const POSITIONAL = new Set(['bumper', 'sling', 'wall', 'clack', 'rollover', 'target', 'spinner', 'switch', 'outlane', 'rampEnter', 'rampMade', 'wireDrop', 'orbit', 'saucer', 'kick', 'lock', 'drain', 'flipHit', 'modeHit', 'valleyHit', 'wrongSide', 'kickback', 'ballSearch', 'tiltClick']);
+// A sound cue. x/y is where it happened on the table (panned by x, subtle depth attenuation by y); the cues of things
+// the ball does take the event's x/y (evX, evY) unless given one. o: { n, m } the step of a ladder or countdown and the mode.
+let evX = null, evY = null;
+const POSITIONAL = new Set(['bumper', 'sling', 'wall', 'clack', 'rollover', 'target', 'spinner', 'switch', 'outlane', 'rampEnter', 'rampMade', 'wireDrop', 'orbit', 'saucer', 'kick', 'lock', 'drain', 'flipHit', 'modeHit', 'valleyHit', 'wrongSide', 'kickback', 'ballSearch', 'tiltClick', 'laneTick']);
 function sound(G, name, v = 1, x, o) {
-  if (x === undefined) x = POSITIONAL.has(name) ? evX : null;
-  cue(G, { k: 'sound', name, v, x, ...o });
+  let y = o && o.y !== undefined ? o.y : undefined;
+  if (x === undefined) {
+    x = POSITIONAL.has(name) ? evX : null;
+    if (y === undefined && POSITIONAL.has(name)) y = evY;
+  }
+  cue(G, y != null ? { k: 'sound', name, v, x, ...o, y } : { k: 'sound', name, v, x, ...o });
 }
 const ballX = (G, id) => { const b = G.w.balls.find((q) => q.id === id); return b ? b.x : null; };
+const ballY = (G, id) => { const b = G.w.balls.find((q) => q.id === id); return b ? b.y : null; };
 export const SHOW_SECS = 0.7;   // the longest a light show runs (W2-P-N05): the inserts' own news comes first. The calls below ask for 0.9 to 3 s, which is what they ran
 function show(G, name, ms = 1500) { ms = Math.min(ms, SHOW_SECS * 1000); G.lampShow = { name, until: G.t + ms / 1000 }; cue(G, { k: 'show', name, ms }); }
 function score(G, n, where) {
@@ -274,7 +279,7 @@ function autoLaunch(G, delay = 0.7, strength = 0.82, tag) {
   }
   const b = addBall(G.w, SHOOTER.x, SHOOTER.y);
   G.ball.fed = true;
-  after(G, delay, () => { autoPlunge(G.w, strength); sound(G, 'plunger', 1, SHOOTER.x); });
+  after(G, delay, () => { autoPlunge(G.w, strength); sound(G, 'plunger', 1, SHOOTER.x, { y: SHOOTER.y }); });
   return b;
 }
 
@@ -425,7 +430,7 @@ function perTick(G) {
     if (G.t > G.ball.searchAt) {
       G.ball.searchAt = G.t + 2;
       cue(G, { k: 'search', at: free.map((b) => [Math.round(b.x), Math.round(b.y), b.layer]) });
-      sound(G, 'ballSearch', 1, free[0] ? free[0].x : null);
+      sound(G, 'ballSearch', 1, free[0] ? free[0].x : null, free[0] ? { y: free[0].y } : undefined);
       for (const b of free) { b.vx += (G.rng.next() - 0.5) * 900; b.vy += 500 + G.rng.next() * 400; b.still = 0; }
     }
   }
@@ -434,9 +439,11 @@ function perTick(G) {
 // ------------------------------------------------------------------------------------------------- events
 function handle(G, e) {
   evX = e.x != null ? e.x : ballX(G, e.ball);
-  try { handleEvent(G, e); } finally { evX = null; }
+  evY = e.y != null ? e.y : ballY(G, e.ball);
+  try { handleEvent(G, e); } finally { evX = null; evY = null; }
 }
 const flipX = (G, side) => G.T.width * (side === 'L' ? 0.22 : 0.78);
+const FLIP_Y = 112, LANE_Y = 905;
 
 function handleEvent(G, e) {
   if (e.t === 'drain') {
@@ -445,8 +452,8 @@ function handleEvent(G, e) {
     else { const b = G.w.balls.find((q) => q.id === e.ball); if (b) removeBall(G.w, b); }   // the ball has already ended: it only leaves the table
     return;
   }
-  if (e.t === 'flipEnd') { sound(G, 'flipStop', 1, flipX(G, e.side)); return; }
-  if (e.t === 'plungerHit') { sound(G, 'plungerHit', 1, SHOOTER.x); return; }
+  if (e.t === 'flipEnd') { sound(G, 'flipStop', 1, flipX(G, e.side), { y: FLIP_Y }); return; }
+  if (e.t === 'plungerHit') { sound(G, 'plungerHit', 1, SHOOTER.x, { y: SHOOTER.y }); return; }
   if (e.t === 'wall') { sound(G, 'wall', Math.min(1, e.speed / 2500), undefined, { kind: e.kind }); return; }   // kind: what it hit, so a rail, a rubber and a post sound different (S1-23)
   if (e.t === 'clack') { sound(G, 'clack', Math.min(1, e.speed / 2000)); return; }
   if (e.t === 'flipHit') { sound(G, 'flipHit', Math.min(1, e.speed / 3000)); return; }
@@ -472,7 +479,7 @@ function sw(G, name, e) {
       if (!G.ball.saveUntil || G.ball.saveUntil < G.t) startBallSave(G, G.mb ? tune(G).saveSecsMulti : tune(G).saveSecs);
       G.ball.skillUntil = G.t + 4;
       sound(G, 'launch');
-      after(G, 0.3, () => { if (G.ball.skillUntil > G.t) sound(G, 'skillOn', 1, 356 + 40 * G.ball.skillLane); });   // a ping from the lit lane
+      after(G, 0.3, () => { if (G.ball.skillUntil > G.t) sound(G, 'skillOn', 1, 356 + 40 * G.ball.skillLane, { y: LANE_Y }); });   // a ping from the lit lane
     }
     return;
   }
@@ -488,7 +495,7 @@ function sw(G, name, e) {
     if (!b) { sound(G, 'outlane'); dmd(G, 'OUTLANE', '5,000', 900); return; }
     G.ball.kb[name]++;
     removeBall(G.w, b);
-    dmd(G, 'KICKBACK', left > 1 ? 'ANOTHER ON THIS SIDE' : 'NONE LEFT THIS SIDE', 1400, 3); sound(G, 'kickback', 1, b.x); cue(G, { k: 'kickback', side: name === 'outL' ? 'L' : 'R' });
+    dmd(G, 'KICKBACK', left > 1 ? 'ANOTHER ON THIS SIDE' : 'NONE LEFT THIS SIDE', 1400, 3); sound(G, 'kickback', 1, b.x, { y: b.y }); cue(G, { k: 'kickback', side: name === 'outL' ? 'L' : 'R' });
     autoLaunch(G, 0.9);
     return;
   }
@@ -536,8 +543,15 @@ function lane(G, i) {
 /** Flipper buttons rotate the lit top lanes (and the skill-shot lane while the ball is in the shooter lane). */
 export function laneChange(G, dir) {
   const a = G.f.spa;
-  G.f.spa = dir > 0 ? [a[2], a[0], a[1]] : [a[1], a[2], a[0]];
+  const nextSpa = dir > 0 ? [a[2], a[0], a[1]] : [a[1], a[2], a[0]];
+  const spaMoved = nextSpa[0] !== a[0] || nextSpa[1] !== a[1] || nextSpa[2] !== a[2];
+  G.f.spa = nextSpa;
   if (G.ball.inLane) G.ball.skillLane = (G.ball.skillLane + (dir > 0 ? 1 : 2)) % 3;
+  // W6-S5-05: crisp laneTick whenever a lit S-P-A lane or skill-shot lane rotates
+  if (G.scene === 'game' && (G.ball.inLane || spaMoved)) {
+    const idx = G.ball.inLane ? G.ball.skillLane : nextSpa.indexOf(1);
+    sound(G, 'laneTick', 1, 356 + 40 * Math.max(0, idx), { y: LANE_Y, n: Math.max(0, idx) });
+  }
 }
 
 function addSpringHeat(G, delta) {
@@ -698,7 +712,7 @@ function holdThen(G, ballId, secs, angle, speed, after2) {
     if (b && b.held) {
       const hx = b.x, hy = b.y, hole = G.T.swName[b.held.sw] || null;
       kickOut(G.w, b, angle, speed);
-      sound(G, 'kick', 1, hx);
+      sound(G, 'kick', 1, hx, { y: hy });
       cue(G, { k: 'flash', name: 'kick', x: hx, y: hy, hole });
     }
     if (after2) after2();
@@ -1217,7 +1231,7 @@ function endMultiball(G, lastBall = false) {
 // ------------------------------------------------------------------------------------------------- player input
 export function flipper(G, side, down, at) {
   if (down && G.scene === 'bonus' && skipBonus(G)) return;   // before the tilt check: a tilted ball's NO BONUS can be skipped too
-  if (G.player.tilted && down) { if (G.scene === 'game') sound(G, 'tiltClick', 1, flipX(G, side)); return; }
+  if (G.player.tilted && down) { if (G.scene === 'game') sound(G, 'tiltClick', 1, flipX(G, side), { y: FLIP_Y }); return; }
   let wasHeld = false;
   if (!down) {
     const q = G.w.pending.filter((p) => p.key === side);
@@ -1226,8 +1240,8 @@ export function flipper(G, side, down, at) {
   }
   if (at != null) queueInput(G.w, at, (w) => setFlipper(w, side, down), side, down);
   else setFlipper(G.w, side, down);
-  if (down && G.scene === 'game') { laneChange(G, side === 'R' ? 1 : -1); sound(G, 'flip', 1, flipX(G, side)); }
-  if (!down && wasHeld && G.scene === 'game') sound(G, 'flipDown', 1, flipX(G, side));
+  if (down && G.scene === 'game') { laneChange(G, side === 'R' ? 1 : -1); sound(G, 'flip', 1, flipX(G, side), { y: FLIP_Y }); }
+  if (!down && wasHeld && G.scene === 'game') sound(G, 'flipDown', 1, flipX(G, side), { y: FLIP_Y });
 }
 
 // The plunger is the player's only while a served ball, the only one on the table, waits in the shooter lane: a saved, kicked back or
@@ -1238,7 +1252,7 @@ export function plunger(G, holding) {
   if (G.scene !== 'game' || (holding && !launchReady(G))) return;
   const was = G.w.plunger.holding;
   setPlunger(G.w, holding);
-  if (!holding && was) sound(G, 'plunger', 1, SHOOTER.x);
+  if (!holding && was) sound(G, 'plunger', 1, SHOOTER.x, { y: SHOOTER.y });
 }
 
 export function plungerCancel(G) { cancelPlunger(G.w); }

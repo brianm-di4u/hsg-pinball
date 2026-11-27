@@ -6,12 +6,16 @@
 import { makeAudioKit, measureAudio } from './audiokit.js';
 import { SCORES, SCENES, AMBIENCE_FOR, MUSIC_LEVEL, AMBIENCE_LEVEL } from './music.js';
 
-export const audio = { ctx: null, on: true, music: true, ambience: true, vol: 0.8, sfxVol: 1, musicVol: 1, ambienceVol: 1, muted: false, played: [], audible: [], demoPlayed: [], last: {}, scene: null, mode: null, hold: false, paused: false, kit: null, intensity: 0, params: {}, pans: {}, roll: { n: 0, fs: 0, ts: 0, layer: 0, pan: 0 }, charge: { n: 0, p: 0, hz: 0, inBand: false }, lastDuck: null, dips: 0 };
+export const audio = { ctx: null, on: true, music: true, ambience: true, vol: 0.8, sfxVol: 1, musicVol: 1, ambienceVol: 1, muted: false, played: [], audible: [], demoPlayed: [], last: {}, scene: null, mode: null, hold: false, paused: false, kit: null, intensity: 0, params: {}, pans: {}, depths: {}, roll: { n: 0, fs: 0, ts: 0, layer: 0, pan: 0 }, charge: { n: 0, p: 0, hz: 0, inBand: false }, lastDuck: null, dips: 0 };
 
 let master, sfxBus, verb, noiseBuf;
 // cx is the context the cue synthesis builds on (the live one, or an offline one while a cue is rendered for a test);
-// dst is where the current cue's dry sound goes: the sfx bus, or a stereo panner in front of it
-let cx = null, dst = null, roll = null, quiet = false;   // quiet: the cue being built is the attract demo's, so it has no reverb send
+// dst is where the current cue's dry sound goes: the sfx bus, or a stereo panner / depth stage in front of it
+let cx = null, dst = null, roll = null, quiet = false, verbSend = 1;   // quiet: attract demo (no reverb); verbSend: subtle up-table reverb lift (W6-S5-05)
+function sendVerb(node) {
+  if (verbSend === 1) { node.connect(verb); return; }
+  const g = cx.createGain(); g.gain.value = verbSend; node.connect(g).connect(verb);
+}
 // music and ambience obey the sound switch as well as their own
 // Sound effects, Music and Ambience are three separate switches. Music never depended on the effects switch: a player
 // who turns the effects off keeps the music, as before the ambience was added.
@@ -214,14 +218,14 @@ function tone(f, t0, dur, type = 'sine', g = 0.3, slide = 0, bus = sfxBus, wet =
   if (hpHz) { const fl = c.createBiquadFilter(); fl.type = 'highpass'; fl.frequency.value = hpHz; fl.Q.value = 0.7; tail.connect(fl); tail = fl; }
   if (lpHz) { const fl = c.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = lpHz; fl.Q.value = 0.7; tail.connect(fl); tail = fl; }
   tail.connect(a).connect(bus === sfxBus ? dst : bus);
-  if (wet && !quiet && f >= SUB_DRY_HZ) a.connect(verb);   // keep < 80 Hz sub-bass strictly dry (W4-S4-02)
+  if (wet && !quiet && f >= SUB_DRY_HZ) sendVerb(a);   // keep < 80 Hz sub-bass strictly dry (W4-S4-02)
   osc.start(t0); osc.stop(t0 + dur + 0.05);
 }
 function noise(t0, dur, g = 0.2, freq = 800, type = 'highpass', q = 0.7, bus = sfxBus, wet = 0, o = null) {
   const c = cx, src = c.createBufferSource(), f = c.createBiquadFilter(), a = c.createGain();
   src.buffer = noiseBuf; src.loop = true; f.type = type; f.frequency.value = freq; f.Q.value = q;
   env(a, t0, 0.002, g, dur, o);
-  src.connect(f).connect(a).connect(bus === sfxBus ? dst : bus); if (wet && !quiet) a.connect(verb);
+  src.connect(f).connect(a).connect(bus === sfxBus ? dst : bus); if (wet && !quiet) sendVerb(a);
   src.start(t0, Math.random() * 0.5); src.stop(t0 + dur + 0.05);
 }
 // a bandpass noise that slides from f0 to f1: the rush of a ball on a ramp, steam
@@ -230,7 +234,7 @@ function sweep(t0, dur, f0, f1, g = 0.2, q = 1.5, bus = sfxBus, wet = 0, o = nul
   src.buffer = noiseBuf; src.loop = true; f.type = 'bandpass'; f.Q.value = q;
   f.frequency.setValueAtTime(f0, t0); f.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
   env(a, t0, Math.min(0.08, dur / 3), g, dur, o);
-  src.connect(f).connect(a).connect(bus === sfxBus ? dst : bus); if (wet && !quiet) a.connect(verb);
+  src.connect(f).connect(a).connect(bus === sfxBus ? dst : bus); if (wet && !quiet) sendVerb(a);
   src.start(t0, Math.random() * 0.5); src.stop(t0 + dur + 0.05);
 }
 const J = (cents = 20) => 2 ** (((Math.random() * 2 - 1) * cents) / 1200);   // a random detune, so no two repeats are the same
@@ -285,15 +289,16 @@ const DUCK = {
 // rate limits, and none of the fanfares, which belong to a game the player is playing.
 const DEMO_GAIN = 0.35;
 const DEMO_CUES = new Set(['flip', 'flipDown', 'flipStop', 'flipHit', 'bumper', 'sling', 'wall', 'clack', 'target', 'rollover', 'spinner', 'switch', 'plunger', 'plungerHit', 'launch', 'kick', 'saucer', 'rampEnter', 'rampMade', 'wireDrop', 'orbit']);
-const LIMIT = { bumper: 0.045, wall: 0.03, spinner: 0.025, switch: 0.03, rollover: 0.04, target: 0.04, clack: 0.04, flipHit: 0.03, tiltClick: 0.06, bandTick: 0.08 };
+const LIMIT = { bumper: 0.045, wall: 0.03, spinner: 0.025, switch: 0.03, rollover: 0.04, target: 0.04, clack: 0.04, flipHit: 0.03, tiltClick: 0.06, bandTick: 0.08, laneTick: 0.03 };
 
-// pan: -0.7 (left) to 0.7 (right), from where the thing happened on the table; o: { n, m } the step of a ladder or a
-// countdown and the mode a cue belongs to. The reverb send stays centred.
+// pan: -0.7 (left) to 0.7 (right), from where the thing happened on the table; o: { n, m, yNorm } step, mode, normalized Y depth (0..1).
 export function sfx(name, v = 1, pan = 0, o = {}) {
   const demo = !!o.demo;   // o.demo: a cue of the attract demo
   if (demo && !DEMO_CUES.has(name)) return;
   const log = demo ? audio.demoPlayed : audio.played; log.push(name); if (log.length > 40) log.shift();
   pan = Math.max(-0.7, Math.min(0.7, pan)); audio.pans[name] = +pan.toFixed(2);
+  const yNorm = o.yNorm != null && Number.isFinite(o.yNorm) ? Math.max(0, Math.min(1, o.yNorm)) : null;
+  if (yNorm != null) audio.depths[name] = +yNorm.toFixed(3);
   if (!audio.ctx || !audio.on || audio.hold || audio.muted) return;
   if (audio.ctx.state && audio.ctx.state !== 'running') return;   // W4-P-N04: never start nodes while context is suspended
   const t = audio.ctx.currentTime;
@@ -303,18 +308,27 @@ export function sfx(name, v = 1, pan = 0, o = {}) {
   const dk = DUCK[name];
   if (dk && !demo && audio.kit) { audio.kit.music.duck(dk[0], dk[1]); audio.lastDuck = { name, db: dk[0], ms: dk[1] }; }
   try {
-    dst = route(sfxBus, demo, pan);
+    dst = route(sfxBus, demo, pan, yNorm);
     synth(name, v, t, o);
     if (!demo) { audio.audible.push(name); if (audio.audible.length > 40) audio.audible.shift(); }   // only what was really sounded: past the missing context, the switches, the pause and the rate limit (played is every cue the game asked for)
   } catch { /* audio is optional */ }
-  dst = sfxBus; quiet = false;
+  dst = sfxBus; quiet = false; verbSend = 1;
 }
 
-// where a cue's dry sound goes: the bus, through the demo's lower gain and a panner when it needs them
-function route(bus, demo, pan) {
+// where a cue's dry sound goes: demo gain, subtle Y-depth attenuation (16 kHz -> 6.5 kHz HF rolloff, 0 to -2.5 dB trim,
+// and slight up-table reverb send lift per W6-S5-05 / wf-4 §4.2), and stereo panner when needed
+function route(bus, demo, pan, yNorm = null) {
   quiet = demo;
+  verbSend = 1;
   let d = bus;
   if (demo) { const g = cx.createGain(); g.gain.value = DEMO_GAIN; g.connect(d); d = g; }
+  if (yNorm != null && Number.isFinite(yNorm) && yNorm > 0) {
+    const yn = Math.max(0, Math.min(1, yNorm));
+    const trim = cx.createGain(); trim.gain.value = 10 ** ((-2.5 * yn) / 20);
+    const lp = cx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = Math.round(16000 * Math.pow(6500 / 16000, yn)); lp.Q.value = 0.7;
+    lp.connect(trim).connect(d); d = lp;
+    verbSend = 1 + 0.35 * yn;
+  }
   if (pan && cx.createStereoPanner) { const p = cx.createStereoPanner(); p.pan.value = pan; p.connect(d); d = p; }
   return d;
 }
@@ -334,32 +348,32 @@ function synth(name, v, t, o) {
     case 'target': thunk(t, 160 * J(50), 0.25); tone(880 * LADDER_RATIO(o.n) * J(50), t, 0.08, 'triangle', 0.15); break;
     case 'spinner': for (let k = 0; k < Math.round(3 + v * 8); k++) tone((1400 - k * 40) * J(10), t + k * 0.035, 0.02, 'square', LV.spinner); break;
     case 'switch': tone(1200 * J(), t, 0.025, 'square', LV.switch); break;
-    case 'outlane': [392, 330, 262].forEach((f, k) => { tone(f, t + k * 0.08, 0.13, 'square', 0.21, 0, sfxBus, 0, { lp: 2800 }); tone(f / 2, t + k * 0.08, 0.13, 'triangle', 0.11); }); break;
+    case 'outlane': [392, 330, 262].forEach((f, k) => { tone(f * J(12), t + k * 0.08, 0.13, 'square', 0.21 * G(0.4), 0, sfxBus, 0, { lp: 2800 }); tone((f / 2) * J(12), t + k * 0.08, 0.13, 'triangle', 0.11 * G(0.4)); }); break;
     case 'rampEnter': sweep(t, RAMP_SWEEP, 300, 1700, LV.rampEnter, 1.6, sfxBus, 0, { a: 0.16 }); tone(110 * J(), t, RAMP_SWEEP, 'sine', LV.rampEnter * 0.55, 120, sfxBus, 0, { a: 0.16 }); break;
-    case 'rampMade': [523, 659, 784, 1047].forEach((f, k) => tone(f, t + k * 0.06, 0.15, 'triangle', 0.28, 0, sfxBus, 1)); break;
+    case 'rampMade': [523, 659, 784, 1047].forEach((f, k) => tone(f * J(12), t + k * 0.06, 0.15, 'triangle', 0.28 * G(0.4), 0, sfxBus, 1)); break;
     case 'wireDrop': tone(2200 * J(), t, 0.06, 'triangle', LV.wireDrop); noise(t, 0.08, LV.wireDrop, 3500); break;
-    case 'orbit': tone(392, t, 0.12, 'sawtooth', 0.24, 400, sfxBus, 0, { lp: 3200 }); tone(587, t + 0.1, 0.14, 'triangle', 0.26, 0, sfxBus, 1); break;
-    case 'saucer': thunk(t, 70, 0.4); noise(t, 0.12, 0.08, 500, 'lowpass'); break;
-    case 'kick': thunk(t, 85, 0.42); break;
-    case 'plunger': noise(t, 0.08, 0.15, 900, 'bandpass', 1); thunk(t, 60, 0.3); break;
-    case 'plungerHit': tone(55, t, 0.08, 'sine', 0.2, 0, sfxBus, 0, { a: 0.005 }); break;
-    case 'launch': noise(t, 0.4, LV.launch, 900, 'bandpass', 0.8); break;
-    case 'drain': tone(196, t, 0.5, 'sawtooth', 0.08, -120, sfxBus, 0, { a: 0.008, d: 0.08, s: 0.62, r: 0.2, lp: 2000 }); tone(98, t, 0.6, 'sine', 0.18, -40); break;
-    case 'save': thunk(t, 120, 0.23); [784, 988, 1175].forEach((f, k) => { tone(f, t + k * 0.07, 0.18, 'triangle', 0.29, 0, sfxBus, 1); tone(f * 2, t + k * 0.07, 0.1, 'sine', 0.08, 0, sfxBus, 1); }); break;
+    case 'orbit': tone(392 * J(12), t, 0.12, 'sawtooth', 0.24 * G(0.4), 400, sfxBus, 0, { lp: 3200 }); tone(587 * J(12), t + 0.1, 0.14, 'triangle', 0.26 * G(0.4), 0, sfxBus, 1); break;
+    case 'saucer': thunk(t, 70 * J(12), 0.4 * G(0.4)); noise(t, 0.12, 0.08 * G(0.4), 500 * J(12), 'lowpass'); break;
+    case 'kick': thunk(t, 85 * J(12), 0.42 * G(0.4)); break;
+    case 'plunger': noise(t, 0.08, 0.15 * G(0.4), 900 * J(12), 'bandpass', 1); thunk(t, 60 * J(12), 0.3 * G(0.4)); break;
+    case 'plungerHit': tone(55, t, 0.08, 'sine', 0.2, 0, sfxBus, 0, { a: 0.005 }); break;   // kept deterministic for S1-20 / S5-14
+    case 'launch': noise(t, 0.4, LV.launch * G(0.4), 900 * J(12), 'bandpass', 0.8); break;
+    case 'drain': tone(196 * J(12), t, 0.5, 'sawtooth', 0.08 * G(0.4), -120, sfxBus, 0, { a: 0.008, d: 0.08, s: 0.62, r: 0.2, lp: 2000 }); tone(98 * J(12), t, 0.6, 'sine', 0.18 * G(0.4), -40); break;
+    case 'save': thunk(t, 120 * J(12), 0.23 * G(0.4)); [784, 988, 1175].forEach((f, k) => { tone(f * J(12), t + k * 0.07, 0.18, 'triangle', 0.29 * G(0.4), 0, sfxBus, 1); tone(f * 2 * J(12), t + k * 0.07, 0.1, 'sine', 0.08 * G(0.4), 0, sfxBus, 1); }); break;
     // a skill shot: a quick sparkle run up and a shimmer of noise
     case 'skill': [1319, 1568, 1760, 2093, 2637].forEach((f, k) => { tone(f * J(10), t + k * 0.05, 0.3, 'sine', 0.2 * CEREMONY, 0, sfxBus, 1); tone(f * 2, t + k * 0.05, 0.12, 'sine', 0.05 * CEREMONY); }); sweep(t, 0.4, 2000, 7000, 0.14 * CEREMONY, 1.2, sfxBus, 1); break;
     // a jackpot: two brass hits (G then C held) over a sub drop
     case 'jackpot': thunk(t, 62, 0.56 * CEREMONY); [392, 523].forEach((f, k) => { const at = t + k * 0.16, d = k ? 0.6 : 0.18; pair(f * J(10), at, d, 'sawtooth', 0.17, { a: 0.012, d: 0.06, s: 0.72, r: k ? 0.22 : 0.06, lp: 2800 }); tone(f / 2, at, d, 'square', 0.115 * CEREMONY, 0, sfxBus, 0, { a: 0.01, d: 0.05, s: 0.68, r: k ? 0.2 : 0.05, lp: 2200 }); }); sweep(t + 0.16, 0.7, 500, 3200, 0.13 * CEREMONY, 1, sfxBus, 1); break;
     // a super jackpot (and the Valley collected): the run of ten notes over a long sub drop and a cymbal-like swell, ending on a bell
-    case 'superJackpot': thunk(t, 52, 0.34 * CEREMONY); tone(55, t, 1.2, 'sine', 0.22 * CEREMONY, -20, sfxBus, 0, { a: 0.008, d: 0.15, s: 0.72, r: 0.35 }); sweep(t + 0.1, 1.4, 700, 6000, 0.10 * CEREMONY, 0.9, sfxBus, 1, { a: 0.25 }); for (let k = 0; k < 10; k++) tone(523 * Math.pow(2, (k % 5) / 4), t + k * 0.08, 0.22, 'square', 0.075 * CEREMONY, 0, sfxBus, 1, { a: 0.004, d: 0.05, s: 0.65, r: 0.08, lp: 3800 }); bell(t + 0.8, 1047, 1, 0.15); break;
-    case 'spa': [659, 784, 988].forEach((f, k) => tone(f, t + k * 0.09, 0.2, 'triangle', 0.28, 0, sfxBus, 1)); break;
+    case 'superJackpot': thunk(t, 52 * J(12), 0.34 * CEREMONY * G(0.4)); tone(55 * J(12), t, 1.2, 'sine', 0.22 * CEREMONY * G(0.4), -20, sfxBus, 0, { a: 0.008, d: 0.15, s: 0.72, r: 0.35 }); sweep(t + 0.1, 1.4, 700, 6000, 0.10 * CEREMONY, 0.9, sfxBus, 1, { a: 0.25 }); for (let k = 0; k < 10; k++) tone(523 * Math.pow(2, (k % 5) / 4) * J(12), t + k * 0.08, 0.22, 'square', 0.075 * CEREMONY, 0, sfxBus, 1, { a: 0.004, d: 0.05, s: 0.65, r: 0.08, lp: 3800 }); bell(t + 0.8, 1047 * J(12), 1, 0.15); break;
+    case 'spa': [659, 784, 988].forEach((f, k) => tone(f * J(12), t + k * 0.09, 0.2, 'triangle', 0.28 * G(0.4), 0, sfxBus, 1)); break;
     // 143 F Boil (W4-S4-01): Tier-1 steam roar + dry sub punch + rising harmonic shimmer
     case 'boil': thunk(t, 72, 0.44); tone(65, t, 0.45, 'sine', 0.28, -22, sfxBus, 0); sweep(t, 1.0, 900, 4200, 0.32, 1.1, sfxBus, 1, { a: 0.18 }); noise(t, 1.1, 0.17, 1800, 'highpass', 0.7, sfxBus, 1, { a: 0.18 }); for (let k = 0; k < 12; k++) tone(380 + k * 95 + Math.random() * 140, t + k * 0.055, 0.12, 'sine', 0.14, 220, sfxBus, 1); break;
     // Bathhouse Row complete: a slow peal of four bright bells over a light low thump (distinct from modeWon in colour and ring length)
-    case 'complete': thunk(t, 100, 0.24 * CEREMONY); [523, 659, 784, 1047].forEach((f, k) => bell(t + k * 0.17, f, 1.35, 0.24)); break;
+    case 'complete': thunk(t, 100 * J(12), 0.24 * CEREMONY * G(0.4)); [523, 659, 784, 1047].forEach((f, k) => bell(t + k * 0.17, f * J(12), 1.35, 0.24 * G(0.4))); break;
     // a mode won: three quick notes and a held chord, da-da-da-DAAH
-    case 'modeWon': [523, 659, 784].forEach((f, k) => tone(f, t + k * 0.08, 0.14, 'square', 0.07 * CEREMONY, 0, sfxBus, 1, { lp: 3400 })); [1047, 784, 659].forEach((f) => tone(f, t + 0.28, 0.7, 'triangle', 0.11 * CEREMONY, 0, sfxBus, 1, { a: 0.015, d: 0.1, s: 0.72, r: 0.28 })); tone(2094, t + 0.28, 0.5, 'sine', 0.04 * CEREMONY, 0, sfxBus, 1); thunk(t + 0.28, 100, 0.2 * CEREMONY); break;
-    case 'modeStart': [392, 523, 659, 784].forEach((f, k) => tone(f, t + k * 0.12, 0.3, 'sawtooth', 0.07, 0, sfxBus, 1, { a: 0.012, d: 0.06, s: 0.7, r: 0.12, lp: 3000 })); thunk(t, 60, 0.3); break;
+    case 'modeWon': [523, 659, 784].forEach((f, k) => tone(f * J(12), t + k * 0.08, 0.14, 'square', 0.07 * CEREMONY * G(0.4), 0, sfxBus, 1, { lp: 3400 })); [1047, 784, 659].forEach((f) => tone(f * J(12), t + 0.28, 0.7, 'triangle', 0.11 * CEREMONY * G(0.4), 0, sfxBus, 1, { a: 0.015, d: 0.1, s: 0.72, r: 0.28 })); tone(2094 * J(12), t + 0.28, 0.5, 'sine', 0.04 * CEREMONY, 0, sfxBus, 1); thunk(t + 0.28, 100 * J(12), 0.2 * CEREMONY); break;
+    case 'modeStart': [392, 523, 659, 784].forEach((f, k) => tone(f * J(12), t + k * 0.12, 0.3, 'sawtooth', 0.07 * G(0.4), 0, sfxBus, 1, { a: 0.012, d: 0.06, s: 0.7, r: 0.12, lp: 3000 })); thunk(t, 60 * J(12), 0.3 * G(0.4)); break;
     case 'modeHit': {
       // each mode has its own voice and a ladder that climbs a pentatonic scale with the progress made, so it is heard
       const mv = MODE_VOICE[o.m] || MODE_VOICE[0], f = 440 * 2 ** ((mv.root + LADDER[Math.max(0, Math.min(LADDER.length - 1, (o.n || 1) - 1))] - 69) / 12);
@@ -372,38 +386,38 @@ function synth(name, v, t, o) {
     case 'countTick': tone((o.n === 1 ? 1568 : 1175) * J(10), t, 0.06, 'square', LV.cue); if (o.n === 1) tone(2093, t + 0.07, 0.09, 'square', LV.cue * 0.8); break;
     case 'multUp': { const f = 392 * 2 ** (Math.min(5, o.n || 1) / 4); tone(f * J(), t, 0.12, 'square', LV.cue * 0.8); tone(f * 1.5 * J(), t + 0.08, 0.16, 'square', LV.cue * 0.7); tone(f * 2 * J(), t + 0.16, 0.22, 'triangle', LV.cue * 0.9, 0, sfxBus, 1); break; }
     case 'mbEnd': [784, 659, 523, 392].forEach((f, k) => tone(f * J(10), t + k * 0.11, 0.2, 'triangle', LV.cue * 0.8, 0, sfxBus, 1)); thunk(t + 0.4, 70, 0.3); break;
-    case 'vaporsClear': tone(220, t, 0.9, 'sawtooth', LV.cue * 0.52, -110, sfxBus, 0, { a: 0.02, d: 0.15, s: 0.68, r: 0.3, lp: 2400 }); sweep(t, 0.9, 1600, 300, LV.cue * 0.52, 1, sfxBus, 1); break;
+    case 'vaporsClear': tone(220 * J(12), t, 0.9, 'sawtooth', LV.cue * 0.52 * G(0.4), -110, sfxBus, 0, { a: 0.02, d: 0.15, s: 0.68, r: 0.3, lp: 2400 }); sweep(t, 0.9, 1600, 300, LV.cue * 0.52 * G(0.4), 1, sfxBus, 1); break;
     case 'lit': (LIT[o.n] || LIT[0]).forEach((f, k) => tone(f * J(10), t + k * 0.09, 0.26, o.n === 2 ? 'sawtooth' : 'triangle', LV.cue * 0.7, 0, sfxBus, 1)); break;
     case 'skillOn': tone(1760 * J(), t, 0.07, 'sine', LV.cue * 0.9); tone(2349 * J(), t + 0.09, 0.1, 'sine', LV.cue * 0.7, 0, sfxBus, 1); break;
     case 'rivalPass': thunk(t, 125 * J(), 0.4); thunk(t + 0.1, 105 * J(), 0.36); break;
     case 'payPts': for (let k = 0; k < (o.n ? 4 : 2); k++) { tone(1319 * J(), t + k * 0.07, 0.05, 'square', LV.cue * 0.7); tone(1760 * J(), t + k * 0.07 + 0.035, 0.07, 'square', LV.cue * 0.6, 0, sfxBus, 1); } break;
-    case 'payHeat': sweep(t, 0.9, 300, 1800, LV.cue * 0.95, 1.4, sfxBus, 1, { a: 0.32 }); tone(300, t, 0.9, 'triangle', LV.cue * 0.36, 600, sfxBus, 1, { a: 0.32, d: 0.12, s: 0.72, r: 0.22 }); break;
-    case 'modeEnd': [523, 440, 349].forEach((f, k) => tone(f, t + k * 0.12, 0.2, 'triangle', 0.1)); break;
-    case 'hurry': for (let k = 0; k < 6; k++) tone(k % 2 ? 880 : 660, t + k * 0.1, 0.09, 'square', 0.26, 0, sfxBus, 0, { lp: 3200 }); break;
-    case 'towerUp': [392, 494, 587, 784].forEach((f, k) => tone(f, t + k * 0.08, 0.2, 'triangle', 0.25, 0, sfxBus, 1)); break;
-    case 'lock': thunk(t, 70, 0.4); [262, 392, 523].forEach((f, k) => tone(f, t + 0.1 + k * 0.1, 0.25, 'sawtooth', 0.07, 0, sfxBus, 1, { a: 0.01, d: 0.06, s: 0.68, r: 0.12, lp: 2800 })); break;
+    case 'payHeat': sweep(t, 0.9, 300, 1800, LV.cue * 0.95 * G(0.4), 1.4, sfxBus, 1, { a: 0.32 }); tone(300 * J(12), t, 0.9, 'triangle', LV.cue * 0.36 * G(0.4), 600, sfxBus, 1, { a: 0.32, d: 0.12, s: 0.72, r: 0.22 }); break;
+    case 'modeEnd': [523, 440, 349].forEach((f, k) => tone(f * J(12), t + k * 0.12, 0.2, 'triangle', 0.1 * G(0.4))); break;
+    case 'hurry': for (let k = 0; k < 6; k++) tone((k % 2 ? 880 : 660) * J(12), t + k * 0.1, 0.09, 'square', 0.26 * G(0.4), 0, sfxBus, 0, { lp: 3200 }); break;
+    case 'towerUp': [392, 494, 587, 784].forEach((f, k) => tone(f * J(12), t + k * 0.08, 0.2, 'triangle', 0.25 * G(0.4), 0, sfxBus, 1)); break;
+    case 'lock': thunk(t, 70 * J(12), 0.4 * G(0.4)); [262, 392, 523].forEach((f, k) => tone(f * J(12), t + 0.1 + k * 0.1, 0.25, 'sawtooth', 0.07 * G(0.4), 0, sfxBus, 1, { a: 0.01, d: 0.06, s: 0.68, r: 0.12, lp: 2800 })); break;
     // multiball: a rising swoosh into a C minor arpeggio and a thump
-    case 'multiball': tone(110, t, 0.6, 'sawtooth', 0.12 * CEREMONY, 330, sfxBus, 1, { a: 0.25, lp: 2600 }); sweep(t, 0.6, 300, 3000, 0.16 * CEREMONY, 1, sfxBus, 1, { a: 0.22 }); [262, 311, 392, 523].forEach((f, k) => tone(f, t + 0.5 + k * 0.07, 0.3, 'sawtooth', 0.12 * CEREMONY, 0, sfxBus, 1, { a: 0.012, d: 0.06, s: 0.7, r: 0.14, lp: 3200 })); thunk(t + 0.55, 70, 0.38 * CEREMONY); break;
+    case 'multiball': tone(110 * J(12), t, 0.6, 'sawtooth', 0.12 * CEREMONY * G(0.4), 330, sfxBus, 1, { a: 0.25, lp: 2600 }); sweep(t, 0.6, 300, 3000, 0.16 * CEREMONY, 1, sfxBus, 1, { a: 0.22 }); [262, 311, 392, 523].forEach((f, k) => tone(f * J(12), t + 0.5 + k * 0.07, 0.3, 'sawtooth', 0.12 * CEREMONY * G(0.4), 0, sfxBus, 1, { a: 0.012, d: 0.06, s: 0.7, r: 0.14, lp: 3200 })); thunk(t + 0.55, 70 * J(12), 0.38 * CEREMONY * G(0.4)); break;
     // the wizard (the Valley of the Vapors): a deep sub drop and a long swell, a dark detuned chord, two bells above
-    case 'wizard': thunk(t, 50, 0.38 * CEREMONY); tone(49, t, 1.6, 'sine', 0.24 * CEREMONY, -10, sfxBus, 0, { a: 0.012, d: 0.2, s: 0.75, r: 0.5 }); sweep(t, 1.6, 400, 5000, 0.11 * CEREMONY, 0.8, sfxBus, 1, { a: 0.38 }); [147, 175, 220].forEach((f) => pair(f, t + 0.2, 1.3, 'sawtooth', 0.068, { a: 0.35, d: 0.18, s: 0.72, r: 0.45, lp: 2200 })); bell(t + 0.9, 587, 1.2, 0.15); bell(t + 1.1, 698, 1.2, 0.13); break;
-    case 'reels': for (let k = 0; k < 14; k++) tone(900 + (k % 3) * 120, t + k * 0.05, 0.03, 'square', 0.05); thunk(t + 0.5, 120, 0.2); thunk(t + 0.75, 120, 0.2); thunk(t + 1.0, 120, 0.2); break;
+    case 'wizard': thunk(t, 50 * J(12), 0.38 * CEREMONY * G(0.4)); tone(49 * J(12), t, 1.6, 'sine', 0.24 * CEREMONY * G(0.4), -10, sfxBus, 0, { a: 0.012, d: 0.2, s: 0.75, r: 0.5 }); sweep(t, 1.6, 400, 5000, 0.11 * CEREMONY, 0.8, sfxBus, 1, { a: 0.38 }); [147, 175, 220].forEach((f) => pair(f * J(12), t + 0.2, 1.3, 'sawtooth', 0.068, { a: 0.35, d: 0.18, s: 0.72, r: 0.45, lp: 2200 })); bell(t + 0.9, 587 * J(12), 1.2, 0.15); bell(t + 1.1, 698 * J(12), 1.2, 0.13); break;
+    case 'reels': for (let k = 0; k < 14; k++) tone((900 + (k % 3) * 120) * J(12), t + k * 0.05, 0.03, 'square', 0.05 * G(0.4)); thunk(t + 0.5, 120 * J(12), 0.2); thunk(t + 0.75, 120 * J(12), 0.2); thunk(t + 1.0, 120 * J(12), 0.2); break;
     // an extra ball: four bright bells quickly up, and a rising shimmer
-    case 'extraBall': sweep(t, 0.5, 1500, 6500, 0.12 * CEREMONY, 1, sfxBus, 1, { a: 0.18 }); [1047, 1319, 1568, 2093].forEach((f, k) => bell(t + k * 0.09, f, 0.9, 0.22)); break;
+    case 'extraBall': sweep(t, 0.5, 1500, 6500, 0.12 * CEREMONY, 1, sfxBus, 1, { a: 0.18 }); [1047, 1319, 1568, 2093].forEach((f, k) => bell(t + k * 0.09, f * J(12), 0.9, 0.22 * G(0.4))); break;
     // the ball saved (the Shoot Again lamp): a short two-note ready call
-    case 'shootAgain': tone(784, t, 0.1, 'triangle', 0.2, 0, sfxBus, 1); tone(1047, t + 0.1, 0.28, 'triangle', 0.22, 0, sfxBus, 1); tone(2093, t + 0.1, 0.2, 'sine', 0.05, 0, sfxBus, 1); break;
+    case 'shootAgain': tone(784 * J(12), t, 0.1, 'triangle', 0.2 * G(0.4), 0, sfxBus, 1); tone(1047 * J(12), t + 0.1, 0.28, 'triangle', 0.22 * G(0.4), 0, sfxBus, 1); tone(2093 * J(12), t + 0.1, 0.2, 'sine', 0.05 * G(0.4), 0, sfxBus, 1); break;
     case 'combo': { const r = LADDER_RATIO((o.n || 1) - 1); tone(659 * r * J(50), t, 0.1, 'square', 0.21); tone(988 * r * J(50), t + 0.07, 0.15, 'square', 0.21); break; }   // each link of the chain a step higher (S5-15)
-    case 'bonus': for (let k = 0; k < 10; k++) tone(440 + k * 44, t + k * 0.12, 0.06, 'square', 0.055, 0, sfxBus, 0, { a: 0.005, lp: 3600 }); break;
+    case 'bonus': for (let k = 0; k < 10; k++) tone(440 + k * 44, t + k * 0.12, 0.06, 'square', 0.055, 0, sfxBus, 0, { a: 0.005, lp: 3600 }); break;   // kept deterministic for CL-01 / S5-14
     // tilted NO BONUS power-down groan (W4-S4-01: replaces ascending bonus arpeggio on rules.js tilted drain)
-    case 'noBonus': thunk(t, 78, 0.31); tone(185, t, 0.65, 'sawtooth', 0.26, -125, sfxBus, 0, { a: 0.006, d: 0.12, s: 0.65, r: 0.22, lp: 1800 }); tone(92, t + 0.04, 0.7, 'triangle', 0.19, -50); break;
+    case 'noBonus': thunk(t, 78 * J(12), 0.31 * G(0.4)); tone(185 * J(12), t, 0.65, 'sawtooth', 0.26 * G(0.4), -125, sfxBus, 0, { a: 0.006, d: 0.12, s: 0.65, r: 0.22, lp: 1800 }); tone(92 * J(12), t + 0.04, 0.7, 'triangle', 0.19 * G(0.4), -50); break;
     // the end-of-ball count (S5-16): a tick for each part of the bonus as the display shows it, climbing the ladder, and a hit for the multiplier (o.n is the step, or the multiplier)
     case 'bonusTick': tone(523 * LADDER_RATIO(o.n) * J(), t, 0.1, 'square', LV.cue * 0.5); tone(1047 * LADDER_RATIO(o.n) * J(), t + 0.02, 0.08, 'triangle', LV.cue * 0.3, 0, sfxBus, 1); noise(t, 0.015, 0.08, 4000); break;
-    case 'bonusX': { const f = 392 * 2 ** (Math.min(5, o.n || 1) / 4); thunk(t, 90, 0.25); tone(f, t, 0.18, 'triangle', LV.cue * 0.8, 0, sfxBus, 1); tone(f * 1.5, t + 0.07, 0.3, 'triangle', LV.cue * 0.7, 0, sfxBus, 1); break; }
+    case 'bonusX': { const f = 392 * 2 ** (Math.min(5, o.n || 1) / 4); thunk(t, 90 * J(12), 0.25 * G(0.4)); tone(f * J(12), t, 0.18, 'triangle', LV.cue * 0.8 * G(0.4), 0, sfxBus, 1); tone(f * 1.5 * J(12), t + 0.07, 0.3, 'triangle', LV.cue * 0.7 * G(0.4), 0, sfxBus, 1); break; }
     // layered woody cabinet-thud nudge (W4-S4-01): 95 -> 48 Hz body + 350 Hz bandpass knock + crisp cabinet transient
     case 'nudge': tone(95 * jf(), t, 0.11, 'sine', 0.52 * jg(), -47, sfxBus, 0, { a: 0.0015 }); noise(t, 0.07, 0.54 * jg(), 350 * jf(), 'bandpass', 1.2); noise(t, 0.025, 0.30 * jg(), 900 * jf(), 'bandpass', 1.4); break;
-    case 'warning': [0, 0.28].forEach((dt) => { thunk(t + dt, 110, 0.19); tone(220, t + dt, 0.22, 'square', 0.20, 0, sfxBus, 0, { a: 0.004, d: 0.05, s: 0.75, r: 0.06, lp: 2400 }); }); break;
-    case 'tilt': thunk(t, 68, 0.28); tone(130, t, 1.2, 'sawtooth', 0.21, -75, sfxBus, 0, { a: 0.004, d: 0.14, s: 0.65, r: 0.4, lp: 1800 }); tone(65, t, 1.1, 'triangle', 0.15, -28); break;
-    case 'start': [262, 330, 392, 523, 392, 523].forEach((f, k) => tone(f, t + k * 0.09, 0.2, 'triangle', 0.13, 0, sfxBus, 1)); break;
-    case 'gameOver': [392, 349, 330, 262].forEach((f, k) => tone(f, t + k * 0.22, 0.4, 'triangle', 0.12, 0, sfxBus, 1)); break;
+    case 'warning': [0, 0.28].forEach((dt) => { thunk(t + dt, 110 * J(12), 0.19 * G(0.4)); tone(220 * J(12), t + dt, 0.22, 'square', 0.20 * G(0.4), 0, sfxBus, 0, { a: 0.004, d: 0.05, s: 0.75, r: 0.06, lp: 2400 }); }); break;
+    case 'tilt': thunk(t, 68 * J(12), 0.28 * G(0.4)); tone(130 * J(12), t, 1.2, 'sawtooth', 0.21 * G(0.4), -75, sfxBus, 0, { a: 0.004, d: 0.14, s: 0.65, r: 0.4, lp: 1800 }); tone(65 * J(12), t, 1.1, 'triangle', 0.15 * G(0.4), -28); break;
+    case 'start': [262, 330, 392, 523, 392, 523].forEach((f, k) => tone(f * J(12), t + k * 0.09, 0.2, 'triangle', 0.13 * G(0.4), 0, sfxBus, 1)); break;
+    case 'gameOver': [392, 349, 330, 262].forEach((f, k) => tone(f * J(12), t + k * 0.22, 0.4, 'triangle', 0.12 * G(0.4), 0, sfxBus, 1)); break;
     // a goal reached: a bright three-note rise with a bell body underneath, a little different each time (W4-S4-01: routine/secondary ~0.26)
     case 'achieve': [784, 988, 1319].forEach((f, k) => { tone(f * J(10), t + k * 0.1, 0.34, 'triangle', LV.cue * 0.46, 0, sfxBus, 1); tone(f * 2 * J(10), t + k * 0.1, 0.2, 'sine', LV.cue * 0.17, 0, sfxBus, 1); }); tone(392 * J(10), t, 0.5, 'sine', LV.cue * 0.29); break;
     // W4-S4-03: dedicated non-vocal gameplay cues (CD-WF0-08: zero speech)
@@ -467,8 +481,14 @@ function synth(name, v, t, o) {
       noise(t, 0.022, 0.34 * jg(), 2800 * jf(), 'bandpass', 1.6, sfxBus, 1);
       tone(420 * jf(), t, 0.032, 'triangle', 0.19 * jg(), -220, sfxBus, 0, { a: 0.0015 });
       break;
-    case 'ui': tone(880, t, 0.04, 'triangle', 0.08); break;
-    case 'uiBack': tone(520, t, 0.05, 'triangle', 0.08); break;
+    case 'laneTick': {
+      const f = (1650 + (o.n || 0) * 180) * J(12);
+      tone(f, t, 0.032, 'triangle', 0.16 * G(0.6), 140, sfxBus, 1, { a: 0.0015 });
+      noise(t, 0.012, 0.11 * G(0.6), 3800 * J(12), 'bandpass', 1.8);
+      break;
+    }
+    case 'ui': tone(880 * J(12), t, 0.04, 'triangle', 0.08 * G(0.4)); break;
+    case 'uiBack': tone(520 * J(12), t, 0.05, 'triangle', 0.08 * G(0.4)); break;
   }
 }
 
@@ -569,20 +589,24 @@ function makeRoll(c, out) {
 }
 
 // balls: the sim's balls { x, vx, vy, layer, held }; width: the table's width; on: false silences it (paused, demo, no game).
-// Only the fastest ball on the field and the fastest on a ramp or rail are voiced.
+// Speed-weighted average pan across active field balls in multiball; preserves previous pan when idle (W6-S5-05 / wf-4 §4.2).
 export function setRoll(balls, width, on) {
   if (!audio.ctx || !sfxBus) return;
   try {
     const active = on && audio.on && !audio.hold && !audio.paused && !audio.muted && (!audio.ctx.state || audio.ctx.state === 'running');
-    let fs = 0, fx = 0, ts = 0, tx = 0, tl = 0;
+    let fs = 0, fx = 0, fSumX = 0, fSumW = 0, ts = 0, tx = 0, tl = 0;
     if (active) {
       for (const b of balls) {
         if (b.held) continue;
         const sp = Math.hypot(b.vx, b.vy);
-        if (b.layer === LAYER_RAMP || b.layer === LAYER_WIRE) { if (sp > ts) { ts = sp; tx = b.x; tl = b.layer; } } else if (sp > fs) { fs = sp; fx = b.x; }
+        if (b.layer === LAYER_RAMP || b.layer === LAYER_WIRE) { if (sp > ts) { ts = sp; tx = b.x; tl = b.layer; } }
+        else { if (sp > fs) fs = sp; if (sp > 40) { fSumX += b.x * sp; fSumW += sp; } }
       }
+      if (fSumW > 0) fx = fSumX / fSumW;
     }
-    const x = ts > fs ? tx : fx, pan = Math.max(-0.7, Math.min(0.7, (x / width) * 2 - 1));
+    const hasMotion = ts > 40 || fs > 40;
+    const x = ts > fs ? tx : fx;
+    const pan = hasMotion ? Math.max(-0.7, Math.min(0.7, (x / width) * 2 - 1)) : audio.roll.pan;
     if (!roll && active) roll = makeRoll(audio.ctx, sfxBus);
     if (roll) roll.set(fs, ts, tl, pan);
     audio.roll = { n: audio.roll.n + 1, fs: Math.round(fs), ts: Math.round(ts), layer: tl, pan: +pan.toFixed(2) };   // what the voice was last told (the tests read it)
@@ -644,7 +668,7 @@ function offlineChain(oc, dest, vol = DEFAULT_VOLUME, sfxVol = 1) {
 }
 // vol: the master volume to render at (CL-01: 1 is the slider at its maximum). under: the name of a piece of music to play, at full
 // intensity with its ambience bed, underneath the cue (the busiest moment of the game); with: more cues struck at the same moment.
-export function cueRender(name, { v = 1, pan = 0, n = 0, m = 0, seconds = 2.5, wav = false, vol = DEFAULT_VOLUME, sfxVol = 1, under = null, with: also = [], demo = false, kind } = {}) {
+export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, seconds = 2.5, wav = false, vol = DEFAULT_VOLUME, sfxVol = 1, under = null, with: also = [], demo = false, kind } = {}) {
   return measureAudio((oc, dest) => {
     const { m: mg, bus } = offlineChain(oc, dest, vol, sfxVol);
     const keep = [cx, sfxBus, verb, noiseBuf, dst];
@@ -653,7 +677,7 @@ export function cueRender(name, { v = 1, pan = 0, n = 0, m = 0, seconds = 2.5, w
       verb = makeVerb(oc, bus);
       noiseBuf = oc.createBuffer(1, oc.sampleRate, oc.sampleRate);
       const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-      dst = route(bus, demo, pan);
+      dst = route(bus, demo, pan, y);
       let at = 0.05;
       if (under && SCORES[under]) {
         const kit = makeAudioKit(oc, mg, { seed: 7, music: MUSIC_LEVEL, ambience: AMBIENCE_LEVEL });
@@ -662,7 +686,7 @@ export function cueRender(name, { v = 1, pan = 0, n = 0, m = 0, seconds = 2.5, w
         kit.scheduleUntil(seconds); at = 2;
       }
       for (const cue of [name, ...also]) synth(cue, Math.max(0.15, Math.min(1, v)), at, { n, m, kind });
-    } finally { [cx, sfxBus, verb, noiseBuf, dst] = keep; quiet = false; }
+    } finally { [cx, sfxBus, verb, noiseBuf, dst] = keep; quiet = false; verbSend = 1; }
     return null;
   }, seconds, { wav });
 }
