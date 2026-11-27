@@ -90,18 +90,25 @@ export function createGovernor() {
   };
 }
 
-// Ball highlight (S1-11): a rim glow round the ball, a short trail that grows with speed, and a darkening of the lower
-// playfield's painting (a shader parameter, not a repaint). One setting turns all three off. Reverse any of it here.
+// Ball highlight (S1-11 / W4-S3-03): a rim glow round the ball (warmer threat priority on the lowest-Y multiball),
+// a 6-sample world-position ring-buffer trail that never clips through walls, and a darkening of the lower playfield's painting.
 export const HIGHLIGHT = {
   rim: 0.55,            // opacity of the rim glow
-  trailGhosts: 4,       // ghost positions behind a moving ball
-  trailStep: 0.006,     // seconds of travel between one ghost and the next
+  rimSingle: '#fff1d0', // single-ball warm rim
+  rimThreat: '#ffd080', // lowest-Y active multiball rim (closest to flippers)
+  rimUpper: '#cfe4ff',  // upper active multiball rim
+  trailGhosts: 6,       // 6-sample per-ball world-position ring buffer (cleared on spawn/saucer capture)
+  trailStep: 0.006,     // kept for reference; trails read actual world-position history
   trailMin: 400,        // mm/s below which there is no trail
   trailFull: 3000,      // mm/s at which the trail is at full strength
   trailOpacity: 0.34,
   floorDark: 0.40,      // how far the painting darkens at the foot of the table (0 = not at all)
   floorTo: 0.6,         // the darkening fades out by this fraction of the table's height
 };
+// W4-S3-03: tighten dense Vapors/mode-arc & cluster insert halos from 2.05x to 1.55x to eliminate additive white-out
+export const HALO_SCALE = { base: 2.05, dense: 1.55 };
+const DENSE_HALO_GROUPS = new Set(['modes', 'row', 'locks', 'tower', 'fifth', 'temp']);
+const DENSE_HALO_NAMES = new Set(['arrowVapors', 'extraBall', 'grandSoak', 'wizard']);
 
 // Ambient life (S4-08): the lake ripples (two layers of light that drift slowly past each other over the pool, drawn in code: still under
 // reduced motion, gone on the Low tier) and the steam follows the heat of the springs, thicker and more of it as they warm to 143 F. The
@@ -867,7 +874,14 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   }
   const haloGeo = new THREE.PlaneGeometry(1, 1); haloGeo.rotateX(-Math.PI / 2);
   const halos = new THREE.InstancedMesh(haloGeo, new THREE.MeshBasicMaterial({ map: soft, color: '#ffffff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), lamps.length);
-  lamps.forEach((l, i) => { tmpS.set(l.size * 2.05, 1, l.size * 2.05); halos.setMatrixAt(i, tmpM.compose(P(l.x, l.y, 0.5), tmpQ.identity(), tmpS)); halos.setColorAt(i, tmpC.setRGB(0, 0, 0)); });
+  const haloScaleByName = {};
+  lamps.forEach((l, i) => {
+    const hs = (DENSE_HALO_GROUPS.has(l.group) || DENSE_HALO_NAMES.has(l.name)) ? HALO_SCALE.dense : HALO_SCALE.base;
+    haloScaleByName[l.name] = hs;
+    tmpS.set(l.size * hs, 1, l.size * hs);
+    halos.setMatrixAt(i, tmpM.compose(P(l.x, l.y, 0.5), tmpQ.identity(), tmpS));
+    halos.setColorAt(i, tmpC.setRGB(0, 0, 0));
+  });
   halos.renderOrder = 1; halos.frustumCulled = false; scene.add(halos);
 
   // the chase from the tower to the lock: soft golden lights along the way, drawn only while it runs
@@ -965,16 +979,17 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const rimTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
     gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.4, 'rgba(255,255,255,0)'); gr.addColorStop(0.62, 'rgba(255,255,255,0.95)'); gr.addColorStop(0.8, 'rgba(255,255,255,0.3)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
-  const rimMat = new THREE.MeshBasicMaterial({ map: rimTex, color: '#fff1d0', transparent: true, opacity: HIGHLIGHT.rim, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const rimMat = new THREE.MeshBasicMaterial({ map: rimTex, color: HIGHLIGHT.rimSingle, transparent: true, opacity: HIGHLIGHT.rim, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   const rimGeo = new THREE.PlaneGeometry(BALL_R * 4, BALL_R * 4); rimGeo.rotateX(-Math.PI / 2);
   const ghostGeo = new THREE.PlaneGeometry(BALL_R * 2.3, BALL_R * 2.3); ghostGeo.rotateX(-Math.PI / 2);
+  const TRAIL_RING = HIGHLIGHT.trailGhosts + 1;
   const getBall = (i) => {
     while (ballPool.length <= i) {
       const m = new THREE.Mesh(ballGeo, M.ball); m.castShadow = true;
       const sh = new THREE.Mesh(new THREE.PlaneGeometry(BALL_R * 3, BALL_R * 3), shadowMat.clone()); sh.rotation.x = -Math.PI / 2; sh.renderOrder = 1;
-      const rim = new THREE.Mesh(rimGeo, rimMat); rim.renderOrder = 2; rim.visible = false;
+      const rim = new THREE.Mesh(rimGeo, rimMat.clone()); rim.renderOrder = 2; rim.visible = false;
       const ghosts = Array.from({ length: HIGHLIGHT.trailGhosts }, () => { const g = new THREE.Mesh(ghostGeo, new THREE.MeshBasicMaterial({ map: soft, color: '#dfe8ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); g.renderOrder = 2; g.visible = false; return g; });
-      scene.add(m, sh, rim, ...ghosts); ballPool.push({ m, sh, rim, ghosts, lastId: -1, z: 0 });
+      scene.add(m, sh, rim, ...ghosts); ballPool.push({ m, sh, rim, ghosts, trail: new Float32Array(TRAIL_RING * 3), trailHead: 0, trailLen: 0, lastId: -1, z: 0 });
     }
     return ballPool[i];
   };
@@ -1288,6 +1303,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         steamFresh: freshBySrc,
         steamFadeRange: [+(Math.min(...sCol.subarray(0, Q.steam * 3))).toFixed(3), +(Math.max(...sCol.subarray(0, Q.steam * 3))).toFixed(3)],
         bumperRings: bumperObjs.map((b) => ({ scale: +b.ring.scale.x.toFixed(3), opacity: +b.ring.material.opacity.toFixed(3) })),
+        haloScales: haloScaleByName,
       };
     },
     /** For tests: each bathhouse's window levels and roof glow, the Arlington's roof (its lanterns and wash), the chase's dots, where the plunger's scale lies, how each house stands on the Row's curb (its scale, lowest and highest point, mm up), and the boxes of the toys' seats and of the toys (W3-S3-02: [x0, y0, x1, y1] table mm, then low and high, mm up) and the seats' triangles. */
@@ -1324,7 +1340,15 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         rect: box([c.clone().add(R).add(U), c.clone().add(R).sub(U), c.clone().sub(R).add(U), c.clone().sub(R).sub(U)]),
         clear: { arlington: arl ? box(corners(arl.min, arl.max)) : null, lock: inTable(224, 600, 262, 662), reserve: inTable(383, 683, 428, 762) } };
     },
-    highlightInfo() { return { rims: ballPool.filter((B) => B.rim.visible).length, ghosts: ballPool.reduce((n, B) => n + B.ghosts.filter((g) => g.visible).length, 0), floorDark: pfDark.value }; },
+    highlightInfo() {
+      return {
+        rims: ballPool.filter((B) => B.rim.visible).length,
+        ghosts: ballPool.reduce((n, B) => n + B.ghosts.filter((g) => g.visible).length, 0),
+        floorDark: pfDark.value,
+        rimColors: ballPool.filter((B) => B.rim.visible).map((B) => '#' + B.rim.material.color.getHexString()),
+        trailPts: ballPool.filter((B) => B.m.visible).map((B) => B.ghosts.filter((g) => g.visible).map((g) => [+(g.position.x + ox).toFixed(1), +(oz - g.position.z).toFixed(1)])),
+      };
+    },
     /** 'full' (default framing) or a close view {x, y, z, dist, pitch, yaw} in table mm and radians (review captures, attract). */
     /** The rendered (uploaded) brightness of a lamp's insert, for tests. */
     rimLevel(name) { const i = lamps.findIndex((l) => l.name === name); if (i < 0) return null; const ri = rimInst[i], c = new THREE.Color(); ri.mesh.getColorAt(ri.k, c); return ri.mesh.visible ? Math.max(c.r, c.g, c.b) : 0; },
@@ -1351,6 +1375,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (const l of flashers) l.intensity = 0;
       glowSprite.visible = false; glowSprite.material.opacity = 0;
       spAlive.fill(0); spActive = 0; spGeo.setDrawRange(0, 0); sparks.visible = false;
+      for (const B of ballPool) { B.lastId = -1; B.trailLen = 0; B.trailHead = 0; }
       if (camera.userData.base) camera.position.copy(camera.userData.base);
       if (Q.cube) cubeAge = 1e9;
     },
@@ -1380,12 +1405,18 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (pfFor !== Q.pf && (!view.quiet || view.quiet())) repaintPf();
       // flippers
       interp.flippers.forEach((f, i) => { flipperObjs[i].rotation.y = f.angle; flipperShadow(i, f.angle); });
-      // balls
+      // balls (W4-S3-03: 6-sample world-position ring-buffer trails cleared on spawn/saucer capture + lowest-Y multiball rim priority)
+      let activeBalls = 0, threatId = -1, lowestY = Infinity;
+      for (let i = 0; i < interp.balls.length; i++) {
+        const q = interp.balls[i];
+        if (!q.held) { activeBalls++; if (q.y < lowestY) { lowestY = q.y; threatId = q.id; } }
+      }
       interp.balls.forEach((b, i) => {
         const B = getBall(i);
         B.m.visible = B.sh.visible = true;
         const p = P(b.x, b.y, BALL_R + b.z, tmpA);
-        if (B.lastId === b.id) {
+        const sameBall = B.lastId === b.id;
+        if (sameBall) {
           const dx = p.x - B.m.position.x, dz = p.z - B.m.position.z, d = Math.hypot(dx, dz);
           if (d > 0.01 && d < 60) B.m.quaternion.premultiply(tmpQ.setFromAxisAngle(tmpB.set(dz / d, 0, -dx / d), d / BALL_R));
         }
@@ -1394,22 +1425,52 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const BS = BALL_SHADOW, onRamp = b.layer === LAYER.RAMP, onWire = b.layer === LAYER.WIRE; B.z = b.z;
         B.sh.position.set(p.x + 4 + b.z * 0.3, (onRamp ? b.z : 0) + 0.6, p.z + 3 + b.z * 0.2);
         B.sh.material.opacity = onWire ? BS.wire.at * Math.max(BS.wire.least, 1 - b.z / BS.wire.fade) : onRamp ? BS.ramp : BS.field;
-        // the highlight: rim glow, a speed-scaled trail (none under reduced motion) and the darker floor
+        // Ring-buffer world-position history: clear on spawn/new ball id, saucer capture, or teleport (> 120 mm)
+        if (b.held) {
+          B.trailLen = 0; B.trailHead = 0;
+        } else if (!sameBall || B.trailLen === 0) {
+          B.trail[0] = p.x; B.trail[1] = p.y - 1; B.trail[2] = p.z;
+          B.trailHead = 0; B.trailLen = 1;
+        } else {
+          const hi = B.trailHead * 3, dist = Math.hypot(p.x - B.trail[hi], p.z - B.trail[hi + 2]);
+          if (dist > 120) {
+            B.trail[0] = p.x; B.trail[1] = p.y - 1; B.trail[2] = p.z;
+            B.trailHead = 0; B.trailLen = 1;
+          } else if (dist >= 1.5) {
+            B.trailHead = (B.trailHead + 1) % TRAIL_RING;
+            const ni = B.trailHead * 3;
+            B.trail[ni] = p.x; B.trail[ni + 1] = p.y - 1; B.trail[ni + 2] = p.z;
+            if (B.trailLen < TRAIL_RING) B.trailLen++;
+          }
+        }
+        // the highlight: threat-tinted rim glow, 6-sample ring-buffered trail (none under reduced motion) and darker floor
         const hy = p.y - BALL_R + 0.9;
         B.rim.visible = !!o.highlight; B.rim.position.set(p.x, hy, p.z);
-        const sp = Math.hypot(b.vx || 0, b.vy || 0), tk = o.highlight && !o.reduced ? Math.min(1, Math.max(0, (sp - HIGHLIGHT.trailMin) / (HIGHLIGHT.trailFull - HIGHLIGHT.trailMin))) : 0;
-        B.ghosts.forEach((g, k) => {
-          g.visible = tk > 0;
-          if (!tk) return;
-          const dt = HIGHLIGHT.trailStep * (k + 1);
-          g.position.set(p.x - b.vx * dt, p.y - 1, p.z + b.vy * dt);
-          g.scale.setScalar(1 - k * 0.14);
+        if (B.rim.visible) {
+          if (activeBalls >= 2 && !b.held) {
+            const isThreat = b.id === threatId;
+            B.rim.material.color.set(isThreat ? HIGHLIGHT.rimThreat : HIGHLIGHT.rimUpper);
+            B.rim.material.opacity = isThreat ? HIGHLIGHT.rim : HIGHLIGHT.rim * 0.85;
+          } else {
+            B.rim.material.color.set(HIGHLIGHT.rimSingle);
+            B.rim.material.opacity = HIGHLIGHT.rim;
+          }
+        }
+        const sp = Math.hypot(b.vx || 0, b.vy || 0), tk = o.highlight && !o.reduced && !b.held ? Math.min(1, Math.max(0, (sp - HIGHLIGHT.trailMin) / (HIGHLIGHT.trailFull - HIGHLIGHT.trailMin))) : 0;
+        const avail = B.trailLen > 1 ? B.trailLen - 1 : 0;
+        for (let k = 0; k < B.ghosts.length; k++) {
+          const g = B.ghosts[k];
+          if (tk <= 0 || k >= avail) { g.visible = false; continue; }
+          const slot = ((B.trailHead - (k + 1) + TRAIL_RING) % TRAIL_RING) * 3;
+          g.visible = true;
+          g.position.set(B.trail[slot], B.trail[slot + 1], B.trail[slot + 2]);
+          g.scale.setScalar(1 - k * 0.11);
           g.material.opacity = HIGHLIGHT.trailOpacity * tk * (1 - k / (HIGHLIGHT.trailGhosts + 0.6));
-        });
+        }
       });
       pfDark.value = o.highlight ? HIGHLIGHT.floorDark : 0;
       if (o.demo) { nameSprite.visible = false; } else nameFlash(o.effects, o.t, o.reduced, canvas.getBoundingClientRect().width);
-      for (let i = interp.balls.length; i < ballPool.length; i++) { const B = ballPool[i]; B.m.visible = B.sh.visible = B.rim.visible = false; B.ghosts.forEach((g) => { g.visible = false; }); B.lastId = -1; }
+      for (let i = interp.balls.length; i < ballPool.length; i++) { const B = ballPool[i]; B.m.visible = B.sh.visible = B.rim.visible = false; B.ghosts.forEach((g) => { g.visible = false; }); B.lastId = -1; B.trailLen = 0; B.trailHead = 0; }
       // lamps (W4-S3-04: dirty-checked GPU uploads — only upload instanceColor/Matrix when gain or rim state changes)
       lampMeshDirty.fill(0);
       let halosDirty = false;

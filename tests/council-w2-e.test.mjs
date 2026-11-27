@@ -243,13 +243,15 @@ export const ballTests = [
       await t.game('act', 'placeBall', 300, 300, 0, 0); await t.game('step', 0); await t.waitFrames(3);
       let h = await info(); t.equal([h.rims, h.ghosts], [1, 0], 'a ball at rest: a rim, no trail');
       t.expect(h.floorDark > 0.1, 'the floor is darkened: ' + h.floorDark);
-      await t.game('act', 'placeBall', 300, 300, 0, 2500); await t.game('step', 0); await t.waitFrames(3);
-      h = await info(); t.equal(h.ghosts, 4, 'a fast ball trails four ghosts');
-      await t.game('act', 'placeBall', 300, 300, 0, 600); await t.game('step', 0); await t.waitFrames(3);
-      h = await info(); t.equal(h.ghosts, 4, 'a slow ball trails too, but faintly (opacity scales with speed)');
-      await t.game('act', 'placeBall', 300, 300, 0, 100); await t.game('step', 0); await t.waitFrames(3);
+      // W4-S3-03: trail reads a 6-sample world-position ring buffer (not velocity extrapolation on a stationary ball)
+      const roll = async (vy) => { await t.game('act', 'placeBall', 300, 300, 0, vy); for (let k = 0; k < 7; k++) await t.game('step', 1); await t.waitFrames(3); };
+      await roll(2500);
+      h = await info(); t.equal(h.ghosts, 6, 'a fast ball trails six ring-buffered ghosts');
+      await roll(600);
+      h = await info(); t.equal(h.ghosts, 6, 'a slow ball trails too, but faintly (opacity scales with speed)');
+      await t.game('act', 'placeBall', 300, 300, 0, 100); await t.game('step', 1); await t.waitFrames(3);
       h = await info(); t.equal(h.ghosts, 0, 'a ball nearly still has no trail');
-      await t.game('act', 'placeBall', 300, 300, 0, 2500); await t.game('step', 0);
+      await roll(2500);
       await t.game('applySettings', { motion: 'reduced' }); await t.waitFrames(3);
       h = await info(); t.equal([h.rims, h.ghosts], [1, 0], 'reduced motion keeps the rim and drops the trail');
       await t.game('applySettings', { motion: 'auto', ballGlow: false }); await t.waitFrames(3);

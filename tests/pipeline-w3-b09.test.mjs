@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, VAP, CX } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick } from '../src/js/sim/rules.js';
+import { buildLamps } from '../src/js/sim/lamps.js';
 import { snapOut, snapFade } from '../src/js/gfx/view2d.js';
-import { SPARK_MAX } from '../src/js/gfx/view3d.js';
+import { SPARK_MAX, HIGHLIGHT, HALO_SCALE } from '../src/js/gfx/view3d.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const T = compileTable(spec);
@@ -236,7 +237,189 @@ export const tests = [
         '2D fallback renders crisp snap-out hit ring/flash on bumper1: ' + JSON.stringify({ info: v2.hInfo, diffPx: v2.diff }));
       t.equal(v2.redInfo.rings, 0, '2D fallback suppresses expanding rings under reducedMotion');
 
+      // Capture 2D hit VFX screenshot for visual inspection
+      await t.page.evaluate(() => {
+        const g = window.__game;
+        g.act('clock', 645000); g.step(0);
+        g.act('switch', 'bumper1', 'bumper', 200); g.act('switch', 'bumper2', 'bumper', 200); g.step(1);
+        g.act('clock', 645025); g.step(0);
+      });
+      await shot(t, 'w3-b09-2d-hit-vfx');
+
       await t.game('act', 'clock', null);
+      await t.game('act', 'tier', s0.tier);
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-S3-03
+  {
+    name: 'W4-S3-03 ring-buffer constants, dense halo tightening (1.55x), and CD-WF4-03 5-shape colorblind lamp taxonomy + red shootAgain star preserved',
+    node: true,
+    async run(t) {
+      t.equal(HIGHLIGHT.trailGhosts, 6, 'ball trail uses a 6-sample position ring buffer');
+      t.equal([HIGHLIGHT.rimSingle, HIGHLIGHT.rimThreat, HIGHLIGHT.rimUpper], ['#fff1d0', '#ffd080', '#cfe4ff'],
+        'ball highlight defines single, lowest-Y threat (#ffd080), and upper (#cfe4ff) rim tints');
+      t.equal([HALO_SCALE.base, HALO_SCALE.dense], [2.05, 1.55], 'dense Vapors/mode-arc halos tightened from 2.05x to 1.55x');
+
+      // CD-WF4-03: preserve 5-shape colorblind insert taxonomy and red center shootAgain star
+      const lamps = buildLamps();
+      const shapes = [...new Set(lamps.map((l) => l.shape))].sort();
+      t.equal(shapes, ['arrow', 'circle', 'rect', 'star', 'triangle'], 'lamps.js preserves exact 5-shape colorblind taxonomy');
+      const sa = lamps.find((l) => l.name === 'shootAgain');
+      t.expect(!!sa && sa.shape === 'star' && sa.color === '#ff4a3d' && sa.x === CX && sa.y === 178,
+        'shootAgain remains a red center star at (CX, 178): ' + JSON.stringify(sa));
+      t.equal(lamps.filter((l) => l.group === 'modes' && l.shape === 'circle').length, 6, '6 circular mode lamps preserved');
+      t.equal(lamps.filter((l) => l.group === 'temp' && l.shape === 'rect').length, 5, '5 rectangular temp lamps preserved');
+      t.equal(lamps.filter((l) => l.group === 'kick' && l.shape === 'star').length, 2, '2 star kickback lamps preserved');
+    },
+  },
+  {
+    name: 'W4-S3-03 6-sample world-position trail ring buffer (no wall-clipping velocity extrapolation, clears on saucer capture), multiball lowest-Y #ffd080 vs #cfe4ff rim tint (3D & 2D), and 1.55x dense halos',
+    viewports: ['desktop'],
+    async run(t) {
+      await still(t);
+      const s0 = await t.state();
+      if (s0.view !== '3d') { t.log('3D view not active here'); return; }
+      await t.game('applySettings', { motion: 'full', ballGlow: true });
+      await t.game('act', 'tier', 'high');
+      await t.waitFrames(4);
+
+      // 1. Dense halo scale verification (Vapors + mode arc + clusters tightened to 1.55x vs 2.05x base)
+      const halos = (await t.game('vfxInfo')).haloScales;
+      for (const name of ['mode0', 'mode1', 'mode2', 'mode3', 'mode4', 'mode5', 'arrowVapors', 'extraBall', 'grandSoak', 'wizard']) {
+        t.equal(halos[name], 1.55, name + ' halo scale tightened to 1.55x');
+      }
+      t.equal(halos.arrowRamp, 2.05, 'non-dense shot arrow keeps 2.05x halo scale');
+
+      // 2. 3D 6-sample position ring buffer:
+      //    (a) Fresh teleport with high velocity -> 0 ghosts (proves no velocity extrapolation!)
+      //    (b) Rolling 7 ticks upward (+Y) -> 6 ghosts strictly behind the ball (all ghost.y < ball.y)
+      //    (c) Abrupt velocity reversal (simulating a wall bounce: vy = -1600) -> existing ghosts remain on pre-bounce path (ghost.y < ball.y, NEVER projected ahead at y > ball.y!)
+      //    (d) Saucer capture (held set) -> immediately clears trail to 0 ghosts
+      const tr3d = await t.page.evaluate((vapSw) => {
+        const g = window.__game;
+        g.act('clock', 650000);
+        g.setState({ ball: { inLane: false, saveUntil: 0 } });
+        g.act('placeBall', 254, 420, 0, 1800); g.step(0);
+        const onSpawn = g.highlight();
+        for (let k = 0; k < 7; k++) g.step(1);
+        const afterRoll = g.highlight();
+        const bRoll = g.getState().physics.balls[0];
+        // Simulate an instantaneous bounce off a horizontal wall above the ball (flip vy -> -1800, same ball id & position)
+        const st = g.getState();
+        st.physics.balls[0].vy = -1800;
+        g.setState({ physics: st.physics });
+        g.step(0);
+        const afterBounce = g.highlight();
+        // Saucer capture clears trail immediately
+        const st2 = g.getState();
+        st2.physics.balls[0].held = { sw: vapSw, since: st2.t };
+        g.setState({ physics: st2.physics });
+        g.step(0);
+        const onCapture = g.highlight();
+        return { onSpawn, afterRoll, bRollY: bRoll.y, afterBounce, onCapture };
+      }, T.sw.vapors);
+
+      t.equal(tr3d.onSpawn.ghosts, 0, '3D freshly teleported fast ball has 0 ghosts (no velocity extrapolation)');
+      t.equal(tr3d.afterRoll.ghosts, 6, '3D rolling ball builds 6 position-history trail ghosts');
+      const rollPts = tr3d.afterRoll.trailPts[0] || [];
+      t.equal(rollPts.length, 6, '3D reports 6 trail world coordinates');
+      t.expect(rollPts.every((pt) => pt[1] < tr3d.bRollY), '3D trail ghosts lie strictly along prior upward path (all y < ball.y): ' + JSON.stringify(rollPts));
+      const bouncePts = tr3d.afterBounce.trailPts[0] || [];
+      t.equal(bouncePts.length, 6, '3D keeps 6 historical trail points on bounce frame');
+      t.expect(bouncePts.every((pt) => pt[1] < tr3d.bRollY),
+        '3D after bounce velocity flip (vy=-1800), trail stays behind pre-bounce path instead of clipping through wall at y > ball.y: ' + JSON.stringify(bouncePts));
+      t.equal(tr3d.onCapture.ghosts, 0, '3D saucer capture immediately clears trail ring buffer to 0 ghosts');
+
+      // 3. 3D Multiball rim priority tint: single=#fff1d0, 2+ balls => lowest-Y=#ffd080, upper=#cfe4ff (and dynamically swaps when Y order swaps!)
+      const mb3d = await t.page.evaluate(() => {
+        const g = window.__game;
+        g.act('clock', 660000);
+        g.act('clearBalls');
+        g.setState({ ball: { inLane: false, saveUntil: 0 } });
+        g.act('placeBall', 254, 420, 0, 0); g.step(0);
+        const single = g.highlight().rimColors;
+        const st = g.getState();
+        const b0 = st.physics.balls[0];
+        b0.x = 200; b0.y = 260; b0.vx = 120; b0.vy = 1600; b0.held = null;
+        st.physics.balls.push({ ...b0, id: b0.id + 1, x: 310, y: 620, vx: -150, vy: 1500, held: null });
+        g.setState({ physics: st.physics });
+        for (let k = 0; k < 7; k++) g.step(1);
+        const pairA = g.highlight();
+        // Swap which ball is lower Y: b0 moves high (640), b1 moves low (240)
+        const st2 = g.getState();
+        st2.physics.balls[0].y = 640; st2.physics.balls[1].y = 240;
+        g.setState({ physics: st2.physics });
+        g.step(0);
+        const pairB = g.highlight();
+        return { single, pairA, pairB };
+      });
+      t.equal(mb3d.single, ['#fff1d0'], '3D single ball uses warm #fff1d0 rim');
+      t.equal(mb3d.pairA.rimColors, ['#ffd080', '#cfe4ff'], '3D multiball tints lowest-Y ball #ffd080 and upper ball #cfe4ff');
+      t.equal(mb3d.pairB.rimColors, ['#cfe4ff', '#ffd080'], '3D multiball threat rim #ffd080 dynamically follows new lowest-Y ball');
+
+      // Capture 3D screenshots: (a) multiball trails & threat rim, (b) bumper hit sparks + steam burst + Vapors/mode-arc halos
+      await t.page.evaluate(() => {
+        const g = window.__game;
+        g.act('clock', 665000);
+        const st = g.getState();
+        st.physics.balls[0].x = 200; st.physics.balls[0].y = 270; st.physics.balls[0].vx = 350; st.physics.balls[0].vy = 1800;
+        st.physics.balls[1].x = 320; st.physics.balls[1].y = 580; st.physics.balls[1].vx = -300; st.physics.balls[1].vy = 1700;
+        g.setState({ physics: st.physics });
+        for (let k = 0; k < 8; k++) g.step(1);
+      });
+      await shot(t, 'w3-b09-3d-multiball-trails');
+
+      await t.page.evaluate(() => {
+        const g = window.__game;
+        g.act('clock', 670000); g.step(0);
+        g.act('switch', 'bumper1', 'bumper', 280);
+        g.act('switch', 'bumper2', 'bumper', 280);
+        g.step(1);
+        g.act('clock', 670028); g.step(0);
+      });
+      await shot(t, 'w3-b09-3d-bumper-burst');
+
+      // 4. 2D fallback parity: 6-sample position ring buffer + bounce non-clipping + multiball #ffd080/#cfe4ff rim tint
+      await t.game('act', 'tier', '2d');
+      await t.waitFrames(4);
+      const tr2d = await t.page.evaluate((vapSw) => {
+        const g = window.__game;
+        g.act('clock', 675000);
+        g.act('clearBalls');
+        g.act('placeBall', 254, 420, 0, 1800); g.step(0);
+        const onSpawn = g.highlight();
+        for (let k = 0; k < 7; k++) g.step(1);
+        const afterRoll = g.highlight();
+        const bRollY = g.getState().physics.balls[0].y;
+        const st = g.getState();
+        st.physics.balls[0].vy = -1800;
+        g.setState({ physics: st.physics });
+        g.step(0);
+        const afterBounce = g.highlight();
+        const st2 = g.getState();
+        st2.physics.balls[0].y = 260; st2.physics.balls[0].vy = 0; st2.physics.balls[0].held = null;
+        st2.physics.balls.push({ ...st2.physics.balls[0], id: st2.physics.balls[0].id + 1, x: 310, y: 620, held: null });
+        g.setState({ physics: st2.physics });
+        g.step(0);
+        const pairA = g.highlight().rimColors;
+        const st3 = g.getState();
+        st3.physics.balls[0].held = { sw: vapSw, since: st3.t };
+        st3.physics.balls.length = 1;
+        g.setState({ physics: st3.physics });
+        g.step(0);
+        const onCapture = g.highlight();
+        return { onSpawn, afterRoll, bRollY, afterBounce, pairA, onCapture };
+      }, T.sw.vapors);
+
+      t.equal(tr2d.onSpawn.ghosts, 0, '2D freshly teleported fast ball has 0 ghosts');
+      t.equal(tr2d.afterRoll.ghosts, 6, '2D rolling ball builds 6 position-history trail ghosts');
+      t.expect((tr2d.afterBounce.trailPts[0] || []).every((pt) => pt[1] < tr2d.bRollY),
+        '2D bounce velocity flip preserves pre-bounce trail without wall clipping');
+      t.equal(tr2d.pairA, ['#ffd080', '#cfe4ff'], '2D multiball tints lowest-Y ball #ffd080 and upper ball #cfe4ff');
+      t.equal(tr2d.onCapture.ghosts, 0, '2D saucer capture clears trail');
+
+      await t.game('act', 'clock', null);
+      await t.game('applySettings', { ballGlow: s0.settings.ballGlow });
       await t.game('act', 'tier', s0.tier);
     },
   },

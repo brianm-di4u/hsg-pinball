@@ -58,8 +58,11 @@ export function createView2D(canvas, T, lamps) {
   let paint = null, paintImg = null, paintFor = '';
   const labelList = allLabels(lamps);
   let labels = null, labelsFor = '', floorGrad = null;
-  let lastHl = { rims: 0, ghosts: 0, floorDark: 0 };
+  let lastHl = { rims: 0, ghosts: 0, floorDark: 0, rimColors: [], trailPts: [] };
   let lastVfx = { active: 0, rings: 0, lastAt: null };
+  // W4-S3-03: 6-sample per-ball world-position ring buffer (cleared on spawn, saucer capture, or teleport)
+  const TRAIL_GHOSTS = 6, TRAIL_RING = TRAIL_GHOSTS + 1;
+  const trails2d = new Map();
   // W4-S3-02: precomputed exact impact coordinates for 2D hit rings and flashes (zero per-frame allocations)
   const bumpers2d = T.circles.filter((c) => c.kind === K.BUMPER);
   const kickers2d = kickerAt(T);
@@ -151,7 +154,7 @@ export function createView2D(canvas, T, lamps) {
     labelInfo() { const cssPerMm = s / dpr; return labelList.map((l) => { const sc = labelScale(cssPerMm, l.size, l.cap); return { text: l.text, size: l.size, scale: sc, px: l.size * sc * cssPerMm }; }); },
     highlightInfo() { return { ...lastHl }; },
     vfxInfo() { return { ...lastVfx }; },
-    resetVisual() { lastVfx = { active: 0, rings: 0, lastAt: null }; },
+    resetVisual() { lastVfx = { active: 0, rings: 0, lastAt: null }; trails2d.clear(); },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
@@ -297,21 +300,54 @@ export function createView2D(canvas, T, lamps) {
         ctx.restore();
       }
       lastVfx = { active: vfxActive, rings: vfxRings, lastAt: vfxAt };
-      // balls
+      // balls (W4-S3-03: 6-sample world-position ring-buffer trails + lowest-Y multiball threat rim priority)
       let rims = 0, ghosts = 0;
+      const rimColors = [], trailPts = [];
+      let activeBalls = 0, threatId = -1, lowestY = Infinity;
+      for (let i = 0; i < interp.balls.length; i++) {
+        const q = interp.balls[i];
+        if (!q.held) { activeBalls++; if (q.y < lowestY) { lowestY = q.y; threatId = q.id; } }
+      }
+      for (const id of trails2d.keys()) if (!interp.balls.some((q) => q.id === id)) trails2d.delete(id);
       for (const b of interp.balls) {
         const r = BALL_R * s * (1 + b.z / 400);
-        if (opts.highlight) {   // the Ball highlight setting: a rim glow, and a short trail that grows with speed (none under reduced motion)
-          rims++;
-          const sp = Math.hypot(b.vx || 0, b.vy || 0), tk = opts.reduced ? 0 : Math.min(1, Math.max(0, (sp - 400) / 2600));
-          for (let k = 4; k >= 1 && tk > 0; k--) { ghosts++; ctx.globalAlpha = 0.34 * tk * (1 - k / 4.6); ctx.fillStyle = '#dfe8ff'; ctx.beginPath(); ctx.arc(X(b.x - b.vx * 0.006 * k), Y(b.y - b.vy * 0.006 * k), r * (1.1 - k * 0.14), 0, Math.PI * 2); ctx.fill(); }
-          ctx.globalAlpha = 0.55; ctx.strokeStyle = '#fff1d0'; ctx.lineWidth = r * 0.35; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), r * 1.3, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
+        let tr = trails2d.get(b.id);
+        if (!tr) { tr = { x: new Float32Array(TRAIL_RING), y: new Float32Array(TRAIL_RING), head: 0, len: 0 }; trails2d.set(b.id, tr); }
+        if (b.held) {
+          tr.len = 0; tr.head = 0;
+        } else if (tr.len === 0) {
+          tr.x[0] = b.x; tr.y[0] = b.y; tr.head = 0; tr.len = 1;
+        } else {
+          const dist = Math.hypot(b.x - tr.x[tr.head], b.y - tr.y[tr.head]);
+          if (dist > 120) { tr.x[0] = b.x; tr.y[0] = b.y; tr.head = 0; tr.len = 1; }
+          else if (dist >= 1.5) { tr.head = (tr.head + 1) % TRAIL_RING; tr.x[tr.head] = b.x; tr.y[tr.head] = b.y; if (tr.len < TRAIL_RING) tr.len++; }
         }
+        const bPts = [];
+        if (opts.highlight) {   // the Ball highlight setting: threat-tinted rim glow and 6-sample position-history trail (none under reduced motion)
+          rims++;
+          const sp = Math.hypot(b.vx || 0, b.vy || 0), tk = opts.reduced || b.held ? 0 : Math.min(1, Math.max(0, (sp - 400) / 2600));
+          const avail = tr.len > 1 ? tr.len - 1 : 0;
+          for (let k = avail - 1; k >= 0 && tk > 0; k--) {
+            const slot = (tr.head - (k + 1) + TRAIL_RING) % TRAIL_RING;
+            const px = tr.x[slot], py = tr.y[slot];
+            ghosts++;
+            bPts.push([+px.toFixed(1), +py.toFixed(1)]);
+            ctx.globalAlpha = 0.34 * tk * (1 - k / (TRAIL_GHOSTS + 0.6));
+            ctx.fillStyle = '#dfe8ff';
+            ctx.beginPath(); ctx.arc(X(px), Y(py), r * (1.0 - (k + 1) * 0.11), 0, Math.PI * 2); ctx.fill();
+          }
+          const isThreat = activeBalls >= 2 && !b.held && b.id === threatId;
+          const rimCol = activeBalls >= 2 && !b.held ? (isThreat ? '#ffd080' : '#cfe4ff') : '#fff1d0';
+          rimColors.push(rimCol);
+          ctx.globalAlpha = activeBalls >= 2 && !b.held && !isThreat ? 0.47 : 0.55;
+          ctx.strokeStyle = rimCol; ctx.lineWidth = r * 0.35; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), r * 1.3, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
+        }
+        trailPts.push(bPts);
         const gg = ctx.createRadialGradient(X(b.x) - r * 0.35, Y(b.y) - r * 0.35, r * 0.1, X(b.x), Y(b.y), r);
         gg.addColorStop(0, '#ffffff'); gg.addColorStop(0.5, '#b9c2cc'); gg.addColorStop(1, '#5b6270');
         ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), r, 0, Math.PI * 2); ctx.fill();
       }
-      lastHl = { rims, ghosts, floorDark: opts.highlight ? FLOOR_DARK : 0 };
+      lastHl = { rims, ghosts, floorDark: opts.highlight ? FLOOR_DARK : 0, rimColors, trailPts };
     },
   };
   return view;

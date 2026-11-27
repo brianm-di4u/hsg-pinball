@@ -872,7 +872,7 @@ function interpolated(alpha) {
   return {
     balls: G.w.balls.filter((b) => !(b.held && b.held.drained)).map((b) => {
       const q = prev.get(b.id) || [b.x, b.y, b.z];
-      return { id: b.id, x: q[0] + (b.x - q[0]) * alpha, y: q[1] + (b.y - q[1]) * alpha, z: q[2] + (b.z - q[2]) * alpha, layer: b.layer, roll: b.roll, vx: b.vx, vy: b.vy };
+      return { id: b.id, x: q[0] + (b.x - q[0]) * alpha, y: q[1] + (b.y - q[1]) * alpha, z: q[2] + (b.z - q[2]) * alpha, layer: b.layer, roll: b.roll, vx: b.vx, vy: b.vy, held: !!b.held };
     }),
     flippers: G.w.flippers.map((f, i) => ({ ...f, angle: flipperDrawAngle(f, pf ? pf[i] : null, alpha) })),
   };
