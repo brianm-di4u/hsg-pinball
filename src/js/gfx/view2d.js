@@ -4,8 +4,24 @@ import { K, BALL_R } from '../sim/physics.js';
 import { chaseStates, chasePath, thermal, springHeat } from '../sim/lamps.js';
 import { allLabels, labelScale } from '../sim/labels.js';
 import { shape, paintLabels } from './playfield.js';
+import { kickerAt } from './hardware.js';
 
 export { shape };
+
+// W4-S3-02: shared non-linear impact curves (G07-P04) — rapid 25-35 ms snap-out to 90% peak (first 16% of duration),
+// followed by a cubic decelerating hang-settle to 1.0; snapFade gives instant Frame-1 peak with smooth power decay.
+export function snapOut(u) {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  if (u < 0.16) { const s = u / 0.16; return 0.9 * (1 - (1 - s) * (1 - s)); }
+  const r = (u - 0.16) / 0.84;
+  return 0.9 + 0.1 * (1 - Math.pow(1 - r, 3));
+}
+export function snapFade(u) {
+  if (u <= 0) return 1;
+  if (u >= 1) return 0;
+  return Math.pow(1 - u, 2.2);
+}
 
 const RIM_LIT = 0.55;   // S2-10: a lamp at this brightness or more counts as lit for the white rim
 // W2-S1-05: lower-field darkening under Ball highlight (matching view3d HIGHLIGHT.floorDark / floorTo)
@@ -43,6 +59,40 @@ export function createView2D(canvas, T, lamps) {
   const labelList = allLabels(lamps);
   let labels = null, labelsFor = '', floorGrad = null;
   let lastHl = { rims: 0, ghosts: 0, floorDark: 0 };
+  let lastVfx = { active: 0, rings: 0, lastAt: null };
+  // W4-S3-02: precomputed exact impact coordinates for 2D hit rings and flashes (zero per-frame allocations)
+  const bumpers2d = T.circles.filter((c) => c.kind === K.BUMPER);
+  const kickers2d = kickerAt(T);
+  const holeByName = Object.fromEntries(T.holes.map((h) => [h.name, h]));
+  const targetMid = {};
+  for (let i = 0; i < T.segs.length; i++) {
+    const sg = T.segs[i];
+    if (sg.kind === K.TARGET && sg.name) targetMid[sg.name] = { x: (sg.ax + sg.bx) / 2, y: (sg.ay + sg.by) / 2, seg: sg };
+  }
+  const slingAt = { slingL: { x: 118, y: 260 }, slingR: { x: 367, y: 260 } };
+  const laneAt = [{ x: 356, y: 935 }, { x: 396, y: 935 }, { x: 436, y: 935 }];
+  const payoffAt = {
+    boil: { x: 264, y: 880 }, lock: { x: 242.5, y: 745 }, superJackpot: holeByName.vapors || { x: 138, y: 585 },
+    wizard: holeByName.vapors || { x: 138, y: 585 }, extraBall: holeByName.vapors || { x: 138, y: 585 },
+    jackpot: { x: 440, y: 720 }, multiball: { x: 242.5, y: 745 }, complete: { x: 242.5, y: 672 }, combo: { x: 242.5, y: 680 },
+  };
+  const effectPos = (e) => {
+    if (e.x != null && e.y != null) return e;
+    if (e.hole && holeByName[e.hole]) return holeByName[e.hole];
+    if (e.k === 'kickback') return kickers2d.find((k) => k.side === e.side) || kickers2d[0];
+    if (e.k === 'climax' || e.k === 'burst') {
+      if (e.name === 'skill') return laneAt[e.lane >= 0 && e.lane < 3 ? e.lane : 1];
+      if (e.name === 'multiball' && e.kind === 'soak') return holeByName.vapors || payoffAt.multiball;
+      if (e.name === 'combo' && e.x != null) return { x: e.x, y: 680 };
+      return payoffAt[e.name] || payoffAt.combo;
+    }
+    if (e.name && e.name.startsWith('bumper')) return bumpers2d[+e.name[6] - 1] || null;
+    if (e.name && slingAt[e.name]) return slingAt[e.name];
+    if (e.name && targetMid[e.name]) return targetMid[e.name];
+    if (e.name && holeByName[e.name]) return holeByName[e.name];
+    return null;
+  };
+  const lastFx2d = (fx, fn) => { for (let i = fx.length - 1; i >= 0; i--) if (fn(fx[i])) return fx[i]; return null; };
   const outlinePath = () => {
     const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
     ctx.beginPath(); ctx.moveTo(X(10), Y(0)); ctx.lineTo(X(10), Y(830));
@@ -100,6 +150,8 @@ export function createView2D(canvas, T, lamps) {
     hasArt() { return !!ensurePaint(); },
     labelInfo() { const cssPerMm = s / dpr; return labelList.map((l) => { const sc = labelScale(cssPerMm, l.size, l.cap); return { text: l.text, size: l.size, scale: sc, px: l.size * sc * cssPerMm }; }); },
     highlightInfo() { return { ...lastHl }; },
+    vfxInfo() { return { ...lastVfx }; },
+    resetVisual() { lastVfx = { active: 0, rings: 0, lastAt: null }; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
@@ -200,6 +252,51 @@ export function createView2D(canvas, T, lamps) {
         outline(-FLIPPER_2D.inset); ctx.fillStyle = FLIPPER_2D.body; ctx.fill();
         outline(-FLIPPER_2D.inset - 1.6); ctx.strokeStyle = FLIPPER_2D.gold; ctx.lineWidth = Math.max(1, 0.9 * s); ctx.stroke();
       }
+      // W4-S3-02: mirror crisp snap-out rings and hit flashes from opts.effects in 2D fallback
+      const fx = opts.effects || [], tNow = opts.t || 0, reduced = !!opts.reduced;
+      let vfxActive = 0, vfxRings = 0, vfxAt = null;
+      if (fx.length) {
+        ctx.save();
+        for (let i = fx.length - 1; i >= 0; i--) {
+          const e = fx[i], age = tNow - e.t;
+          if (age < 0) continue;
+          const isClimax = e.k === 'climax' || e.k === 'burst';
+          const isKb = e.k === 'kickback';
+          const isFlash = e.k === 'flash';
+          if (!isClimax && !isKb && !isFlash) continue;
+          const dur = isClimax ? 0.26 : isKb ? 0.3 : (e.name && e.name.startsWith('bh') ? 0.25 : e.name && e.name.startsWith('bumper') ? 0.18 : 0.2);
+          if (age >= dur) continue;
+          const pos = effectPos(e);
+          if (!pos) continue;
+          const u = age / dur, k = snapFade(u), ex = snapOut(u);
+          vfxActive++;
+          if (!vfxAt) vfxAt = [+pos.x.toFixed(1), +pos.y.toFixed(1)];
+          const col = isClimax ? '#ffd877' : isKb ? '#7dde7a' : e.name && e.name.startsWith('bumper') ? th.glow : e.name === 'slingL' ? '#ff7a5c' : e.name === 'slingR' ? '#3fe0c5' : '#ffd877';
+          // Segment flare for targets and slingshots
+          if (isFlash && e.name && targetMid[e.name]) {
+            const sg = targetMid[e.name].seg;
+            ctx.strokeStyle = col; ctx.globalAlpha = 0.9 * k; ctx.lineWidth = Math.max(2, (sg.r * 2 + 4) * s);
+            ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.lineTo(X(sg.bx), Y(sg.by)); ctx.stroke();
+          } else if (isFlash && e.name && slingAt[e.name]) {
+            const sg = T.segs.find((q) => q.kind === K.SLING && q.sw >= 0 && T.swName[q.sw] === e.name);
+            if (sg) {
+              ctx.strokeStyle = col; ctx.globalAlpha = 0.85 * k; ctx.lineWidth = Math.max(2, (sg.r * 2 + 5) * s);
+              ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.lineTo(X(sg.bx), Y(sg.by)); ctx.stroke();
+            }
+          }
+          // Soft flash glow at exact impact site (steady-only under reduced motion)
+          const baseR = isClimax ? 38 : isKb ? 26 : e.name && e.name.startsWith('bumper') ? 26 : 18;
+          ctx.fillStyle = col; ctx.globalAlpha = (isClimax ? 0.45 : 0.35) * k;
+          ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), baseR * (reduced ? 1 : 0.75 + 0.55 * ex) * s, 0, Math.PI * 2); ctx.fill();
+          if (!reduced) {
+            vfxRings++;
+            ctx.strokeStyle = col; ctx.globalAlpha = (isClimax ? 0.9 : 0.8) * k; ctx.lineWidth = Math.max(1.5, (isClimax ? 3.2 : 2.4) * s);
+            ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), (baseR * 0.7 + baseR * 1.15 * ex) * s, 0, Math.PI * 2); ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+      lastVfx = { active: vfxActive, rings: vfxRings, lastAt: vfxAt };
       // balls
       let rims = 0, ghosts = 0;
       for (const b of interp.balls) {

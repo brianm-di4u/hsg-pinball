@@ -670,7 +670,12 @@ function major(G, name) {
 function holdThen(G, ballId, secs, angle, speed, after2) {
   after(G, secs, () => {
     const b = G.w.balls.find((q) => q.id === ballId);
-    if (b && b.held) { kickOut(G.w, b, angle, speed); sound(G, 'kick', 1, b.x); cue(G, { k: 'flash', name: 'kick' }); }
+    if (b && b.held) {
+      const hx = b.x, hy = b.y, hole = G.T.swName[b.held.sw] || null;
+      kickOut(G.w, b, angle, speed);
+      sound(G, 'kick', 1, hx);
+      cue(G, { k: 'flash', name: 'kick', x: hx, y: hy, hole });
+    }
     if (after2) after2();
   }, { kick: true });
 }

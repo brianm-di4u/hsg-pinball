@@ -10,6 +10,9 @@ import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
+import { snapOut, snapFade } from './view2d.js';
+
+export const SPARK_MAX = 48;   // W4-S3-02: pooled single-draw-call burst spark cap (zero per-frame allocations, off under reduced motion)
 
 // flashers: point lights that flare on big hits (they cost every lit pixel). glow (S4-22): one additive sprite that flares in the same
 // place instead, which costs a few pixels and no lighting; the medium tier, the phone tier, has it where it had no flash at all.
@@ -924,7 +927,33 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const SIDES = ['L', 'R'];
   const MOOD_MB = { valley: ['#b48cff', 0.35], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] };
   const MOOD_MODE = { soak: ['#8fe6d6', 0.75], derby: ['#ffc070', 0.75], raid: ['#ff8a8a', 0.65], tower: ['#9cc8ff', 0.75], tub: ['#7fe0e8', 0.75], coaster: ['#ff9ad6', 0.75] };
-  const CLIMAX_AT = { boil: { x: 264, y: 880 }, lock: { x: 242, y: 745 }, superJackpot: { x: 138, y: 585 }, wizard: { x: 138, y: 585 }, jackpot: { x: 440, y: 720 }, multiball: { x: 242, y: 745 } };
+  const CLIMAX_AT = {
+    boil: { x: 264, y: 880 }, lock: { x: CX, y: 745 }, superJackpot: { x: VAP.x, y: VAP.y },
+    wizard: { x: VAP.x, y: VAP.y }, extraBall: { x: VAP.x, y: VAP.y }, jackpot: { x: 440, y: 720 },
+    multiball: { x: CX, y: 745 }, complete: { x: CX, y: 672 }, combo: { x: CX, y: 680 },
+  };
+  const holeByName = Object.fromEntries(T.holes.map((h) => [h.name, h]));
+  const targetMid = Object.fromEntries(targets.map((tg) => { const sg = T.segs[tg.seg]; return [tg.name, { x: (sg.ax + sg.bx) / 2, y: (sg.ay + sg.by) / 2 }]; }));
+  const slingAt = { slingL: { x: 118, y: 260 }, slingR: { x: 367, y: 260 } };
+  const laneAt = [{ x: 356, y: 935 }, { x: 396, y: 935 }, { x: 436, y: 935 }];
+  const tmpPt = { x: CX, y: 600 }, FALLBACK_AT = { x: CX, y: 600 };
+  const flashAt = (e) => {
+    if (e.x != null && e.y != null) return e;
+    if (e.hole && holeByName[e.hole]) return holeByName[e.hole];
+    if (e.k === 'climax' || e.k === 'burst') {
+      if (e.name === 'skill') return laneAt[e.lane >= 0 && e.lane < 3 ? e.lane : 1];
+      if (e.name === 'multiball' && e.kind === 'soak') return holeByName.vapors || CLIMAX_AT.multiball;
+      if (e.name === 'combo' && e.x != null) { tmpPt.x = e.x; tmpPt.y = 680; return tmpPt; }
+      return CLIMAX_AT[e.name] || FALLBACK_AT;
+    }
+    if (e.k === 'kickback') return kickers.find((k) => k.side === e.side) || kickers[0];
+    if (e.k === 'search') { if (e.at && e.at[0]) { tmpPt.x = e.at[0][0]; tmpPt.y = e.at[0][1]; return tmpPt; } tmpPt.x = CX; tmpPt.y = 360; return tmpPt; }
+    if (e.name && e.name.startsWith('bumper')) return bumpers[+e.name[6] - 1] || FALLBACK_AT;
+    if (e.name && slingAt[e.name]) return slingAt[e.name];
+    if (e.name && targetMid[e.name]) return targetMid[e.name];
+    if (e.name && holeByName[e.name]) return holeByName[e.name];
+    return FALLBACK_AT;
+  };
   const artList = Object.entries(artPlanes);
   const bigBuf = [];
 
@@ -953,20 +982,55 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // ------------------------------------------------------------------------------------------- steam
   const steamMax = Math.max(...Object.values(TIERS).map((q) => q.steam)), steamRnd = mulberry32(0x143);   // room for the most any tier shows; how many it does show is the tier's own (Q.steam)
   const sGeo = new THREE.BufferGeometry();
-  const sPos = new Float32Array(steamMax * 3), sLife = new Float32Array(steamMax), sSrc = new Uint8Array(steamMax);
+  const sPos = new Float32Array(steamMax * 3), sCol = new Float32Array(steamMax * 3), sLife = new Float32Array(steamMax), sSrc = new Uint8Array(steamMax);
   sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
-  const steam = new THREE.Points(sGeo, new THREE.PointsMaterial({ map: soft, size: 95, transparent: true, opacity: 0.06, depthWrite: false, blending: THREE.AdditiveBlending, color: '#dff6ff', sizeAttenuation: true }));
+  sGeo.setAttribute('color', new THREE.BufferAttribute(sCol, 3));
+  const steam = new THREE.Points(sGeo, new THREE.PointsMaterial({ map: soft, size: 95, transparent: true, opacity: 0.06, depthWrite: false, blending: THREE.AdditiveBlending, color: '#dff6ff', vertexColors: true, sizeAttenuation: true }));
   steam.renderOrder = 3; scene.add(steam);
   const steamSources = bumpers.map((c) => [c.x, c.y]).concat([[300, 930], [250, 960]]);
+  const steamFade = (a) => { const fi = a < 0.16 ? a / 0.16 : 1, fo = a > 0.65 ? Math.max(0, 1 - (a - 0.65) / 0.35) : 1; return fi * fo; };
+  let steamCursor = 0, steamPuffs = 0;
   for (let i = 0; i < steamMax; i++) { sLife[i] = steamRnd(); sSrc[i] = i % steamSources.length; }
   const steamAt = (i, t) => {
     const src = steamSources[sSrc[i]], a = sLife[i], seed = i * 12.9898;
     const x = src[0] + Math.sin(seed + t * 0.7) * 10 * a + (Math.sin(seed) * 8), y = src[1] + a * 30 + Math.cos(seed) * 8;
     sPos[i * 3] = x - ox; sPos[i * 3 + 1] = 25 + a * 55; sPos[i * 3 + 2] = oz - y;
+    const f = steamFade(a);
+    sCol[i * 3] = f; sCol[i * 3 + 1] = f; sCol[i * 3 + 2] = f;
   };
   // reduced motion (W6-S5-01): a still veil, laid out once and not touched again; any run of particles from the first is spread evenly over the springs and their height
   let veil = false;
-  const layVeil = () => { veil = true; for (let i = 0; i < steamMax; i++) { const n = steamSources.length; sSrc[i] = i % n; sLife[i] = (Math.floor(i / n) * 0.618034 + sSrc[i] / n) % 1; steamAt(i, 0); } sGeo.attributes.position.needsUpdate = true; };
+  const layVeil = () => { veil = true; for (let i = 0; i < steamMax; i++) { const n = steamSources.length; sSrc[i] = i % n; sLife[i] = (Math.floor(i / n) * 0.618034 + sSrc[i] / n) % 1; steamAt(i, 0); } sGeo.attributes.position.needsUpdate = true; sGeo.attributes.color.needsUpdate = true; };
+
+  // ------------------------------------------------------------------------------------------- pooled hit sparks (W4-S3-02)
+  // Single draw call, <= 48 active sparks, pre-allocated typed arrays, seeded mulberry32 RNG, off under reduced motion.
+  const sparkRnd = mulberry32(0x59a2);
+  const spGeo = new THREE.BufferGeometry();
+  const spPos = new Float32Array(SPARK_MAX * 3), spCol = new Float32Array(SPARK_MAX * 3);
+  const spX0 = new Float32Array(SPARK_MAX), spY0 = new Float32Array(SPARK_MAX), spZ0 = new Float32Array(SPARK_MAX);
+  const spVx = new Float32Array(SPARK_MAX), spVy = new Float32Array(SPARK_MAX), spVz = new Float32Array(SPARK_MAX);
+  const spAge = new Float32Array(SPARK_MAX), spDur = new Float32Array(SPARK_MAX);
+  const spR = new Float32Array(SPARK_MAX), spG = new Float32Array(SPARK_MAX), spB = new Float32Array(SPARK_MAX);
+  const spAlive = new Uint8Array(SPARK_MAX);
+  spGeo.setAttribute('position', new THREE.BufferAttribute(spPos, 3));
+  spGeo.setAttribute('color', new THREE.BufferAttribute(spCol, 3));
+  spGeo.setDrawRange(0, 0);
+  const sparks = new THREE.Points(spGeo, new THREE.PointsMaterial({ map: soft, size: 16, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending, vertexColors: true, toneMapped: false, sizeAttenuation: true }));
+  sparks.renderOrder = 4; sparks.frustumCulled = false; sparks.visible = false; scene.add(sparks);
+  let spCursor = 0, spActive = 0;
+  const spawnSparks = (x, y, z, count, speed, dur, hex, hdr) => {
+    tmpC.set(hex);
+    const cr = tmpC.r * hdr, cg = tmpC.g * hdr, cb = tmpC.b * hdr;
+    for (let k = 0; k < count; k++) {
+      const idx = spCursor; spCursor = (spCursor + 1) % SPARK_MAX;
+      const ang = sparkRnd() * Math.PI * 2, spd = speed * (0.55 + sparkRnd() * 0.75);
+      spX0[idx] = x; spY0[idx] = y; spZ0[idx] = z;
+      spVx[idx] = Math.cos(ang) * spd; spVy[idx] = Math.sin(ang) * spd; spVz[idx] = 65 + sparkRnd() * 115;
+      spAge[idx] = 0; spDur[idx] = dur * (0.78 + sparkRnd() * 0.44);
+      spR[idx] = cr; spG[idx] = cg; spB[idx] = cb;
+      spAlive[idx] = 1;
+    }
+  };
 
   // ------------------------------------------------------------------------------------------- lights
   const hemi = new THREE.HemisphereLight('#9fb4ff', '#3a2418', 0.42); scene.add(hemi);
@@ -1209,14 +1273,21 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     },
     /** For tests: where each steam particle is, how often they were sent to the GPU, and the level of every lit window and neon. */
     glowInfo() { const at = (l) => l.map((m) => m.emissiveIntensity); return { at: Array.from(sPos, Math.round), uploads: sGeo.attributes.position.version, windows: { row: at(glowMats.filter((m) => /glass_lit|neon|sign/.test(m.name || ''))), tower: at(towerGlass), arlington: at(arlGlass) } }; },
-    /** For tests (W4-S3-04): dirty-checked GPU upload counters for lamps, halos, and high-contrast rims. */
+    /** For tests (W4-S3-04 / W4-S3-02): dirty-checked GPU upload counters, pooled sparks, steam puffs/fade, and bumper ring state. */
     vfxInfo() {
+      const freshBySrc = [0, 0, 0];
+      for (let i = 0; i < Q.steam; i++) if (sSrc[i] < 3 && sLife[i] < 0.12) freshBySrc[sSrc[i]]++;
       return {
         uploads: {
           lamps: lampMeshes.reduce((a, m) => a + m.instanceColor.version, 0),
           halos: halos.instanceColor.version,
           rims: rimMeshes.reduce((a, m) => a + m.instanceColor.version, 0),
         },
+        sparks: { active: spActive, max: SPARK_MAX, visible: sparks.visible },
+        steamPuffs,
+        steamFresh: freshBySrc,
+        steamFadeRange: [+(Math.min(...sCol.subarray(0, Q.steam * 3))).toFixed(3), +(Math.max(...sCol.subarray(0, Q.steam * 3))).toFixed(3)],
+        bumperRings: bumperObjs.map((b) => ({ scale: +b.ring.scale.x.toFixed(3), opacity: +b.ring.material.opacity.toFixed(3) })),
       };
     },
     /** For tests: each bathhouse's window levels and roof glow, the Arlington's roof (its lanterns and wash), the chase's dots, where the plunger's scale lies, how each house stands on the Row's curb (its scale, lowest and highest point, mm up), and the boxes of the toys' seats and of the toys (W3-S3-02: [x0, y0, x1, y1] table mm, then low and high, mm up) and the seats' triangles. */
@@ -1279,6 +1350,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       nameSprite.visible = false; nameShown = '';
       for (const l of flashers) l.intensity = 0;
       glowSprite.visible = false; glowSprite.material.opacity = 0;
+      spAlive.fill(0); spActive = 0; spGeo.setDrawRange(0, 0); sparks.visible = false;
       if (camera.userData.base) camera.position.copy(camera.userData.base);
       if (Q.cube) cubeAge = 1e9;
     },
@@ -1385,7 +1457,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (const tg of targets) {
         tg.mesh.visible = !G.w.drops[tg.seg];
         const hit = lastFx(fx, (e) => e.k === 'flash' && e.name === tg.name && t - e.t >= 0 && t - e.t < 0.25);
-        tg.mesh.material.emissiveIntensity = hit ? 1.4 * (1 - (t - hit.t) / 0.25) : 0;
+        tg.mesh.material.emissiveIntensity = hit ? 1.4 * snapFade((t - hit.t) / 0.25) : 0;
       }
       // bumpers: lit from inside in the springs' colour, teal at 100 F to white-gold at 143 F (W3-S2-02), and the pool's light with them
       const th = thermal(springHeat(G)), capStep = Math.round(springHeat(G) * CAP_STEPS);
@@ -1394,42 +1466,81 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (const r of ripple) r.mesh.material.color.set(AMBIENT.lake.color).lerp(tmpC.set(th.glow), POOL_WARM * springHeat(G));
       bumperObjs.forEach((b, i) => {
         const hit = lastFx(fx, (e) => e.k === 'flash' && e.name === 'bumper' + (i + 1) && t - e.t >= 0 && t - e.t < 0.18);
-        const k = Math.max(hit ? Math.min(1, 2 * (1 - (t - hit.t) / 0.18)) : 0, srchK * 0.4);   // hold, then recover; newest-first re-flare + search solenoid twitch
+        const u = hit ? (t - hit.t) / 0.18 : 1;
+        const k = Math.max(hit ? snapFade(u) : 0, srchK * 0.4);   // W4-S3-02: shared non-linear snapFade + snapOut ring (zero 90 ms freeze)
         for (const m of b.mats) m.emissiveIntensity = 0.3 + k * 3.2;
         if (b.skirt) b.skirt.position.y = -k * BUMPER_SKIRT.drop / 1000;   // only the skirt goes down; the base is bolted to the floor and stays
-        if (b.ring) { b.ring.material.opacity = k * 0.75; b.ring.scale.setScalar(1 + (1 - k) * 0.6); }
+        if (b.ring) { b.ring.material.opacity = k * 0.85; b.ring.scale.setScalar(hit ? 0.72 + 1.15 * snapOut(u) : 1 + srchK * 0.3); }
       });
-      // flashers follow newest big events (W4-S2-02: newest-first so 3-hit bursts never drop the newest hit; W4-S2-03 climax snap-out beats)
-      const snapOut = (age, dur) => { const a = Math.max(0, age); if (a >= dur) return 0; const rise = Math.min(0.03, dur * 0.2); return a < rise ? a / rise : Math.pow(1 - (a - rise) / (dur - rise), 1.8); };
+      // flashers follow newest big events (W4-S2-02: newest-first so 3-hit bursts never drop the newest hit; W4-S3-02 snapOut/snapFade + exact flashAt)
       bigBuf.length = 0;
       const big = bigBuf, wantFlash = Math.max(flashers.length, Q.glow ? 1 : 0);
       for (let i = fx.length - 1; i >= 0 && big.length < wantFlash; i--) {
         const e = fx[i], age = t - e.t;
         if (age < 0) continue;
-        if (((e.k === 'flash' || e.k === 'kickback') && age < 0.2) || (e.k === 'climax' && age < 0.26) || (e.k === 'search' && age < 0.16)) big.push(e);
+        if (((e.k === 'flash' || e.k === 'kickback') && age < 0.2) || ((e.k === 'climax' || e.k === 'burst') && age < 0.26) || (e.k === 'search' && age < 0.16)) big.push(e);
       }
-      const flashAt = (e) => {
-        if (e.k === 'climax') return CLIMAX_AT[e.name] || { x: CX, y: 600 };
-        if (e.k === 'kickback') return kickers.find((k) => k.side === e.side) || kickers[0];
-        if (e.k === 'search') return e.at && e.at[0] ? { x: e.at[0][0], y: e.at[0][1] } : { x: CX, y: 360 };
-        if (e.name && e.name.startsWith('bumper')) return bumpers[+e.name[6] - 1];
-        if (e.name && e.name.startsWith('sling')) return { x: e.name === 'slingL' ? 118 : 367, y: 260 };
-        if (e.name && e.name.startsWith('bh')) { const tg = targets.find((q) => q.name === e.name); if (tg) { const sg = T.segs[tg.seg]; return { x: (sg.ax + sg.bx) / 2, y: (sg.ay + sg.by) / 2 }; } }
-        return { x: CX, y: 600 };
-      };
       for (const k of kickers) {   // the kicker's own glow: up at once, out over flashS (held steady, then off, under reduced motion) + search solenoid twitch
         const e = lastFx(fx, (q) => q.k === 'kickback' && q.side === k.side && t - q.t >= 0 && t - q.t < KICKER.flashS);
-        k.glow = Math.max(e ? (o.reduced ? 1 : 1 - (t - e.t) / KICKER.flashS) : 0, srchK * 0.55); k.mat.emissiveIntensity = 2.2 * k.glow;
+        k.glow = Math.max(e ? (o.reduced ? 1 : snapFade((t - e.t) / KICKER.flashS)) : 0, srchK * 0.55); k.mat.emissiveIntensity = 2.2 * k.glow;
       }
       flashers.forEach((l, i) => {
         const e = big[i];
         if (!e || o.reduced) { l.intensity = 0; return; }
-        const k = e.k === 'climax' ? snapOut(t - e.t, 0.26) : e.k === 'search' ? 1 - (t - e.t) / 0.16 : 1 - (t - e.t) / 0.2, pos = flashAt(e);
-        P(pos.x, pos.y, 70, l.position); l.intensity = (e.k === 'climax' ? 12000 : e.k === 'search' ? 6500 : 9000) * k;
+        const isBig = e.k === 'climax' || e.k === 'burst', dur = isBig ? 0.26 : e.k === 'search' ? 0.16 : 0.2;
+        const k = snapFade((t - e.t) / dur), pos = flashAt(e);
+        P(pos.x, pos.y, 70, l.position); l.intensity = (isBig ? 12000 : e.k === 'search' ? 6500 : 9000) * k;
       });
       const ge = big[0];
-      if (Q.glow && ge && !o.reduced) { const k = ge.k === 'climax' ? snapOut(t - ge.t, 0.26) : ge.k === 'search' ? 1 - (t - ge.t) / 0.16 : 1 - (t - ge.t) / 0.2, pos = flashAt(ge); P(pos.x, pos.y, 60, glowSprite.position); glowSprite.material.opacity = (ge.k === 'climax' ? 0.95 : ge.k === 'search' ? 0.65 : 0.85) * k; glowSprite.scale.setScalar((ge.k === 'climax' ? 185 : 150) * (1.1 - 0.3 * k)); glowSprite.visible = true; }
-      else glowSprite.visible = false;
+      if (Q.glow && ge && !o.reduced) {
+        const isBig = ge.k === 'climax' || ge.k === 'burst', dur = isBig ? 0.26 : ge.k === 'search' ? 0.16 : 0.2;
+        const u = (t - ge.t) / dur, k = snapFade(u), pos = flashAt(ge);
+        P(pos.x, pos.y, 60, glowSprite.position);
+        glowSprite.material.opacity = (isBig ? 0.95 : ge.k === 'search' ? 0.65 : 0.85) * k;
+        glowSprite.scale.setScalar((isBig ? 185 : 150) * (0.72 + 0.45 * snapOut(u)));
+        glowSprite.visible = true;
+      } else glowSprite.visible = false;
+      // W4-S3-02: pooled spark bursts (<= 48 active sparks, 1 draw call, zero per-frame allocations, off under reduced motion)
+      if (o.reduced) {
+        if (spActive > 0) { spAlive.fill(0); spActive = 0; spGeo.setDrawRange(0, 0); sparks.visible = false; }
+      } else {
+        const hdr2 = Q.bloom ? 1.15 : 0.92, hdr3 = Q.bloom ? 1.65 : 0.95;
+        for (let i = fx.length - 1; i >= 0; i--) {
+          const e = fx[i];
+          if (e.sparked || t - e.t < 0 || t - e.t > 0.15) continue;
+          if (e.k === 'climax' || e.k === 'burst') {
+            e.sparked = true;
+            const pos = flashAt(e), col = e.name === 'boil' ? th.glow : e.name === 'wizard' ? '#d4a6ff' : e.name === 'extraBall' ? '#7dde7a' : '#ffd877';
+            spawnSparks(pos.x, pos.y, 26, 16, 240, 0.42, col, hdr3);
+          } else if (e.k === 'kickback') {
+            e.sparked = true;
+            const pos = flashAt(e);
+            spawnSparks(pos.x, pos.y, 16, 10, 190, 0.30, '#8ff08a', hdr2);
+          } else if (e.k === 'flash') {
+            e.sparked = true;
+            const pos = flashAt(e);
+            const col = e.name && e.name.startsWith('bumper') ? th.glow : e.name === 'slingL' ? '#ff7a5c' : e.name === 'slingR' ? '#3fe0c5' : '#ffd877';
+            const n = e.name && e.name.startsWith('bumper') ? 8 : e.name && e.name.startsWith('bh') ? 6 : 7;
+            spawnSparks(pos.x, pos.y, 22, n, 175, 0.26, col, hdr2);
+          }
+        }
+        let out = 0;
+        for (let i = 0; i < SPARK_MAX; i++) {
+          if (!spAlive[i]) continue;
+          const age = spAge[i] + vdt;
+          if (age >= spDur[i]) { spAlive[i] = 0; continue; }
+          spAge[i] = age;
+          const u = age / spDur[i], ex = snapOut(u), fade = snapFade(u), span = spDur[i] * 0.45 * ex;
+          const px = spX0[i] + spVx[i] * span, py = spY0[i] + spVy[i] * span, pz = Math.max(2, spZ0[i] + spVz[i] * span - 180 * age * age);
+          spPos[out * 3] = px - ox; spPos[out * 3 + 1] = pz; spPos[out * 3 + 2] = oz - py;
+          spCol[out * 3] = spR[i] * fade; spCol[out * 3 + 1] = spG[i] * fade; spCol[out * 3 + 2] = spB[i] * fade;
+          out++;
+        }
+        spActive = out;
+        sparks.visible = out > 0;
+        spGeo.setDrawRange(0, out);
+        if (out > 0) { spGeo.attributes.position.needsUpdate = true; spGeo.attributes.color.needsUpdate = true; }
+      }
       const shimmer = (m) => (o.reduced ? 0 : Math.sin(t * 3 + m.id));   // the lit windows and neon: steady, at their middle level, under reduced motion
       for (const m of glowMats) if (m.name && /glass_lit|neon|sign/.test(m.name)) m.emissiveIntensity = (/neon/.test(m.name) ? 1.5 : /sign/.test(m.name) ? 0.85 : 0.9) * (0.88 + 0.12 * shimmer(m));
       // spinner
@@ -1443,17 +1554,29 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       P(plX, pl.y - pl.pull - PLUNGER.tip / 2, PLUNGER.z, plungerTip.position);
       P(plX, (ps.from + ps.to) / 2, PLUNGER.z, plungerRod.position); plungerRod.scale.y = ps.len;
       P(plX, (ps.from + ps.to) / 2, PLUNGER.z, plungerSpring.position); plungerSpring.scale.y = ps.squeeze;
-      // steam: rises from the springs, puffs on bumper hits; a still veil under reduced motion
+      // steam: rises from the springs, immediately force-respawns 6-10 particles on bumper hits with fade-in/out; a still veil under reduced motion
       if (o.reduced) { if (!veil) layVeil(); }
       else {
         veil = false;
-        const puff = lastFx(fx, (e) => e.k === 'steam' && t - e.t >= 0 && t - e.t < 0.05);
+        const poolN = Math.max(1, Q.steam), puffN = Math.min(8, Math.max(6, Math.floor(poolN / 4)));
+        for (let i = fx.length - 1; i >= 0; i--) {
+          const e = fx[i];
+          if (e.k !== 'steam' || e.puffed || t - e.t < 0 || t - e.t > 0.25) continue;
+          e.puffed = true;
+          const srcIdx = Math.max(0, Math.min(steamSources.length - 1, e.i | 0));
+          for (let k = 0; k < puffN; k++) {
+            const idx = steamCursor % poolN; steamCursor = (steamCursor + 1) % poolN;
+            sSrc[idx] = srcIdx; sLife[idx] = 0.01 + steamRnd() * 0.05;
+            steamPuffs++;
+          }
+        }
         for (let i = 0; i < Q.steam; i++) {
           sLife[i] += vdt * (0.35 + (i % 7) * 0.04);
-          if (sLife[i] > 1) { sLife[i] = 0; sSrc[i] = (puff && steamRnd() < 0.6) ? puff.i : (i * 7 + Math.floor(t * 3)) % steamSources.length; }
+          if (sLife[i] > 1) { sLife[i] = 0; sSrc[i] = (i * 7 + Math.floor(t * 3)) % steamSources.length; }
           steamAt(i, t);
         }
         sGeo.attributes.position.needsUpdate = true;
+        sGeo.attributes.color.needsUpdate = true;
       }
       // the springs warm from 100 F to 143 F: the steam thickens and more of it rises (a boil is the most)
       const heat = G.f ? Math.max(0, Math.min(1, (G.f.springTemp - 100) / 43)) : 0, boiling = !!(G.f && G.f.boilUntil > G.t), SM = AMBIENT.steam;
@@ -1468,7 +1591,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (let si = 0; si < SIDES.length; si++) {
         const side = SIDES[si], pl = slings[side];
         const hit = lastFx(fx, (e) => e.k === 'flash' && e.name === 'sling' + side && t - e.t >= 0 && t - e.t < 0.2);
-        const hk = Math.max(hit ? 1 - (t - hit.t) / 0.2 : 0, srchK * 0.45);
+        const hk = Math.max(hit ? snapFade((t - hit.t) / 0.2) : 0, srchK * 0.45);
         pl.material.emissiveIntensity = SLING_GLOW.rest + SLING_GLOW.kick * hk;
         pl.position.y = -1.5 * hk;
         for (const sb of slingBands) if (sb.side === side) { const k = Math.max(hit ? Math.sin(Math.min(1, (t - hit.t) / 0.12) * Math.PI) : 0, srchK * 0.45); sb.mesh.position.set(sb.base.x + sb.n[0] * 4 * k, sb.base.y, sb.base.z - sb.n[1] * 4 * k); }
@@ -1538,7 +1661,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const kb = lastFx(fx, (e) => e.k === 'kickback' && t - e.t >= 0 && t - e.t < 0.16);
         if (kb && !o.reduced) { const u = 1 - (t - kb.t) / 0.16, k = u * u; camera.position.y -= 1.8 * k; camera.position.z += 2.0 * k; camera.position.x += (kb.side === 'L' ? 1 : -1) * 1.4 * k; }
         const cl = lastFx(fx, (e) => e.k === 'climax' && t - e.t >= 0 && t - e.t < 0.18);
-        if (cl && !o.reduced) { const k = snapOut(t - cl.t, 0.18); camera.position.y -= 2.4 * k; camera.position.z += 1.6 * k; }
+        if (cl && !o.reduced) { const k = snapFade((t - cl.t) / 0.18); camera.position.y -= 2.4 * k; camera.position.z += 1.6 * k; }
         const sh = lastFx(fx, (e) => (e.k === 'shake' || e.k === 'tilt') && t - e.t >= 0 && t - e.t < (e.k === 'tilt' ? 0.34 : 0.25));
         if (sh && !o.reduced) {
           // W4-S2-02: age-anchored quadratic ease-out recoil in camera space (the point helper maps (x, y, h) to (x - ox, h, oz - y))

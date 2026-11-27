@@ -54,6 +54,7 @@ function resetVisualState() {
   hapticAt = 0; hapticPrio = 0;
   unfreezeClock(); lastNow = performance.now(); restView = null;
   if (view3d && view3d.resetVisual) view3d.resetVisual();
+  if (view2d && view2d.resetVisual) view2d.resetVisual();
 }
 const cancelOver = () => { clearTimeout(overTimer); overTimer = 0; overShow = null; overReadyAt = 0; };
 // The attract demo is a live game: it rests (no sim, no redraw, the last picture stays up) while the player reads a menu, under
@@ -366,6 +367,7 @@ const HAPTIC = {
   tilt: { p: [25, 50, 25], s: 1.00, w: 0.80, prio: 9 },
 };
 const CLIMAX_CUES = new Set(['boil', 'lock', 'superJackpot', 'jackpot', 'multiball', 'wizard']);
+const BURST_CUES = new Set(['skill', 'combo', 'extraBall', 'complete']);
 const NUDGE_DIR = { left: 'nudgeL', right: 'nudgeR', up: 'nudgeU' };
 const HAPTIC_GAP = 35;   // ms between pulses: a bumper frenzy is a buzz, not a queue; heavier hits preempt lighter ones
 let hapticAt = 0, hapticPrio = 0;
@@ -547,7 +549,7 @@ function routeCues() {
         const kind = c.text === 'TILT' ? 'flush' : c.text === 'DANGER' || c.text === 'LAST WARNING' ? 'urgent' : (c.prio || 0) <= 1 ? 'routine' : 'prio';
         announce(msg, kind);
       } break;
-      case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name)) effects.push({ k: 'climax', name: c.name, t: now() }); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by where it happened; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
+      case 'sound': if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, demo: true }); else { sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, c); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name)) effects.push({ k: 'climax', name: c.name, x: c.x, kind: G.mb ? G.mb.kind : null, t: now() }); else if (BURST_CUES.has(c.name)) effects.push({ k: 'burst', name: c.name, x: c.x, lane: G.ball.skillLane, t: now() }); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by where it happened; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
       case 'flash': case 'steam': case 'spin': case 'kick': effects.push({ ...c, t: now() }); break;
       case 'kickback': effects.push({ ...c, t: now() }); if (!demo) { haptic('kickback'); if (coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } } break;   // outlane solenoid flasher, camera kick & haptic (W3-S4-09 / W4-S2-02)
       case 'nudge': if (!demo && !reducedMotion()) effects.push({ k: 'shake', dir: NUDGE_DIR[c.dir] || c.dir || 'nudgeU', t: now() }); break;   // W4-S2-02: only live nudges shake the camera (never tilted or bonus)
