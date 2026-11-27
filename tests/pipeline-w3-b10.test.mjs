@@ -117,4 +117,87 @@ export const tests = [
       await t.page.setViewportSize({ width: 1280, height: 800 });
     },
   },
+  // ------------------------------------------------------------------------------------------------------ W5-S3-03
+  {
+    name: 'W5-S3-03 phone landscape uses shared --table-w clamp(220px, 74dvh, 56vw), 0.08 .t-big formula, and 0.14em nowrap .t-small with .glass visible',
+    viewports: ['mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, textScale: 1 });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('step', 60);
+      for (const [w, h] of [[844, 390], [568, 320], [667, 375], [460, 480]]) {
+        await t.page.setViewportSize({ width: w, height: h });
+        await t.waitFrames(4);
+        const at = `${w}x${h}: `;
+        const m = await t.page.evaluate(() => {
+          const tb = document.getElementById('table').getBoundingClientRect();
+          const ga = document.querySelector('.glass-art').getBoundingClientRect();
+          const sm = document.querySelector('.glass-title .t-small');
+          const bg = document.querySelector('.glass-title .t-big');
+          const csSm = getComputedStyle(sm), csBg = getComputedStyle(bg);
+          const spanBox = (n) => { const r = document.createRange(); r.selectNodeContents(n); const b = r.getBoundingClientRect(); return { l: b.left, r: b.right, rows: new Set([...r.getClientRects()].map((q) => Math.round(q.top))).size }; };
+          return {
+            tableW: tb.width, ga: { l: ga.left, r: ga.right, w: ga.width },
+            smSpacing: parseFloat(csSm.letterSpacing), smFont: parseFloat(csSm.fontSize), smWrap: csSm.whiteSpace, smBox: spanBox(sm),
+            bgFont: parseFloat(csBg.fontSize), bgBox: spanBox(bg),
+          };
+        });
+        const wantW = Math.max(220, Math.min(h * 0.74, w * 0.56));
+        t.expect(Math.abs(m.tableW - wantW) < 1.5, at + `.table width matches clamp(220px, 74dvh, 56vw): ${m.tableW.toFixed(1)} vs ${wantW.toFixed(1)}`);
+        t.expect(m.ga.w >= 70, at + `.glass stays visible (${m.ga.w.toFixed(0)}px, CD-WF2-04)`);
+        t.equal(m.smWrap, 'nowrap', at + '.t-small has white-space: nowrap');
+        t.expect(Math.abs(m.smSpacing / m.smFont - 0.14) < 0.02, at + `.t-small letter-spacing is 0.14em (${(m.smSpacing / m.smFont).toFixed(3)}em)`);
+        t.expect(m.smBox.rows === 1 && m.bgBox.rows === 1, at + 'title lines stay single-line');
+        const wantBig = Math.max(9.6, Math.min((w - wantW) * 0.08, 32));
+        t.expect(Math.abs(m.bgFont - wantBig) < 1.2, at + `.t-big tracks (100vw - --table-w) * 0.08 (${m.bgFont.toFixed(1)} vs ${wantBig.toFixed(1)})`);
+        t.expect(m.bgBox.l >= m.ga.l - 1 && m.bgBox.r <= m.ga.r + 1, at + '.t-big fits inside .glass-art');
+        if (w === 844) await shot(t, 'w5-s3-03-landscape-844x390');
+      }
+      await t.page.setViewportSize({ width: 390, height: 844 });
+    },
+  },
+  {
+    name: 'W5-S3-03 Title screen keeps Credits, difficulty pill, and hints above the fold at 100% and 130% --text-scale on 844x390, 568x320, 320x568, and 360x640',
+    viewports: ['mobile'],
+    async run(t) {
+      await t.page.evaluate(() => ['settings', 'resume', 'daily'].forEach((k) => localStorage.removeItem('hsg-pinball:' + k)));
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.game('scene', 'title');
+      for (const [w, h] of [[844, 390], [568, 320], [320, 568], [360, 640]]) {
+        for (const scale of [1, 1.3]) {
+          await t.page.setViewportSize({ width: w, height: h });
+          await t.game('applySettings', { textScale: scale });
+          await t.waitFrames(4);
+          const at = `${w}x${h} ${Math.round(scale * 100)}%: `;
+          const m = await t.page.evaluate(() => {
+            const card = document.querySelector('.screen.title');
+            const cr = card.getBoundingClientRect();
+            const rb = (q) => { const n = document.querySelector(q); if (!n) return null; const r = n.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+            const btns = [...card.querySelectorAll('button')].map((b) => { const r = b.getBoundingClientRect(); return { id: b.id || b.dataset.tdiff, w: r.width, h: r.height }; });
+            return {
+              scrollH: card.scrollHeight, clientH: card.clientHeight,
+              over: document.documentElement.scrollWidth - innerWidth,
+              card: { t: cr.top, b: cr.bottom },
+              art: rb('.screen.title .title-art'),
+              credits: rb('#b-credits'), diff: rb('#t-diff'), rank: rb('#t-rank'),
+              btns,
+            };
+          });
+          t.expect(m.over <= 0, at + 'no horizontal overflow');
+          t.expect(m.scrollH <= m.clientH + 1, at + `Title fits above fold without scrolling (${m.scrollH} <= ${m.clientH})`);
+          t.expect(m.credits && m.credits.b <= h + 0.5 && m.credits.b <= m.card.b + 0.5, at + `Credits above fold (${m.credits && m.credits.b.toFixed(1)} <= ${h})`);
+          t.expect(m.diff && m.diff.b <= h + 0.5 && m.rank && m.rank.b <= h + 0.5, at + 'difficulty pill and rank/daily hint above fold');
+          if (w <= 360) t.expect(m.art && Math.abs(m.art.h - 84) <= 1, at + `<=360px portrait .title-art is 84px (${m.art && m.art.h})`);
+          const small = m.btns.filter((b) => b.w < 43.9 || b.h < 43.9);
+          t.equal(small, [], at + 'every Title button >= 44x44 px');
+          if (scale === 1.3 && (w === 844 || w === 320)) await shot(t, `w5-s3-03-title-${w}x${h}-130`);
+        }
+      }
+      await t.game('applySettings', { textScale: 1 });
+      await t.page.setViewportSize({ width: 390, height: 844 });
+    },
+  },
 ];
