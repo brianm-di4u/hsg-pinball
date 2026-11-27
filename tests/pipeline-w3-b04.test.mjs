@@ -144,6 +144,14 @@ export const tests = [
       s = await t.state();
       t.equal([s.physics.plunger.holding, s.physics.plunger.pull], [false, 0], '26 px drift outside #b-launch cancels pull cleanly');
 
+      // 4b. Touch Initials Entry hint copy (screens.js:683)
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('setState', { player: { ball: 3, score: 9000000 }, ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      await t.page.waitForSelector('#e-hint');
+      t.equal((await t.page.locator('#e-hint').textContent()).trim(), 'Tap ▲ and ▼ to pick each letter · tap OK to save', 'touch Initials Entry hint matches W5-S5-04 copy');
+
       // 5. Collapsible Keyboard controls in Settings on mobile (coarse pointer)
       await t.game('scene', 'settings');
       await t.page.waitForSelector('#s-keys-wrap');

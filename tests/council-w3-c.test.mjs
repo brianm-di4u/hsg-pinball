@@ -128,7 +128,7 @@ export const tests = [
       await t.waitFrames(6);
       const s = await t.state();
       t.expect(s.player.bob > 0, 'the second finger nudged: ' + s.player.bob);
-      t.expect(held(s, 'L') && !held(s, 'R'), 'one thumb holds the left flipper and the right one is not pressed');
+      t.expect(!held(s, 'L') && !held(s, 'R'), 'CD-WF4-02 / W5-S5-04: <=60 ms same-side two-finger chord releases the left flipper and does not press the right one');
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await t.waitFrames(8);
       const e = await t.state();
