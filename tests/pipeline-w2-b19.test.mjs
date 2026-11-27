@@ -197,7 +197,7 @@ export const tests = [
       t.expect(on.z > 20 && near(on.sh.y, on.z + 0.6, 0.05), `on the ramp at ${on.z && on.z.toFixed(1)} mm its shadow lies on the ramp (${on.sh.y})`);
       t.expect(near(on.sh.opacity, 0.25, 0.001), 'soft there: ' + on.sh.opacity);
       const fl = await ball(250, 500, LAYER.FIELD);
-      t.equal([fl.sh.y, fl.sh.opacity], [0.6, 0.55], 'on the floor as before');
+      t.equal([fl.sh.y, fl.sh.opacity], [0.6, 0.72], 'on the floor: W2-S1-11 tightened dark contact collar (was 0.55)');
     },
   },
   // ------------------------------------------------------------------------------------------------------ W3-S2-02 (bloom, slings, the springs' heat)

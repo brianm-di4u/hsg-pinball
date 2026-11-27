@@ -45,10 +45,11 @@ export const DISPLAY = DISPLAY_FONT;
 export const FLIP_INSET = 1.7;
 // Each Thermal Springs bumper's cap has a sign of its own round the shared 143°F (W3-S1-04), the first bumper the first.
 export const CAP_EMBLEMS = ['springs', 'mountain', 'bathhouse'];
-// A ball's contact shadow (W3-S2-01): on the floor `field`; on the solid ramp a soft one on the ramp (`ramp`); on the wire ramp there is nothing
-// under the ball between its two rails, so the shadow lies on the floor below, `wire.at` faded with the height it rides (1 - z / `wire.fade`, at
-// least `wire.least` of it). It was drawn at 0.55 at the ball's own height whatever was under it, a black disc in the air between the wires.
-export const BALL_SHADOW = { field: 0.55, ramp: 0.25, wire: { at: 0.55, fade: 110, least: 0.18 } };
+// A ball's contact shadow (W3-S2-01, W2-S1-11): on the floor a tight dark centered contact collar (`field`, `size` * BALL_R, `offset` mm) so the
+// chrome ball keeps crisp dark-edge separation over bright water, ramp and bloom; on the solid ramp a soft centered collar (`ramp`); on the wire
+// ramp there is nothing under the ball between its two rails, so the shadow lies on the floor below, `wire.at` faded with height (1 - z / `wire.fade`,
+// at least `wire.least` of it).
+export const BALL_SHADOW = { field: 0.72, ramp: 0.25, size: 2.2, offset: [1.5, 1.5], wire: { at: 0.55, fade: 110, least: 0.18 } };
 
 // The quality governor (S6-08): it watches the frame time and steps the tier down when the median of the last 60 frames is slow
 // (twice running), and says so when even Low is too slow. It now also steps back up: when the frames have held at 18 ms or
@@ -1077,7 +1078,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
 
   // ------------------------------------------------------------------------------------------- balls
   const ballGeo = new THREE.SphereGeometry(BALL_R, 40, 28);
-  const shadowMat = new THREE.MeshBasicMaterial({ map: soft, color: '#000000', transparent: true, opacity: 0.55, depthWrite: false });
+  const shadowMat = new THREE.MeshBasicMaterial({ map: soft, color: '#000000', transparent: true, opacity: BALL_SHADOW.field, depthWrite: false });
   const ballPool = [];
   // the rim glow: a soft ring a little outside the ball's edge; the trail: ghost discs of the same soft light
   const rimTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
@@ -1090,7 +1091,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const getBall = (i) => {
     while (ballPool.length <= i) {
       const m = new THREE.Mesh(ballGeo, M.ball); m.castShadow = true;
-      const sh = new THREE.Mesh(new THREE.PlaneGeometry(BALL_R * 3, BALL_R * 3), shadowMat.clone()); sh.rotation.x = -Math.PI / 2; sh.renderOrder = 1;
+      const sh = new THREE.Mesh(new THREE.PlaneGeometry(BALL_R * BALL_SHADOW.size, BALL_R * BALL_SHADOW.size), shadowMat.clone()); sh.rotation.x = -Math.PI / 2; sh.renderOrder = 1;
       const rim = new THREE.Mesh(rimGeo, rimMat.clone()); rim.renderOrder = 2; rim.visible = false;
       const ghosts = Array.from({ length: HIGHLIGHT.trailGhosts }, () => { const g = new THREE.Mesh(ghostGeo, new THREE.MeshBasicMaterial({ map: soft, color: '#dfe8ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); g.renderOrder = 2; g.visible = false; return g; });
       scene.add(m, sh, rim, ...ghosts); ballPool.push({ m, sh, rim, ghosts, trail: new Float32Array(TRAIL_RING * 3), trailHead: 0, trailLen: 0, lastId: -1, z: 0, wasHeld: false, heldAt: -10, heldFromX: 0, heldFromY: 0, popAt: -10, lastX: 0, lastY: 0, lastLayer: LAYER.FIELD, lastZ: 0, landAt: -10, landH: 0 });
@@ -1307,7 +1308,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     scene.updateMatrixWorld();
     const prog = renderer.properties.get(contact.sm.material).currentProgram, gl = renderer.getContext();
     const v = new THREE.Vector3(), d = new THREE.Vector3();
-    return { balls: ballPool.filter((B) => B.sh.visible).map((B) => ({ z: +B.z.toFixed(2), y: +B.sh.position.y.toFixed(3), opacity: +B.sh.material.opacity.toFixed(4) })), dark: Array.from(contact.dark.array), opacity: contact.sm.material.opacity, shader: (() => { try { return prog ? /vDark/.test(gl.getShaderSource(prog.fragmentShader)) : null; } catch { return null; } })(),
+    return { balls: ballPool.filter((B) => B.sh.visible).map((B) => ({ z: +B.z.toFixed(2), y: +B.sh.position.y.toFixed(3), opacity: +B.sh.material.opacity.toFixed(4), dx: +(B.sh.position.x - B.m.position.x).toFixed(2), dz: +(B.sh.position.z - B.m.position.z).toFixed(2), size: +(B.sh.geometry.parameters.width).toFixed(2) })), dark: Array.from(contact.dark.array), opacity: contact.sm.material.opacity, shader: (() => { try { return prog ? /vDark/.test(gl.getShaderSource(prog.fragmentShader)) : null; } catch { return null; } })(),
       flippers: flipShadows.map((m) => { m.getWorldPosition(v); d.set(1, 0, 0).transformDirection(m.matrixWorld); return { at: [+(v.x + ox).toFixed(2), +(oz - v.z).toFixed(2), +v.y.toFixed(2)], angle: +Math.atan2(-d.z, d.x).toFixed(4), opacity: m.material.opacity }; }) };
   }
   function towerInfo() { scene.updateMatrixWorld(); return { level: +prog.tower.toFixed(3), height: +new THREE.Box3().setFromObject(tw).max.y.toFixed(1), low: +new THREE.Box3().setFromObject(tw).min.y.toFixed(2), scales: [tw, ...twParts].map((o) => o.scale.toArray()), down: twParts.map((o, k) => +((twAt[k] - o.position.y) * 1000).toFixed(2)), beacon: beaconMats.map((m) => m.emissiveIntensity), crown: towerHalo ? +towerHalo.material.opacity.toFixed(3) : 0 }; }
@@ -1591,9 +1592,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
           if (d > 0.01 && d < 220) B.m.quaternion.premultiply(tmpQ.setFromAxisAngle(tmpB.set(dz / d, 0, -dx / d), d / BALL_R));
         }
         B.m.position.copy(p); B.lastId = b.id;
-        // W3-S2-01: on the wire there is no floor under the ball, so its shadow lies on the table below it, fainter the higher it rides
+        // W3-S2-01 / W2-S1-11: tight centered contact collar (+1.5/+1.5, 0.72 on floor; soft centered collar on ramp); on the wire the cast shadow lies on the floor below, fainter with height
         const BS = BALL_SHADOW, onRamp = b.layer === LAYER.RAMP, onWire = b.layer === LAYER.WIRE; B.z = b.z;
-        B.sh.position.set(p.x + 4 + b.z * 0.3, (onRamp ? b.z : 0) + 0.6, p.z + 3 + b.z * 0.2);
+        const dropH = onWire ? b.z : 0;
+        B.sh.position.set(p.x + BS.offset[0] + dropH * 0.3, (onRamp ? b.z : 0) + 0.6, p.z + BS.offset[1] + dropH * 0.2);
         B.sh.material.opacity = onWire ? BS.wire.at * Math.max(BS.wire.least, 1 - b.z / BS.wire.fade) : onRamp ? BS.ramp : BS.field;
         // Ring-buffer world-position history: clear on spawn/new ball id, saucer capture, or teleport (> 120 mm)
         if (b.held) {
