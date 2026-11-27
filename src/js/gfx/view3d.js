@@ -75,6 +75,24 @@ export const DISPLAY = DISPLAY_FONT;
 export const FLIP_INSET = 1.7;
 // Each Thermal Springs bumper's cap has a sign of its own round the shared 143°F (W3-S1-04), the first bumper the first.
 export const CAP_EMBLEMS = ['springs', 'mountain', 'bathhouse'];
+// W3-S3-16 (CD-WF3-05): what the game adds to a toy's materials, which art-src/blender/toys.py authors (base colour and opacity, metal, roughness,
+// each toy's chrome): only what a GLB cannot carry. map/emissiveMap name a picture the game paints (makeDecals), emissive is a colour or 'own'
+// (the part's own colour), glow puts the part in the shared shimmer, envMapIntensity is how much of the room it reflects. A row is a material's
+// name, or "<model> <name>" for one toy's own (applied after the name's row).
+export const TOY_FINISH = {
+  glass_lit: { emissive: '#ffc46a', emissiveIntensity: 0.9, glow: 1 },
+  neon_turquoise: { emissive: 'own', emissiveIntensity: 2.2, glow: 1 },
+  neon_coral: { emissive: 'own', emissiveIntensity: 2.2, glow: 1 },
+  bumper_body: { emissive: '#3fe0c5', emissiveIntensity: 0.35, color: '#1f7f78', opacity: 0.72, roughness: 0.15 },   // translucent spring-water teal, lit from inside
+  bumper_cap: { map: 'cap', envMapIntensity: 0.3, color: '#ffffff', roughness: 0.6 },
+  bumper_base: { envMapIntensity: 0.2, roughness: 0.45 },
+  sign_panel: { map: 'sign', emissiveMap: 'sign', emissive: '#ffffff', emissiveIntensity: 0.85, glow: 1, color: '#ffffff' },
+  spinner_plate: { map: 'spinner', envMapIntensity: 0.2, color: '#f0ece2', metalness: 0, roughness: 0.75 },
+  flipper_body: { map: 'flipper', color: '#ffffff', roughness: 0.36 },
+  chrome: { envMapIntensity: 0.45 },   // toys.py's chrome is metal 1 (glTF's default), roughness 0.12
+  'bumper chrome': { envMapIntensity: 0.2, roughness: 0.45 },
+  'spinner chrome': { envMapIntensity: 0.2, roughness: 0.5 },
+};
 // A ball's contact shadow (W3-S2-01, W2-S1-11): on the floor a tight dark centered contact collar (`field`, `size` * BALL_R, `offset` mm) so the
 // chrome ball keeps crisp dark-edge separation over bright water, ramp and bloom; on the solid ramp a soft centered collar (`ramp`); on the wire
 // ramp there is nothing under the ball between its two rails, so the shadow lies on the floor below, `wire.at` faded with height (1 - z / `wire.fade`,
@@ -776,22 +794,21 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   for (const [i, [k, b64]] of modelPacks.entries()) { models[k] = await parseGLB(THREE, b64); await step(0.4 + 0.45 * (i + 1) / modelPacks.length); }
   const glowMats = [];
   // the toys' materials: one of each for the whole table, except those the game lights or paints part by part. Chrome is a finish of its own on each toy.
-  const DYNAMIC = /glass_lit|neon|^(bumper_body|bumper_cap|sign_panel|flipper_body|beacon)$/, sharedMats = new Map(), toys = { parts: 0, mats: new Set() };
+  const DYNAMIC = /glass_lit|neon|^(bumper_body|bumper_cap|sign_panel|flipper_body|beacon)$/, sharedMats = new Map(), toys = { parts: 0, mats: new Set() }, toyMats = new Map();
   const matFor = (model, m) => {
     const own = DYNAMIC.test(m.name), key = `${m.name === 'chrome' ? model : ''} ${m.name} ${m.vertexColors}`;
-    if (own || !sharedMats.has(key)) { const c = own ? m.clone() : m; finish(c); toys.mats.add(c); if (own) return c; sharedMats.set(key, c); }
+    if (own || !sharedMats.has(key)) { const c = own ? m.clone() : m; finish(c, model); toys.mats.add(c); if (!toyMats.has(model + ' ' + m.name)) toyMats.set(model + ' ' + m.name, c); if (own) return c; sharedMats.set(key, c); }
     return sharedMats.get(key);
   };
-  const finish = (m) => {
-    if (/glass_lit/.test(m.name)) { m.emissive = new THREE.Color('#ffc46a'); m.emissiveIntensity = 0.9; glowMats.push(m); }
-    if (/neon/.test(m.name)) { m.emissive = m.color.clone(); m.emissiveIntensity = 2.2; glowMats.push(m); }
-    if (m.name === 'bumper_body') { m.emissive = new THREE.Color('#3fe0c5'); m.emissiveIntensity = 0.35; m.color.set('#1f7f78'); m.opacity = 0.72; m.roughness = 0.15; }   // translucent spring-water teal, lit from inside
-    if (m.name === 'bumper_cap') { m.map = decals.cap; m.color.set('#ffffff'); m.roughness = 0.6; m.envMapIntensity = 0.3; }
-    if (m.name === 'sign_panel') { m.map = decals.sign; m.emissiveMap = decals.sign; m.emissive = new THREE.Color('#ffffff'); m.emissiveIntensity = 0.85; m.color.set('#ffffff'); glowMats.push(m); }
-    if (m.name === 'spinner_plate') { m.map = decals.spinner; m.color.set('#f0ece2'); m.metalness = 0; m.roughness = 0.75; m.envMapIntensity = 0.2; }
-    if (m.name === 'flipper_body') { m.color.set('#ffffff'); m.map = decals.flipper; m.roughness = 0.36; }
-    if (m.name === 'bumper_base' || m.name === 'chrome') m.envMapIntensity = 0.45;
-    if (m.name === 'chrome') { m.metalness = 1; m.roughness = 0.12; }
+  // W3-S3-16: a toy's material is as toys.py authored it, plus its TOY_FINISH row (by name, then the toy's own "<model> <name>" row)
+  const finish = (m, model) => {
+    for (const row of [TOY_FINISH[m.name], TOY_FINISH[model + ' ' + m.name]]) if (row) for (const [k, v] of Object.entries(row)) {
+      if (k === 'glow') glowMats.push(m);
+      else if (k === 'map' || k === 'emissiveMap') m[k] = decals[v];
+      else if (k === 'emissive') m.emissive = v === 'own' ? m.color.clone() : new THREE.Color(v);
+      else if (k === 'color') m.color.set(v);
+      else m[k] = v;
+    }
   };
   const place = (name, x, y, h, rotY, scale = 1000) => {
     const src = models[name];
@@ -886,7 +903,6 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     body.position.y = 13; const cap = new THREE.Mesh(new THREE.CylinderGeometry(c.r, c.r, 6, 28), new THREE.MeshStandardMaterial({ color: '#fff4dc', roughness: 0.3 })); cap.position.y = 27;
     g.add(body, cap); g.position.copy(P(c.x, c.y, 0)); scene.add(g); glowMats.push(body.material); return { c, o: g };
   });
-  for (const b of bumperObjs) b.o.traverse((n) => { if (n.isMesh) for (const m of (Array.isArray(n.material) ? n.material : [n.material])) if (m.name === 'chrome' || m.name === 'bumper_base') { m.roughness = 0.45; m.envMapIntensity = 0.2; } });
   for (const b of bumperObjs) {
     b.mats = []; b.skirt = b.o.getObjectByName('bumper_skirt'); b.body = []; b.emblem = CAP_EMBLEMS[bumperObjs.indexOf(b) % CAP_EMBLEMS.length];
     b.o.traverse((n) => { if (n.isMesh && n.material.name === 'bumper_cap') { n.material.map = decals.caps[CAP_EMBLEMS.indexOf(b.emblem)]; b.cap = n.material; } });   // its own cap (W3-S1-04)
@@ -912,7 +928,6 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // spinner
   const spinner = place('spinner', TOYS.spinner.x, TOYS.spinner.y, 0, 0, TOYS.spinner.scale[0]);
   const spinPlate = spinner ? spinner.getObjectByName('spinner_plate') : null;
-  if (spinner) spinner.traverse((n) => { if (n.isMesh && n.material.name === 'chrome') { n.material.roughness = 0.5; n.material.envMapIntensity = 0.2; } });
   let spinAngle = 0, spinVel = 0;
   const spinSt = { angle: 0, vel: 0 };   // spinnerStep's scratch (no allocation a frame)
   const gateFall = { at: -1, from: 0 };   // W4-S1-01: when the lane gate began to fall shut (view clock) and from what angle
@@ -1532,6 +1547,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null, font: decals.font.used.bat, fontLoaded: decals.font.loaded }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])),
       plunger: (() => { scene.updateMatrixWorld(); const y = (o) => { const b = new THREE.Box3().setFromObject(o); return [+(oz - b.max.z).toFixed(2), +(oz - b.min.z).toFixed(2)]; }; return { rod: y(plungerRod), spring: y(plungerSpring), tip: y(plungerTip), plate: y(plungerPlate), collar: plungerCollar.parent === scene && plungerCollar.visible ? y(plungerCollar) : null, squeeze: +plungerSpring.scale.y.toFixed(2) }; })(),
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
+      finish: Object.fromEntries([...toyMats].map(([k, m]) => [k, { color: m.color.getHexString(), opacity: +m.opacity.toFixed(3), transparent: m.transparent, roughness: +m.roughness.toFixed(3), metalness: +m.metalness.toFixed(3), env: +m.envMapIntensity.toFixed(3), emissive: m.emissive ? m.emissive.getHexString() : null, map: !!m.map }])),   // W3-S3-16: each toy's parts as drawn
       fonts: { ready: fontsReady, loaded: decals.font.loaded, used: { ...decals.font.used } },
       apron: (() => {
         const ctx = apronTex.image.getContext('2d'), d = ctx.getImageData(688, 32, 292, 80).data;
