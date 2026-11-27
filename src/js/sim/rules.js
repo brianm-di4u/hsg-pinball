@@ -76,6 +76,7 @@ const soakNext = (at, dir = 1) => { const max = 8 - SOAK.lit; const n = at + dir
 // won mode 15,000 and a mode that was only played 5,000 (it was 15,000 for every one played); a tilt does not count a mode.
 export const LADDER = { ebWins: 2, wizardWins: 4, bonusWon: 15000, bonusPlayed: 5000 };
 const winsOf = (f) => f.modesWon.reduce((a, b) => a + b, 0);
+const modeBonusOf = (f) => winsOf(f) * LADDER.bonusWon + (f.modesPlayed.reduce((a, b) => a + b, 0) + (f.held ? 1 : 0) - winsOf(f)) * LADDER.bonusPlayed;
 export const COMBO_MAX = 5;   // the most a combo pays: 20,000 x 5 = 100,000 (a 6-way); another major shot inside the 3 s window keeps paying that
 export const BONUS_STEP = 0.45;   // S5-16: the display shows one part of the end-of-ball bonus every 0.45 s, and the count is sounded on the same beat
 const STAND_GAP = 2, STAND_STEPS = 7;   // S5-15: a standup hit within 2 s of the last climbs one step of the pitch ladder, up to 7 steps
@@ -159,7 +160,7 @@ function resetPlayer(G) {
   G.f = { spa: [0, 0, 0], springTemp: 100, boilUntil: 0, row: new Array(8).fill(0), rowsDone: 0, grandSoakLit: false, grandSoakMult: 1,
     ramps: 0, towerLevel: 0, locksLit: 0, lockRamps: 0, locks: 0, fifth: 0, spins: 0, ebLit: false, modesPlayed: [0, 0, 0, 0, 0, 0],
     modesWon: [0, 0, 0, 0, 0, 0], nextMode: 0, wizardLit: false, ebLitByModes: false, bathsTotal: 0, orbits: 0, round: 0,
-    boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0], held: null, modeCarry: [0, 0, 0, 0, 0, 0] };   // this game's tallies, for the records and goals (progress.js)
+    boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0], held: null, modeCarry: [0, 0, 0, 0, 0, 0], roundModeBonus: 0 };   // this game's tallies, for the records and goals (progress.js)
   // lockLit mirrors locksLit > 0 as an enumerable boolean so older saves, hooks and tests stay compatible with stackable locksLit (W1-S2-01)
   Object.defineProperty(G.f, 'lockLit', { enumerable: true, configurable: true, get() { return this.locksLit > 0; }, set(v) { this.locksLit = v ? Math.max(1, this.locksLit) : 0; } });
   G.ball = { saveUntil: 0, saving: false, saveWarned: 0, saveTickSec: 0, launched: false, skillLane: -1, skillUntil: 0, inLane: false, fed: false, kicks: [],
@@ -289,7 +290,7 @@ function endBall(G) {
   const parts = [
     ['BATHHOUSES', f.row.reduce((a, b) => a + b, 0) * 2000 + f.rowsDone * 16000],
     ['TOWER', f.towerLevel * 10000],
-    ['MODES', winsOf(f) * LADDER.bonusWon + (f.modesPlayed.reduce((a, b) => a + b, 0) + (f.held ? 1 : 0) - winsOf(f)) * LADDER.bonusPlayed],   // a held mode pays as one played, as it did when the drain ended it
+    ['MODES', (f.roundModeBonus || 0) + modeBonusOf(f)],   // a held mode pays as one played, as it did when the drain ended it; W6-P-N02 includes completed-round mode bonus banked before Valley reset
     ['SPINS', f.spins * 10],
   ];
   const sub = parts.reduce((a, [, v]) => a + v, 0);
@@ -306,7 +307,7 @@ function endBall(G) {
     parts.forEach((_, k) => { if (k === 0) sound(G, 'bonusTick', 1, undefined, { n: 0 }); else G.timers.push({ at: b.t0 + k * BONUS_STEP, bonus: true, fn: () => { if (G.bonus === b) sound(G, 'bonusTick', 1, undefined, { n: k }); } }); });
     if (b.x >= 2) G.timers.push({ at: b.t0 + parts.length * BONUS_STEP, bonus: true, fn: () => { if (G.bonus === b) sound(G, 'bonusX', 1, undefined, { n: b.x }); } });   // the multiplier hit only where something is multiplied (K-03)
   }
-  f.spins = 0;
+  f.spins = 0; f.roundModeBonus = 0;
   G.timers.push({ at: G.t + len, bonus: true, fn: () => nextBall(G) });
 }
 
@@ -321,6 +322,7 @@ export function skipBonus(G) {
 function nextBall(G) {
   dropTimers(G);
   G.bonus = null;
+  G.f.roundModeBonus = 0;
   const p = G.player;
   p.bonusX = 1;
   if (p.extraBalls > 0) {
@@ -1167,6 +1169,7 @@ function endMultiball(G, lastBall = false) {
   dmd(G, mb.kind === 'valley' ? 'WIZARD MODE OVER' : 'MULTIBALL OVER', '', 1400, 2); sound(G, 'mbEnd', 1, null);
   if (mb.kind === 'arlington') lightFirstLock(G);   // OQ-WF7-W2-01: lock 1 is lit again after an Arlington
   if (mb.kind === 'valley') {
+    G.f.roundModeBonus = (G.f.roundModeBonus || 0) + modeBonusOf(G.f);   // W6-P-N02: bank completed-round mode bonus before resetting Round 2 mode arrays
     G.f.modesPlayed = [0, 0, 0, 0, 0, 0]; G.f.modesWon = [0, 0, 0, 0, 0, 0]; G.f.modeCarry = [0, 0, 0, 0, 0, 0]; G.f.nextMode = 0; G.f.wizards++; G.f.held = null;
     if (roundOf(G) < ROUND.max) { G.f.round = roundOf(G) + 1; const rx = ROUND_REMIX[G.f.round]; after(G, 1.6, () => { dmd(G, 'ROUND ' + (G.f.round + 1), rx ? rx.label : 'GOALS AND VALUES UP', 2000, 3); sound(G, 'lit', 1, null, { n: 2 }); }, { bonus: lastBall }); }   // ended by the last ball draining, it is said during the bonus count
     resumeMode(G);   // W1-S2-02: a mode the wizard paused runs on with the time it had left
