@@ -162,7 +162,7 @@ export const tests = [
         const maxZ = Math.max(...inTrough.map((p) => p.z));
         t.expect(maxZ > 10 && minZ < 0, `${motion}: ball center drops from ${maxZ.toFixed(2)} mm down to ${minZ.toFixed(2)} mm (< 0, well below 4 mm apron lip)`);
         // every drawn frame in the last 10 mm before drainY (at this speed there are always some) shows the ball's top below the 4 mm lip
-        const last = inTrough.filter((p) => p.y <= T.drainY + APRON.trough.lead);
+        const last = inTrough.filter((p) => p.y <= T.drainY + 10);   // a fixed window, not the tuning constant
         t.expect(last.length >= 1 && last.every((p) => p.z + BALL_R < APRON.h), `${motion}: ball top below the 4 mm lip in every frame of the last 10 mm: ${JSON.stringify(last.map((p) => [p.y, +(p.z + BALL_R).toFixed(2)]))}`);
       }
 
