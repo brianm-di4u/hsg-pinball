@@ -118,7 +118,8 @@ export const tests = [
       await t.waitFrames(3);
       await shot(t, 'w6-s4-05-labels-2d');
 
-      const pxCheck = await t.page.evaluate(() => {
+      const MT = allLabels(buildLamps()).find((l) => l.text === 'MOUNTAIN TOWER');   // its centre as labels.js has it (W6-S3-02 moved the ramp and the name with it; it was written as 319.5, 325.5)
+      const pxCheck = await t.page.evaluate(([mx, my]) => {
         const g = window.__game, c = document.getElementById('c2d'), ctx = c.getContext('2d');
         const r = c.getBoundingClientRect(), dpr = c.width / r.width;
         const sc = g.viewScale(272, 262) * dpr;
@@ -141,9 +142,9 @@ export const tests = [
         const b4Top = countBox(257.5, 265, 5);
         const b5Top = countBox(287.5, 265, 5);
         const gap = countBox(291.5, 271.5, 2.5);
-        const mtPlate = countBox(319.5, 325.5, 4);
+        const mtPlate = countBox(mx, my, 4);
         return { b4, b5, b4Top, b5Top, gap, mtPlate };
-      });
+      }, [MT.x, MT.y]);
       t.expect(pxCheck.mtPlate.dark >= 4 && pxCheck.mtPlate.gold >= 6, 'MOUNTAIN TOWER dark plate & gold lettering rendered at its new center: ' + JSON.stringify(pxCheck.mtPlate));
       t.expect(pxCheck.b4.gold >= 30 && pxCheck.b5.gold >= 30, 'bonus4x and bonus5x triangles rendered bright gold: ' + JSON.stringify({ b4: pxCheck.b4, b5: pxCheck.b5 }));
       t.expect(pxCheck.b5Top.gold >= pxCheck.b4Top.gold * 0.90 && pxCheck.b5.dark === 0 && pxCheck.b5Top.dark === 0 && pxCheck.gap.dark === 0,

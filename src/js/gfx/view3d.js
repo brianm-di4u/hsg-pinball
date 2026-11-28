@@ -1734,7 +1734,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
           if (q > 0) maxStep = Math.max(maxStep, Math.abs(hw0 - hws[q - 1][1]));
           hws.push([+hw0.toFixed(2), +hw1.toFixed(2)]);
         }
-        return { quads, hwStart: hws[0][0], hwMid: hws[Math.min(3, quads - 1)][0], hwEnd: hws[Math.min(6, quads - 1)][1], hwClimb: hws[Math.min(10, quads - 1)][0], maxStep: +maxStep.toFixed(3) };
+        return { quads, hwStart: hws[0][0], hwMid: hws[Math.min(3, quads - 1)][0], hwEnd: Math.min(...hws.slice(0, 10).map((h) => h[1])), hwClimb: hws[Math.min(10, quads - 1)][0], maxStep: +maxStep.toFixed(3) };
       })(),
       flash: { lights: flashers.filter((l) => l.intensity > 0).map((l) => [+(l.position.x + ox).toFixed(1), +(oz - l.position.z).toFixed(1), Math.round(l.intensity)]), glow: glowSprite.visible ? [+(glowSprite.position.x + ox).toFixed(1), +(oz - glowSprite.position.z).toFixed(1), +glowSprite.material.opacity.toFixed(2)] : null } }; },
     /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, the lowest point of it, and its flare on the floor (mm up, opacity). */
