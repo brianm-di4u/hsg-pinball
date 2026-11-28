@@ -253,7 +253,7 @@ input[type=range]:not(:disabled):hover::-moz-range-thumb { transform: scale(1.1)
 input[type=range]:not(:disabled):active::-webkit-slider-thumb { transform: scale(0.96); box-shadow: inset 0 1px 2px rgba(255, 243, 207, 0.5), 0 0 0 4px rgba(255, 216, 119, 0.35); transition-duration: 45ms; }
 input[type=range]:not(:disabled):active::-moz-range-thumb { transform: scale(0.96); box-shadow: inset 0 1px 2px rgba(255, 243, 207, 0.5), 0 0 0 4px rgba(255, 216, 119, 0.35); transition-duration: 45ms; }
 /* CD-WF5-02 / W5-S2-01: unified dual-ring focus indicator (2px dark knockout + 3px warm ivory-white halo) across all focusable controls and panes */
-.btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .form:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--bg), 0 0 14px rgba(255, 243, 207, 0.32); }
+.btn:focus-visible, .cal-btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .form:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--bg), 0 0 14px rgba(255, 243, 207, 0.32); }
 .screen h2[tabindex="-1"]:focus { outline: none; }
 .screen h2[tabindex="-1"]:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 4px; border-radius: 4px; box-shadow: 0 0 0 2px var(--bg); }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
@@ -502,10 +502,17 @@ body:not(.reduced) .bar i { animation: bar-fill 250ms var(--ease-settle); }
 .scrapbook li > .ico-pip { position: absolute; left: 1px; top: 7px; color: var(--muted); }
 .scrapbook li.got > .ico-pip { color: var(--gold-2); }
 .scrapbook li.todo { color: var(--muted); }
-.cal { list-style: none; padding: 0 !important; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; max-width: 280px; }
-.cal li { aspect-ratio: 1; border-radius: 6px; background: #231e38; border: 1px solid #3a3358; display: flex; align-items: center; justify-content: center; font-size: 0.72em; color: var(--muted); line-height: 1; font-variant-numeric: tabular-nums; }
-.cal li.on { background: linear-gradient(#e8c25a, #b8892a); color: #1d1405; border-color: #ffe7a0; font-weight: 700; }
+.cal { list-style: none; padding: 0 !important; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; max-width: 336px; }
+@media (max-aspect-ratio: 4 / 5) { .cal { gap: 2px; } }
+.cal li { aspect-ratio: 1; min-height: 44px; border-radius: 6px; background: #231e38; border: 1px solid #3a3358; display: flex; align-items: center; justify-content: center; font-size: 0.78em; color: var(--muted); line-height: 1; font-variant-numeric: tabular-nums; }
+.cal li.on { background: linear-gradient(#e8c25a, #b8892a); color: #1d1405; border-color: #ffe7a0; font-weight: 700; padding: 0; }
 .cal li.today { outline: 2px solid var(--cream); outline-offset: 1px; }
+.cal-btn { width: 100%; height: 100%; min-height: 44px; padding: 0; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform var(--dur-press) var(--ease-snap), box-shadow var(--dur-ui) var(--ease-settle); }
+.cal-btn:hover { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5); }
+.cal-btn:active { transform: translateY(1px) scale(0.96); transition-duration: 45ms; }
+.cal-btn[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #1d1405, 0 0 0 2px var(--gold-2); }
+.cal-detail { margin: 6px 0 0; color: var(--cream); min-height: 1.4em; font-variant-numeric: tabular-nums; }
+.cal-detail:empty { display: none; }
 .toast { position: fixed; z-index: 8; top: calc(10px + var(--sat)); left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); display: flex; gap: 10px; align-items: baseline; padding: 8px 16px;
   background: rgba(22, 19, 36, 0.94); border: 2px solid var(--gold); border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(255, 216, 119, 0.22), 0 6px 24px rgba(0, 0, 0, 0.55); pointer-events: none; font-size: 0.95em; }
 .toast[hidden] { display: none; }
@@ -588,7 +595,7 @@ body:not(.reduced) .callout.exiting:not([hidden]) { animation: callout-out 120ms
   .mode-grid li.on { border-color: #ffffff; }
   .btn.armed { border-color: #ff8e80; background: #5c161e; color: #ffffff; }
   .keybtn.listening { border-color: #ffffff; background: #4a3a14; color: #ffffff; }
-  .btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .form:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid #ffffff; outline-offset: 3px; box-shadow: 0 0 0 2px #000000; }
+  .btn:focus-visible, .cal-btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .form:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid #ffffff; outline-offset: 3px; box-shadow: 0 0 0 2px #000000; }
 }
 @media (forced-colors: active) {
   .btn, select, input, .screen, .boot-error, .save-notice, .mode-grid li, .dmd-frame, .bar, .chips li, .cal li, .callout, .toast, .coach, .run-badge, .disclosure-sum, .insert-legend li {
@@ -597,7 +604,7 @@ body:not(.reduced) .callout.exiting:not([hidden]) { animation: callout-out 120ms
   }
   .btn.primary, .btn.tab.active, .t-diff .btn.is-on, .btn.armed, .keybtn.listening, .mode-grid li.won, .cal li.on { background: Highlight; color: HighlightText; border-color: Highlight; }
   .mode-grid li.on, .ini.on { border-color: Highlight; outline: 2px solid Highlight; }
-  .btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .form:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
+  .btn:focus-visible, .cal-btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .form:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
   .mode-grid::before { background: ButtonText; }
   .mode-grid::after { border-color: ButtonText; background: Canvas; }
   .mode-grid.eb-done::after { background: Highlight; }

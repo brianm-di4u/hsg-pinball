@@ -112,7 +112,7 @@ wall([[mx(212.8), 712], [mx(199), 703]], { r: 3, e: 0.3, name: 'bankJoinR', vis:
 wall([[204, 692], [218, 724], [218, 760]], { r: 4, e: 0.3, name: 'lockLaneL' });
 wall([[mx(204), 692], [mx(218), 724], [mx(218), 760]], { r: 4, e: 0.3, name: 'lockLaneR' });
 post(204, 692, 5, { name: 'lockPostL' }); post(mx(204), 692, 5, { name: 'lockPostR' });
-holes.push({ x: CX, y: 740, r: 12, maxSpeed: 2400, sw: 'lock', name: 'lock', kickAngle: -Math.PI / 2, kickSpeed: 700, vis: 'saucer' });
+holes.push({ x: CX, y: 740, r: 12, maxSpeed: 2400, sw: 'lock', name: 'lock', kickAngle: -Math.PI / 2 - 0.15, kickSpeed: 700, vis: 'saucer' });
 triggers.push({ a: [222, 708], b: [mx(222), 708], sw: 'lockEnter', oneWay: true, name: 'lockEnter' });
 // the lane is closed at the top (the Arlington stands behind it), so the lock is only reached from below
 wall([[218, 760], [mx(218), 760]], { r: 4, e: 0.3, name: 'lockBack' });

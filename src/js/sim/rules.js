@@ -152,6 +152,7 @@ function addEbLit(G) {
   return true;
 }
 export const SPRINGS = ['DISPLAY SPRING', 'SPRING NO. 46', 'HOT WATER CASCADE'];
+const ARLINGTON_FACTS = ['three', 'arlington', 'capone'];   // W6-S2-04: sourced Arlington facts for unlit saucer check-in (CD-WF0-10)
 const SHOOTER = { x: 498.5, y: 104 };
 export const MAJOR = { rampMade: 'R', orbitTop: 'L', reserve: 'R', vapors: 'L', lock: 'C' };
 const MYSTERY = [
@@ -181,7 +182,7 @@ function resetPlayer(G) {
   G.f = { spa: [0, 0, 0], springTemp: 100, boilUntil: 0, row: new Array(8).fill(0), rowsDone: 0, grandSoakLit: false, grandSoakMult: 1,
     ramps: 0, towerLevel: 0, locksLit: 0, lockRamps: 0, locks: 0, fifth: 0, spins: 0, ebsLit: 0, mysteryLit: false, modesPlayed: [0, 0, 0, 0, 0, 0],
     modesWon: [0, 0, 0, 0, 0, 0], nextMode: 0, wizardLit: false, ebLitByModes: false, bathsTotal: 0, orbits: 0, round: 0,
-    boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0], held: null, modeCarry: [0, 0, 0, 0, 0, 0], roundModeBonus: 0 };   // this game's tallies, for the records and goals (progress.js)
+    boils: 0, reserves: 0, arlingtonChecks: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0], held: null, modeCarry: [0, 0, 0, 0, 0, 0], roundModeBonus: 0 };   // this game's tallies, for the records and goals (progress.js)
   // lockLit mirrors locksLit > 0 as an enumerable boolean so older saves, hooks and tests stay compatible with stackable locksLit (W1-S2-01)
   Object.defineProperty(G.f, 'lockLit', { enumerable: true, configurable: true, get() { return this.locksLit > 0; }, set(v) { this.locksLit = v ? Math.max(1, this.locksLit) : 0; } });
   // ebLit mirrors ebsLit > 0 as an enumerable boolean so older saves, hooks and tests stay compatible with stackable ebsLit (W6-S3-02)
@@ -869,6 +870,11 @@ function lockHole(G, e) {
     return;
   }
   score(G, 2500);
+  if (!G.mode) {
+    const idx = f.arlingtonChecks || 0;
+    f.arlingtonChecks = idx + 1;
+    dmd(G, 'ARLINGTON CHECK-IN', fact(ARLINGTON_FACTS[idx % ARLINGTON_FACTS.length]), 1600, 1);
+  }
   holdThen(G, e.ball, 0.6, h.kickAngle, h.kickSpeed);
 }
 

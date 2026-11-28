@@ -615,7 +615,18 @@ export function createScreens(root, app) {
       const stat = (k, v) => `<tr><th>${k}</th><td>${fmt(v)}</td></tr>`;
       const wins = st.modeWins.reduce((a, b) => a + b, 0);
       const cells = [];
-      for (let i = 27; i >= 0; i--) { const k = shiftDay(P.today, -i), played = d.days[k] && d.days[k].plays > 0; cells.push(`<li class="${played ? 'on' : ''}${i === 0 ? ' today' : ''}"><span aria-hidden="true">${+k.slice(8, 10)}</span><span class="sr-only">${niceDate(k)}${played ? ': played, best ' + fmt(d.days[k].best) : ': not played'}</span></li>`); }
+      let anyPlayed = false;
+      for (let i = 27; i >= 0; i--) {
+        const k = shiftDay(P.today, -i), rec = d.days[k], played = !!(rec && rec.plays > 0);
+        const dayNum = +k.slice(8, 10);
+        const label = `${niceDate(k)}: ${played ? `${rec.plays} ${rec.plays === 1 ? 'game' : 'games'}, best ${fmt(rec.best)}` : 'not played'}`;
+        if (played) {
+          anyPlayed = true;
+          cells.push(`<li class="on${i === 0 ? ' today' : ''}"><button type="button" class="cal-btn" data-day="${k}" aria-pressed="false" title="${esc(label)}"><span aria-hidden="true">${dayNum}</span><span class="sr-only">${esc(label)}</span></button></li>`);
+        } else {
+          cells.push(`<li class="${i === 0 ? 'today' : ''}"><span aria-hidden="true">${dayNum}</span><span class="sr-only">${esc(label)}</span></li>`);
+        }
+      }
       const todayRec = d.days[P.today];
       const mq = matchMedia('(max-aspect-ratio: 4 / 5)');
       const portrait = mq.matches;
@@ -643,6 +654,7 @@ export function createScreens(root, app) {
             <h3>Daily table</h3>
             <p class="small">${todayRec ? 'Today: best ' + fmt(todayRec.best) + ' in ' + todayRec.plays + (todayRec.plays === 1 ? ' game' : ' games') : 'Not played today.'} · ${P.streak} ${P.streak === 1 ? 'day' : 'days'} running · longest ${d.longest}</p>
             <ol class="cal" aria-label="The last 28 days of the daily table">${cells.join('')}</ol>
+            <p class="small cal-detail" id="r-cal-detail" aria-live="polite">${anyPlayed ? 'Select a highlighted day to see its plays and best score.' : ''}</p>
             </div>
           </div>
           <div>
@@ -678,6 +690,19 @@ export function createScreens(root, app) {
           if (!k) return;
           e.preventDefault(); showTab(tabs[(tabs.findIndex((b) => b.dataset.tab === sec.dataset.tab) + k + tabs.length) % tabs.length].dataset.tab, true);
         });
+      }
+      const calDetail = root.querySelector('#r-cal-detail');
+      const calBtns = [...root.querySelectorAll('.cal-btn')];
+      const showDay = (btn, select) => {
+        const k = btn.dataset.day, rec = d.days[k];
+        if (!rec || !calDetail) return;
+        calDetail.textContent = `${niceDate(k)}: ${rec.plays} ${rec.plays === 1 ? 'game' : 'games'} · best ${fmt(rec.best)}`;
+        if (select) for (const q of calBtns) q.setAttribute('aria-pressed', String(q === btn));
+        fits();
+      };
+      for (const b of calBtns) {
+        b.addEventListener('click', () => { app.sfx('uiStep'); showDay(b, true); });
+        b.addEventListener('focus', () => showDay(b, false));
       }
       fits();
       on('#b-back', () => (back === 'pause' ? S.pause() : S.title()));
