@@ -101,10 +101,13 @@ export function setPlunger(w, holding) {
   }
 }
 
-/** Let go of a held plunger without firing it (focus lost, pause): the pull springs back to rest. */
+/** Let go of a held plunger without firing it (focus lost, pause): the pull springs back to rest (returns pulled mm, 0 if not held). */
 export function cancelPlunger(w) {
   const p = w.plunger;
-  if (p.holding) { p.holding = false; p.pull = 0; p.vel = 0; }
+  if (!p.holding) return 0;
+  const pulled = p.pull;
+  p.holding = false; p.pull = 0; p.vel = 0;
+  return pulled;
 }
 
 /** Fire the plunger at a set strength (0..1) without a pull: ball saves, multiball launches, tests. */

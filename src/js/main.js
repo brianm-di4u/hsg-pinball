@@ -15,7 +15,7 @@ import { createCoach, setTipKeys } from './ui/coach.js';
 import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
 import { store, loadSettings, saveSettings, loadScores, qualifies, addScore, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, pruneDays, setToday } from './progress.js';
-import { createView2D } from './gfx/view2d.js';
+import { createView2D, PLUNGER_ANIM, plungerCancelPull } from './gfx/view2d.js';
 import { createView3D, probeGL } from './gfx/view3d.js';
 
 const $ = (s) => document.querySelector(s);
@@ -330,6 +330,22 @@ app.applySettings = (s) => {
   restView = null;
   document.body.dataset.view = view ? view.kind : '2d';
 };
+// W4-S4-12: cancel held plunger with instant zero-fire safety, Frame-1 soft spring-relax click (never delayed into unpause or doubled in routeCues), and 90 ms visual return glide cue
+function cancelHeldPlunger() {
+  const n = G.cues.length;
+  const pulled = plungerCancel(G);
+  if (!(pulled > 0)) return;
+  const si = G.cues.findIndex((c, k) => k >= n && c.k === 'sound' && c.name === 'plungerRelax');
+  if (si >= 0) {
+    const c = G.cues.splice(si, 1)[0];
+    if (!demo && !document.hidden) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c) });
+  }
+  const ci = G.cues.findIndex((c, k) => k >= n && c.k === 'plungerCancel');
+  if (ci >= 0) {
+    const c = G.cues.splice(ci, 1)[0];
+    effects.push({ ...c, t: now() });
+  }
+}
 function pause() {
   if (demo || paused || G.scene === 'over') return;
   paused = true; freezeClock(); acc = 0; pauseAudio();
@@ -339,7 +355,7 @@ function pause() {
   // keys released while paused never reach the game, so let go of everything now
   G.w.pending.length = 0;   // a flip queued for a later substep must not fire after the release
   for (const f of G.w.flippers) if (f.held) flipper(G, f.side, false);
-  plungerCancel(G);   // a plunger held through the pause is let go without firing
+  cancelHeldPlunger();   // a plunger held through the pause is let go without firing
   screens.pause(); document.body.dataset.scene = 'pause';
 }
 
@@ -460,7 +476,7 @@ const input = createInput(tableEl, {
         if (at >= 0) { const c = G.cues.splice(at, 1)[0]; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c) }); haptic('flip'); }   // only a flip that happened (not on a tilted table)
       }
     }
-    else if (a === 'plunge') { if (!down && src === 'blur') plungerCancel(G); else plunger(G, down); }
+    else if (a === 'plunge') { if (!down && src === 'blur') cancelHeldPlunger(); else plunger(G, down); }
     else if (down && a.startsWith('nudge')) { coach.note('nudge'); nudge(G, { nudgeL: 'left', nudgeR: 'right', nudgeU: 'up' }[a]); }
   },
 }, [$('#glass'), $('#side')]);
@@ -471,7 +487,7 @@ const input = createInput(tableEl, {
 const LAUNCH_SLOP = 20;
 const launchBtn = $('#b-launch');
 let launchPtr = null;
-const abortLaunch = (e) => { if (launchPtr === null || (e && e.pointerId !== launchPtr)) return; launchPtr = null; if (!demo && !paused) plungerCancel(G); };
+const abortLaunch = (e) => { if (launchPtr === null || (e && e.pointerId !== launchPtr)) return; launchPtr = null; if (!demo && !paused) cancelHeldPlunger(); };
 launchBtn.addEventListener('pointerdown', (e) => {
   unlock(); coach.setKind(e.pointerType === 'touch' || app.touch ? 'touch' : 'key');
   launchPtr = e.pointerId; try { launchBtn.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
@@ -567,7 +583,7 @@ function routeCues() {
         announce(msg, kind);
       } break;
       case 'sound': if (c.name === 'plungerHit') effects.push({ k: 'plungerHit', t: now() }); if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c), demo: true }); else { const hHint = c.name === 'modeStart' && G.mode ? { scene: 'mode', modeId: G.mode.id } : c.name === 'multiball' && G.mb ? { scene: mbScene(G.mb.kind), modeId: G.mb.kind === 'valley' ? null : G.mb.kind } : null; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, ...hHint, yNorm: depthOf(c) }); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name)) effects.push({ k: 'climax', name: c.name, x: c.x, kind: G.mb ? G.mb.kind : null, t: now() }); else if (BURST_CUES.has(c.name)) effects.push({ k: 'burst', name: c.name, x: c.x, lane: G.ball.skillLane, t: now() }); if (c.name === 'boil' || c.name === 'boilCool') mixState(); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by x, subtle depth attenuation by y; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
-      case 'flash': case 'steam': case 'spin': case 'kick': case 'autoPull': case 'kickPrep': effects.push({ ...c, t: now() }); break;
+      case 'flash': case 'steam': case 'spin': case 'kick': case 'autoPull': case 'kickPrep': case 'plungerCancel': effects.push({ ...c, t: now() }); break;
       case 'kickback': effects.push({ ...c, t: now() }); if (!demo) { haptic('kickback'); if (coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } } break;   // outlane solenoid flasher, camera kick & haptic (W3-S4-09 / W4-S2-02)
       case 'nudge': if (!demo && !reducedMotion()) effects.push({ k: 'shake', dir: NUDGE_DIR[c.dir] || c.dir || 'nudgeU', t: now() }); break;   // W4-S2-02: only live nudges shake the camera (never tilted or bonus)
       case 'search': effects.push({ ...c, t: now() }); if (!demo) haptic('kick'); break;   // W4-S2-02 / W4-S4-03: ball search solenoid twitch + haptic (ballSearch audio emitted from rules.js)
@@ -1057,7 +1073,14 @@ function render(alpha, still = false) {
     grid.setAttribute('aria-label', demo ? 'Modes' : `Modes: ${won} of ${LADDER.wizardWins} wins` + (eb ? '' : `, extra ball at ${LADDER.ebWins}`));
   }
   if (showLaunch !== uiCache.launch) { $('#b-launch').classList.toggle('ready', showLaunch); uiCache.launch = showLaunch; }
-  const pw = (G.w.plunger.pull / G.w.plunger.maxPull).toFixed(2);
+  let powerPull = G.w.plunger.pull;
+  if (powerPull === 0 && !G.w.plunger.holding && G.w.plunger.vel === 0 && !reduced) {
+    for (let i = effects.length - 1; i >= 0; i--) {
+      const e = effects[i];
+      if (e.k === 'plungerCancel' && t - e.t >= 0 && t - e.t < PLUNGER_ANIM.cancelDur) { powerPull = plungerCancelPull(e.from, t - e.t, reduced); break; }
+    }
+  }
+  const pw = (Math.max(0, Math.min(G.w.plunger.maxPull, powerPull)) / G.w.plunger.maxPull).toFixed(2);
   const lit = showLaunch && G.ball.inLane ? G.ball.skillLane : -1;   // the lane the skill shot is lit on: its mark on the Launch bar turns gold
   if (lit !== uiCache.skill) { uiCache.skill = lit; skillMarks.forEach((m, i) => m.classList.toggle('lit', i === lit)); }
   if (pw !== uiCache.power) { $('#power').style.setProperty('--p', pw); uiCache.power = pw; }

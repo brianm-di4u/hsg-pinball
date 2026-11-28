@@ -10,7 +10,7 @@ import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
-import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep } from './view2d.js';
+import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull } from './view2d.js';
 
 export const SPARK_MAX = 48;   // W4-S3-02: pooled single-draw-call burst spark cap (zero per-frame allocations, off under reduced motion)
 
@@ -277,9 +277,8 @@ export function targetRecoilRad(age) {
   return TARGET_RECOIL.rad * Math.exp(-18 * dt) * Math.cos(44 * dt);
 }
 export const SLING_FLEX = { bow: 5.0, dur: 0.12, tiltRad: 0.065, tiltDur: 0.16 };
-// W4-S1-03: the pendulum lives in view2d.js now, shared with the flat table's spinner
-export { SPINNER_PENDULUM };
-export const PLUNGER_ANIM = { autoDur: 0.18, reboundDur: 0.12, reboundAmp: 6.5, cancelDur: 0.09 };
+// W4-S1-03 / W4-S4-12: the pendulum and plunger cancel curve live in view2d.js, shared with the flat table
+export { SPINNER_PENDULUM, PLUNGER_ANIM, plungerCancelPull };
 export const SAUCER_ANIM = { easeDur: 0.085, drop: 5.5, rattle: 1.1, popDur: 0.07, popZ: 3.5 };
 
 export function probeGL() {
@@ -2055,8 +2054,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
           const ha = t - hitPl.t;
           visPull = PLUNGER_ANIM.reboundAmp * Math.exp(-20 * ha) * Math.abs(Math.sin(ha * 52));
         } else if (t - plungerCancelAt >= 0 && t - plungerCancelAt < PLUNGER_ANIM.cancelDur) {
-          const cu = (t - plungerCancelAt) / PLUNGER_ANIM.cancelDur;
-          visPull = plungerCancelFrom * (1 - cu) * (1 - cu);
+          visPull = plungerCancelPull(plungerCancelFrom, t - plungerCancelAt, o.reduced);
+        } else {
+          const pc = pl.vel === 0 ? lastFx(fx, (e) => e.k === 'plungerCancel' && t - e.t >= 0 && t - e.t < PLUNGER_ANIM.cancelDur) : null;
+          if (pc) visPull = plungerCancelPull(pc.from, t - pc.t, o.reduced);
         }
       }
       visPull = Math.max(0, Math.min(pl.maxPull, visPull));

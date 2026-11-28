@@ -312,7 +312,7 @@ const DUCK = {
 // rate limits, and none of the fanfares, which belong to a game the player is playing.
 const DEMO_GAIN = 0.35;
 const DEMO_CUES = new Set(['flip', 'flipDown', 'flipStop', 'flipHit', 'bumper', 'sling', 'wall', 'clack', 'target', 'rollover', 'spinner', 'switch', 'plunger', 'plungerHit', 'launch', 'kick', 'saucer', 'rampEnter', 'rampMade', 'wireDrop', 'orbit']);
-const LIMIT = { bumper: 0.045, wall: 0.03, spinner: 0.025, switch: 0.03, rollover: 0.04, target: 0.04, clack: 0.04, flipHit: 0.03, tiltClick: 0.06, bandTick: 0.08, laneTick: 0.03, uiStep: 0.03, uiFocus: 0.03 };
+const LIMIT = { bumper: 0.045, wall: 0.03, spinner: 0.025, switch: 0.03, rollover: 0.04, target: 0.04, clack: 0.04, flipHit: 0.03, tiltClick: 0.06, bandTick: 0.08, laneTick: 0.03, plungerRelax: 0.05, uiStep: 0.03, uiFocus: 0.03 };
 
 // pan: -0.7 (left) to 0.7 (right), from where the thing happened on the table; o: { n, m, yNorm } step, mode, normalized Y depth (0..1).
 export function sfx(name, v = 1, pan = 0, o = {}) {
@@ -388,6 +388,12 @@ function synth(name, v, t, o) {
     case 'saucer': thunk(t, 70 * J(12), 0.4 * G(0.4)); noise(t, 0.12, 0.08 * G(0.4), 500 * J(12), 'lowpass'); break;
     case 'kick': thunk(t, 85 * J(12), 0.42 * G(0.4)); break;
     case 'plunger': noise(t, 0.08, 0.15 * G(0.4), 900 * J(12), 'bandpass', 1); thunk(t, 60 * J(12), 0.3 * G(0.4)); break;
+    // W4-S4-12: soft damped spring-relax click when cancelling a pulled plunger (zero-fire return)
+    case 'plungerRelax':
+      tone(195 * J(15), t, 0.075, 'triangle', 0.14 * v * G(0.6), -95, sfxBus, 0, { a: 0.002 });
+      noise(t + 0.012, 0.016, 0.12 * v * G(0.6), 2400 * J(15), 'bandpass', 2.0);
+      tone(620 * J(15), t + 0.012, 0.022, 'sine', 0.07 * v * G(0.6), -180, sfxBus, 1, { a: 0.0015 });
+      break;
     case 'plungerHit': tone(55, t, 0.08, 'sine', 0.2, 0, sfxBus, 0, { a: 0.005 }); break;   // kept deterministic for S1-20 / S5-14
     case 'launch': noise(t, 0.4, LV.launch * G(0.4), 900 * J(12), 'bandpass', 0.8); break;
     case 'drain': tone(196 * J(12), t, 0.5, 'sawtooth', 0.08 * G(0.4), -120, sfxBus, 0, { a: 0.008, d: 0.08, s: 0.62, r: 0.2, lp: 2000 }); tone(98 * J(12), t, 0.6, 'sine', 0.18 * G(0.4), -40); break;

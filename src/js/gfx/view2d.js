@@ -42,6 +42,14 @@ export function spinnerStep(st, vdt) {
 }
 // W4-S1-03: the flat spinner: its plate (mm) seen from above, edge-on while it hangs, its depth growing with |sin| of its turn
 export const SPINNER_2D = { plate: 14, color: '#c9ced6', edge: '#c9a050' };
+// W4-S4-12 / W6-S5-07: shared plunger visual animation constants & 90 ms damped cancel return curve (re-exported by view3d.js)
+export const PLUNGER_ANIM = { autoDur: 0.18, reboundDur: 0.12, reboundAmp: 6.5, cancelDur: 0.09 };
+/** Damped 90 ms visual return pull (mm) `age` s after cancelling a plunger held at `from` mm (0 under reduced motion). */
+export function plungerCancelPull(from, age, reduced = false) {
+  if (reduced || !(from > 0) || !(age >= 0) || age >= PLUNGER_ANIM.cancelDur) return 0;
+  const u = age / PLUNGER_ANIM.cancelDur;
+  return from * (1 - u) * (1 - u);
+}
 
 // W3-S1-05: a ball's rim glow on the flat table, as bright on every ball (view3d HIGHLIGHT.rim)
 export const RIM_2D = 0.55;
@@ -132,8 +140,9 @@ export function createView2D(canvas, T, lamps) {
     document.fonts.ready.then(() => { labelsFor = ''; }, () => {});   // W5-S2-02: once Rokkitt is in, the lettering is painted again (into the same canvas, ensureLabels)
   }
   let lastHl = { rims: 0, ghosts: 0, floorDark: 0, rimColors: [], rimOpacity: [], trailPts: [] };
-  let lastVfx = { active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 } };
+  let lastVfx = { active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 }, plungerVisPull: 0 };
   const spin2d = { angle: 0, vel: 0 }, spinTrig = T.triggers.find((q) => q.name === 'spinner');   // W4-S1-03
+  let plungerPrevPull = 0, plungerCancelFrom = 0, plungerCancelAt = -10, lastPlungerVis = 0;   // W4-S4-12
   const marks = landmarks2D(T);   // W3-S1-03
   let marksDrawn = 0;
   let lastT2d = null;
@@ -289,7 +298,7 @@ export function createView2D(canvas, T, lamps) {
     vfxInfo() { return { ...lastVfx }; },
     /** For tests (W3-S1-03): the landmarks' marks drawn in the last frame, and each one's footprint's box [x0, y0, x1, y1] (table mm). */
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
-    resetVisual() { lastVfx = { active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 } }; trails2d.clear(); spin2d.angle = spin2d.vel = 0; },
+    resetVisual() { lastVfx = { active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 }, plungerVisPull: 0 }; trails2d.clear(); spin2d.angle = spin2d.vel = 0; plungerPrevPull = 0; plungerCancelFrom = 0; plungerCancelAt = -10; lastPlungerVis = 0; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
@@ -388,9 +397,46 @@ export function createView2D(canvas, T, lamps) {
         }
       }
       if (opts.debug) for (const t of T.triggers) { ctx.strokeStyle = t.layer ? '#fff' : '#2ec4b6'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(X(t.ax), Y(t.ay)); ctx.lineTo(X(t.bx), Y(t.by)); ctx.stroke(); ctx.setLineDash([]); }
-      // plunger
-      const p = G.w.plunger;
-      ctx.fillStyle = PALETTE_2D.plunger; ctx.fillRect(X(p.x0), Y(p.y - p.pull), (p.x1 - p.x0) * s, 40 * s);
+      // plunger (W4-S4-12: 90 ms damped cancel return glide + autoPull / rebound parity with 3D; compressing coil behind tip)
+      const p = G.w.plunger, fx = opts.effects || [], tNow = opts.t || 0, reduced = !!opts.reduced;
+      const hitPl = lastFx2d(fx, (e) => e.k === 'plungerHit' && tNow - e.t >= 0 && tNow - e.t < PLUNGER_ANIM.reboundDur);
+      if (!reduced && plungerPrevPull > 1 && p.pull === 0 && !p.holding && p.vel === 0 && !hitPl) {
+        plungerCancelFrom = plungerPrevPull; plungerCancelAt = tNow;
+      }
+      let visPull = p.pull;
+      if (p.pull === 0 && !p.holding && !reduced) {
+        const ap = p.vel === 0 ? lastFx2d(fx, (e) => e.k === 'autoPull' && tNow - e.t >= 0 && tNow - e.t < (e.dur || PLUNGER_ANIM.autoDur)) : null;
+        if (ap) {
+          const au = (tNow - ap.t) / (ap.dur || PLUNGER_ANIM.autoDur);
+          visPull = (ap.strength || 0.82) * p.maxPull * (1 - (1 - au) * (1 - au));
+        } else if (hitPl) {
+          const ha = tNow - hitPl.t;
+          visPull = PLUNGER_ANIM.reboundAmp * Math.exp(-20 * ha) * Math.abs(Math.sin(ha * 52));
+        } else if (tNow - plungerCancelAt >= 0 && tNow - plungerCancelAt < PLUNGER_ANIM.cancelDur) {
+          visPull = plungerCancelPull(plungerCancelFrom, tNow - plungerCancelAt, reduced);
+        } else {
+          const pc = p.vel === 0 ? lastFx2d(fx, (e) => e.k === 'plungerCancel' && tNow - e.t >= 0 && tNow - e.t < PLUNGER_ANIM.cancelDur) : null;
+          if (pc) visPull = plungerCancelPull(pc.from, tNow - pc.t, reduced);
+        }
+      }
+      visPull = Math.max(0, Math.min(p.maxPull, visPull));
+      plungerPrevPull = p.pull; lastPlungerVis = visPull;
+      {
+        const pxMid = (p.x0 + p.x1) / 2, tipTop = p.y - visPull, tipBot = Math.max(2, tipTop - 10);
+        // compressing coil spring between front plate (y=2) and tip base
+        ctx.strokeStyle = '#9aa4b4'; ctx.lineWidth = Math.max(1, 1.4 * s);
+        ctx.beginPath();
+        const turns = 7, cw = (p.x1 - p.x0) * 0.34;
+        ctx.moveTo(X(pxMid), Y(2));
+        for (let k = 1; k <= turns; k++) {
+          const yy = 2 + ((tipBot - 2) * (k - 0.5)) / turns;
+          ctx.lineTo(X(pxMid + (k % 2 ? cw : -cw)), Y(yy));
+        }
+        ctx.lineTo(X(pxMid), Y(tipBot));
+        ctx.stroke();
+        ctx.fillStyle = PALETTE_2D.plunger;
+        ctx.fillRect(X(p.x0 + 2), Y(tipTop), (p.x1 - p.x0 - 4) * s, Math.max(2, (tipTop - tipBot) * s));
+      }
       // flippers (W3-S1-01): the bat the ball meets, tapered from its pivot to its tip, in its crimson rubber, the body inside it with a gold line,
       // as the 3D bats are (they were a capsule as wide at the tip as at the pivot, and wider than the bat)
       for (const f of interp.flippers) {
@@ -409,7 +455,6 @@ export function createView2D(canvas, T, lamps) {
         outline(-FLIPPER_2D.inset - 1.6); ctx.strokeStyle = FLIPPER_2D.gold; ctx.lineWidth = Math.max(1, 0.9 * s); ctx.stroke();
       }
       // W4-S3-02: mirror crisp snap-out rings and hit flashes from opts.effects in 2D fallback
-      const fx = opts.effects || [], tNow = opts.t || 0, reduced = !!opts.reduced;
       let vfxActive = 0, vfxRings = 0, vfxAt = null;
       if (fx.length) {
         ctx.save();
@@ -452,7 +497,7 @@ export function createView2D(canvas, T, lamps) {
         }
         ctx.restore();
       }
-      lastVfx = { active: vfxActive, rings: vfxRings, lastAt: vfxAt, spin: { angle: +spin2d.angle.toFixed(4), vel: +spin2d.vel.toFixed(4) } };
+      lastVfx = { active: vfxActive, rings: vfxRings, lastAt: vfxAt, spin: { angle: +spin2d.angle.toFixed(4), vel: +spin2d.vel.toFixed(4) }, plungerVisPull: +lastPlungerVis.toFixed(2) };
       // balls (W4-S3-03: 6-sample world-position ring-buffer trails + lowest-Y multiball threat rim priority)
       let rims = 0, ghosts = 0;
       const rimColors = [], rimOpacity = [], trailPts = [];

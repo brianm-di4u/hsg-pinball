@@ -200,7 +200,7 @@ function dmd(G, text, sub = '', ms = 1600, prio = 1, anim = null) { cue(G, { k: 
 // A sound cue. x/y is where it happened on the table (panned by x, subtle depth attenuation by y); the cues of things
 // the ball does take the event's x/y (evX, evY) unless given one. o: { n, m } the step of a ladder or countdown and the mode.
 let evX = null, evY = null;
-const POSITIONAL = new Set(['bumper', 'sling', 'wall', 'clack', 'rollover', 'target', 'spinner', 'switch', 'outlane', 'rampEnter', 'rampMade', 'wireDrop', 'orbit', 'reserve', 'saucer', 'kick', 'lock', 'drain', 'flipHit', 'modeHit', 'valleyHit', 'wrongSide', 'kickback', 'ballSearch', 'tiltClick', 'laneTick']);
+const POSITIONAL = new Set(['bumper', 'sling', 'wall', 'clack', 'rollover', 'target', 'spinner', 'switch', 'outlane', 'rampEnter', 'rampMade', 'wireDrop', 'orbit', 'reserve', 'saucer', 'kick', 'lock', 'drain', 'flipHit', 'modeHit', 'valleyHit', 'wrongSide', 'kickback', 'ballSearch', 'tiltClick', 'laneTick', 'plungerRelax']);
 function sound(G, name, v = 1, x, o) {
   let y = o && o.y !== undefined ? o.y : undefined;
   if (x === undefined) {
@@ -1314,7 +1314,15 @@ export function plunger(G, holding) {
   if (!holding && was) sound(G, 'plunger', 1, SHOOTER.x, { y: SHOOTER.y });
 }
 
-export function plungerCancel(G) { cancelPlunger(G.w); }
+export function plungerCancel(G) {
+  const pulled = cancelPlunger(G.w);
+  if (pulled > 0 && G.scene === 'game') {
+    const frac = Math.min(1, pulled / (G.w.plunger.maxPull || 50));
+    sound(G, 'plungerRelax', Math.max(0.25, frac), SHOOTER.x, { y: SHOOTER.y });
+    cue(G, { k: 'plungerCancel', from: pulled });
+  }
+  return pulled;
+}
 
 export function nudge(G, dir) {
   if (G.scene !== 'game' || G.player.tilted) return;
