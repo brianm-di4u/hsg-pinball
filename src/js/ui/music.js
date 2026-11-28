@@ -31,13 +31,13 @@ export const SCORES = {
     perc2: { k: [0, 2], s: [3.5], gain: 0.5 },
     lp: 4400, delay: 0.14, delayBeats: 0.5,
   },
-  // During a mode: a faster mixolydian rag in D with brass on top and a full kit.
+  // During a mode: a faster mixolydian rag in D with brass on top and a full kit (W4-S5-04: gentle comp, brass & brush/hat stereo stage >= 0.13).
   mode: {
     bpm: 138, swing: 0.16, key: 62, scale: MIXO, sevenths: ALL7, form: 'AABA',
     sections: { A: [0, 3, 0, 4, 0, 3, 4, 0], B: [5, 5, 3, 3, 1, 4, 0, 4] },
-    bass: { inst: 'bass', pattern: 'walk', gain: 0.17 }, comp: { inst: 'piano', at: [1, 3], gain: 0.05 },
-    lead: { inst: 'brass', gain: 0.075, oct: 1, vary: 0.28, rest: 0.1, lift: true },
-    perc: { k: [0, 2], s: [1, 3], h: [0.5, 1.5, 2.5, 3.5], gain: 0.5 }, perc2: { s: [3.5], h: [0.25, 1.25, 2.25, 3.25], gain: 0.4 },
+    bass: { inst: 'bass', pattern: 'walk', gain: 0.17 }, comp: { inst: 'piano', at: [1, 3], gain: 0.05, pan: -0.25 },
+    lead: { inst: 'brass', gain: 0.075, oct: 1, vary: 0.28, rest: 0.1, lift: true, pan: 0.28 },
+    perc: { k: [0, 2], s: [1, 3], h: [0.5, 1.5, 2.5, 3.5], b: [1, 3], pan: { s: -0.22, h: 0.42, b: 0.35 }, gain: 0.5 }, perc2: { s: [3.5], h: [0.25, 1.25, 2.25, 3.25], pan: { s: -0.24, h: 0.44 }, gain: 0.4 },
     lp: 4600, delay: 0.1, delayBeats: 0.5,
   },
   // Multiball: E minor at 150, a plucked lead, a driving kit.
@@ -257,11 +257,11 @@ export const SCENES = {
     beds: [WATER[0], { type: 'bandpass', freq: 860, q: 0.6, gain: 0.02, pan: -0.2, lfo: { rate: 0.16, depth: 0.6 }, flfo: { rate: 0.09, depth: 200 } }, { type: 'highpass', freq: 3200, q: 0.6, gain: 0.008, pan: 0.3, lfo: { rate: 0.11, depth: 0.7 } }],
     spots: [{ make: coasterClack, every: [3.5, 8], gain: 0.03, pan: [-0.5, 0.5] }, { make: 'swell', every: [5, 11], gain: 0.032, pan: [-0.4, 0.4] }],
   },
-  // The Valley of the Vapors: deep air and a lot of steam.
+  // The Valley of the Vapors: deep air and a lot of steam (W4-S5-04: high-band steam bed tracks 'steam' param).
   valley: {
     beds: [
       { type: 'lowpass', freq: 130, gain: 0.05, lfo: { rate: 0.05, depth: 0.5 } },
-      { type: 'bandpass', freq: 3000, q: 0.5, gain: 0.011, lfo: { rate: 0.1, depth: 0.7 }, pan: 0.3 },
+      { type: 'bandpass', freq: 3000, q: 0.5, gain: 0.011, lfo: { rate: 0.1, depth: 0.7 }, pan: 0.3, param: 'steam', range: [0.35, 1.5] },
       WATER[0],
     ],
     spots: [{ make: 'swell', every: [4, 9], gain: 0.04 }, { make: 'hiss', every: [3, 8], gain: 0.03, pan: [-0.6, 0.6] }],

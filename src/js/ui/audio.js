@@ -574,6 +574,7 @@ export function startMusic(name, mode = null, opt = false) {
   if (k.music.score || k.amb.scene) { k.scheduleUntil(audio.ctx.currentTime + 0.25); k.start(); } else k.stop();   // the first bar is scheduled now, not on the next timer tick
 }
 export function stopMusic() { pendingMusic = null; audio.scene = null; audio.mode = null; if (audio.kit) { audio.kit.music.stop(1); audio.kit.amb.stop(1.5); audio.kit.stop(); } }
+export function resetMusic() { if (audio.kit && audio.kit.music.clearMem) audio.kit.music.clearMem(); }
 // state the music follows: 0 (a quiet table) to 1 (hurry-up, last seconds, the wizard): the rhythm section and lead lift
 export function musicIntensity(x) { audio.intensity = x; if (audio.kit) audio.kit.music.intensity(x); }
 // W4-S5-01 / CD-WF4-08: softly duck active music (e.g. main during end-of-ball bonus tally) without swapping scores
@@ -605,7 +606,7 @@ export function audioNow() {
     music: musicKey, musicTrack, ambience: k ? name(SCENES, k.amb.scene) : null,
     musicLevel: musicLevel(), sfxLevel: sfxLevel(), masterLevel: masterLevel(), muted: audio.muted, ambienceLevel: ambLevel(),
     ambienceParams: { ...audio.params },
-    bars: info ? info.bars : 0,
+    bars: info ? info.bars : 0, memKeys: info ? info.memKeys : 0, memResets: info ? info.memResets : 0,
     musicAt: info ? info.at : null, musicNext: info ? info.next : null, musicFade: info ? info.fade : null, musicBarDur: info ? info.barDur : null, clock: audio.ctx ? audio.ctx.currentTime : null,   // when the piece starts, where its next bar starts, fade, bar duration, and the audio clock
   };
 }

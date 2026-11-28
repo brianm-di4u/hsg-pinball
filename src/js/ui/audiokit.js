@@ -58,10 +58,10 @@ export function makeAudioKit(ctx, out, opt = {}) {
     for (const [mult, pg] of ins.parts || []) { const o = ctx.createOscillator(); o.frequency.value = f * mult; o.connect(gain(pg, env)); o.start(t); o.stop(end + 0.05); }
   }
   const DRUM = {
-    k: (m, t, v) => { const o = ctx.createOscillator(), e = gain(0.0001, m.lp); o.frequency.setValueAtTime(115, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.11); e.gain.setValueAtTime(v, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.16); o.connect(e); o.start(t); o.stop(t + 0.2); },
-    s: (m, t, v) => { const e = gain(0.0001, lowpass(1900, m.inp, 'bandpass', 0.8)); e.gain.setValueAtTime(v * 0.9, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.13); noise(t, 0.15).connect(e); },
-    h: (m, t, v) => { const e = gain(0.0001, lowpass(6500, m.lp, 'highpass')); e.gain.setValueAtTime(v * 0.35, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.04); noise(t, 0.06).connect(e); },
-    b: (m, t, v) => { const e = gain(0.0001, lowpass(3200, m.inp, 'bandpass', 0.5)); e.gain.setValueAtTime(0.0001, t); e.gain.linearRampToValueAtTime(v * 0.4, t + 0.03); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.2); noise(t, 0.22).connect(e); },   // brush
+    k: (m, t, v, pn = 0) => { const o = ctx.createOscillator(), e = gain(0.0001, panTo(pn, m.lp)); o.frequency.setValueAtTime(115, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.11); e.gain.setValueAtTime(v, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.16); o.connect(e); o.start(t); o.stop(t + 0.2); },
+    s: (m, t, v, pn = 0) => { const e = gain(0.0001, lowpass(1900, panTo(pn, m.inp), 'bandpass', 0.8)); e.gain.setValueAtTime(v * 0.9, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.13); noise(t, 0.15).connect(e); },
+    h: (m, t, v, pn = 0) => { const e = gain(0.0001, lowpass(6500, panTo(pn, m.lp), 'highpass')); e.gain.setValueAtTime(v * 0.35, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.04); noise(t, 0.06).connect(e); },
+    b: (m, t, v, pn = 0) => { const e = gain(0.0001, lowpass(3200, panTo(pn, m.inp), 'bandpass', 0.5)); e.gain.setValueAtTime(0.0001, t); e.gain.linearRampToValueAtTime(v * 0.4, t + 0.03); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.2); noise(t, 0.22).connect(e); },   // brush
   };
 
   // ------------------------------------------------------------------------------------------------- music
@@ -163,8 +163,15 @@ export function makeAudioKit(ctx, out, opt = {}) {
       }
     }
     if (s.comp) for (const b of s.comp.at || [1, 3]) { const st = Math.round(b * spb); for (const d of chord) voice(m, at(st), fold(deg(d), s.key + 12 * (s.comp.oct || 0)), beat * (s.comp.len || 0.4), INST[s.comp.inst || 'piano'], (s.comp.gain ?? 0.04), s.comp.pan || 0, false); }
-    for (const P of [s.perc, inten > 0.5 ? s.perc2 : null]) if (P) for (const key of Object.keys(DRUM)) for (const b of P[key] || []) DRUM[key](m, at(Math.round(b * spb)), (P.gain ?? 0.5) * 0.3);
+    for (const P of [s.perc, inten > 0.5 ? s.perc2 : null]) if (P) for (const key of Object.keys(DRUM)) for (const b of P[key] || []) DRUM[key](m, at(Math.round(b * spb)), (P.gain ?? 0.5) * 0.3, P.pan && P.pan[key]);
     if (s.lead) {
+      // W4-S5-04: refresh B-section motifs every 2 AABA choruses so long sessions stay melodically fresh
+      const chorus = Math.floor(m.bar / m.bars.length);
+      if (B.label === 'B' && chorus >= 2 && chorus % 2 === 0 && m.bRefreshed !== chorus) {
+        m.bRefreshed = chorus;
+        for (const k of Object.keys(m.mem)) if (k.startsWith('B:')) delete m.mem[k];
+        for (const k of Object.keys(m.rh)) if (k.startsWith('B')) delete m.rh[k];
+      }
       const L = s.lead, key = B.label + ':' + B.i; let mot = m.mem[key];
       if (!mot) mot = m.mem[key] = genMotif(m, B, spbar, spb); else if (rnd() < (L.vary ?? 0.3)) mot = varyMotif(m, mot, B, spbar);
       for (const n of mot) { const midi = deg(n.d) + 12 * ((L.oct ?? 1) + (inten > 0.8 && L.lift ? 1 : 0)); voice(m, at(n.st), midi, n.len * step * 0.92, INST[L.inst || 'mallet'], (L.gain ?? 0.09) * (1 + 0.2 * inten) * rr(0.88, 1), L.pan ?? rr(-0.25, 0.25), false); m.pitches.add(midi); m.notes++; }
@@ -174,6 +181,7 @@ export function makeAudioKit(ctx, out, opt = {}) {
     return barDur;
   }
   const left = new Map();   // piece -> { bar, mem }: where each piece was left, so coming back to it carries on instead of starting again
+  let memResets = 0;
   const music = {
     // A change of piece waits for the end of the bar that is playing (cur.t is where the next bar starts), so the old phrase
     // finishes and the new piece comes in on the beat, crossfading from there. o.at forces a time; o.now takes the first moment;
@@ -196,12 +204,14 @@ export function makeAudioKit(ctx, out, opt = {}) {
       if (cur && left.has(score)) { const l = left.get(score); cur.bar = l.bar; cur.mem = l.mem; }
     },
     stop(fade = 1) { music.play(null, { fade }); },
+    // W4-S5-04: clear session-cached lead motifs on newGame() so repeat games in one tab compose fresh leads
+    clearMem() { left.clear(); if (cur) { cur.mem = {}; cur.rh = {}; cur.bRefreshed = 0; } memResets++; },
     level(v) { mLevel = v; if (!held) musicBus.gain.setTargetAtTime(v, ctx.currentTime, 0.05); },
     duck(db = 6, ms = 400) { if (held) return; const t = ctx.currentTime; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setTargetAtTime(mLevel * 10 ** (-db / 20), t, 0.02); musicBus.gain.setTargetAtTime(mLevel, t + ms / 1000, 0.25); },
     intensity(x) { inten = Math.max(0, Math.min(1, x)); },
     get score() { return cur && cur.score; },
     // For tests: how much the lead has really varied so far.
-    info() { return cur ? { bars: cur.bar, at: cur.at, next: cur.t, fade: cur.fade, barDur: cur.barDur, formBars: cur.bars.length, distinctBars: cur.sigs.size, notes: cur.notes, pitches: cur.pitches.size } : null; },
+    info() { return cur ? { bars: cur.bar, at: cur.at, next: cur.t, fade: cur.fade, barDur: cur.barDur, formBars: cur.bars.length, distinctBars: cur.sigs.size, notes: cur.notes, pitches: cur.pitches.size, memKeys: Object.keys(cur.mem).length, memResets } : null; },
   };
 
   // ---------------------------------------------------------------------------------------------- ambience
@@ -222,21 +232,32 @@ export function makeAudioKit(ctx, out, opt = {}) {
   };
   let scene = null;
   const params = {};
+  // W4-S5-04: scale and clamp bed LFO amplitude against the current parameterized gain so beds (e.g. WATER[2] at 100 F) never cross 0 / phase-invert
+  const bedGain = (b, v) => { const r = b.range || [0, 1]; return Math.max(0, (b.gain ?? 0.05) * (r[0] + (r[1] - r[0]) * v)); };
+  const lfoAmp = (b, base) => Math.min(base * 0.95, base * Math.max(0, b.lfo.depth) * 0.5);
   function aStart(def, at, fade) {
     const bus = gain(0.0001, ambBus), nodes = [bus], beds = [];
     for (const b of def.beds || []) {
-      const g = gain(b.gain ?? 0.05, panTo(b.pan || 0, bus)), f = lowpass(b.freq || 600, g, b.type || 'lowpass', b.q ?? 0.7), src = noise(at);
+      const base = b.param && (b.param in params) ? bedGain(b, params[b.param]) : Math.max(0, b.gain ?? 0.05);
+      const g = gain(base, panTo(b.pan || 0, bus)), f = lowpass(b.freq || 600, g, b.type || 'lowpass', b.q ?? 0.7), src = noise(at);
       src.connect(f); nodes.push(src, g, f);
-      if (b.lfo) { const l = ctx.createOscillator(); l.frequency.value = b.lfo.rate; l.connect(gain((b.gain ?? 0.05) * b.lfo.depth * 0.5, g.gain)); l.start(at); nodes.push(l); }
+      let lg = null;
+      if (b.lfo) { const l = ctx.createOscillator(); l.frequency.value = b.lfo.rate; lg = gain(lfoAmp(b, base), g.gain); l.connect(lg); l.start(at); nodes.push(l, lg); }
       if (b.flfo) { const l = ctx.createOscillator(); l.frequency.value = b.flfo.rate; l.connect(gain(b.flfo.depth, f.frequency)); l.start(at); nodes.push(l); }
-      beds.push({ def: b, g });
+      beds.push({ def: b, g, lg });
     }
     bus.gain.setValueAtTime(0.0001, at); bus.gain.linearRampToValueAtTime(1, at + Math.max(fade, 0.02));
     const sc = { def, bus, nodes, beds, spots: (def.spots || []).map((d) => ({ d, next: at + rr(0.3, d.every[1]) })) };
     for (const k of Object.keys(params)) applyParam(sc, k, params[k], at, 0.01);
     return sc;
   }
-  function applyParam(sc, name, v, t, tc) { for (const b of sc.beds) if (b.def.param === name) { const r = b.def.range || [0, 1]; b.g.gain.setTargetAtTime((b.def.gain ?? 0.05) * (r[0] + (r[1] - r[0]) * v), t, tc); } }
+  function applyParam(sc, name, v, t, tc) {
+    for (const b of sc.beds) if (b.def.param === name) {
+      const base = bedGain(b.def, v);
+      b.g.gain.setTargetAtTime(base, t, tc);
+      if (b.lg) b.lg.gain.setTargetAtTime(lfoAmp(b.def, base), t, tc);
+    }
+  }
   const amb = {
     play(def, o = {}) {
       const at = o.at ?? ctx.currentTime + 0.03, fade = o.fade ?? 2;

@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SCENES } from '../src/js/ui/music.js';
+import { SCORES, SCENES } from '../src/js/ui/music.js';
+import { makeAudioKit } from '../src/js/ui/audiokit.js';
 import { audio, unlock, sfx, stopMusic, duckMusic, unduckMusic } from '../src/js/ui/audio.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -320,6 +321,108 @@ export const tests = [
       t.equal(sBonus.scene, 'bonus', 'entered bonus scene');
       t.equal(sBonus.audio.music, 'main', 'CD-WF4-08: bonus keeps SCORES.main (never swaps to results)');
       t.expect(sBonus.audio.lastDuck && sBonus.audio.lastDuck.name === 'bonus' && sBonus.audio.lastDuck.db >= 4 && sBonus.audio.lastDuck.ms >= 1500, 'bonus softly ducks main music: ' + JSON.stringify(sBonus.audio.lastDuck));
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W4-S5-04
+  {
+    name: 'W4-S5-04 WATER[2] bed LFO never phase-inverts at 100 F, SCENES.valley wires param:steam, SCORES.mode adds comp/perc stereo panning, SCORES.wizard stays protected (CD-WF4-05), and audiokit clears/refreshes motifs',
+    node: true,
+    async run(t) {
+      // 1. SCORES.mode comp/perc panning & protected SCORES.wizard (CD-WF4-05)
+      t.equal(SCORES.mode.comp.pan, -0.25, 'SCORES.mode pans comp piano to -0.25');
+      t.expect(SCORES.mode.perc.pan && Math.abs(SCORES.mode.perc.pan.h) >= 0.2, 'SCORES.mode pans hi-hat off center');
+      t.equal(SCORES.wizard.bpm, 132, 'CD-WF4-05: SCORES.wizard remains at heavy 132 BPM');
+      t.equal(SCORES.wizard.bass.inst, 'tuba', 'CD-WF4-05: SCORES.wizard retains tuba bass');
+      t.equal(SCORES.wizard.perc.k, [0, 1, 2, 3], 'CD-WF4-05: SCORES.wizard retains four-on-the-floor kick');
+
+      // 2. SCENES.valley high-band steam bed carries param:'steam'
+      const valleySteam = SCENES.valley.beds.find((b) => b.freq === 3000 && b.param === 'steam');
+      t.expect(!!valleySteam, 'SCENES.valley 3000 Hz steam bed carries param:"steam"');
+
+      // 3. WATER[2] bed LFO amplitude scales with parameterized gain (never crosses 0 at steam=0 / 100 F)
+      const { Ctx, nodes } = makeAudioSpy();
+      const ctx = new Ctx();
+      const kit = makeAudioKit(ctx, ctx.destination, { seed: 7, music: 0.4, ambience: 1 });
+      kit.amb.set('steam', 0);   // 100 F -> WATER[2] range[0]=0.2 -> base gain 0.0015
+      const b0 = nodes.length;
+      kit.amb.play(SCENES.springs, { at: 10, fade: 0.02 });
+      const created = nodes.slice(b0);
+      // Find WATER[2] highpass 3600 Hz filter -> its output gain g -> LFO gain connected to g.gain
+      const hp = created.find((n) => n.kind === 'biquad' && n.type === 'highpass' && n.frequency.value === 3600);
+      t.expect(!!hp, 'WATER[2] highpass 3600 Hz bed constructed');
+      const bedG = hp.outs[0];
+      const baseAt100 = 0.0075 * 0.2;
+      t.expect(Math.abs(bedG.gain.value - baseAt100) < 1e-6, `WATER[2] initial gain at 100 F is ${baseAt100} (got ${bedG.gain.value})`);
+      const lfoG = created.find((n) => n.kind === 'gain' && n.outs.includes(bedG.gain));
+      t.expect(!!lfoG, 'WATER[2] LFO gain node feeds bedG.gain');
+      t.expect(lfoG.gain.value > 0 && lfoG.gain.value < baseAt100, `WATER[2] LFO amplitude at 100 F (${lfoG.gain.value}) is strictly < base (${baseAt100}) so gain never crosses 0`);
+
+      // Raising steam to 1.0 (143 F Boil) scales both base and LFO upward; lowering back to 0 scales LFO back under base
+      kit.amb.set('steam', 1, 0.05);
+      const hiTarget = lfoG.gCalls.slice(-1)[0];
+      const baseAt143 = 0.0075 * 2;
+      t.expect(hiTarget && hiTarget[0] === 'target' && hiTarget[1] > lfoG.gain.value && hiTarget[1] < baseAt143, `at 143 F LFO scales cleanly under ${baseAt143}: ${JSON.stringify(hiTarget)}`);
+      kit.amb.set('steam', 0, 0.05);
+      const loTarget = lfoG.gCalls.slice(-1)[0];
+      t.expect(loTarget && loTarget[0] === 'target' && loTarget[1] < baseAt100 && loTarget[1] > 0, `returning to 100 F clamps LFO below ${baseAt100}: ${JSON.stringify(loTarget)}`);
+
+      // 4. clearMem() clears cached motifs & B-section refreshes every 2 AABA choruses
+      kit.music.play(SCORES.main, { at: 10, fade: 0.02 });
+      kit.scheduleUntil(45);
+      t.expect(kit.music.info().memKeys >= 8, 'playing bars populates lead motif cache: ' + kit.music.info().memKeys);
+      const resetsBefore = kit.music.info().memResets;
+      kit.music.clearMem();
+      t.equal(kit.music.info().memKeys, 0, 'clearMem() empties cached motifs');
+      t.equal(kit.music.info().memResets, resetsBefore + 1, 'clearMem() increments memResets');
+
+      // Run past 2 full AABA choruses (64 bars @ 120 BPM = 128 s -> 190 s hits chorus 2 B-section) -> more distinct bars than 1 chorus
+      const kit2 = makeAudioKit(new Ctx(), ctx.destination, { seed: 9, music: 0.4, ambience: 1 });
+      kit2.music.play(SCORES.main, { at: 0, fade: 0.02 });
+      kit2.scheduleUntil(128);
+      const distinct1 = kit2.music.info().distinctBars;
+      kit2.scheduleUntil(196);
+      const distinct2 = kit2.music.info().distinctBars;
+      t.expect(distinct2 > distinct1, `B-section refresh on chorus 2 grows distinct lead bars (${distinct1} -> ${distinct2})`);
+    },
+  },
+  {
+    name: 'W4-S5-04 live browser: SCORES.mode stereo >= 0.13 inside mix limits, SCENES.valley responds to steam param, SCORES.wizard protected (CD-WF4-05), and newGame clears motif cache',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.mouse.click(20, 400);
+      await t.page.waitForFunction(() => window.__game.getState().audio.ctx, null, { timeout: 10000 });
+      const render = (name, secs, inten = 0) => t.page.evaluate(([n, s, i]) => window.__game.audioRender(n, s, false, i), [name, secs, inten]);
+
+      // 1. SCORES.mode stereo width restored to >= 0.13 (was 0.076) while staying within mix limits
+      const modeR = await render('mode', 60, 0);
+      t.log(`W4-S5-04 SCORES.mode: peak=${modeR.peak}, rms=${modeR.rmsDb} dB, stereo=${modeR.stereo}`);
+      t.expect(modeR.stereo >= 0.13, `SCORES.mode stereo width >= 0.13 (was 0.076): got ${modeR.stereo}`);
+      t.expect(modeR.peak >= 0.06 && modeR.peak <= 0.16 && modeR.rmsDb >= -40 && modeR.rmsDb <= -28, `SCORES.mode remains within mix limits`);
+
+      // 2. CD-WF4-05: SCORES.wizard keeps heavier RMS than SCORES.multiball
+      const wizR = await render('wizard', 60, 0);
+      const mbR = await render('multiball', 60, 0);
+      t.log(`CD-WF4-05 wizard rms=${wizR.rmsDb} dB vs multiball rms=${mbR.rmsDb} dB`);
+      t.expect(wizR.rmsDb > mbR.rmsDb + 2.5, `CD-WF4-05: wizard (${wizR.rmsDb} dB) retains heavier climax over multiball (${mbR.rmsDb} dB)`);
+
+      // 3. SCENES.valley responds to steam parameter (steam=1 louder than steam=0) and stays within mix limits at 0.6
+      const valCold = await render('valley', 20, 0);
+      const valHot = await render('valley', 20, 1);
+      const valMid = await render('valley', 30, 0.6);
+      t.log(`W4-S5-04 valley steam: cold=${valCold.rms} (${valCold.rmsDb} dB), mid=${valMid.rms} (${valMid.rmsDb} dB, peak ${valMid.peak}), hot=${valHot.rms} (${valHot.rmsDb} dB)`);
+      t.expect(valHot.rms > valCold.rms * 1.05, `valley ambience rises with steam param (0 -> 1): ${valCold.rms} -> ${valHot.rms}`);
+      t.expect(valMid.peak < 0.07 && valMid.rmsDb >= -52 && valMid.rmsDb <= -38, `valley ambience stays in mix limits`);
+
+      // 4. Live newGame() clears audiokit motif cache between games in one tab
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.page.waitForFunction(() => window.__game.getState().audio.bars >= 1, null, { timeout: 10000 });
+      const a1 = (await t.state()).audio;
+      t.expect(a1.memResets >= 1, 'first fresh game called resetMusic(): ' + a1.memResets);
+      await t.game('newGame', { balls: 3, seed: 6 });
+      const a2 = (await t.state()).audio;
+      t.expect(a2.memResets > a1.memResets, `second newGame() cleared motif cache (${a1.memResets} -> ${a2.memResets})`);
     },
   },
 ];
