@@ -182,7 +182,10 @@ export const tests = [
       await still(t);
       const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
       const ball = async (x, y, layer) => {
-        await t.game('act', 'placeBall', x, y, 0, 0, layer); await t.game('step', 1);
+        const before = (await t.state()).drawn;
+        await t.game('act', 'placeBall', x, y, 0, 0, layer);
+        await t.game('step', 2);   // Ruling 64: tick 1 sets b.z from the ramp/wire; tick 2 captures b.z into prev so an intervening rAF render(0) cannot interpolate back to the prior height
+        await t.page.waitForFunction((d0) => { const s = window.__game.getState(); return s.drawn > d0 && s.gfx && s.gfx.shadows.balls.length > 0; }, before, { timeout: 5000 });
         const sh = (await t.state()).gfx.shadows.balls[0];
         return { sh, z: sh.z };
       };
