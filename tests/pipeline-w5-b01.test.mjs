@@ -122,4 +122,22 @@ export const tests = [
       }
     },
   },
+  // ---------------------------------------------------------------------------------------------- W6-S6-04 (4) the full-volume gate
+  {
+    name: 'W6-S6-04 at the shipped volume every Valley of the Vapors mix stays under 0.75 (WF-4 section 4.1), each mix rendered three times and the loudest judged; full volume is held to 0.90 elsewhere',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.page.waitForFunction(() => window.__game && window.__game.cueRender, null, { timeout: 60000 });
+      // what lands at once while the wizard piece and the valley bed play (seat 5's and the standing evidence's mixes): the start, a jackpot on it,
+      // a Valley shot in the bumpers and slings, the evidence pile-up, and the Valley's collect (it plays superJackpot)
+      const MIXES = [['wizard', []], ['wizard', ['jackpot']], ['valleyHit', ['bumper', 'sling']], ['wizard', ['bumper', 'sling', 'jackpot']], ['superJackpot', ['bumper', 'sling']]];
+      for (const [name, also] of MIXES) {
+        const peaks = [];
+        for (let k = 0; k < 3; k++) peaks.push((await t.page.evaluate(([n, w]) => window.__game.cueRender(n, { v: 1, seconds: 5, under: 'wizard', with: w }), [name, also])).peak);
+        const p = Math.max(...peaks), label = [name, ...also].join('+') + ' over the wizard piece and valley bed';
+        t.log(`${label}: ${peaks.join(', ')}`);
+        t.expect(p < 0.75, `${label} peaks at ${p} at the shipped volume, not under 0.75`);
+      }
+    },
+  },
 ];
