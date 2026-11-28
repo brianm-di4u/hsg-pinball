@@ -14,11 +14,22 @@ const PREFIX = 'hsg-pinball:';
 // in this visit lives in memory only, so the newer build finds everything as it was.
 const SAVE_KEYS = ['settings', 'scores', 'scores5', 'stats', 'daily', 'resume'];
 const memory = new Map();   // this visit's writes while the stored save is a newer one: key -> JSON text
-let newer = null;           // null until the first access has looked
+let newer = null;           // refreshed on storage events, newerSave() and before every store.set() write (W6-S6-02 / CD-WF0-01)
+let writeFailed = false;
+let onWriteFail = null;
 const looksNewer = () => SAVE_KEYS.some((k) => {
   try { const v = JSON.parse(localStorage.getItem(PREFIX + k)); return !!v && typeof v === 'object' && typeof v.v === 'number' && v.v > 1; } catch { return false; }
 });
-export const newerSave = () => { if (newer === null) newer = looksNewer(); return newer; };
+export const refreshNewer = () => {
+  const was = newer;
+  newer = looksNewer();
+  if (was === true && !newer) memory.clear();
+  return newer;
+};
+export const newerSave = () => refreshNewer();
+export const storageFailed = () => writeFailed;
+export function onSaveFailure(fn) { onWriteFail = typeof fn === 'function' ? fn : null; }
+export const isSaveKey = (k) => k === null || (typeof k === 'string' && k.startsWith(PREFIX));
 
 export const store = {
   get(key, fallback) {
@@ -29,9 +40,15 @@ export const store = {
   },
   set(key, value) {
     try {
-      if (newerSave()) { memory.set(key, JSON.stringify(value)); return true; }
-      localStorage.setItem(PREFIX + key, JSON.stringify(value)); return true;
-    } catch { return false; }
+      if (refreshNewer()) { memory.set(key, JSON.stringify(value)); return true; }
+      localStorage.setItem(PREFIX + key, JSON.stringify(value));
+      if (writeFailed) { writeFailed = false; if (onWriteFail) onWriteFail(null, null); }
+      return true;
+    } catch (e) {
+      writeFailed = true;
+      if (onWriteFail) onWriteFail(key, e);
+      return false;
+    }
   },
 };
 
@@ -83,7 +100,7 @@ export function loadSettings() {
   const returning = ['scores', 'stats', 'daily', 'resume'].some((k) => store.get(k, null) != null);
   return { ...DEFAULT_SETTINGS, tipsSeen: returning };
 }
-export function saveSettings(s) { store.set('settings', s); }
+export function saveSettings(s) { return store.set('settings', s); }
 
 // fictional default high scores (initials only). A profile made before S3-11 keeps the first table (its lowest was 100,000, which almost every first game beat);
 // a new profile gets the second, whose lowest is 250,000: about where the autoplay bot's games land on today's Standard table (median 216,580, average 329,502,

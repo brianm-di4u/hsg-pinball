@@ -13,7 +13,7 @@ import { createInput, applyKeys, customKeys, keyName, KEYS } from './ui/input.js
 import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
 import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
-import { store, loadSettings, saveSettings, loadScores, qualifies, addScore, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave } from './save.js';
+import { store, loadSettings, saveSettings, loadScores, qualifies, addScore, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, pruneDays, setToday } from './progress.js';
 import { createView2D, PLUNGER_ANIM, plungerCancelPull } from './gfx/view2d.js';
 import { createView3D, probeGL } from './gfx/view3d.js';
@@ -36,7 +36,7 @@ const app = {
   scoresBalls: () => { const b = app.settings.balls; return b === 5 && store.get('scores5', null) == null && store.get('scores', null) != null ? 3 : b; },
   scoresDiff: () => app.settings.difficulty,
   stats: loadStats(),
-  storageOk: () => storageWritable(),
+  storageOk: () => !storageFailed() && storageWritable(),
   newerSave: () => newerSave(),
   announce: (text, kind = 'urgent') => announce(text, kind),
 };
@@ -189,7 +189,16 @@ async function buildAndSwap(want, loads) {
   view3d = v3;
   // the governor's last step: software GL still too slow at Low → the flat 2D table
   // the governor stepped a tier: with Automatic quality, remember where it landed so the next visit starts there
-  v3.onTier = (name) => { if (app.settings.tier === 'auto' && app.settings.tierLearned !== name) { app.settings.tierLearned = name; saveSettings(app.settings); } };
+  v3.onTier = (name) => {
+    if (app.settings.tier === 'auto' && app.settings.tierLearned !== name) {
+      const base = storageFailed() ? { ...app.settings } : loadSettings();
+      if (base.tier === 'auto') {
+        base.tierLearned = name;
+        app.settings = { ...app.settings, tierLearned: name };
+        saveSettings(base);
+      }
+    }
+  };
   v3.quiet = quietTable;   // the painting is done again at another tier's sharpness between balls, not in a rally
   v3.canStepUp = () => app.settings.tier === 'auto';   // a tier the player picked is theirs: the governor does not raise it
   v3.onTooSlow = () => { if (app.settings.tier === 'auto') { v3.hide(); view = view2d; document.body.dataset.view = '2d'; } };
@@ -268,7 +277,13 @@ app.start = (resume = null, o = {}) => {
   if (!resume) {
     clearResume();   // W5-P-N02: starting a fresh game clears any prior ball-boundary resume immediately
     if (daily) first = dailySeed(daily) % 6;
-    else if (!TEST || window.__game.ladder) { first = app.stats.started % 6; app.stats.started++; saveStats(app.stats); }
+    else if (!TEST || window.__game.ladder) {
+      const st = storageFailed() ? app.stats : loadStats();
+      first = st.started % 6;
+      st.started++;
+      app.stats = st;
+      saveStats(st);
+    }
   }
   newGame(G, { firstMode: first, balls: fixed ? fixed.balls : resume ? resume.player.ballsPerGame : app.settings.balls, practice: fixed ? fixed.practice : resume ? resume.practice : app.settings.practice, difficulty: fixed ? fixed.difficulty : resume ? resume.difficulty : app.settings.difficulty });
   if (resume) {
@@ -369,20 +384,29 @@ app.toggleMute = () => {
   announce(muted ? 'Sound off' : 'Sound on');
   return muted;
 };
-app.applySettings = (s) => {
-  const tierChanged = s.tier && s.tier !== app.settings.tier;
-  Object.assign(app.settings, s);
-  if (tierChanged && s.tier === 'auto') app.settings.tierLearned = '';   // choosing Automatic again starts the learning over
-  saveSettings(app.settings);
-  setVolumes({ sound: app.settings.sound, music: app.settings.music, ambience: app.settings.ambience, volume: app.settings.volume, sfxVol: app.settings.sfxVol, musicVol: app.settings.musicVol, ambienceVol: app.settings.ambienceVol });
-  document.documentElement.style.setProperty('--text-scale', app.settings.textScale);
+function syncSettingsEffects(prev) {
+  const s = app.settings;
+  setVolumes({ sound: s.sound, music: s.music, ambience: s.ambience, volume: s.volume, sfxVol: s.sfxVol, musicVol: s.musicVol, ambienceVol: s.ambienceVol });
+  document.documentElement.style.setProperty('--text-scale', s.textScale);
   motionClasses();
-  if ('textScale' in s) resize();   // the phone header grows with the text: the table and the fitted lines follow
-  if ('keys' in s) { applyKeys(app.settings.keys); paintKeyText(); }
+  if (s.textScale !== prev.textScale) resize();   // the phone header grows with the text: the table and the fitted lines follow
+  if (JSON.stringify(s.keys || null) !== JSON.stringify(prev.keys || null)) { applyKeys(s.keys); paintKeyText(); }
+  const tierChanged = s.tier !== prev.tier;
   if (tierChanged && view && view.kind === '3d') { if (s.tier === '2d') { view.hide(); view = view2d; } else view.setTier(s.tier); }
   else if (tierChanged && view === view2d && s.tier !== '2d' && !upgrading) upgradeTo3D();
   restView = null;
   document.body.dataset.view = view ? view.kind : '2d';
+}
+app.applySettings = (s) => {
+  const prev = app.settings;
+  const base = storageFailed() ? { ...prev } : loadSettings();
+  const merged = { ...base, ...s };
+  if ('keys' in s) { if (s.keys) merged.keys = s.keys; else delete merged.keys; }
+  const tierChanged = 'tier' in s && s.tier !== prev.tier;
+  if (tierChanged && s.tier === 'auto') merged.tierLearned = '';   // choosing Automatic again starts the learning over
+  app.settings = merged;
+  saveSettings(app.settings);
+  syncSettingsEffects(prev);
 };
 // W4-S4-12: cancel held plunger with instant zero-fire safety, Frame-1 soft spring-relax click (never delayed into unpause or doubled in routeCues), and 90 ms visual return glide cue
 function cancelHeldPlunger() {
@@ -630,8 +654,10 @@ function noteFact(text) {
   if (!text || demo || G.settings.practice) return;
   const k = FACT_BY_TEXT.get(text);
   if (!k) return;
-  const list = (app.stats.facts ||= []);
-  if (!list.includes(k)) { list.push(k); saveStats(app.stats); }
+  const st = storageFailed() ? app.stats : loadStats();
+  const list = (st.facts ||= []);
+  app.stats = st;
+  if (!list.includes(k)) { list.push(k); saveStats(st); }
 }
 function now() { return renderClock != null ? renderClock : ((uiFrozen() && pausedAt != null ? pausedAt : performance.now()) - clockBase) / 1000; }
 const depthOf = (c) => (c && c.y != null ? Math.max(0, Math.min(1, c.y / G.T.height)) : null);
@@ -747,10 +773,17 @@ function dockToast() {
   if (toastEl.parentNode !== home) home.appendChild(toastEl);
 }
 function earn(ids) {
-  const st = app.stats, when = todayKey();
-  for (const id of ids) { st.earned[id] = when; (G.earnedNow ||= []).push(id); toastQ.push(id); }
-  saveStats(st);
-  if (!toastNow) pumpToast();
+  const st = storageFailed() ? app.stats : loadStats(), when = todayKey(), added = [];
+  for (const id of ids) {
+    if (st.earned[id]) continue;
+    st.earned[id] = when;
+    (G.earnedNow ||= []).push(id);
+    toastQ.push(id);
+    added.push(id);
+  }
+  app.stats = st;
+  if (added.length) saveStats(st);
+  if (added.length && !toastNow) pumpToast();
 }
 // goals the game in progress has just earned (the totals so far are the saved ones plus this game's tally); not in practice
 function checkGoals() {
@@ -761,7 +794,8 @@ function checkGoals() {
 // a finished game goes on the books: totals, the best score on its difficulty, the daily table, the rank and the goals that need a finished game
 function recordGame(c) {
   if (G.settings.practice) return null;   // practice (an endless ball save) is not recorded
-  const st = app.stats, L = gameTally(G), diff = c.difficulty || 'standard', prevBest = st.best[diff] || 0, before = rankOf(st.score);
+  const st = storageFailed() ? app.stats : loadStats();
+  const L = gameTally(G), diff = c.difficulty || 'standard', prevBest = st.best[diff] || 0, before = rankOf(st.score);
   Object.assign(st, addTally(st, { ...L, games: 1 }));
   st.best[diff] = Math.max(prevBest, c.score);
   const today = todayKey();
@@ -774,6 +808,7 @@ function recordGame(c) {
   }
   const ids = newlyEarned(st.earned, st, L, { difficulty: diff, streak: daily ? daily.streak : 0, daily: !!daily, finished: true });
   for (const id of ids) { st.earned[id] = today; toastQ.push(id); }
+  app.stats = st;
   saveStats(st);
   const rank = rankOf(st.score);
   const res = { score: c.score, matched: !!c.won, diff, newBest: prevBest > 0 && c.score > prevBest, best: st.best[diff], rank, rankUp: rank.i > before.i, daily, earned: [...(G.earnedNow || []), ...ids] };
@@ -834,6 +869,47 @@ function fatal(msg) {
   r.addEventListener('click', () => location.reload());
   b.appendChild(r);
 }
+// W6-S6-02: non-blocking notice when store.set() fails (e.g. QuotaExceededError), plus cross-tab storage synchronization
+const saveNoticeEl = $('#save-notice'), saveNoticeText = $('#save-notice-text'), saveNoticeClose = $('#save-notice-close');
+let saveNoticeDismissed = false, knownNewer = newerSave();
+function showSaveNotice(msg) {
+  if (!saveNoticeEl || saveNoticeDismissed) return;
+  const wasHidden = saveNoticeEl.hidden;
+  saveNoticeText.textContent = msg;
+  saveNoticeEl.hidden = false;
+  if (wasHidden) announce(msg, 'prio');
+}
+function hideSaveNotice() {
+  saveNoticeDismissed = false;
+  if (saveNoticeEl) { saveNoticeEl.hidden = true; saveNoticeText.textContent = ''; }
+}
+if (saveNoticeClose) saveNoticeClose.addEventListener('click', () => {
+  saveNoticeDismissed = true;
+  saveNoticeEl.hidden = true;
+  if (!screens.current && !paused) tableEl.focus({ preventScroll: true });
+});
+onSaveFailure((key) => {
+  if (!key) { hideSaveNotice(); return; }
+  showSaveNotice('Could not save progress: browser storage is full or unavailable. This visit stays in memory.');
+});
+window.addEventListener('storage', (e) => {
+  if (!isSaveKey(e.key)) return;
+  const nowNewer = refreshNewer();
+  const becameNewer = !knownNewer && nowNewer;
+  knownNewer = nowNewer;
+  if (e.key === null || e.key === 'hsg-pinball:stats') app.stats = loadStats();
+  if (e.key === null || e.key === 'hsg-pinball:settings') {
+    const prev = app.settings;
+    app.settings = loadSettings();
+    syncSettingsEffects(prev);
+  }
+  if (!demo && G && !G.settings.practice && (e.key === null || e.key === 'hsg-pinball:scores' || e.key === 'hsg-pinball:scores5')) {
+    beat = loadScores(G.player.ballsPerGame, G.difficulty);
+  }
+  if (screens.current === 'title') screens.title();
+  else if (screens.current === 'records' && (e.key === null || e.key === 'hsg-pinball:stats' || e.key === 'hsg-pinball:daily' || e.key === 'hsg-pinball:resume')) screens.records('title');
+  else if (becameNewer && screens.current === 'settings') screens.settings(paused ? 'pause' : 'title');
+});
 const logOnce = (what, e) => { if (errorsLogged++ === 0) console.error('Spa City Pinball: ' + what, e); };
 window.addEventListener('error', (e) => logOnce('uncaught error', e.error || e.message));
 window.addEventListener('unhandledrejection', (e) => logOnce('unhandled rejection', e.reason));
@@ -1286,6 +1362,7 @@ window.__game = {
   coach() { return { active: coach.active, armed: coach.armed, step: coach.step, stepId: coach.stepId, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen, shownIds: [...coach.shownIds] }; },
   toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode === $('#side .info'), left: +Math.max(0, toastLeft).toFixed(3), phase: toastPhase, exitLeft: +Math.max(0, toastExitLeft).toFixed(3) }; },   // tests: the goal toast (W2-S4-05, W5-S3-02, W5-P-N04, W5-S4-04)
   liveState() { return { text: live.textContent, pending: liveQ.map((q) => ({ text: q.text, kind: q.kind })), active: !!liveTimer }; },   // tests: prioritized #live region state (W5-S5-05)
+  saveStatus() { return { newerSave: newerSave(), storageFailed: storageFailed(), noticeShown: !!(saveNoticeEl && !saveNoticeEl.hidden), noticeText: saveNoticeEl && !saveNoticeEl.hidden ? saveNoticeText.textContent : '' }; },   // tests: cross-tab & QuotaExceededError state (W6-S6-02)
   timingInfo() { return { acc, timeScale: +timeScale.toFixed(4), slowLeft: +slowLeft.toFixed(4), effects: effects.length, clock: +now().toFixed(4), paused, pausedClock: pausedAt != null, visual: view3d && view3d.visualInfo ? view3d.visualInfo() : null }; },   // tests: pause freeze & timing hygiene (W4-P-N01 / W4-S2-03)
   inputInfo() { return { ...input.state(), launchHeld: launchPtr !== null }; },   // tests: multi-input state-machine hygiene (W4-S2-01)
   setToday(d) { setToday(d); if (screens.current === 'title') screens.title(); return todayKey(); },

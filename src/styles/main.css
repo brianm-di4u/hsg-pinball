@@ -311,6 +311,12 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   border: 2px solid var(--gold); border-left: 4px solid var(--danger); border-radius: 14px; padding: 14px 18px;
   box-shadow: 0 0 0 4px #2b1e0a, 0 18px 48px rgba(0, 0, 0, 0.72); line-height: 1.45; }
 .boot-error[hidden] { display: none; }
+.save-notice { position: fixed; inset: auto calc(16px + var(--sar)) calc(14px + var(--sab)) calc(16px + var(--sal)); max-width: min(500px, calc(100vw - 32px)); margin: 0 auto; z-index: 18;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: linear-gradient(180deg, rgba(36, 20, 42, 0.97), rgba(20, 14, 30, 0.97)); color: var(--text);
+  border: 1.5px solid var(--gold); border-left: 4px solid var(--danger); border-radius: 10px; padding: 10px 14px;
+  box-shadow: 0 0 0 2px #2b1e0a, 0 12px 32px rgba(0, 0, 0, 0.65); font-size: 0.88rem; line-height: 1.4; }
+.save-notice[hidden] { display: none; }
 
 /* ---------------------------------------------------------------- phone portrait */
 @media (max-aspect-ratio: 4 / 5) {
@@ -576,7 +582,7 @@ body:not(.reduced) .callout.exiting:not([hidden]) { animation: callout-out 120ms
 /* ---------------------------------------------------------------- high-contrast & forced-colors support (W5-S5-03) */
 @media (prefers-contrast: more) {
   :root { --muted: #dcd4e8; --gold: #f0c94d; --gold-2: #ffe58f; --focus-ring: #ffffff; }
-  .btn, select, .screen, .boot-error, .mode-grid li, .dmd-frame, .bar, .chips li, .cal li, .callout, .toast, .coach, .run-badge, .insert-legend li { border-width: 2px; }
+  .btn, select, .screen, .boot-error, .save-notice, .mode-grid li, .dmd-frame, .bar, .chips li, .cal li, .callout, .toast, .coach, .run-badge, .insert-legend li { border-width: 2px; }
   .btn, select, .mode-grid li, .bar, .chips li, .cal li, .insert-legend li { border-color: var(--gold-2); }
   .mode-grid li.played { border-color: #d6c4ff; }
   .mode-grid li.on { border-color: #ffffff; }
@@ -585,7 +591,7 @@ body:not(.reduced) .callout.exiting:not([hidden]) { animation: callout-out 120ms
   .btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .form:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid #ffffff; outline-offset: 3px; box-shadow: 0 0 0 2px #000000; }
 }
 @media (forced-colors: active) {
-  .btn, select, input, .screen, .boot-error, .mode-grid li, .dmd-frame, .bar, .chips li, .cal li, .callout, .toast, .coach, .run-badge, .disclosure-sum, .insert-legend li {
+  .btn, select, input, .screen, .boot-error, .save-notice, .mode-grid li, .dmd-frame, .bar, .chips li, .cal li, .callout, .toast, .coach, .run-badge, .disclosure-sum, .insert-legend li {
     border: 2px solid ButtonText;
     forced-color-adjust: auto;
   }

@@ -1,6 +1,20 @@
 // Pipeline wave 4, batch W4-B21: WF-6 technical_polish
-// (W6-P-N04: audiokit dead[] cleanup when Music & Ambience stop, autoPause during bonus + pause() launchPtr cleanup).
+// (W6-P-N04: audiokit dead[] cleanup when Music & Ambience stop, autoPause during bonus + pause() launchPtr cleanup;
+//  W6-S6-02: cross-tab storage listener, live looksNewer() before every store.set() write per CD-WF0-01,
+//            read-merge-write in recordGame()/earn()/applySettings(), and non-blocking QuotaExceededError notice).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { audio, unlock, setVolumes, startMusic, stopMusic, pauseAudio, resumeAudio, audioNow } from '../src/js/ui/audio.js';
+import { store, loadSettings, saveSettings, loadStats, saveStats, newerSave, refreshNewer, storageFailed, onSaveFailure } from '../src/js/save.js';
+
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SHOTS = path.resolve(GAME, 'screenshots', 'latest');
+const shot = async (t, name) => {
+  const dir = path.join(SHOTS, t.viewport);
+  fs.mkdirSync(dir, { recursive: true });
+  await t.page.screenshot({ path: path.join(dir, name + '.png') });
+};
 
 function makeLifecycleAudioCtx() {
   const nodes = [];
@@ -208,6 +222,170 @@ export const tests = [
       await t.page.keyboard.press('Escape');
       await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 3000 });
       t.equal((await t.game('inputInfo')).launchHeld, false, 'pause() clears launchPtr');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W6-S6-02
+  {
+    name: 'W6-S6-02 save.js re-checks looksNewer() before every store.set() write (CD-WF0-01) and surfaces QuotaExceededError write failures via return value and onSaveFailure',
+    node: true,
+    async run(t) {
+      const mem = new Map();
+      let throwQuota = false;
+      const failLog = [];
+      globalThis.localStorage = {
+        getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+        setItem: (k, v) => {
+          if (throwQuota) throw Object.assign(new Error('Quota exceeded'), { name: 'QuotaExceededError' });
+          mem.set(k, String(v));
+        },
+        removeItem: (k) => { mem.delete(k); },
+      };
+      onSaveFailure((key, err) => failLog.push({ key, name: err ? err.name : null }));
+      try {
+        // 1. Boot on v1 save -> newerSave() is false, normal writes succeed
+        mem.set('hsg-pinball:settings', JSON.stringify({ v: 1, sound: true, music: true, volume: 0.8, balls: 3 }));
+        t.equal(newerSave(), false, 'v1 save starts with newerSave() === false');
+        t.equal(saveSettings({ v: 1, sound: true, music: true, volume: 0.7, balls: 3 }), true, 'saveSettings returns true on v1 write');
+        t.equal(JSON.parse(mem.get('hsg-pinball:settings')).volume, 0.7, 'v1 write persisted');
+
+        // 2. Another tab writes a v2 save mid-visit (no reload!) -> next store.set() MUST re-check looksNewer() and NEVER overwrite localStorage (CD-WF0-01)
+        const v2Stats = JSON.stringify({ v: 2, games: 99, score: 9e6, futureField: 'keep' });
+        mem.set('hsg-pinball:stats', v2Stats);
+        const settingsBefore = mem.get('hsg-pinball:settings');
+        t.equal(saveSettings({ v: 1, sound: false, music: false, volume: 0.2, balls: 5 }), true, 'saveSettings diverts safely to memory when v2 appears');
+        t.equal(saveStats({ v: 1, games: 1, score: 500 }), true, 'saveStats diverts safely to memory when v2 appears');
+        t.equal(newerSave(), true, 'newerSave() reflects mid-visit v2 save immediately');
+        t.equal(mem.get('hsg-pinball:stats'), v2Stats, 'CD-WF0-01: v2 stats key is byte-for-byte untouched');
+        t.equal(mem.get('hsg-pinball:settings'), settingsBefore, 'CD-WF0-01: sibling v1 settings key is also untouched once v2 is detected');
+        t.equal(loadSettings().volume, 0.2, 'in-memory visit change still reads back for this visit');
+
+        // 3. Remove v2 key -> refreshNewer() returns false and QuotaExceededError returns false + fires onSaveFailure
+        mem.delete('hsg-pinball:stats');
+        t.equal(refreshNewer(), false, 'refreshNewer() resets to false when v2 key is gone');
+        throwQuota = true;
+        t.equal(saveSettings({ v: 1, volume: 0.5 }), false, 'saveSettings returns false on QuotaExceededError');
+        t.equal(storageFailed(), true, 'storageFailed() is true after QuotaExceededError');
+        t.expect(failLog.length === 1 && failLog[0].key === 'settings' && failLog[0].name === 'QuotaExceededError', 'onSaveFailure fired with key and QuotaExceededError: ' + JSON.stringify(failLog));
+
+        // 4. Subsequent successful write clears storageFailed() and notifies recovery
+        throwQuota = false;
+        t.equal(saveSettings({ v: 1, volume: 0.5 }), true, 'saveSettings returns true once storage is writable again');
+        t.equal(storageFailed(), false, 'storageFailed() clears on successful write');
+        t.expect(failLog.length === 2 && failLog[1].key === null, 'onSaveFailure notified recovery (key === null)');
+      } finally {
+        onSaveFailure(null);
+        delete globalThis.localStorage;
+        refreshNewer();
+      }
+    },
+  },
+  {
+    name: 'W6-S6-02 live browser: read-merge-write in applySettings()/earn()/recordGame() preserves Tab A progress, storage event refreshes Tab B + newerSave() (CD-WF0-01), and QuotaExceededError shows accessible non-blocking notice',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.evaluate(() => localStorage.clear());
+      await t.reload();
+      await t.waitIdle(30000);
+
+      // 1. Concurrent two-tab read-merge-write WITHOUT a prior storage event in Tab B:
+      // Simulate Tab A writing settings (volume 0.45, balls 5) and completed stats (2 games, 400k score, checkin+quarter goals, row_eight fact)
+      await t.page.evaluate(() => {
+        localStorage.setItem('hsg-pinball:settings', JSON.stringify({ v: 1, sound: true, music: true, ambience: true, volume: 0.45, balls: 5, difficulty: 'standard', tipsSeen: true }));
+        localStorage.setItem('hsg-pinball:stats', JSON.stringify({
+          v: 1, seed: 2, games: 2, matches: 0, score: 400000, skillShots: 0, baths: 8, rows: 1, boils: 0, jackpots: 0, wizards: 0, extraBalls: 0, started: 2,
+          mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0],
+          best: { easy: 0, standard: 250000, expert: 0 },
+          earned: { checkin: '2026-11-10', quarter: '2026-11-10' },
+          facts: ['rowCount'],
+        }));
+      });
+
+      // Tab B changes ONLY difficulty via applySettings -> MUST preserve Tab A's volume 0.45 and balls 5
+      await t.game('applySettings', { difficulty: 'expert' });
+      const mergedSettings = await t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-pinball:settings')));
+      t.equal([mergedSettings.volume, mergedSettings.balls, mergedSettings.difficulty], [0.45, 5, 'expert'], 'applySettings() read-merge-write preserves Tab A volume & balls while writing Tab B difficulty');
+
+      // Tab B plays a ranked game (3-ball Standard), earns a mid-game goal (skill) via earn(), then finishes (recordGame()) with 120k
+      await t.game('newGame', { balls: 3, difficulty: 'standard', seed: 5 });
+      await t.game('pause');
+      await t.game('setState', { player: { ball: 3, ballsPerGame: 3, score: 120000, skillShots: 1, extraBalls: 0 }, ball: { saveUntil: 0, inLane: false, launched: true } });
+      await t.game('step', 1);   // mixState -> checkGoals() -> earn(['skill'])
+      const afterEarn = await t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-pinball:stats')));
+      t.equal(afterEarn.games, 2, 'earn() read-merge-write preserves Tab A completed games count (2)');
+      t.equal(afterEarn.score, 400000, 'earn() read-merge-write preserves Tab A lifetime score');
+      t.expect(!!afterEarn.earned.checkin && !!afterEarn.earned.quarter && !!afterEarn.earned.skill, 'earn() keeps Tab A goals and adds Tab B skill goal: ' + JSON.stringify(afterEarn.earned));
+      t.expect(afterEarn.facts.includes('rowCount'), 'earn() preserves Tab A discovered facts');
+
+      // Drain Ball 3 to trigger recordGame()
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      for (let i = 0; i < 6 && (await t.state()).scene !== 'over'; i++) await t.game('step', 120);
+      t.equal((await t.state()).scene, 'over', 'Tab B game finished');
+      const afterRecord = await t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-pinball:stats')));
+      t.equal(afterRecord.games, 3, 'recordGame() adds Tab B game onto Tab A games (2 + 1 = 3)');
+      t.expect(afterRecord.score >= 520000, 'recordGame() adds Tab B score onto Tab A score: ' + afterRecord.score);
+      t.equal(afterRecord.best.standard, 250000, 'recordGame() preserves Tab A higher Standard best (250k > 120k)');
+      t.expect(!!afterRecord.earned.checkin && !!afterRecord.earned.quarter && !!afterRecord.earned.skill, 'recordGame() preserves all earned goals across both tabs');
+      t.expect(afterRecord.facts.includes('rowCount'), 'recordGame() preserves Tab A facts');
+
+      // 2. window 'storage' listener refreshes cached app.stats, app.settings, and newerSave() across tabs
+      await t.game('scene', 'title');
+      await t.page.evaluate(() => {
+        localStorage.setItem('hsg-pinball:stats', JSON.stringify({
+          v: 1, seed: 2, games: 5, matches: 0, score: 1500000, skillShots: 2, baths: 10, rows: 1, boils: 1, jackpots: 0, wizards: 0, extraBalls: 0, started: 5,
+          mbs: [0, 0, 0], modeWins: [0, 0, 0, 0, 0, 0], best: { easy: 0, standard: 600000, expert: 0 }, earned: { checkin: '2026-11-10' }, facts: [],
+        }));
+        window.dispatchEvent(new StorageEvent('storage', { key: 'hsg-pinball:stats' }));
+        localStorage.setItem('hsg-pinball:settings', JSON.stringify({ v: 1, sound: true, music: true, ambience: true, volume: 0.3, balls: 3, difficulty: 'easy', textScale: 1.15, tipsSeen: true }));
+        window.dispatchEvent(new StorageEvent('storage', { key: 'hsg-pinball:settings' }));
+      });
+      const synced = await t.page.evaluate(() => ({ prog: window.__game.progress(), st: window.__game.getState() }));
+      t.equal([synced.prog.stats.games, synced.prog.stats.score], [5, 1500000], 'storage event refreshes Tab B cached app.stats');
+      t.equal([synced.st.settings.volume, synced.st.settings.difficulty, synced.st.settings.textScale], [0.3, 'easy', 1.15], 'storage event refreshes Tab B cached app.settings');
+
+      // Mid-visit v2 save written by another tab -> storage event flips newerSave() to true, protects storage (CD-WF0-01), and shows #t-nosave
+      const v2Raw = await t.page.evaluate(() => {
+        const payload = JSON.stringify({ v: 2, games: 999, score: 9e7, future: true });
+        localStorage.setItem('hsg-pinball:stats', payload);
+        window.dispatchEvent(new StorageEvent('storage', { key: 'hsg-pinball:stats' }));
+        return { stats: localStorage.getItem('hsg-pinball:stats'), settings: localStorage.getItem('hsg-pinball:settings') };
+      });
+      t.equal((await t.state()).newerSave, true, 'storage event updates newerSave() to true mid-visit');
+      t.expect(await t.page.locator('#t-nosave').isVisible(), 'Title shows newer-version notice after cross-tab v2 write');
+      await t.game('applySettings', { volume: 0.9, difficulty: 'standard' });
+      const afterV2Write = await t.page.evaluate(() => ({ stats: localStorage.getItem('hsg-pinball:stats'), settings: localStorage.getItem('hsg-pinball:settings') }));
+      t.equal(afterV2Write, v2Raw, 'CD-WF0-01: subsequent writes in Tab B leave v2 and sibling localStorage keys byte-for-byte untouched');
+
+      // Clear v2 save and verify QuotaExceededError shows accessible non-blocking #save-notice
+      await t.page.evaluate(() => {
+        localStorage.clear();
+        window.dispatchEvent(new StorageEvent('storage', { key: null }));
+        window.__origSetItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (k, v) {
+          if (String(k).startsWith('hsg-pinball:')) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+          return window.__origSetItem.call(this, k, v);
+        };
+      });
+      await t.game('applySettings', { volume: 0.65, textScale: 1 });
+      const quotaSt = await t.game('saveStatus');
+      t.equal([quotaSt.storageFailed, quotaSt.noticeShown], [true, true], 'QuotaExceededError surfaces non-blocking #save-notice');
+      t.expect(/storage|save/i.test(quotaSt.noticeText), 'notice explains save failure in plain words: ' + quotaSt.noticeText);
+      t.expect(await t.page.locator('#save-notice').isVisible(), '#save-notice is visible');
+      const contrast = await t.contrastReport({ selector: '#save-notice' });
+      t.equal(contrast.fails.length, 0, '#save-notice passes WCAG contrast: ' + JSON.stringify(contrast.fails.slice(0, 3)));
+      await shot(t, 'w4-b21-save-notice');
+      await t.checkLayout();
+
+      // Dismiss notice cleanly, restore setItem, confirm recovery clears storageFailed
+      await t.page.click('#save-notice-close');
+      t.equal(await t.page.locator('#save-notice').isVisible(), false, '#save-notice dismisses cleanly on OK');
+      await t.page.evaluate(() => {
+        Storage.prototype.setItem = window.__origSetItem;
+        delete window.__origSetItem;
+      });
+      await t.game('applySettings', { volume: 0.8 });
+      t.equal((await t.game('saveStatus')).storageFailed, false, 'successful write clears storageFailed');
+      await t.page.evaluate(() => localStorage.clear());
     },
   },
 ];
