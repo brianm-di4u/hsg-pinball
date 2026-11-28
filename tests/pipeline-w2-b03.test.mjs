@@ -222,7 +222,9 @@ export const tests = [
       t.expect(c.wire.h > 0.55 && c.wire.h < 0.65 && c.wire.l < 0.45, 'the wire: ' + JSON.stringify(c.wire));
       for (const n of ['gold', 'amber']) t.expect(c[n].h > 0.03 && c[n].h < 0.15 && c[n].s > 0.4, n + ': ' + JSON.stringify(c[n]));
       const count = (lo, hi) => t.game('solidPoints', lo, hi);
-      t.expect(await count([363, 476, 24], [375, 488, 30]) > 20 && await count([409, 452, 24], [422, 465, 30]) > 20, 'a gold ball on each post at the ramp\'s mouth');
+      // the ramp's posts by name (W6-S3-02 moved the mouth; these boxes were written round the old posts at (368.8, 481.7) and (415.2, 458.3)), boxes as big as before
+      const rp = ['rampPostL', 'rampPostR'].map((n) => T.circles.find((q) => q.name === n));
+      t.expect((await Promise.all(rp.map((c) => count([c.x - 6, c.y - 6, 24], [c.x + 6.5, c.y + 6.5, 30])))).every((n) => n > 20), 'a gold ball on each post at the ramp\'s mouth, at ' + rp.map((c) => c.x.toFixed(1) + ',' + c.y.toFixed(1)).join(' and '));
       for (const n of ['lockPostL', 'lockPostR']) { const c = T.circles.find((q) => q.name === n); t.expect(await count([c.x - 5, c.y - 5, 16], [c.x + 5, c.y + 5, 24]) > 20, 'a post at the mouth of the lock, x ' + c.x); }   // W1-S2-03 moved them out to the flare (they were at x 218 and 267, y 700)
       for (const y of [480, 520, 560]) t.equal(await count([477, y - 3, 44], [479, y + 3, 60]), 0, 'no tie at ' + y);   // a tie's points are at its ends
       for (const y of [640, 720]) t.expect(await count([516.5, y - 2, 60], [519, y + 2, 70]) > 4, 'one at ' + y);

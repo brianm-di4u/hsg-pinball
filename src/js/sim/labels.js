@@ -22,7 +22,7 @@ export const FEATURE_LABELS = [
   ['SPA CITY', CX + 14, 528, 27, '#8e743b', 0, 900, false, 'serif'],
   ['CENTRAL AVENUE', 40, 800, 7.5, '#9fdcff', Math.PI / 2, 700, true],
   ['RESERVE ST', 424, 735, 7, '#8ff0dc', Math.PI / 2, 700, false],
-  ['MOUNTAIN TOWER', RAMP.E0[0] - RAMP.d[0] * 161.7, RAMP.E0[1] - RAMP.d[1] * 161.7, 8.5, '#ffd877', Math.atan2(RAMP.d[1], RAMP.d[0]), 800, true],   // on the ramp's line, 162 mm short of its mouth
+  ['MOUNTAIN TOWER', 308, 330, 8.5, '#ffd877', Math.atan2(RAMP.d[1], RAMP.d[0]), 800, true],   // along the ramp's line (W6-S3-02 moved the ramp: the name stands 11 mm left of where it was, clear of the moved tower inserts, of COASTER and of 5X)
   ['THE VAPORS', 200, 582, 7, '#ff9a7e', 0, 800, true],
   ['LOCK', CX, 610, 8, '#ff7e70', 0, 700, true],
   ['THE ARLINGTON', CX, 678, 6.5, '#ffb0a8', 0, 700, false],

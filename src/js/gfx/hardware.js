@@ -31,7 +31,8 @@ export function wireBrackets(T) {
   const bracket = (x, y, from, to, h) => rods.push({ a: [x, y, from], b: [x, y, from + 2.5], r: 2.4 }, { a: [x, y, from], b: [x, y, h], r: 1.4 }, { a: [x, y, h], b: [...to, h], r: 1.3 });   // a foot, the post, the arm
   for (const y of INNER_Y) bracket(LANE_WALL, y, BLADE, [485, y], z(498, y) + 0.5);
   for (const y of OUTER_Y) bracket(RAIL_X, y, RAIL, [511, y], z(498, y) + 0.5);
-  bracket(452, 458, BLADE, [452, 416], z(452, 415) + 0.5);
+  const lowY = T.spec.walls.find((w) => w.name === 'rampBlockLow').pts[0][1];   // on the ramp block's low wall, wherever the ramp's mouth puts it (W6-S3-02)
+  bracket(452, lowY, BLADE, [452, 416], z(452, 415) + 0.5);
   bracket(RAIL_X, 412, RAIL, [500, 412], z(500, 412) + 0.5);
   rods.push({ a: [LANE_WALL, 412.5, BLADE], b: [LANE_WALL, 412.5, 31], r: 1.4 }, { a: [465, 422.1, 31], b: [493, 402.9, 31], r: 1.3 });   // a T under the crossing
   return rods;

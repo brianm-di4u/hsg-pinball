@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
-import { spec, CX } from '../src/js/sim/table-spa-city.js';
+import { spec, CX, RAMP } from '../src/js/sim/table-spa-city.js';
+// W6-S3-02 (wave 5) widened the mouth from 26/19 mm half widths to RAMP.hw/RAMP.hw1 (29/21); the taper is checked against the table's own numbers
+const HW0 = RAMP.hw, HW1 = RAMP.hw1;
 import { BALL_R, LAYER } from '../src/js/sim/physics.js';
 import { APRON, apronParts, drainDropZ, rampMouth, rampFloorHW, rampFloorStrip } from '../src/js/gfx/hardware.js';
 
@@ -72,12 +74,12 @@ export const tests = [
     node: true,
     async run(t) {
       const mo = rampMouth(T);
-      t.expect(Math.abs(mo.width / 2 - 26) < 0.05 && Math.abs(mo.endWidth / 2 - 19) < 0.05 && Math.abs(mo.taperLen - 70) < 0.05,
-        `rampMouth reads 26->19 mm over 70 mm: ${JSON.stringify({ hw0: mo.width / 2, hw1: mo.endWidth / 2, len: mo.taperLen })}`);
-      t.expect(Math.abs(rampFloorHW(0, mo) - 26) < 0.05, 's=0 -> hw=26 mm');
-      t.expect(Math.abs(rampFloorHW(35, mo) - 22.5) < 0.05, 's=35 -> hw=22.5 mm (linear midpoint)');
-      t.expect(Math.abs(rampFloorHW(70, mo) - 19) < 0.05, 's=70 -> hw=19 mm');
-      t.expect(Math.abs(rampFloorHW(150, mo) - 19) < 0.05, 's=150 -> hw=19 mm');
+      t.expect(Math.abs(mo.width / 2 - HW0) < 0.05 && Math.abs(mo.endWidth / 2 - HW1) < 0.05 && Math.abs(mo.taperLen - 70) < 0.05,
+        `rampMouth reads ${HW0}->${HW1} mm over 70 mm: ${JSON.stringify({ hw0: mo.width / 2, hw1: mo.endWidth / 2, len: mo.taperLen })}`);
+      t.expect(Math.abs(rampFloorHW(0, mo) - HW0) < 0.05, 's=0 -> hw=' + HW0 + ' mm');
+      t.expect(Math.abs(rampFloorHW(35, mo) - (HW0 + HW1) / 2) < 0.05, 's=35 -> hw=' + (HW0 + HW1) / 2 + ' mm (linear midpoint)');
+      t.expect(Math.abs(rampFloorHW(70, mo) - HW1) < 0.05, 's=70 -> hw=' + HW1 + ' mm');
+      t.expect(Math.abs(rampFloorHW(150, mo) - HW1) < 0.05, 's=150 -> hw=' + HW1 + ' mm');
 
       const strip = rampFloorStrip(T);
       t.expect(strip.length >= 40, `densified ramp floor has ${strip.length} quads`);
@@ -127,10 +129,10 @@ export const tests = [
       // 2. Live 3D Mountain Tower ramp floor taper: 26 mm -> 19 mm smoothly with zero abrupt jump
       const rf = hw.rampFloor;
       t.expect(!!rf && rf.quads >= 40, 'hardwareInfo() reports live rampFloor mesh geometry: ' + JSON.stringify(rf));
-      t.expect(Math.abs(rf.hwStart - 26) < 0.1, `ramp floor starts at hw=${rf.hwStart} mm (want 26)`);
-      t.expect(rf.hwMid > 21.5 && rf.hwMid < 24.0, `ramp floor smoothly narrows at midpoint (hw=${rf.hwMid} mm)`);
-      t.expect(Math.abs(rf.hwEnd - 19) < 0.25, `ramp floor reaches hw=${rf.hwEnd} mm by 70 mm (want 19)`);
-      t.expect(Math.abs(rf.hwClimb - 19) < 0.1, `ramp climb holds hw=${rf.hwClimb} mm (want 19, was 20)`);
+      t.expect(Math.abs(rf.hwStart - HW0) < 0.1, `ramp floor starts at hw=${rf.hwStart} mm (want ${HW0})`);
+      t.expect(rf.hwMid > HW1 + 2.5 && rf.hwMid < HW0 - 2, `ramp floor smoothly narrows at midpoint (hw=${rf.hwMid} mm)`);
+      t.expect(Math.abs(rf.hwEnd - HW1) < 0.25, `ramp floor reaches hw=${rf.hwEnd} mm by 70 mm (want ${HW1})`);
+      t.expect(Math.abs(rf.hwClimb - HW1) < 0.1, `ramp climb holds hw=${rf.hwClimb} mm (want ${HW1}, was 20)`);
       t.expect(rf.maxStep < 0.01, `zero abrupt width step in live 3D ramp floor (maxStep=${rf.maxStep} mm, was 6.00 mm)`);
 
       // 3. Draining ball drops below the 4 mm apron lip before despawning at drainY=30, while shooter-lane & playfield balls stay at z=13.5
