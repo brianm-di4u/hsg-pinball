@@ -571,7 +571,7 @@ function routeCues() {
       case 'nudge': if (!demo && !reducedMotion()) effects.push({ k: 'shake', dir: NUDGE_DIR[c.dir] || c.dir || 'nudgeU', t: now() }); break;   // W4-S2-02: only live nudges shake the camera (never tilted or bonus)
       case 'search': effects.push({ ...c, t: now() }); if (!demo) haptic('kick'); break;   // W4-S2-02 / W4-S4-03: ball search solenoid twitch + haptic (ballSearch audio emitted from rules.js)
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowLeft = (c.ms || 500) / 1000; if (!demo) slowmoDip(c.ms || 500); } break;
-      case 'mode': if (!demo) { if (G.mb) startMusic(mbScene(G.mb.kind), G.mb.kind === 'valley' ? null : G.mb.kind); else if (c.on) startMusic('mode', c.id, { fade: 0.7, quantize: 'half' }); else startMusic('main', null); mixState(); } break;
+      case 'mode': if (!demo) { if (c.on && c.id === 'derby') sfx('derbyBugle'); if (G.mb) startMusic(mbScene(G.mb.kind), G.mb.kind === 'valley' ? null : G.mb.kind); else if (c.on) startMusic('mode', c.id, { fade: 0.7, quantize: 'half' }); else startMusic('main', null); mixState(); } break;
       case 'mb': if (!demo) { if (c.on) startMusic(mbScene(c.kind), c.kind === 'valley' ? null : c.kind, { now: true, fade: 0.6 }); else startMusic(G.mode ? 'mode' : 'main', G.mode ? G.mode.id : null); mixState(); } break;
       case 'serve': if (!demo) { announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.', 'prio'); if (!c.resumed) { if (G.player.ball === 1 && !G.player.score) clearResume(); else saveResume(G.player, G.f, G.settings.practice, G.difficulty, G.daily, G.rng.state(), G.ball.skillLane); } } break;
       case 'bonus': if (!demo) announce('Ball ' + G.player.ball + ' over. Bonus ' + fmt(c.total) + '. Score ' + fmt(G.player.score), 'prio'); break;
@@ -598,7 +598,13 @@ function mixState() {
   musicIntensity(x);
   checkGoals();
   ambienceParam('steam', f.boilUntil > G.t ? 1 : (f.springTemp - 100) / 43);
-  ambienceParam('crowd', m && m.id === 'derby' ? m.progress / 100 : 0);
+  let crowd = 0;
+  if (m && m.id === 'derby' && m.data && Array.isArray(m.data.horses)) {
+    const lead = Math.max(...m.data.horses) / 100;
+    const surging = Array.isArray(m.data.surge) && m.data.surge.some((st, i) => (G.t >= st && G.t < st + DERBY.surgeSecs) || (m.data.surge2 && G.t >= m.data.surge2[i] && G.t < m.data.surge2[i] + DERBY.surgeSecs));
+    crowd = Math.min(1, lead + (surging ? 0.2 : 0));
+  }
+  ambienceParam('crowd', crowd);
   ambienceParam('raid2', m && m.id === 'raid' && m.phase === 2 ? 1 : 0);
 }
 
@@ -702,6 +708,7 @@ function gameOverFlow(c) {
   if (dmd.cur && dmd.cur.text !== 'GAME OVER') dmd.cur = null;
   startMusic('results'); musicIntensity(0);
   const res = recordGame(c);
+  if (c.won || (res && res.newBest)) sfx('celebrateTag');
   const delay = window.__game.overDelay ?? (TEST ? 50 : 2600);
   const open = () => {
     if (!overShow) return;

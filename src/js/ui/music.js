@@ -169,16 +169,6 @@ export const AMBIENCE_FOR = {
 };
 
 // Spots written as functions: (ctx, dest, start time, random, level).
-// A bugle-like call: three rising notes through a low-passed saw.
-function bugle(ctx, dst, t, rnd, v) {
-  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1500; lp.connect(dst);
-  [[392, 0, 0.22], [523, 0.24, 0.22], [659, 0.48, 0.5]].forEach(([f, at, d]) => {
-    const o = ctx.createOscillator(), e = ctx.createGain();
-    o.type = 'sawtooth'; o.frequency.value = f; e.gain.setValueAtTime(0.0001, t + at);
-    e.gain.linearRampToValueAtTime(v * 0.5, t + at + 0.03); e.gain.setValueAtTime(v * 0.5, t + at + d - 0.04); e.gain.exponentialRampToValueAtTime(0.0001, t + at + d + 0.1);
-    o.connect(e); e.connect(lp); o.start(t + at); o.stop(t + at + d + 0.15);
-  });
-}
 // Coins on a counter: a few short bright clinks at random gaps.
 function coins(ctx, dst, t, rnd, v) {
   const n = 5 + ((rnd() * 5) | 0);
@@ -233,10 +223,10 @@ export const SCENES = {
       { make: 'bell', every: [11, 20], gain: 0.014, pan: [-0.5, 0.5] },
     ],
   },
-  // Derby Day: a crowd that grows with the race, and a call to the post.
+  // Derby Day: a crowd that grows with the lead horse and rival surges (opening post-call bugle fires once on Derby start; W4-S4-09).
   derby: {
     beds: [...WATER, { type: 'bandpass', freq: 720, q: 0.5, gain: 0.03, lfo: { rate: 0.13, depth: 0.5 }, param: 'crowd', range: [0.3, 1.5] }, { type: 'bandpass', freq: 1700, q: 0.7, gain: 0.011, lfo: { rate: 0.21, depth: 0.6 }, pan: -0.3, param: 'crowd', range: [0.2, 1.6] }],
-    spots: [...DRIPS, { make: 'swell', every: [6, 14], gain: 0.04 }, { make: bugle, every: [16, 30], gain: 0.03, pan: [0.3, 0.6] }],
+    spots: [...DRIPS, { make: 'swell', every: [6, 14], gain: 0.04 }],
   },
   // Raid! 1967: the water thinned out, a low tense hum, subtle noir club murmur, and coins on a counter (accentuated in Phase 2; CD-WF4-06).
   raid: {

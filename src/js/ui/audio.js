@@ -282,7 +282,7 @@ const LIT = [[523, 659, 784], [784, 988, 1319, 1568], [392, 523, 659, 784, 1047]
 const DUCK = {
   jpLit: [5, 450], knocker: [6, 450], valleyReady: [6, 500], achieve: [5, 550], lock: [6, 550],
   skill: [6, 600], start: [6, 650], hurry: [6, 700], modeStart: [6, 750], jackpot: [7, 850],
-  modeWon: [6, 950], boil: [7, 1100], multiball: [7, 1100], gameOver: [7, 1100], extraBall: [7, 1150],
+  modeWon: [6, 950], celebrateTag: [6, 900], boil: [7, 1100], multiball: [7, 1100], gameOver: [7, 1100], extraBall: [7, 1150],
   tilt: [8, 1200], complete: [7, 1300], superJackpot: [8, 1400], wizard: [8, 1600],
 };
 // The attract demo plays the table with the sound of the table (S1-20): the contact cues at DEMO_GAIN of their level, through the same
@@ -427,6 +427,20 @@ function synth(name, v, t, o) {
     case 'tilt': thunk(t, 68 * J(12), 0.28 * G(0.4)); tone(130 * J(12), t, 1.2, 'sawtooth', 0.21 * G(0.4), -75, sfxBus, 0, { a: 0.004, d: 0.14, s: 0.65, r: 0.4, lp: 1800 }); tone(65 * J(12), t, 1.1, 'triangle', 0.15 * G(0.4), -28); break;
     case 'start': [262, 330, 392, 523, 392, 523].forEach((f, k) => tone(f * J(12), t + k * 0.09, 0.2, 'triangle', 0.13 * G(0.4), 0, sfxBus, 1)); break;
     case 'gameOver': [392, 349, 330, 262].forEach((f, k) => tone(f * J(12), t + k * 0.22, 0.4, 'triangle', 0.12 * G(0.4), 0, sfxBus, 1)); break;
+    // W4-S4-09: Oaklawn post-call bugle triggered once on Derby Day start (replaces random 16-30 s ambient spot)
+    case 'derbyBugle':
+      [[440, 0, 0.12], [587, 0.13, 0.12], [740, 0.26, 0.14], [880, 0.41, 0.18], [740, 0.60, 0.11], [880, 0.72, 0.36]].forEach(([f, at, d]) => {
+        pair(f * J(10), t + at, d, 'sawtooth', 0.115 * G(0.6), { a: 0.012, d: 0.04, s: 0.78, r: Math.min(0.12, d * 0.35), lp: 2400 });
+        tone((f / 2) * J(10), t + at, d, 'triangle', 0.075 * G(0.6), 0, sfxBus, 1, { a: 0.01 });
+      });
+      break;
+    // W4-S4-09: brief celebratory brass/bell tag in F major over results ballad on Match win or New Personal Best
+    case 'celebrateTag':
+      [[523, 0.35, 0.14], [698, 0.50, 0.14], [880, 0.65, 0.18], [1047, 0.84, 0.55]].forEach(([f, at, d], k) => {
+        pair(f * J(10), t + at, d, 'sawtooth', (k === 3 ? 0.088 : 0.068) * G(0.6), { a: 0.014, d: 0.05, s: 0.74, r: k === 3 ? 0.22 : 0.06, lp: 2600 });
+        if (k >= 2) bell(t + at, f * (k === 3 ? 1 : 2) * J(10), k === 3 ? 0.85 : 0.45, (k === 3 ? 0.14 : 0.08) * G(0.6));
+      });
+      break;
     // a goal reached: a bright three-note rise with a bell body underneath, a little different each time (W4-S4-01: routine/secondary ~0.26)
     case 'achieve': [784, 988, 1319].forEach((f, k) => { tone(f * J(10), t + k * 0.1, 0.34, 'triangle', LV.cue * 0.46, 0, sfxBus, 1); tone(f * 2 * J(10), t + k * 0.1, 0.2, 'sine', LV.cue * 0.17, 0, sfxBus, 1); }); tone(392 * J(10), t, 0.5, 'sine', LV.cue * 0.29); break;
     // W4-S4-03: dedicated non-vocal gameplay cues (CD-WF0-08: zero speech)
