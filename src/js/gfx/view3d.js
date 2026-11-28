@@ -7,7 +7,7 @@ import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE, DISPLAY_FONT, 
 import { allLabels, labelScale } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
-import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, densify, wireTies, entryPosts, ENTRY, rampMouth, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
+import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
 import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull } from './view2d.js';
@@ -588,14 +588,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const flap = new THREE.Mesh(new THREE.BoxGeometry(mo.width - 2, 1.2, 22), M.steelFlap); flap.position.copy(P(x0 - Math.cos(ang) * 6, y0 - Math.sin(ang) * 6, 0.8)); flap.rotation.y = ang + Math.PI / 2; flap.receiveShadow = true; scene.add(flap);
       const s = (LIP.from + LIP.to) / 2, lip = new THREE.BoxGeometry(mo.lipWidth, LIP.t, LIP.to - LIP.from); lip.rotateX(-mo.slope); lip.rotateY(ang + Math.PI / 2);
       const m = P(x0 + Math.cos(ang) * s, y0 + Math.sin(ang) * s, s * Math.tan(mo.slope) + LIP.lift); lip.translate(m.x, m.y, m.z); geo.amber.push(lip); }
-    // floor: offset the centre line by ±half width, densified
-    const pts = densify(ramp.pts, 10);
+    // floor: offset the centre line by ±half width, linearly tapered from 26 mm to 19 mm across the first 70 mm (W2-S3-05)
     const pos = [];
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [x0, y0, z0] = pts[i], [x1, y1, z1] = pts[i + 1];
-      const L = Math.hypot(x1 - x0, y1 - y0) || 1, nx = -(y1 - y0) / L, ny = (x1 - x0) / L;
-      const hw = i < pts.length * 0.12 ? mo.width / 2 : 20;
-      const q = [P(x0 + nx * hw, y0 + ny * hw, z0 + 1), P(x0 - nx * hw, y0 - ny * hw, z0 + 1), P(x1 + nx * hw, y1 + ny * hw, z1 + 1), P(x1 - nx * hw, y1 - ny * hw, z1 + 1)];
+    for (const seg of rampFloorStrip(T)) {
+      const q = [P(seg.L0[0], seg.L0[1], seg.z0 + 1), P(seg.R0[0], seg.R0[1], seg.z0 + 1), P(seg.L1[0], seg.L1[1], seg.z1 + 1), P(seg.R1[0], seg.R1[1], seg.z1 + 1)];
       pos.push(...q[0].toArray(), ...q[1].toArray(), ...q[2].toArray(), ...q[1].toArray(), ...q[3].toArray(), ...q[2].toArray());
     }
     const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); fg.computeVertexNormals();
@@ -750,6 +746,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     g.restore();
     g.strokeStyle = '#d4af37'; g.lineWidth = 3;
     g.beginPath(); g.moveTo(nx0, 0); g.lineTo(nx1, 0); g.lineTo(nx1 - 30, 90); g.lineTo(nx0 + 30, 90); g.closePath(); g.stroke();
+    // W2-S3-05: gilded inner lip edging on the split wing faces (x=196, x=290) and front sill edge (y=23) framing the recessed trough
+    g.lineWidth = 2.6;
+    g.beginPath(); g.moveTo(nx0 - 1.5, 6); g.lineTo(nx0 - 1.5, 91.5); g.lineTo(nx1 + 1.5, 91.5); g.lineTo(nx1 + 1.5, 6); g.stroke();
     // W3-S3-03: gilded scallop-and-sculpin Deco arch border (research/town-content.md §13, visual-style-guide.md Motif #3)
     // Drawn strictly in the top/bottom border bands (y 17..26 and y 118..127) and central trough arch (y 93..126), clear of cards (y 30..114)
     const scallop = (cx, cy, r, dir) => {
@@ -874,9 +873,33 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
   })();
   M.apron.map = apronTex; M.apron.color.set('#ffffff'); M.apron.metalness = 0.35; M.apron.roughness = 0.42;
-  const apron = new THREE.Mesh(new THREE.BoxGeometry(462, 4, 64), M.apron);
-  apron.position.copy(P(244.5, 31, 2)); apron.receiveShadow = true; scene.add(apron);
   const merge = THREE.mergeGeometries;
+  // W2-S3-05: split enamelled apron wings + front Deco sill framing a recessed dark drain trough (x=196..290), merged into one M.apron draw call (W3-S4-03)
+  const apronPartsGeo = (() => {
+    const A = APRON, G = A.trough, AW = A.x1 - A.x0, AD = A.y1 - A.y0;
+    const uT0 = ((G.x0 - A.x0) * (1024 / AW) + 32) / 1024, uT1 = ((G.x1 - A.x0) * (1024 / AW) - 32) / 1024;
+    const vT0 = 1 - 88 / 144, vT1 = 1 - 2 / 144;
+    return apronParts().map((part) => {
+      const g = new THREE.BoxGeometry(part.x1 - part.x0, part.z1 - part.z0, part.y1 - part.y0);
+      const m = P((part.x0 + part.x1) / 2, (part.y0 + part.y1) / 2, (part.z0 + part.z1) / 2);
+      g.translate(m.x, m.y, m.z);
+      const pos = g.attributes.position, nrm = g.attributes.normal, uv = g.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        const tx = pos.getX(i) + ox, ty = oz - pos.getZ(i);
+        if (nrm.getY(i) > 0.5) {
+          if (part.kind === 'trough') {
+            const ux = (tx - G.x0) / (G.x1 - G.x0), uy = (ty - G.y0) / (G.y1 - G.y0);
+            uv.setXY(i, uT0 + (uT1 - uT0) * ux, vT0 + (vT1 - vT0) * uy);
+          } else uv.setXY(i, (tx - A.x0) / AW, (ty - A.y0) / AD);
+        } else uv.setXY(i, 0.5, 0.72);
+      }
+      uv.needsUpdate = true;
+      return g.index ? g.toNonIndexed() : g;
+    });
+  })();
+  const apron = new THREE.Mesh(merge(apronPartsGeo), M.apron);
+  apronPartsGeo.forEach((g) => g.dispose());
+  apron.name = 'apron'; apron.receiveShadow = true; scene.add(apron);
   const addMerged = (list, mat, cast = true) => { if (!list.length) return null; const m = new THREE.Mesh(merge(list.map((g) => g.index ? g.toNonIndexed() : g)), mat); m.castShadow = cast; m.receiveShadow = true; scene.add(m); return m; };
   addMerged(geo.wood, M.wood); addMerged(geo.chrome, M.chrome); addMerged(geo.steel, M.steel); addMerged(geo.rubber, M.rubber);
   addMerged(geo.gate, M.gate); addMerged(geo.rampEdge, M.rampEdge, false); addMerged(geo.brass, M.lacquerTop); addMerged(geo.railCap, M.railCap); addMerged(geo.wire, M.wireChrome); addMerged(geo.rollWire, M.rollWire); addMerged(geo.gold, M.gold); addMerged(geo.amber, M.amberLip, false); addMerged(geo.blade, M.blade); addMerged(geo.flange, M.flange); addMerged(geo.bladeTop, M.bladeTop); addMerged(geo.blackRubber, M.blackRubber);
@@ -1684,7 +1707,32 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const td = ctx.getImageData(440, 20, 136, 62).data;
         let drainScuffPx = 0;
         for (let i = 0; i < td.length; i += 4) if (td[i + 2] > 24 && td[i] > 16) drainScuffPx++;
-        return { cards: apronCards.map((c) => ({ side: c.side, lines: [...c.lines] })), leftCream: ctx.getImageData(190, 40, 1, 1).data[0] > 200, rightCream: ctx.getImageData(834, 40, 1, 1).data[0] > 200, rightScrollwork: apronScrollwork, rightGoldPx: gold, scallopSculpin: apronMotif, borderGoldPx, drainScuffPx };
+        const surfaceZ = (px, py) => {
+          const ap = apron.geometry.attributes.position; let best = null;
+          for (let i = 0; i < ap.count; i += 3) {
+            const xs = [ap.getX(i) + ox, ap.getX(i + 1) + ox, ap.getX(i + 2) + ox];
+            const ys = [oz - ap.getZ(i), oz - ap.getZ(i + 1), oz - ap.getZ(i + 2)];
+            if (px >= Math.min(...xs) - 1e-3 && px <= Math.max(...xs) + 1e-3 && py >= Math.min(...ys) - 1e-3 && py <= Math.max(...ys) + 1e-3) {
+              const mz = Math.max(ap.getY(i), ap.getY(i + 1), ap.getY(i + 2));
+              if (best === null || mz > best) best = mz;
+            }
+          }
+          return best === null ? null : +best.toFixed(2);
+        };
+        return { cards: apronCards.map((c) => ({ side: c.side, lines: [...c.lines] })), leftCream: ctx.getImageData(190, 40, 1, 1).data[0] > 200, rightCream: ctx.getImageData(834, 40, 1, 1).data[0] > 200, rightScrollwork: apronScrollwork, rightGoldPx: gold, scallopSculpin: apronMotif, borderGoldPx, drainScuffPx, draws: Array.isArray(apron.material) ? apron.material.length : 1, wingLZ: surfaceZ(100, 31), wingRZ: surfaceZ(380, 31), sillZ: surfaceZ(243, 12), troughMidZ: surfaceZ(243, 45) };
+      })(),
+      rampFloor: (() => {
+        if (!rampMesh || !rampMesh.geometry.attributes.position) return null;
+        const rp = rampMesh.geometry.attributes.position, quads = Math.floor(rp.count / 6), hws = [];
+        let maxStep = 0;
+        for (let q = 0; q < quads; q++) {
+          const b = q * 6;
+          const hw0 = Math.hypot(rp.getX(b) - rp.getX(b + 1), rp.getZ(b) - rp.getZ(b + 1)) / 2;
+          const hw1 = Math.hypot(rp.getX(b + 2) - rp.getX(b + 4), rp.getZ(b + 2) - rp.getZ(b + 4)) / 2;
+          if (q > 0) maxStep = Math.max(maxStep, Math.abs(hw0 - hws[q - 1][1]));
+          hws.push([+hw0.toFixed(2), +hw1.toFixed(2)]);
+        }
+        return { quads, hwStart: hws[0][0], hwMid: hws[Math.min(3, quads - 1)][0], hwEnd: hws[Math.min(6, quads - 1)][1], hwClimb: hws[Math.min(10, quads - 1)][0], maxStep: +maxStep.toFixed(3) };
       })(),
       flash: { lights: flashers.filter((l) => l.intensity > 0).map((l) => [+(l.position.x + ox).toFixed(1), +(oz - l.position.z).toFixed(1), Math.round(l.intensity)]), glow: glowSprite.visible ? [+(glowSprite.position.x + ox).toFixed(1), +(oz - glowSprite.position.z).toFixed(1), +glowSprite.material.opacity.toFixed(2)] : null } }; },
     /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, the lowest point of it, and its flare on the floor (mm up, opacity). */
@@ -1823,6 +1871,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
           rz += SAUCER_ANIM.popZ * Math.sin(((t - B.popAt) / SAUCER_ANIM.popDur) * Math.PI);
         }
         if (!o.reduced && !b.held && B.landAt >= 0) rz = BALL_R + Math.max(b.z, ballLandZ(t - B.landAt, B.landH));   // b.z: a frame blended across the drop
+        const drainDrop = !b.held && b.layer === LAYER.FIELD ? drainDropZ(rx, ry, T.drainY) : 0;   // W2-S3-05: drop visibly below the 4 mm apron lip into the recessed drain trough
+        rz -= drainDrop;
         B.lastX = b.x; B.lastY = b.y;
         const p = P(rx, ry, rz, tmpA);
         if (sameBall && !b.held) {
@@ -1834,7 +1884,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const BS = BALL_SHADOW, onRamp = b.layer === LAYER.RAMP, onWire = b.layer === LAYER.WIRE; B.z = b.z;
         const dropH = onWire ? b.z : 0;
         B.sh.position.set(p.x + BS.offset[0] + dropH * 0.3, (onRamp ? b.z : 0) + 0.6, p.z + BS.offset[1] + dropH * 0.2);
-        B.sh.material.opacity = onWire ? BS.wire.at * Math.max(BS.wire.least, 1 - b.z / BS.wire.fade) : onRamp ? BS.ramp : BS.field;
+        B.sh.material.opacity = onWire ? BS.wire.at * Math.max(BS.wire.least, 1 - b.z / BS.wire.fade) : onRamp ? BS.ramp : BS.field * Math.max(0, 1 - drainDrop / 6);
         // Ring-buffer world-position history: clear on spawn/new ball id, saucer capture, or teleport (> 120 mm)
         if (b.held) {
           B.trailLen = 0; B.trailHead = 0;
@@ -1855,7 +1905,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         }
         // the highlight: threat-tinted rim glow, 6-sample ring-buffered trail (none under reduced motion) and darker floor
         const hy = p.y - BALL_R + 0.9;
-        B.rim.visible = !!o.highlight; B.rim.position.set(p.x, hy, p.z);
+        B.rim.visible = !!o.highlight && drainDrop < 0.5; B.rim.position.set(p.x, hy, p.z);
         if (B.rim.visible) {
           if (activeBalls >= 2 && !b.held) {
             const isThreat = b.id === threatId;

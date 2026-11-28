@@ -151,8 +151,55 @@ export function entryPosts(T) {
 export const LIP = { from: 4, to: 21, t: 1.3, lift: 1.1 };
 export function rampMouth(T) {
   const wall = (n) => T.spec.walls.find((w) => w.name === n).pts, ramp = pathOf(T, LAYER.RAMP).pts, span = (p, q) => Math.hypot(q[0] - p[0], q[1] - p[1]), mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-  const [L0, L1] = wall('rampBlockL'), [R0, R1] = wall('rampMouthR'), a = mid(L0, R0), b = mid(L1, R1), len = span(a, b), width = span(L0, R0);
-  return { at: a, dir: [(b[0] - a[0]) / len, (b[1] - a[1]) / len], width, slope: Math.atan2(ramp[1][2] - ramp[0][2], span(ramp[0], ramp[1])), lipWidth: width + ((span(L1, R1) - width) * LIP.to) / len - 8 };
+  const [L0, L1] = wall('rampBlockL'), [R0, R1] = wall('rampMouthR'), a = mid(L0, R0), b = mid(L1, R1), len = span(a, b), width = span(L0, R0), endWidth = span(L1, R1);
+  return { at: a, dir: [(b[0] - a[0]) / len, (b[1] - a[1]) / len], width, endWidth, taperLen: len, slope: Math.atan2(ramp[1][2] - ramp[0][2], span(ramp[0], ramp[1])), lipWidth: width + ((endWidth - width) * LIP.to) / len - 8 };
+}
+// W2-S3-05: the ramp floor's half width at s mm up its centre line: linear from the mouth's (26 mm) to its narrow end's (19 mm) over the
+// mouth's length (70 mm), then held, so its edges follow rampBlockL / rampMouthR instead of stepping 26 -> 20 mm.
+export function rampFloorHW(s, mo) {
+  const u = Math.max(0, Math.min(1, s / mo.taperLen));
+  return (mo.width + (mo.endWidth - mo.width) * u) / 2;
+}
+/** Densified ramp floor quads [{ s0, s1, hw0, hw1, L0, R0, L1, R1, z0, z1 }] in table mm, linearly tapered over the entry mouth. */
+export function rampFloorStrip(T) {
+  const ramp = pathOf(T, LAYER.RAMP);
+  if (!ramp) return [];
+  const mo = rampMouth(T), pts = densify(ramp.pts, 10), out = [];
+  let s = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, y0, z0] = pts[i], [x1, y1, z1] = pts[i + 1];
+    const L = Math.hypot(x1 - x0, y1 - y0) || 1, nx = -(y1 - y0) / L, ny = (x1 - x0) / L;
+    const s0 = s, s1 = s + L, hw0 = rampFloorHW(s0, mo), hw1 = rampFloorHW(s1, mo);
+    out.push({
+      s0, s1, hw0, hw1, z0, z1,
+      L0: [x0 + nx * hw0, y0 + ny * hw0], R0: [x0 - nx * hw0, y0 - ny * hw0],
+      L1: [x1 + nx * hw1, y1 + ny * hw1], R1: [x1 - nx * hw1, y1 - ny * hw1],
+    });
+    s = s1;
+  }
+  return out;
+}
+// W2-S3-05: split enamelled apron wings framing a recessed dark drain trough (x 196..290) so draining balls drop below the 4 mm lip before drainY=30.
+export const APRON = {
+  x0: 13.5, x1: 475.5, y0: -1, y1: 63, h: 4,
+  trough: { x0: 196, x1: 290, y0: 23, y1: 63, floorZ: 0.35, drop: 23.5, exp: 1.6 },
+};
+/** The four boxes of the split apron mesh (table mm): left wing, right wing, front Deco sill, and recessed dark drain trough floor. */
+export function apronParts() {
+  const A = APRON, G = A.trough;
+  return [
+    { kind: 'wingL', x0: A.x0, x1: G.x0, y0: A.y0, y1: A.y1, z0: 0, z1: A.h },
+    { kind: 'wingR', x0: G.x1, x1: A.x1, y0: A.y0, y1: A.y1, z0: 0, z1: A.h },
+    { kind: 'sill', x0: G.x0, x1: G.x1, y0: A.y0, y1: G.y0, z0: 0, z1: A.h },
+    { kind: 'trough', x0: G.x0, x1: G.x1, y0: G.y0, y1: G.y1, z0: 0, z1: G.floorZ },
+  ];
+}
+/** Visual Z drop (mm) for a field ball entering the drain trough/apron (x within APRON, y < APRON.y1), dropping below the 4 mm lip by drainY. */
+export function drainDropZ(x, y, drainY = 30) {
+  const A = APRON, G = A.trough;
+  if (x < A.x0 || x > A.x1 || y >= A.y1) return 0;
+  const u = Math.max(0, Math.min(1, (A.y1 - y) / Math.max(1, A.y1 - drainY)));
+  return G.drop * Math.pow(u, G.exp);
 }
 // How bright the lock's two lamps are: standing by, and while a lock is lit. Steady: they do not blink with the arrow.
 export const LOCK_LAMP = { standby: 0.62, lit: 1.2, halo: 0.5, size: 44 };

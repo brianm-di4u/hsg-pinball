@@ -318,7 +318,8 @@ export const gpuTests = [
       t.expect(lit.rest.every((l) => l.length === 1 && l[0] === lit.rest[0][0]), 'one lit part each, alike at rest: ' + JSON.stringify(lit.rest));
       t.expect(lit.hit[1][0] > 3 && lit.hit[0][0] === lit.rest[0][0] && lit.hit[2][0] === lit.rest[2][0], 'only the one that is hit flares: ' + JSON.stringify(lit.hit));
       t.equal((await t.game('hardwareInfo')).flippers.map((f) => f.decal), ['L', 'R'], 'each flipper its own lettering');
-      t.expect(/new THREE\.BoxGeometry\(462, 4, 64\), M\.apron\)/.test(read('src', 'js', 'gfx', 'view3d.js')), 'the apron is one draw, not six');
+      const v3 = read('src', 'js', 'gfx', 'view3d.js');
+      t.expect((v3.match(/, M\.apron\)/g) || []).length === 1 && /const apron = new THREE\.Mesh\(merge\(\w+\), M\.apron\)/.test(v3) && !/\[M\.apron/.test(v3), 'the apron is one draw, not six (W2-S3-05: its wings, sill and drain trough are one merged mesh, the only one in M.apron)');
     },
   },
   {
