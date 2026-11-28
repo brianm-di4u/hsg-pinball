@@ -99,6 +99,7 @@ export function unlock() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     const c = (audio.ctx = new AC()); cx = c;
+    audio.last = {};   // Ruling 62(b): a new AudioContext starts its own clock origin; never let prior-context timestamps suppress cues
     c.onstatechange = () => {
       if (c.state === 'running') flushPendingMusic();
       else if (c.state !== 'closed' && !audio.hold) armGesture();   // the system took the sound away: the next tap or key brings it back
@@ -325,7 +326,7 @@ export function sfx(name, v = 1, pan = 0, o = {}) {
   if (!audio.ctx || !audio.on || audio.hold || audio.muted) return;
   if (audio.ctx.state && audio.ctx.state !== 'running') return;   // W4-P-N04: never start nodes while context is suspended
   const t = audio.ctx.currentTime;
-  if (LIMIT[name] && audio.last[name] !== undefined && t - audio.last[name] < LIMIT[name]) return;   // the first cue of a name is never limited, whatever the clock says
+  if (LIMIT[name] && audio.last[name] !== undefined && t >= audio.last[name] && t - audio.last[name] < LIMIT[name]) return;   // the first cue of a name is never limited, whatever the clock says; a new context with an earlier clock never suppresses cues (Ruling 62b)
   audio.last[name] = t;
   v = Math.max(0.15, Math.min(1, v));
   const dk = DUCK[name];
