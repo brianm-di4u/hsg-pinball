@@ -1271,6 +1271,10 @@ function render(alpha, still = false) {
   const mbText = G.mb ? mbWords(G.mb, touchChip()) : mr ? 'Restart MB · ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's' : '';   // W1-S3-01 / W1-S4-07 / W5-S1-04: live multiball or restart hurry-up state
   const boilTag = !demo && G.scene === 'game' && !p.tilted && isBoiling(G) ? ' · 2X BOIL' : '';   // W1-S4-01: active 143 F Boil 2x playfield indicator
   const modeText = [modeOnly, mbText].filter(Boolean).join(' · ');   // W1-S2-02: a multiball under a mode is named beside it, not hidden
+  // W2-S5-04: the backglass panel's halo follows the 143 F Boil, a multiball and the Valley of the Vapors (round the panel only, CD-WF2-01)
+  const live = !demo && G.scene === 'game' && !p.tilted, mbOn = live && G.mb && !G.mb.cooldown;
+  const gs = (live && isBoiling(G) ? 'b' : '') + (mbOn ? (G.mb.kind === 'valley' ? 'v' : 'm') : '');
+  if (gs !== uiCache.glassState) { uiCache.glassState = gs; const gl = $('#glass').classList; gl.toggle('st-boil', gs.includes('b')); gl.toggle('st-mb', gs.includes('m')); gl.toggle('st-valley', gs.includes('v')); }
   setLine('#modeline', demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder) : (modeText || ladder) + boilTag + saveLeft);
   // the callout banner on the table (P-N01 / W5-P-N05 / W5-S4-04): priority-tiered enter/exit transitions (subtle fade for routine, warm gilded highlight for prio >= 3 climaxes)
   const co = calloutBanner(dmd.cur, G);

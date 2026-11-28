@@ -120,4 +120,54 @@ export const tests = [
       await t.game('act', 'tier', 'high');
     },
   },
+  {
+    name: 'W2-S5-04 browser: the backglass panel takes a warm halo for the 143 F Boil, a gold one for a multiball and a vapour one for the Valley of the Vapors, round the panel only (the painting undimmed and uncovered, CD-WF2-01), the cabinet never moves, and under Reduced Motion the change is instant',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true });
+      const look = () => t.page.evaluate(() => {
+        const g = document.getElementById('glass'), a = g.querySelector('.glass-art'), cs = getComputedStyle(a), r = (e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round).join(','); };
+        return { cls: [...g.classList].filter((c) => c.startsWith('st-')).sort().join(' '), shadow: cs.boxShadow, filter: cs.filter, opacity: cs.opacity, bg: cs.backgroundImage.slice(0, 40), mix: cs.mixBlendMode, after: getComputedStyle(a, '::after').content, before: getComputedStyle(a, '::before').content, dur: cs.transitionDuration, prop: cs.transitionProperty, boxes: [r(g), r(document.getElementById('side')), r(document.getElementById('table'))].join(' | ') };
+      });
+      // the halo eases over 0.6 s with full motion: read it once the panel's own transition has finished (a state, not a time)
+      const settle = async () => { await t.game('step', 1); await t.waitFrames(3); await t.page.waitForFunction(() => document.querySelector('#glass .glass-art').getAnimations().length === 0, null, { timeout: 5000 }); };
+      // the attract demo is never haloed
+      await t.game('scene', 'title'); await t.waitFrames(3);
+      t.equal((await look()).cls, '', 'the title\'s attract demo: no halo');
+      await t.game('newGame', { seed: 7 }); await t.game('pause'); await settle();
+      const base = await look();
+      t.equal(base.cls, '', 'open play: no state class on #glass');
+      t.expect(/0\.6s/.test(base.dur) && /box-shadow/.test(base.prop), 'with full motion the halo eases in (box-shadow over 0.6 s): ' + base.prop + ' ' + base.dur);
+      const states = [];
+      await t.game('setState', { features: { springTemp: 143, boilUntil: 1e9 } }); await settle();
+      states.push(['boil', await look()]);
+      await t.game('act', 'multiball', 'arlington'); await settle();
+      states.push(['boil+multiball', await look()]);
+      await t.game('setState', { features: { boilUntil: 0, springTemp: 100 } }); await settle();
+      states.push(['multiball', await look()]);
+      await t.game('newGame', { seed: 7 }); await t.game('pause'); await settle();
+      t.equal((await look()).cls, '', 'a new game starts without a halo');
+      await t.game('act', 'multiball', 'valley'); await settle();
+      states.push(['valley', await look()]);
+      const want = { boil: 'st-boil', 'boil+multiball': 'st-boil st-mb', multiball: 'st-mb', valley: 'st-valley' };
+      const ring = { boil: 'rgb(232, 154, 74)', 'boil+multiball': 'rgb(255, 216, 119)', multiball: 'rgb(255, 216, 119)', valley: 'rgb(183, 240, 234)' };
+      for (const [name, s] of states) {
+        t.equal(s.cls, want[name], name + ': the class on #glass');
+        t.expect(s.shadow !== base.shadow && s.shadow.includes(ring[name]), `${name}: the panel's border and glow change (${s.shadow})`);
+        t.expect(!/inset/.test(s.shadow), name + ': nothing is shadowed over the painting (no inset shadow)');
+        t.expect(s.filter === 'none' && s.opacity === '1' && s.mix === 'normal' && s.bg === base.bg && s.before === 'none' && s.after === 'none', `${name}: the painting is the same, undimmed and uncovered (CD-WF2-01): filter ${s.filter}, opacity ${s.opacity}`);
+        t.equal(s.boxes, base.boxes, name + ': the backglass, side column and table do not move or resize');
+      }
+      const boilOnly = states[0][1].shadow, both = states[1][1].shadow;
+      t.expect(both.includes('255, 118, 52') && !states[2][1].shadow.includes('255, 118, 52') && boilOnly.includes('255, 118, 52'), 'the Boil\'s warm glow stays beside a multiball\'s and goes when the springs cool');
+      if (t.viewport === 'desktop') await shot(t, 'glass-halo-valley');
+      // Reduced Motion: the same halo, with no transition
+      await t.game('applySettings', { motion: 'reduced' }); await settle();
+      const red = await look();
+      t.equal(red.cls, 'st-valley', 'Reduced Motion keeps the halo');
+      t.expect(red.dur.split(',').every((d) => parseFloat(d) === 0), 'and changes it at once, with no transition: ' + red.dur);
+      await t.game('applySettings', { motion: 'full' });
+    },
+  },
 ];

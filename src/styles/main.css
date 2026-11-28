@@ -45,7 +45,15 @@ body[data-view="3d"] #c2d { visibility: hidden; }
 body[data-view="2d"] #gl { visibility: hidden; }
 .glass { position: relative; display: flex; align-items: center; justify-content: flex-end; padding: 24px 18px 24px calc(24px + var(--sal)); min-width: 0; }
 .glass-art { width: 100%; max-width: 420px; aspect-ratio: 2 / 3; border-radius: 10px; background: #14121f center / cover no-repeat;
-  box-shadow: 0 0 0 3px #3b2a12, 0 0 0 6px var(--gold), 0 18px 60px rgba(0, 0, 0, 0.6), 0 0 80px rgba(79, 195, 255, 0.12); }
+  box-shadow: 0 0 0 3px #3b2a12, 0 0 0 6px var(--glass-ring, var(--gold)), 0 18px 60px rgba(0, 0, 0, 0.6), 0 0 80px var(--glass-halo, rgba(79, 195, 255, 0.12)), 0 0 60px var(--glass-warm, transparent);
+  transition: box-shadow 600ms var(--ease-settle); }
+/* W2-S5-04 (CD-WF2-01): the backglass panel's state halo. main.js sets st-boil (the 143 F Boil), st-mb (a multiball) and st-valley (the Valley of the
+   Vapors) on #glass; each warms or brightens the panel's border ring and the glow round it, outside the painting only: the painting is never dimmed,
+   desaturated or covered. Under Reduced Motion the change is instant (body.reduced turns transitions off). */
+.glass.st-boil { --glass-ring: #e89a4a; --glass-halo: rgba(255, 118, 52, 0.34); }
+.glass.st-mb { --glass-ring: #ffd877; --glass-halo: rgba(255, 208, 106, 0.34); }
+.glass.st-valley { --glass-ring: #b7f0ea; --glass-halo: rgba(150, 120, 255, 0.42); }
+.glass.st-boil.st-mb, .glass.st-boil.st-valley { --glass-warm: rgba(255, 118, 52, 0.3); }
 .glass-title { position: absolute; top: 8%; right: 18px; left: 24px; display: flex; flex-direction: column; align-items: center; pointer-events: none;
   max-width: 420px; margin-left: auto; }
 .t-small { font: 700 calc(1.05rem + 0.6vw) / 1 var(--display); letter-spacing: 0.3em; color: var(--logo-small-color); text-transform: uppercase;
@@ -390,7 +398,7 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
 @media (max-height: 520px) and (min-aspect-ratio: 4 / 5) {
   :root { --table-w: clamp(220px, calc(100dvh * 0.74), 56vw); }   /* shared table width keeping cabinet balanced without pillarboxes (W2-S3-04, W5-S3-03) */
   .glass { display: flex; padding: 8px 6px 8px calc(8px + var(--sal)); touch-action: none; }
-  .glass-art { max-width: none; height: calc(100dvh - 16px); width: 100%; aspect-ratio: auto; border-radius: 6px; box-shadow: 0 0 0 2px #3b2a12, 0 0 0 4px var(--gold); }
+  .glass-art { max-width: none; height: calc(100dvh - 16px); width: 100%; aspect-ratio: auto; border-radius: 6px; box-shadow: 0 0 0 2px #3b2a12, 0 0 0 4px var(--glass-ring, var(--gold)), 0 0 28px var(--glass-halo, transparent), 0 0 20px var(--glass-warm, transparent); }
   .glass-title { top: 6%; left: 8px; right: 6px; }
   .glass-title .t-small { font-size: 0.7rem; letter-spacing: 0.14em; white-space: nowrap; }
   .glass-title .t-big { font-size: clamp(0.6rem, calc((100vw - var(--table-w)) * 0.08), 2rem); white-space: nowrap; }   /* the whole word inside the panel beside the table (W5-S3-03) */
