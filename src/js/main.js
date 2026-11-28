@@ -258,7 +258,8 @@ app.start = (resume = null, o = {}) => {
   clearLive();   // W5-S5-05: flush any stale screen-reader backlog before a new/resumed game starts
   resetVisualState();
   demo = false; bot = null; paused = false;
-  const daily = resume ? resume.daily : o.daily ? todayKey() : null;   // the daily table: dealt from the date, fixed rules
+  const today = todayKey();
+  const daily = resume ? (resume.daily === today ? resume.daily : null) : o.daily ? today : null;   // the daily table: dealt from the date, fixed rules (W6-P-N03: demote stale daily resume)
   G = createGame(T, { seed: daily ? dailySeed(daily) : TEST ? 1 : (Date.now() & 0xffffff) });
   G.daily = daily; G.earnedNow = [];
   const fixed = daily && !resume ? DAILY_OPTS : null;
@@ -763,15 +764,16 @@ function recordGame(c) {
   const st = app.stats, L = gameTally(G), diff = c.difficulty || 'standard', prevBest = st.best[diff] || 0, before = rankOf(st.score);
   Object.assign(st, addTally(st, { ...L, games: 1 }));
   st.best[diff] = Math.max(prevBest, c.score);
+  const today = todayKey();
   let daily = null;
-  if (G.daily) {
-    const d = loadDaily(G.daily), r = d.days[G.daily] || { best: 0, plays: 0 }, prev = r.best;
-    r.plays++; r.best = Math.max(prev, c.score); d.days[G.daily] = r; d.days = pruneDays(d.days, G.daily);
-    const streak = streakOf(d.days, G.daily); d.longest = Math.max(d.longest, streak); saveDaily(d);
-    daily = { key: G.daily, best: r.best, newBest: prev > 0 && c.score > prev, plays: r.plays, streak };
+  if (G.daily && G.daily === today) {
+    const d = loadDaily(today), r = d.days[today] || { best: 0, plays: 0 }, prev = r.best;
+    r.plays++; r.best = Math.max(prev, c.score); d.days[today] = r; d.days = pruneDays(d.days, today);
+    const streak = streakOf(d.days, today); d.longest = Math.max(d.longest, streak); saveDaily(d);
+    daily = { key: today, best: r.best, newBest: prev > 0 && c.score > prev, plays: r.plays, streak };
   }
-  const ids = newlyEarned(st.earned, st, L, { difficulty: diff, streak: daily ? daily.streak : 0, daily: !!G.daily, finished: true });
-  for (const id of ids) { st.earned[id] = todayKey(); toastQ.push(id); }
+  const ids = newlyEarned(st.earned, st, L, { difficulty: diff, streak: daily ? daily.streak : 0, daily: !!daily, finished: true });
+  for (const id of ids) { st.earned[id] = today; toastQ.push(id); }
   saveStats(st);
   const rank = rankOf(st.score);
   const res = { score: c.score, matched: !!c.won, diff, newBest: prevBest > 0 && c.score > prevBest, best: st.best[diff], rank, rankUp: rank.i > before.i, daily, earned: [...(G.earnedNow || []), ...ids] };

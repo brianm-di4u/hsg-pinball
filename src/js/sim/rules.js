@@ -862,7 +862,10 @@ function lockHole(G, e) {
     score(G, 15000);
     dmd(G, 'BALL ' + f.locks + ' LOCKED', f.locks === 1 ? fact('arlington') : fact('capone'), 2000, 2, 'lock'); sound(G, 'lock');
     if (b) removeBall(G.w, b);
-    if (ballsInPlay(G) === 0) autoLaunch(G, 1.2);
+    if (ballsInPlay(G) === 0) {
+      autoLaunch(G, 1.2);
+      startBallSave(G, Math.min(8, tune(G).saveSecs), 1.4);   // W6-P-N03: protect Lock 1/2 replacement ball (0 s on Expert, CD-WF1-05)
+    }
     return;
   }
   score(G, 2500);
