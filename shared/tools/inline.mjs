@@ -37,7 +37,9 @@ const safeStyle = (s) => s.replace(/<\/style/gi, '<\\/style');
 
 // Strip CSS /* ... */ comments, leading/trailing line indentation and blank lines while preserving strings, url(...) and declaration spacing.
 function stripCss(css) {
-  let out = '', lineStart = true;
+  let out = '', lineStart = true, decl = 0;   // decl: where the declaration being copied starts in out (W4-B29)
+  // a custom property's value, and a value with var() or env() in it, keep their spaces: the browser keeps them as written until they are substituted
+  const inCustom = (i) => { let e = i; while (e < css.length && css[e] !== ';' && css[e] !== '}') e++; const d = out.slice(decl) + css.slice(i, e); return /^\s*--/.test(d) || /\b(var|env)\(/i.test(d); };
   for (let i = 0; i < css.length;) {
     const c = css[i];
     if (c === '"' || c === "'") {
@@ -69,13 +71,17 @@ function stripCss(css) {
     }
     if (c === '\n') {
       out = out.replace(/[ \t]+$/, '');
-      if (out.length && !out.endsWith('\n')) out += '\n';
+      if (out.length && !/[\n;{}]$/.test(out) && !(out.endsWith(',') && !inCustom(i))) out += '\n';   // W4-B29: a line break after ';', ',', '{' or '}' means nothing in CSS either
       lineStart = true; i++;
       continue;
     }
     if (lineStart && (c === ' ' || c === '\t')) { i++; continue; }
+    // W4-B29 (Ruling 61 room): a space after ';', ',' or '{', or before '}', means nothing in CSS (strings and url() are copied whole above),
+    // so it goes. The space before '{' and after ':' stays, so a built rule still reads as written (council-w2-f S1-28 reads '.boot { ... position: fixed').
+    if ((c === ' ' || c === '\t') && (/[;{]$/.test(out) || ((out.endsWith(',') || css[i + 1] === '}') && !inCustom(i)))) { i++; continue; }
     lineStart = false;
     out += c; i++;
+    if (c === ';' || c === '{' || c === '}') decl = out.length;
   }
   return out.replace(/[ \t\n]+$/, '');
 }
