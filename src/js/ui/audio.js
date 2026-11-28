@@ -343,16 +343,25 @@ function synth(name, v, t, o) {
     case 'sling': thunk(t, 95 * jf(), 0.34 * jg()); tone(330 * jf(), t, 0.07, 'square', 0.06 * jg()); break;
     case 'wall': impact(t, MATERIAL[o.kind] || 'metal', v); break;
     case 'clack': tone(1800 * jf(), t, 0.03, 'square', 0.08 * v * jg()); noise(t, 0.02, 0.1 * v * jg(), 4000 * jf()); break;
-    case 'rollover': tone(1046 * J(), t, 0.05, 'square', LV.rollover); tone(1568 * J(), t + 0.04, 0.06, 'square', LV.rollover * 0.7); break;
+    case 'rollover': tone(1046 * J(12), t, 0.05, 'square', LV.rollover * G(0.6)); tone(1568 * J(12), t + 0.04, 0.06, 'square', LV.rollover * 0.7 * G(0.6)); break;
     // a standup target: the pitch climbs a step of the ladder for each hit that comes within 2 s of the last (o.n), and every repeat is detuned a little (S5-15)
-    case 'target': thunk(t, 160 * J(50), 0.25); tone(880 * LADDER_RATIO(o.n) * J(50), t, 0.08, 'triangle', 0.15); break;
-    case 'spinner': for (let k = 0; k < Math.round(3 + v * 8); k++) tone((1400 - k * 40) * J(10), t + k * 0.035, 0.02, 'square', LV.spinner); break;
-    case 'switch': tone(1200 * J(), t, 0.025, 'square', LV.switch); break;
+    case 'target': thunk(t, 160 * J(50), 0.25 * G(0.6)); tone(880 * LADDER_RATIO(o.n) * J(50), t, 0.08, 'triangle', 0.15 * G(0.6)); break;
+    case 'spinner': for (let k = 0; k < Math.round(3 + v * 8); k++) tone((1400 - k * 40) * J(12), t + k * 0.035, 0.02, 'square', LV.spinner * G(0.6)); break;
+    case 'switch': tone(1200 * J(12), t, 0.025, 'square', LV.switch * G(0.6)); break;
     case 'outlane': [392, 330, 262].forEach((f, k) => { tone(f * J(12), t + k * 0.08, 0.13, 'square', 0.21 * G(0.4), 0, sfxBus, 0, { lp: 2800 }); tone((f / 2) * J(12), t + k * 0.08, 0.13, 'triangle', 0.11 * G(0.4)); }); break;
     case 'rampEnter': sweep(t, RAMP_SWEEP, 300, 1700, LV.rampEnter, 1.6, sfxBus, 0, { a: 0.16 }); tone(110 * J(), t, RAMP_SWEEP, 'sine', LV.rampEnter * 0.55, 120, sfxBus, 0, { a: 0.16 }); break;
     case 'rampMade': [523, 659, 784, 1047].forEach((f, k) => tone(f * J(12), t + k * 0.06, 0.15, 'triangle', 0.28 * G(0.4), 0, sfxBus, 1)); break;
     case 'wireDrop': tone(2200 * J(), t, 0.06, 'triangle', LV.wireDrop); noise(t, 0.08, LV.wireDrop, 3500); break;
     case 'orbit': tone(392 * J(12), t, 0.12, 'sawtooth', 0.24 * G(0.4), 400, sfxBus, 0, { lp: 3200 }); tone(587 * J(12), t + 0.1, 0.14, 'triangle', 0.26 * G(0.4), 0, sfxBus, 1); break;
+    // W4-S4-06: distinct thermal-chime Reserve St cue (ascending shimmering F#5-C#6-F#6 bell partials + gentle mist sweep, Tier 3)
+    case 'reserve':
+      [740, 1109, 1480].forEach((f, k) => {
+        const at = t + k * 0.055;
+        tone(f * J(12), at, 0.22, 'sine', 0.185 * G(0.8), 0, sfxBus, 1, { a: 0.002 });
+        tone(f * 2 * J(12), at, 0.11, 'sine', 0.058 * G(0.8), 0, sfxBus, 1, { a: 0.002 });
+      });
+      sweep(t, 0.24, 1800, 4200, 0.065 * G(0.8), 2.2, sfxBus, 1, { a: 0.03 });
+      break;
     case 'saucer': thunk(t, 70 * J(12), 0.4 * G(0.4)); noise(t, 0.12, 0.08 * G(0.4), 500 * J(12), 'lowpass'); break;
     case 'kick': thunk(t, 85 * J(12), 0.42 * G(0.4)); break;
     case 'plunger': noise(t, 0.08, 0.15 * G(0.4), 900 * J(12), 'bandpass', 1); thunk(t, 60 * J(12), 0.3 * G(0.4)); break;
@@ -377,20 +386,20 @@ function synth(name, v, t, o) {
     case 'modeHit': {
       // each mode has its own voice and a ladder that climbs a pentatonic scale with the progress made, so it is heard
       const mv = MODE_VOICE[o.m] || MODE_VOICE[0], f = 440 * 2 ** ((mv.root + LADDER[Math.max(0, Math.min(LADDER.length - 1, (o.n || 1) - 1))] - 69) / 12);
-      tone(f * J(), t, 0.12, mv.wave, 0.4); tone(f * 1.5 * J(), t + 0.05, 0.16, mv.wave, 0.32, 0, sfxBus, 1); break;
+      tone(f * J(12), t, 0.12, mv.wave, 0.4 * G(0.6)); tone(f * 1.5 * J(12), t + 0.05, 0.16, mv.wave, 0.32 * G(0.6), 0, sfxBus, 1); break;
     }
-    case 'saveOn': tone(520 * J(), t, 0.16, 'triangle', LV.cue, 520); tone(1568 * J(), t + 0.12, 0.14, 'sine', LV.cue * 0.6, 0, sfxBus, 1); break;
+    case 'saveOn': tone(520 * J(12), t, 0.16, 'triangle', LV.cue * G(0.6), 520); tone(1568 * J(12), t + 0.12, 0.14, 'sine', LV.cue * 0.6 * G(0.6), 0, sfxBus, 1); break;
     // W4-S4-03: single per-second pip driven from rules.js perTick() so remaining pips cancel immediately on drain/save
     case 'saveEnd': { const f = (o.n === 1 ? 1568 : 1319) * J(10); tone(f, t, 0.07, 'square', LV.cue * 0.80); noise(t, 0.02, 0.08, 4000); break; }
-    case 'hurryTick': tone((1100 + 900 * (o.n || 0)) * J(), t, 0.035, 'square', LV.cue); noise(t, 0.015, 0.12, 4000); break;
-    case 'countTick': tone((o.n === 1 ? 1568 : 1175) * J(10), t, 0.06, 'square', LV.cue); if (o.n === 1) tone(2093, t + 0.07, 0.09, 'square', LV.cue * 0.8); break;
-    case 'multUp': { const f = 392 * 2 ** (Math.min(5, o.n || 1) / 4); tone(f * J(), t, 0.12, 'square', LV.cue * 0.8); tone(f * 1.5 * J(), t + 0.08, 0.16, 'square', LV.cue * 0.7); tone(f * 2 * J(), t + 0.16, 0.22, 'triangle', LV.cue * 0.9, 0, sfxBus, 1); break; }
-    case 'mbEnd': [784, 659, 523, 392].forEach((f, k) => tone(f * J(10), t + k * 0.11, 0.2, 'triangle', LV.cue * 0.8, 0, sfxBus, 1)); thunk(t + 0.4, 70, 0.3); break;
+    case 'hurryTick': tone((1100 + 900 * (o.n || 0)) * J(12), t, 0.035, 'square', LV.cue * G(0.6)); noise(t, 0.015, 0.12 * G(0.6), 4000); break;
+    case 'countTick': tone((o.n === 1 ? 1568 : 1175) * J(12), t, 0.06, 'square', LV.cue * G(0.6)); if (o.n === 1) tone(2093 * J(12), t + 0.07, 0.09, 'square', LV.cue * 0.8 * G(0.6)); break;
+    case 'multUp': { const f = 392 * 2 ** (Math.min(5, o.n || 1) / 4); tone(f * J(12), t, 0.12, 'square', LV.cue * 0.8 * G(0.6)); tone(f * 1.5 * J(12), t + 0.08, 0.16, 'square', LV.cue * 0.7 * G(0.6)); tone(f * 2 * J(12), t + 0.16, 0.22, 'triangle', LV.cue * 0.9 * G(0.6), 0, sfxBus, 1); break; }
+    case 'mbEnd': [784, 659, 523, 392].forEach((f, k) => tone(f * J(12), t + k * 0.11, 0.2, 'triangle', LV.cue * 0.8 * G(0.6), 0, sfxBus, 1)); thunk(t + 0.4, 70 * J(12), 0.3 * G(0.6)); break;
     case 'vaporsClear': tone(220 * J(12), t, 0.9, 'sawtooth', LV.cue * 0.52 * G(0.4), -110, sfxBus, 0, { a: 0.02, d: 0.15, s: 0.68, r: 0.3, lp: 2400 }); sweep(t, 0.9, 1600, 300, LV.cue * 0.52 * G(0.4), 1, sfxBus, 1); break;
-    case 'lit': (LIT[o.n] || LIT[0]).forEach((f, k) => tone(f * J(10), t + k * 0.09, 0.26, o.n === 2 ? 'sawtooth' : 'triangle', LV.cue * 0.7, 0, sfxBus, 1)); break;
-    case 'skillOn': tone(1760 * J(), t, 0.07, 'sine', LV.cue * 0.9); tone(2349 * J(), t + 0.09, 0.1, 'sine', LV.cue * 0.7, 0, sfxBus, 1); break;
-    case 'rivalPass': thunk(t, 125 * J(), 0.4); thunk(t + 0.1, 105 * J(), 0.36); break;
-    case 'payPts': for (let k = 0; k < (o.n ? 4 : 2); k++) { tone(1319 * J(), t + k * 0.07, 0.05, 'square', LV.cue * 0.7); tone(1760 * J(), t + k * 0.07 + 0.035, 0.07, 'square', LV.cue * 0.6, 0, sfxBus, 1); } break;
+    case 'lit': (LIT[o.n] || LIT[0]).forEach((f, k) => tone(f * J(12), t + k * 0.09, 0.26, o.n === 2 ? 'sawtooth' : 'triangle', LV.cue * 0.7 * G(0.6), 0, sfxBus, 1)); break;
+    case 'skillOn': tone(1760 * J(12), t, 0.07, 'sine', LV.cue * 0.9 * G(0.6)); tone(2349 * J(12), t + 0.09, 0.1, 'sine', LV.cue * 0.7 * G(0.6), 0, sfxBus, 1); break;
+    case 'rivalPass': thunk(t, 125 * J(12), 0.4 * G(0.6)); thunk(t + 0.1, 105 * J(12), 0.36 * G(0.6)); break;
+    case 'payPts': for (let k = 0; k < (o.n ? 4 : 2); k++) { tone(1319 * J(12), t + k * 0.07, 0.05, 'square', LV.cue * 0.7 * G(0.6)); tone(1760 * J(12), t + k * 0.07 + 0.035, 0.07, 'square', LV.cue * 0.6 * G(0.6), 0, sfxBus, 1); } break;
     case 'payHeat': sweep(t, 0.9, 300, 1800, LV.cue * 0.95 * G(0.4), 1.4, sfxBus, 1, { a: 0.32 }); tone(300 * J(12), t, 0.9, 'triangle', LV.cue * 0.36 * G(0.4), 600, sfxBus, 1, { a: 0.32, d: 0.12, s: 0.72, r: 0.22 }); break;
     case 'modeEnd': [523, 440, 349].forEach((f, k) => tone(f * J(12), t + k * 0.12, 0.2, 'triangle', 0.1 * G(0.4))); break;
     case 'hurry': for (let k = 0; k < 6; k++) tone((k % 2 ? 880 : 660) * J(12), t + k * 0.1, 0.09, 'square', 0.26 * G(0.4), 0, sfxBus, 0, { lp: 3200 }); break;
@@ -405,7 +414,7 @@ function synth(name, v, t, o) {
     case 'extraBall': sweep(t, 0.5, 1500, 6500, 0.12 * CEREMONY, 1, sfxBus, 1, { a: 0.18 }); [1047, 1319, 1568, 2093].forEach((f, k) => bell(t + k * 0.09, f * J(12), 0.9, 0.22 * G(0.4))); break;
     // the ball saved (the Shoot Again lamp): a short two-note ready call
     case 'shootAgain': tone(784 * J(12), t, 0.1, 'triangle', 0.2 * G(0.4), 0, sfxBus, 1); tone(1047 * J(12), t + 0.1, 0.28, 'triangle', 0.22 * G(0.4), 0, sfxBus, 1); tone(2093 * J(12), t + 0.1, 0.2, 'sine', 0.05 * G(0.4), 0, sfxBus, 1); break;
-    case 'combo': { const r = LADDER_RATIO((o.n || 1) - 1); tone(659 * r * J(50), t, 0.1, 'square', 0.21); tone(988 * r * J(50), t + 0.07, 0.15, 'square', 0.21); break; }   // each link of the chain a step higher (S5-15)
+    case 'combo': { const r = LADDER_RATIO((o.n || 1) - 1); tone(659 * r * J(50), t, 0.1, 'square', 0.21 * G(0.6)); tone(988 * r * J(50), t + 0.07, 0.15, 'square', 0.21 * G(0.6)); break; }   // each link of the chain a step higher (S5-15)
     case 'bonus': for (let k = 0; k < 10; k++) tone(440 + k * 44, t + k * 0.12, 0.06, 'square', 0.055, 0, sfxBus, 0, { a: 0.005, lp: 3600 }); break;   // kept deterministic for CL-01 / S5-14
     // tilted NO BONUS power-down groan (W4-S4-01: replaces ascending bonus arpeggio on rules.js tilted drain)
     case 'noBonus': thunk(t, 78 * J(12), 0.31 * G(0.4)); tone(185 * J(12), t, 0.65, 'sawtooth', 0.26 * G(0.4), -125, sfxBus, 0, { a: 0.006, d: 0.12, s: 0.65, r: 0.22, lp: 1800 }); tone(92 * J(12), t + 0.04, 0.7, 'triangle', 0.19 * G(0.4), -50); break;

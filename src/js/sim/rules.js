@@ -200,7 +200,7 @@ function dmd(G, text, sub = '', ms = 1600, prio = 1, anim = null) { cue(G, { k: 
 // A sound cue. x/y is where it happened on the table (panned by x, subtle depth attenuation by y); the cues of things
 // the ball does take the event's x/y (evX, evY) unless given one. o: { n, m } the step of a ladder or countdown and the mode.
 let evX = null, evY = null;
-const POSITIONAL = new Set(['bumper', 'sling', 'wall', 'clack', 'rollover', 'target', 'spinner', 'switch', 'outlane', 'rampEnter', 'rampMade', 'wireDrop', 'orbit', 'saucer', 'kick', 'lock', 'drain', 'flipHit', 'modeHit', 'valleyHit', 'wrongSide', 'kickback', 'ballSearch', 'tiltClick', 'laneTick']);
+const POSITIONAL = new Set(['bumper', 'sling', 'wall', 'clack', 'rollover', 'target', 'spinner', 'switch', 'outlane', 'rampEnter', 'rampMade', 'wireDrop', 'orbit', 'reserve', 'saucer', 'kick', 'lock', 'drain', 'flipHit', 'modeHit', 'valleyHit', 'wrongSide', 'kickback', 'ballSearch', 'tiltClick', 'laneTick']);
 function sound(G, name, v = 1, x, o) {
   let y = o && o.y !== undefined ? o.y : undefined;
   if (x === undefined) {
@@ -724,7 +724,7 @@ function major(G, name) {
     if (G.mb && G.mb.kind === 'arlington' && !G.mb.jackpotLit) { G.mb.jackpotLit = true; dmd(G, 'JACKPOT IS LIT', 'SHOOT THE RAMP', 1200, 2); sound(G, 'jpLit', 1, null, { n: 0 }); }
     else if (!G.mode && f.orbits % 4 === 1) dmd(G, 'CENTRAL AVENUE', fact(G.rng.pick(['scotch', 'fifth', 'oaklawn', 'holiday', 'festival', 'valleySt', 'creek', 'greatSt'])), 1600, 1);
   } else if (name === 'reserve') {
-    score(G, 5000); sound(G, 'orbit');
+    score(G, 5000); sound(G, 'reserve');
     f.mysteryLit = true;   // W6-S3-02: Reserve St earns Mystery at The Vapors
     if (G.mb && G.mb.kind === 'arlington' && !G.mb.jackpotLit) { G.mb.jackpotLit = true; dmd(G, 'JACKPOT IS LIT', 'SHOOT THE RAMP', 1200, 2); sound(G, 'jpLit', 1, null, { n: 0 }); }
     else if (!G.mode && !G.mb && f.reserves++ % 3 === 0) dmd(G, 'RESERVE STREET', fact(f.reserves % 2 ? 'jug' : 'leased'), 1400, 1);   // S4-05: the street has something to say
