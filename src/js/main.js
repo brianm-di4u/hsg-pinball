@@ -994,6 +994,25 @@ function steadyRimStates(G, lamps, step) {
   return out;
 }
 
+// W5-P-N05: suppress routine serve banners from #callout and drop stale mode/MB intro banners that contradict live state
+function calloutBanner(c, game) {
+  if (!c) return null;
+  const text = c.text || '';
+  if (text === 'SPA CITY' || /^BALL \d+(?: · LANE [SPA])?$/.test(text)) return null;
+  const a = c.anim, kind = typeof a === 'string' ? a : a && a.kind;
+  if (kind === 'multiball') {
+    if (!game.mb || game.mb.cooldown || game.mb.kind === 'valley') return null;
+    const id = typeof a === 'object' && a.id ? a.id : (text.startsWith('ARLINGTON') ? 'arlington' : text.startsWith('GRAND SOAK') ? 'soak' : null);
+    if (id && game.mb.kind !== id) return null;
+  } else if (kind === 'wizard') {
+    if (!game.mb || game.mb.kind !== 'valley' || game.mb.cooldown) return null;
+  } else if (kind === 'mode') {
+    const id = typeof a === 'object' && a.id ? a.id : null;
+    if (id && (!game.mode || game.mode.id !== id)) return null;
+  }
+  return c;
+}
+
 function render(alpha, still = false) {
   syncClockFreeze();
   const t = now();
@@ -1043,9 +1062,10 @@ function render(alpha, still = false) {
   const boilTag = !demo && G.scene === 'game' && !p.tilted && isBoiling(G) ? ' · 2X BOIL' : '';   // W1-S4-01: active 143 F Boil 2x playfield indicator
   const modeText = [modeOnly, mbText].filter(Boolean).join(' · ');   // W1-S2-02: a multiball under a mode is named beside it, not hidden
   setLine('#modeline', demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder) : (modeText || ladder) + boilTag + saveLeft);
-  // the callout banner on the table (P-N01): the display's line and the running mode, where the eye already is; not in the demo, not under a first-game tip, and off when the player turns it off
-  const showCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden && !!(dmd.cur || modeText);
-  setText('#co-t', showCo && dmd.cur ? dmd.cur.text || '' : ''); setText('#co-s', showCo && dmd.cur ? String(dmd.cur.sub || '') : ''); setText('#co-m', showCo ? modeText : '');
+  // the callout banner on the table (P-N01 / W5-P-N05): actionable display alerts and the running mode, where the eye already is; never routine serve clutter, stale mode/MB intros, the demo, under a first-game tip, or when turned off
+  const co = calloutBanner(dmd.cur, G);
+  const showCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden && !!(co || modeText);
+  setText('#co-t', showCo && co ? co.text || '' : ''); setText('#co-s', showCo && co ? String(co.sub || '') : ''); setText('#co-m', showCo ? modeText : '');
   if (showCo !== uiCache.callout) { uiCache.callout = showCo; $('#callout').hidden = !showCo; }
   const showLaunch = !demo && !paused && launchReady(G);   // only for a served ball: never over the right flipper's thumb while the table plunges a saved, kicked back or multiball ball (W5-S3-01)
   const mg = demo ? '' : G.f.modesPlayed.map((p, i) => ((G.mode && G.mode.i === i) || (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) ? 'on' : G.f.modesWon[i] ? 'won' : p ? 'played' : !G.mode && !G.mb && i === nextModeIndex(G.f) ? 'next' : '')).join(',');
