@@ -6,6 +6,7 @@ import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { buildLamps } from '../src/js/sim/lamps.js';
 import { paintPlayfield, paintPullScale, SHOOTER_WEAR } from '../src/js/gfx/playfield.js';
+import { MODE_ART } from '../src/js/gfx/view3d.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const T = compileTable(spec), L = buildLamps(T);
@@ -129,6 +130,32 @@ export const tests = [
       await shot(t, 'w3-s3-03-table');
       const glRect = await t.page.evaluate(() => { const r = document.getElementById('gl').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
       await shot(t, 'w3-s3-03-apron-lane', { x: Math.max(0, glRect.x), y: Math.max(0, glRect.y + glRect.h * 0.62), width: glRect.w, height: glRect.h * 0.38 });
+    },
+  },
+  // ------------------------------------------------------------------------------------------------------ W3-S3-05
+  {
+    name: 'W3-S3-05 PROMPTS.md marks v1.0 backglass retired, protects v1.1.0 backglass untouched (CD-WF2-01), notes Oaklawn flat-track grandstand polish, and view3d night-grades pf-derby',
+    node: true,
+    async run(t) {
+      const prompts = fs.readFileSync(path.join(GAME, 'art-src', 'PROMPTS.md'), 'utf8');
+      t.expect(/pilot-backglass\.png.*retired v1\.0/i.test(prompts), 'PROMPTS.md Pieces table marks pilot-backglass.png as retired v1.0');
+      t.expect(/backglass\.webp.*v1\.1\.0.*CD-WF2-01/i.test(prompts), 'PROMPTS.md Revisions documents v1.1.0 backglass protected per CD-WF2-01');
+      t.expect(/pf-derby\.webp/i.test(prompts) && /flat-land Oaklawn/i.test(prompts) && /grandstand/i.test(prompts), 'PROMPTS.md records Oaklawn flat-track grandstand guidance for future art-workstation polish');
+      t.expect(/no Bathhouse Row domes/i.test(prompts), 'PROMPTS.md calls out removing Bathhouse Row domes/towers/steaming cliffs if pf-derby is repainted');
+
+      // Runtime night-grade multiply tint for pf-derby is stronger (darker & cooler) than the default MODE_ART.night.all
+      const rgb = (hex) => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+      const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const derbyHex = MODE_ART.night && MODE_ART.night['pf-derby'];
+      const allHex = MODE_ART.night && MODE_ART.night.all;
+      t.expect(/^#[0-9a-f]{6}$/i.test(derbyHex || '') && /^#[0-9a-f]{6}$/i.test(allHex || ''), `MODE_ART.night defines hex tints: derby=${derbyHex}, all=${allHex}`);
+      t.expect(lum(rgb(derbyHex)) < lum(rgb(allHex)), `pf-derby night tint (${derbyHex}) grades darker than default (${allHex})`);
+      t.expect(rgb(derbyHex)[2] > rgb(derbyHex)[0], `pf-derby night tint (${derbyHex}) shifts cool midnight-violet (B > R)`);
+
+      // Protected v1.1.0 backglass archive and art pack entry remain intact (CD-WF2-01)
+      t.expect(fs.existsSync(path.join(GAME, 'art-src', 'packed', 'backglass.webp')), 'archived v1.1.0 backglass.webp exists');
+      const artPack = fs.readFileSync(path.join(GAME, 'assets', 'art.js'), 'utf8');
+      t.expect(/"backglass":"data:image\/webp;base64,/.test(artPack), 'assets/art.js ships intact backglass WebP data URL');
     },
   },
 ];
