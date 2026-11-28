@@ -65,9 +65,8 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
   }
   g.restore();
 
-  // 3. shooter lane and apron area: dark wood
-  g.fillStyle = '#1a120c'; g.fillRect(X(479), Y(840), X(518) - X(479), Y(0) - Y(840));
-  for (let i = 0; i < 14; i++) { g.fillStyle = `rgba(90,60,30,${0.05 + (i % 3) * 0.03})`; g.fillRect(X(480 + i * 2.7), Y(840), 1.2 * k, Y(0) - Y(840)); }
+  // 3. shooter lane and apron area: lived-in walnut wood, ball-roll groove, and brass strike-plate floor trim (W3-S3-03)
+  paintShooterLane(g, T, X, Y, k);
 
   // W3-S3-02: the Arlington's paving and Central Avenue's kerbs and creek grate, under the keylines
   paintPaving(g, X, Y, k);
@@ -100,6 +99,51 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
     g.restore();
   }
   return { canvas: cv, W, H, k };
+}
+
+// W3-S3-03: shooter lane walnut planking, subtle dark ball-roll groove along the plunge line, resting-ball dimple, and brass plunger strike-plate floor trim.
+export const SHOOTER_WEAR = { x0: 479, x1: 518, y0: 0, y1: 840, grooveY0: 96, grooveY1: 836, grooveW: 11, dimpleY: 104, plate: { x0: 483, x1: 514, y0: 0.5, y1: 10 } };
+function paintShooterLane(g, T, X, Y, k) {
+  const S = SHOOTER_WEAR, pl = T.plunger || { x0: 485, x1: 512, y: 90 };
+  const cx = (pl.x0 + pl.x1) / 2, lw = (S.x1 - S.x0) * k, lh = (S.y1 - S.y0) * k;
+  g.save();
+  // base dark walnut with subtle edge shadow beside the lane walls
+  const base = g.createLinearGradient(X(S.x0), 0, X(S.x1), 0);
+  base.addColorStop(0, '#120b07'); base.addColorStop(0.16, '#23160d'); base.addColorStop(0.5, '#291a10'); base.addColorStop(0.84, '#23160d'); base.addColorStop(1, '#120b07');
+  g.fillStyle = base; g.fillRect(X(S.x0), Y(S.y1), lw, lh);
+  // deterministic longitudinal walnut grain streaks
+  for (let i = 0; i < 18; i++) {
+    const gx = S.x0 + 1.4 + i * 2.05;
+    const tone = i % 3 === 0 ? 'rgba(96,62,32,0.12)' : i % 3 === 1 ? 'rgba(18,10,6,0.22)' : 'rgba(122,82,42,0.08)';
+    g.fillStyle = tone;
+    g.fillRect(X(gx), Y(S.y1), (0.9 + (i % 2) * 0.5) * k, lh);
+  }
+  // subtle dark ball-roll groove down the plunge track (y = 96..836) with faint polished satin rims
+  const gw = S.grooveW;
+  const groove = g.createLinearGradient(X(cx - gw / 2), 0, X(cx + gw / 2), 0);
+  groove.addColorStop(0, 'rgba(148,112,68,0.14)');
+  groove.addColorStop(0.16, 'rgba(8,5,3,0.18)');
+  groove.addColorStop(0.5, 'rgba(5,3,2,0.58)');
+  groove.addColorStop(0.84, 'rgba(8,5,3,0.18)');
+  groove.addColorStop(1, 'rgba(148,112,68,0.14)');
+  g.fillStyle = groove;
+  g.fillRect(X(cx - gw / 2), Y(S.grooveY1), gw * k, (S.grooveY1 - S.grooveY0) * k);
+  // resting-ball patina dimple just above the plunger tip
+  const dimple = g.createRadialGradient(X(cx), Y(S.dimpleY), 0, X(cx), Y(S.dimpleY), 8.5 * k);
+  dimple.addColorStop(0, 'rgba(4,2,1,0.52)'); dimple.addColorStop(0.55, 'rgba(4,2,1,0.22)'); dimple.addColorStop(1, 'rgba(4,2,1,0)');
+  g.fillStyle = dimple;
+  g.beginPath(); g.arc(X(cx), Y(S.dimpleY), 8.5 * k, 0, Math.PI * 2); g.fill();
+  // brushed-brass plunger strike-plate floor trim at the foot of the lane (complements 3D plungerPlate & gives 2D parity)
+  const P = S.plate, plateGrad = g.createLinearGradient(X(P.x0), 0, X(P.x1), 0);
+  plateGrad.addColorStop(0, '#7d5d1d'); plateGrad.addColorStop(0.25, '#c9a23f'); plateGrad.addColorStop(0.5, '#e2be62'); plateGrad.addColorStop(0.75, '#b88f30'); plateGrad.addColorStop(1, '#7d5d1d');
+  g.fillStyle = plateGrad;
+  g.fillRect(X(P.x0), Y(P.y1), (P.x1 - P.x0) * k, (P.y1 - P.y0) * k);
+  g.strokeStyle = '#3c290c'; g.lineWidth = 0.8 * k;
+  g.strokeRect(X(P.x0), Y(P.y1), (P.x1 - P.x0) * k, (P.y1 - P.y0) * k);
+  for (const sx of [P.x0 + 4, P.x1 - 4]) {
+    g.fillStyle = '#5c4214'; g.beginPath(); g.arc(X(sx), Y((P.y0 + P.y1) / 2), 1.4 * k, 0, Math.PI * 2); g.fill();
+  }
+  g.restore();
 }
 
 // Reserve Street's lane (W2-S3-03): flagstones set in the floor inside a brass line, over the painted garden. Flat: a ball rolls over it.

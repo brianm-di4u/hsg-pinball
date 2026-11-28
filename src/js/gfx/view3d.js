@@ -360,8 +360,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const P = (x, y, h = 0, out = new THREE.Vector3()) => out.set(x - ox, h, oz - y);   // draw() gives it a vector to write to: a frame makes none of its own
 
   // ------------------------------------------------------------------------------------------- materials
+  const woodTex = woodTexture(THREE);   // W3-S3-03: procedural tiling walnut wood-grain + subtle brass-corner-wear map
   const M = {
-    wood: new THREE.MeshStandardMaterial({ color: '#3a2214', roughness: 0.55, metalness: 0 }),
+    wood: new THREE.MeshStandardMaterial({ color: '#ffffff', map: woodTex, roughness: 0.52, metalness: 0 }),
     chrome: new THREE.MeshStandardMaterial({ color: '#e8ecf2', roughness: 0.18, metalness: 1, envMapIntensity: 0.42 }),
     steel: new THREE.MeshPhysicalMaterial({ color: '#3a1d10', roughness: 0.45, metalness: 0, clearcoat: 0.8, clearcoatRoughness: 0.2 }),   // inner guides: lacquered walnut
     railCap: new THREE.MeshStandardMaterial({ color: '#a8843a', roughness: 0.55, metalness: 0.75, envMapIntensity: 0.5 }),   // brushed brass: no mirror glare
@@ -693,20 +694,104 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     slings[side] = plastic;
   }
   // shooter lane floor and apron
-  // apron: enamelled steel with gold deco trim, two instruction cards and a dark drain notch between the flippers
+  // apron: enamelled steel with gilded scallop-and-sculpin Deco border (town-content.md §13), drain-trough scuffs, two instruction cards and a dark drain notch between the flippers
   const apronCards = [];
   let apronScrollwork = false;
+  let apronMotif = false;
   const apronTex = (() => {
     const c = document.createElement('canvas'); c.width = 1024; c.height = 144;
     const g = c.getContext('2d'), k = 1024 / 462;
     const gr = g.createLinearGradient(0, 0, 0, 144); gr.addColorStop(0, '#2c2846'); gr.addColorStop(1, '#14121f');
     g.fillStyle = gr; g.fillRect(0, 0, 1024, 144);
-    g.strokeStyle = '#d4af37'; g.lineWidth = 5; g.strokeRect(6, 6, 1012, 132);
-    g.lineWidth = 2; g.strokeRect(16, 16, 992, 112);
+    g.strokeStyle = '#d4af37'; g.lineWidth = 4.5; g.strokeRect(6, 6, 1012, 132);
+    g.lineWidth = 1.8; g.strokeRect(16, 16, 992, 112);
     // drain notch (x 196..290 in table mm, relative to the apron's left edge at x 13.5)
-    const nx0 = (196 - 13.5) * k, nx1 = (290 - 13.5) * k;
+    const nx0 = (196 - 13.5) * k, nx1 = (290 - 13.5) * k, ncx = (nx0 + nx1) / 2;
     g.fillStyle = '#050409'; g.beginPath(); g.moveTo(nx0, 0); g.lineTo(nx1, 0); g.lineTo(nx1 - 30, 90); g.lineTo(nx0 + 30, 90); g.closePath(); g.fill();
-    g.strokeStyle = '#d4af37'; g.lineWidth = 3; g.stroke();
+    // W3-S3-03: subtle drain-trough metallic scuffing from chrome pinball exits (inside throat & flanking bevel cheeks, clear of cards)
+    g.save();
+    g.lineCap = 'round';
+    // faint brushed metallic sheen curving down into the dark trough throat
+    const troughSheen = g.createRadialGradient(ncx, 22, 8, ncx, 48, 86);
+    troughSheen.addColorStop(0, 'rgba(186,202,226,0.16)');
+    troughSheen.addColorStop(0.55, 'rgba(162,178,205,0.08)');
+    troughSheen.addColorStop(1, 'rgba(162,178,205,0)');
+    g.beginPath(); g.moveTo(nx0 + 2, 0); g.lineTo(nx1 - 2, 0); g.lineTo(nx1 - 31, 88); g.lineTo(nx0 + 31, 88); g.closePath();
+    g.save(); g.clip();
+    g.fillStyle = troughSheen; g.fillRect(nx0, 0, nx1 - nx0, 90);
+    for (let i = 0; i < 12; i++) {
+      const u = (i + 0.5) / 12 - 0.5, sx = ncx + u * 136, ex = ncx + u * 82;
+      g.strokeStyle = `rgba(204,218,238,${(0.14 + (i % 3) * 0.045).toFixed(3)})`;
+      g.lineWidth = i % 2 ? 1.1 : 1.5;
+      g.beginPath(); g.moveTo(sx, 8 + (i % 4) * 5); g.quadraticCurveTo((sx + ex) * 0.5 + (i % 2 ? 4 : -4), 44, ex, 76 + (i % 3) * 4); g.stroke();
+    }
+    g.restore();
+    // fine enamel scuff arcs along the left and right apron cheeks beside the drain notch
+    for (const s of [-1, 1]) {
+      const edgeX = s < 0 ? nx0 : nx1;
+      for (let i = 0; i < 6; i++) {
+        g.strokeStyle = `rgba(216,226,242,${(0.08 + (i % 3) * 0.035).toFixed(3)})`;
+        g.lineWidth = 1.0;
+        const ox = edgeX + s * (7 + i * 5.2), oy = 18 + i * 11;
+        g.beginPath(); g.moveTo(ox, oy); g.quadraticCurveTo(ox - s * 5, oy + 12, ox - s * (9 + (i % 2) * 3), oy + 24); g.stroke();
+      }
+    }
+    g.restore();
+    g.strokeStyle = '#d4af37'; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(nx0, 0); g.lineTo(nx1, 0); g.lineTo(nx1 - 30, 90); g.lineTo(nx0 + 30, 90); g.closePath(); g.stroke();
+    // W3-S3-03: gilded scallop-and-sculpin Deco arch border (research/town-content.md §13, visual-style-guide.md Motif #3)
+    // Drawn strictly in the top/bottom border bands (y 17..26 and y 118..127) and central trough arch (y 93..126), clear of cards (y 30..114)
+    const scallop = (cx, cy, r, dir) => {
+      g.save();
+      g.strokeStyle = '#e2be58'; g.fillStyle = 'rgba(212,175,55,0.22)'; g.lineWidth = 1.1;
+      g.beginPath();
+      const a0 = dir > 0 ? 0.14 * Math.PI : 1.14 * Math.PI, a1 = dir > 0 ? 0.86 * Math.PI : 1.86 * Math.PI;
+      g.moveTo(cx, cy); g.arc(cx, cy, r, a0, a1, false); g.closePath(); g.fill(); g.stroke();
+      for (let rib = 0; rib < 7; rib++) {
+        const a = a0 + (rib / 6) * (a1 - a0);
+        g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); g.stroke();
+      }
+      g.fillStyle = '#ffd877'; g.beginPath(); g.arc(cx, cy, 1.3, 0, Math.PI * 2); g.fill();
+      g.restore();
+    };
+    const sculpin = (cx, cy, s, flip = 1) => {
+      g.save();
+      g.translate(cx, cy); g.scale(flip, 1);
+      g.fillStyle = '#d4af37'; g.strokeStyle = '#ffd877'; g.lineWidth = 0.8;
+      // broad head + tapering body
+      g.beginPath(); g.ellipse(-s * 0.15, 0, s * 0.62, s * 0.34, 0, 0, Math.PI * 2); g.fill(); g.stroke();
+      // triangular tail fin
+      g.beginPath(); g.moveTo(s * 0.38, 0); g.lineTo(s * 0.92, -s * 0.34); g.lineTo(s * 0.92, s * 0.34); g.closePath(); g.fill();
+      // fanned pectoral fin
+      g.strokeStyle = '#ffd877'; g.lineWidth = 0.9;
+      for (let f = -1; f <= 1; f++) { g.beginPath(); g.moveTo(-s * 0.12, 0); g.lineTo(s * 0.16, s * (0.46 + f * 0.1)); g.stroke(); }
+      g.fillStyle = '#1b1628'; g.beginPath(); g.arc(-s * 0.44, -s * 0.08, 0.85, 0, Math.PI * 2); g.fill();
+      g.restore();
+    };
+    // top border frieze (left & right wings, clear of drain notch and cards)
+    for (let x = 44; x <= 368; x += 54) { scallop(x, 17, 7.6, 1); if (x + 27 <= 376) sculpin(x + 27, 22, 6.2, 1); }
+    for (let x = 656; x <= 980; x += 54) { scallop(x, 17, 7.6, 1); if (x + 27 <= 986) sculpin(x + 27, 22, 6.2, -1); }
+    // bottom border frieze across full apron width
+    for (let x = 44; x <= 980; x += 54) {
+      if (Math.abs(x - ncx) < 42) continue;
+      scallop(x, 127, 7.6, -1);
+      if (x + 27 <= 986 && Math.abs(x + 27 - ncx) >= 42) sculpin(x + 27, 122, 6.2, x < ncx ? 1 : -1);
+    }
+    // central gilded Deco arch crowning the apron below the drain notch
+    g.save();
+    g.strokeStyle = '#d4af37'; g.lineWidth = 1.8;
+    g.beginPath(); g.arc(ncx, 127, 34, Math.PI * 1.06, Math.PI * 1.94, false); g.stroke();
+    g.strokeStyle = 'rgba(255,216,119,0.72)'; g.lineWidth = 1.2;
+    g.beginPath(); g.arc(ncx, 127, 28, Math.PI * 1.08, Math.PI * 1.92, false); g.stroke();
+    scallop(ncx, 127, 14.5, -1);
+    sculpin(ncx - 22, 117, 6.4, 1); sculpin(ncx + 22, 117, 6.4, -1);
+    // stepped Deco corner brackets on inner border
+    g.strokeStyle = 'rgba(255,216,119,0.75)'; g.lineWidth = 1.5;
+    for (const [cx0, sx] of [[16, 1], [1008, -1]]) for (const [cy0, sy] of [[16, 1], [128, -1]]) {
+      g.beginPath(); g.moveTo(cx0, cy0 + sy * 12); g.lineTo(cx0 + sx * 12, cy0 + sy * 12); g.lineTo(cx0 + sx * 12, cy0); g.stroke();
+    }
+    g.restore();
+    apronMotif = true;
     // instruction cards (W6-S2-03): on touch screens the right apron sits under #b-launch, so keep THE VAPORS / STARTS MODES
     // on the unobstructed left apron and decorate the right wing with subtle gilded Art Deco scrollwork (W2-S2-04);
     // on desktop upgrade the redundant left card to live rules (OQ-WF7-W2-01 + W1-S4-01)
@@ -1549,11 +1634,33 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
       finish: Object.fromEntries([...toyMats].map(([k, m]) => [k, { color: m.color.getHexString(), opacity: +m.opacity.toFixed(3), transparent: m.transparent, roughness: +m.roughness.toFixed(3), metalness: +m.metalness.toFixed(3), env: +m.envMapIntensity.toFixed(3), emissive: m.emissive ? m.emissive.getHexString() : null, map: !!m.map }])),   // W3-S3-16: each toy's parts as drawn
       fonts: { ready: fontsReady, loaded: decals.font.loaded, used: { ...decals.font.used } },
+      cabinet: (() => {
+        const map = M.wood.map, img = map && map.image;
+        if (!img) return { textured: false };
+        const ctx = img.getContext('2d'), d = ctx.getImageData(0, 0, img.width, img.height).data;
+        let sum = 0, sum2 = 0, n = d.length / 4, brass = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+          sum += l; sum2 += l * l;
+          if (d[i] > 105 && d[i + 1] > 78 && d[i] > d[i + 2] + 32) brass++;
+        }
+        const mean = sum / n, std = Math.sqrt(Math.max(0, sum2 / n - mean * mean));
+        return { textured: true, tiling: map.wrapS === THREE.RepeatWrapping && map.wrapT === THREE.RepeatWrapping, size: [img.width, img.height], mean: +mean.toFixed(1), grainStd: +std.toFixed(2), brassPx: brass };
+      })(),
       apron: (() => {
         const ctx = apronTex.image.getContext('2d'), d = ctx.getImageData(688, 32, 292, 80).data;
         let gold = 0;
         for (let i = 0; i < d.length; i += 4) if (d[i] > 105 && d[i + 1] > 85 && d[i] > d[i + 2] + 28) gold++;
-        return { cards: apronCards.map((c) => ({ side: c.side, lines: [...c.lines] })), leftCream: ctx.getImageData(190, 40, 1, 1).data[0] > 200, rightCream: ctx.getImageData(834, 40, 1, 1).data[0] > 200, rightScrollwork: apronScrollwork, rightGoldPx: gold };
+        const countGold = (x, y, w, h) => {
+          const p = ctx.getImageData(x, y, w, h).data; let n = 0;
+          for (let i = 0; i < p.length; i += 4) if (p[i] > 115 && p[i + 1] > 90 && p[i] > p[i + 2] + 32) n++;
+          return n;
+        };
+        const borderGoldPx = countGold(36, 18, 348, 9) + countGold(644, 18, 348, 9) + countGold(36, 117, 956, 9);
+        const td = ctx.getImageData(440, 20, 136, 62).data;
+        let drainScuffPx = 0;
+        for (let i = 0; i < td.length; i += 4) if (td[i + 2] > 24 && td[i] > 16) drainScuffPx++;
+        return { cards: apronCards.map((c) => ({ side: c.side, lines: [...c.lines] })), leftCream: ctx.getImageData(190, 40, 1, 1).data[0] > 200, rightCream: ctx.getImageData(834, 40, 1, 1).data[0] > 200, rightScrollwork: apronScrollwork, rightGoldPx: gold, scallopSculpin: apronMotif, borderGoldPx, drainScuffPx };
       })(),
       flash: { lights: flashers.filter((l) => l.intensity > 0).map((l) => [+(l.position.x + ox).toFixed(1), +(oz - l.position.z).toFixed(1), Math.round(l.intensity)]), glow: glowSprite.visible ? [+(glowSprite.position.x + ox).toFixed(1), +(oz - glowSprite.position.z).toFixed(1), +glowSprite.material.opacity.toFixed(2)] : null } }; },
     /** For tests: how far the parts of each pop bumper stand from their places (mm, up), how bright its body is, the lowest point of it, and its flare on the floor (mm up, opacity). */
@@ -2095,6 +2202,53 @@ function softTexture(THREE) {
   gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   const t = new THREE.CanvasTexture(c); return t;
+}
+
+// W3-S3-03: procedural tiling walnut wood-grain + subtle antique-brass corner/edge wear for the cabinet body and rails (zero external assets, 256x256 <= 400k px budget)
+function woodTexture(THREE) {
+  const N = 256, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d'), im = g.createImageData(N, N), TAU = Math.PI * 2;
+  for (let y = 0; y < N; y++) {
+    const v = y / N;
+    for (let x = 0; x < N; x++) {
+      const u = x / N;
+      // seamless periodic walnut cathedral grain (high frequency so repeat(1,1) keeps fine grain & places brass wear at actual cabinet corners)
+      const warp = 0.12 * Math.sin(2 * TAU * u) + 0.05 * Math.sin(4 * TAU * u + 1.1) + 0.025 * Math.cos(6 * TAU * u - 0.7);
+      const rings = 0.5 + 0.5 * Math.sin(TAU * (v * 16 + warp * 5.2));
+      const fine = 0.5 + 0.5 * Math.sin(TAU * (v * 64 + 0.6 * warp) + 0.6 * Math.sin(TAU * 4 * u));
+      const pore = Math.pow(Math.max(0, Math.sin(TAU * (v * 42 + 0.3 * Math.sin(TAU * 6 * u)))), 8);
+      const tone = 0.60 + 0.36 * Math.pow(rings, 0.75) + 0.14 * fine - 0.24 * pore;
+      const i = (y * N + x) * 4;
+      im.data[i] = Math.max(0, Math.min(255, Math.round(62 * tone)));
+      im.data[i + 1] = Math.max(0, Math.min(255, Math.round(37 * tone)));
+      im.data[i + 2] = Math.max(0, Math.min(255, Math.round(21 * tone)));
+      im.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(im, 0, 0);
+  // subtle oiled-walnut edge shading & antique-brass corner wear patina at the four cabinet corners
+  const edge = g.createLinearGradient(0, 0, 0, N);
+  edge.addColorStop(0, 'rgba(176,134,54,0.14)'); edge.addColorStop(0.04, 'rgba(18,9,4,0.16)');
+  edge.addColorStop(0.5, 'rgba(0,0,0,0)');
+  edge.addColorStop(0.96, 'rgba(18,9,4,0.16)'); edge.addColorStop(1, 'rgba(176,134,54,0.14)');
+  g.fillStyle = edge; g.fillRect(0, 0, N, N);
+  for (const cx of [0, N]) for (const cy of [0, N]) {
+    const wear = g.createRadialGradient(cx, cy, 1, cx, cy, 22);
+    wear.addColorStop(0, 'rgba(196,154,66,0.52)');
+    wear.addColorStop(0.45, 'rgba(168,128,50,0.24)');
+    wear.addColorStop(1, 'rgba(168,128,50,0)');
+    g.fillStyle = wear; g.fillRect(0, 0, N, N);
+    // subtle antique-brass corner miter accent
+    const sx = cx === 0 ? 1 : -1, sy = cy === 0 ? 1 : -1;
+    g.strokeStyle = 'rgba(202,160,68,0.52)'; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(cx + sx * 14, cy + sy * 2); g.lineTo(cx + sx * 2, cy + sy * 2); g.lineTo(cx + sx * 2, cy + sy * 14); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(1, 1);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
 }
 
 // the saucer's cup: chrome seen from above, bright at the far wall and dark in the middle, with a warm lamp's light on the near one
