@@ -53,6 +53,19 @@ const least = (G, n, reduced = false) => Math.min(...TIMES.map((tt) => lampState
 let aimCache = null;
 const aim = () => (aimCache ||= aimWindows());   // tools/shot-map.mjs --aim, measured on this table (a few seconds)
 const width = (w) => (w ? +(w[1] - w[0]).toFixed(2) : 0);
+// W6-S6-04 (3): the WF-1 section 5 / 7.2 shot-window floors (wf-6 CONTRACT section 4), asserted as minimums, never pinned (CD-WF6-10). A miss stays red
+// until the geometry orders (W5-B02) widen the lane or the owner puts it on the keep list. [shot, feed, flippers (the widest of them counts), floor, why]
+const FLOORS = [
+  ['ramp', 'roll', 'L', 0.06, 'a left rolling ball, CONTRACT section 4'],
+  ['ramp', 'cradle', 'L', 0.04, 'the left cradle, CONTRACT section 4'],
+  ['lock', 'roll', 'LR', 0.06, 'WF-1 section 5: roll and cradle'],
+  ['lock', 'cradle', 'LR', 0.06, 'WF-1 section 5: roll and cradle'],
+  ['reserve', 'roll', 'L', 0.06, 'WF-1 section 5: roll and cradle, from the left flipper (W6-P-N02)'],
+  ['reserve', 'cradle', 'L', 0.06, 'WF-1 section 5: roll and cradle, from the left flipper (W6-P-N02)'],
+];
+const HOUSE_FLOOR = 0.03;   // each bathhouse, on at least one roll or cradle feed of either flipper (WF-1 section 5; W6-S2-02)
+// the keep list: lanes WF-1 section 5 keeps as they are ("strictly preserving wide Central Ave orbit [0.78, 0.90], Vapors [0.55, 0.59]"), with the windows it recorded
+const KEEP = { orbit: [['cradle', 'R', [0.78, 0.9]], ['roll', 'R', [0.83, 0.91]]], vapors: [['roll', 'R', [0.55, 0.59]], ['cradle', 'R', [0.53, 0.57]]] };
 
 export const tests = [
   // ---------------------------------------------------------------------------------------------- W1-S2-02
@@ -161,7 +174,7 @@ export const tests = [
   },
   // ---------------------------------------------------------------------------------------------- W1-S2-03
   {
-    name: 'W1-S2-03 the Arlington lock is a shot to aim at: from the cradle 0.03 wide on each flipper (it was 0.02), and now from the roll and a drop too; the orbit, Vapors and ramp windows are as they were',
+    name: 'W1-S2-03 the Arlington lock is a shot to aim at: from the cradle 0.03 wide on each flipper (it was 0.02), and now from the roll and a drop too; the orbit and Vapors keep the windows WF-1 keeps (no narrower, over the same bat position)',
     node: true,
     async run(t) {
       const A = aim();
@@ -170,10 +183,31 @@ export const tests = [
         t.expect(width(A.roll[side].lock) >= 0.02, side + ' roll: lock ' + JSON.stringify(A.roll[side].lock));
         t.expect(width(A.drop[side].lock) >= 0.04, side + ' drop: lock ' + JSON.stringify(A.drop[side].lock));
       }
-      // what the finding says must not move
-      t.equal([A.cradle.R.orbit, A.roll.R.orbit], [[0.78, 0.9], [0.83, 0.91]], 'Central Avenue from the right flipper');
-      t.equal([A.roll.R.vapors, A.cradle.R.vapors], [[0.55, 0.59], [0.53, 0.57]], 'the Vapors from the right flipper');
-      t.equal(A.roll.L.ramp, [0.65, 0.7], 'the Mountain Tower ramp, rolling off the left flipper');
+      // what the finding says must not move. W6-S6-04 (CD-WF6-10): the equality pins became the keep list's minimums (KEEP): each window is at least
+      // as wide as WF-1 recorded it and still covers its middle. The ramp's pin ([0.65, 0.7], 0.05 wide, under the 0.06 floor) is the floor test below.
+      for (const [shot, feeds] of Object.entries(KEEP)) for (const [mode, side, was] of feeds) {
+        const w = A[mode][side][shot], mid = (was[0] + was[1]) / 2;
+        t.expect(width(w) >= width(was) && w[0] <= mid && w[1] >= mid, `${shot} ${mode} ${side}: ${JSON.stringify(w)}, kept at ${JSON.stringify(was)} (at least ${width(was)} wide, over ${mid.toFixed(3)})`);
+      }
+    },
+  },
+  {
+    name: 'W6-S6-04 the WF-1 shot-window floors are minimums: every major lane 0.06 wide on its intended feed (the ramp 0.04 on the left cradle), every bathhouse 0.03 on a feed the bot aims from; the orbit and Vapors are on the keep list',
+    node: true,
+    async run(t) {
+      const A = aim();
+      for (const [shot, mode, sides, min, why] of FLOORS) {
+        const best = Math.max(...[...sides].map((s) => width(A[mode][s][shot])));
+        t.expect(best >= min, `${shot} ${mode} ${sides}: widest ${best} (${[...sides].map((s) => s + ' ' + JSON.stringify(A[mode][s][shot] || null)).join(', ')}), floor ${min} (${why})`);
+      }
+      for (const house of BATHHOUSES) {
+        const feeds = ['roll', 'cradle'].flatMap((mode) => ['L', 'R'].map((s) => [mode + ' ' + s, A[mode][s]['bh' + house]])).filter(([, w]) => w);
+        const best = Math.max(0, ...feeds.map(([, w]) => width(w)));
+        t.expect(best >= HOUSE_FLOOR, `${house}: widest ${best} (${feeds.map(([k, w]) => k + ' ' + JSON.stringify(w)).join(', ') || 'no window'}), floor ${HOUSE_FLOOR}`);
+      }
+      // a lane under the floor on purpose is on the keep list, and nothing else is
+      t.equal(Object.keys(KEEP).sort(), ['orbit', 'vapors'], 'the keep list is WF-1 section 5\'s: the orbit and the Vapors');
+      t.equal([...new Set(FLOORS.map(([s]) => s))].sort(), ['lock', 'ramp', 'reserve'], 'every other major lane has a floor');
     },
   },
   {
