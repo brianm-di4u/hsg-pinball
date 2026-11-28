@@ -17,6 +17,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 
 const args = process.argv.slice(2);
 const target = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--out');
@@ -34,13 +35,59 @@ const read = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n?/g, '\n');
 const safeScript = (s) => s.replace(/<\/script/gi, '<\\/script');
 const safeStyle = (s) => s.replace(/<\/style/gi, '<\\/style');
 
+// Strip CSS /* ... */ comments, leading/trailing line indentation and blank lines while preserving strings, url(...) and declaration spacing.
+function stripCss(css) {
+  let out = '', lineStart = true;
+  for (let i = 0; i < css.length;) {
+    const c = css[i];
+    if (c === '"' || c === "'") {
+      const end = skipQuoted(css, i);
+      out += css.slice(i, end); i = end; lineStart = false;
+      continue;
+    }
+    if (c === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2);
+      const next = end < 0 ? css.length : end + 2;
+      const hasNl = css.slice(i, next).includes('\n');
+      i = next;
+      if (hasNl) {
+        out = out.replace(/[ \t]+$/, '');
+        if (out.length && !out.endsWith('\n')) out += '\n';
+        lineStart = true;
+      }
+      continue;
+    }
+    if ((c === 'u' || c === 'U') && /^url\s*\(/i.test(css.slice(i, i + 8))) {
+      const open = css.indexOf('(', i);
+      let j = open + 1;
+      while (j < css.length && /\s/.test(css[j])) j++;
+      if (css[j] === '"' || css[j] === "'") j = skipQuoted(css, j);
+      const close = css.indexOf(')', j);
+      const end = close < 0 ? css.length : close + 1;
+      out += css.slice(i, end); i = end; lineStart = false;
+      continue;
+    }
+    if (c === '\n') {
+      out = out.replace(/[ \t]+$/, '');
+      if (out.length && !out.endsWith('\n')) out += '\n';
+      lineStart = true; i++;
+      continue;
+    }
+    if (lineStart && (c === ' ' || c === '\t')) { i++; continue; }
+    lineStart = false;
+    out += c; i++;
+  }
+  return out.replace(/[ \t\n]+$/, '');
+}
+
 function inlineCss(file, seen = new Set()) {
   if (seen.has(file)) return '';
   seen.add(file);
-  return read(file).replace(/@import\s+(?:url\()?['"]([^'"]+)['"]\)?\s*;/g, (m, rel) => {
+  const raw = read(file).replace(/@import\s+(?:url\()?['"]([^'"]+)['"]\)?\s*;/g, (m, rel) => {
     if (isRemote(rel)) throw new Error(`remote @import not allowed: ${rel} in ${file}`);
     return inlineCss(path.resolve(path.dirname(file), rel), seen);
   });
+  return stripCss(raw);
 }
 
 // Skip a '…' / "…" string or a `…${…}…` template starting at code[i]; returns the index just past it.
@@ -79,29 +126,155 @@ function blankLiterals(code) {
   return out;
 }
 
-// Whole-line // comments removed from module code: they are the largest part of the dead weight in a built page.
-// Scans like blankLiterals, so a // inside a string or template is left alone; trailing comments stay.
-function stripLineComments(code) {
-  let out = '', lineStart = true;
+// Deterministic JS comment and indentation stripper (Ruling 61): removes // line/trailing comments,
+// /* ... */ block comments, leading line indentation, trailing spaces and blank lines while keeping
+// strings, template literals (including nested ${...} expressions), and regex literals intact.
+const REGEX_KW = new Set(['return', 'case', 'throw', 'in', 'instanceof', 'typeof', 'void', 'delete', 'new', 'of', 'yield', 'await', 'else', 'do']);
+const CTRL_KW = new Set(['if', 'while', 'for', 'with']);
+const ID_START = /[A-Za-z_$]/;
+const ID_CONT = /[A-Za-z0-9_$]/;
+
+function stripJs(code) {
+  let out = '', lineStart = true, regexOk = true, afterDot = false, lastWord = '';
+  const parenStack = [], braceStack = [];
+
+  const copyTemplate = (i) => {
+    // code[i] is either opening '`' or the '}' that closed a '${...}' interpolation
+    out += code[i++];
+    lineStart = false;
+    while (i < code.length) {
+      const c = code[i];
+      if (c === '\\') { out += code.slice(i, i + 2); i += 2; continue; }
+      if (c === '`') { out += c; i++; regexOk = false; afterDot = false; lastWord = ''; return i; }
+      if (c === '$' && code[i + 1] === '{') {
+        out += '${'; i += 2;
+        braceStack.push('tmpl');
+        regexOk = true; afterDot = false; lastWord = '';
+        return i;
+      }
+      out += c; i++;
+    }
+    return i;
+  };
+
   for (let i = 0; i < code.length;) {
     const c = code[i];
-    if (c === '\n') { out += c; lineStart = true; i++; continue; }
-    if (lineStart && (c === ' ' || c === '\t')) { out += c; i++; continue; }
-    if (lineStart && c === '/' && code[i + 1] === '/') {
-      const nl = code.indexOf('\n', i);
-      out = out.replace(/[ \t]*$/, '');
-      i = nl < 0 ? code.length : nl + 1;
+    if (c === '\n') {
+      out = out.replace(/[ \t]+$/, '');
+      if (out.length && !out.endsWith('\n')) out += '\n';
+      lineStart = true; i++;
+      continue;
+    }
+    if (c === ' ' || c === '\t') {
+      if (!lineStart) out += c;
+      i++; continue;
+    }
+    if (c === '/' && code[i + 1] === '/') {
+      out = out.replace(/[ \t]+$/, '');
+      const nl = code.indexOf('\n', i + 2);
+      i = nl < 0 ? code.length : nl;
+      continue;
+    }
+    if (c === '/' && code[i + 1] === '*') {
+      const end = code.indexOf('*/', i + 2);
+      const next = end < 0 ? code.length : end + 2;
+      const hasNl = code.slice(i, next).includes('\n');
+      i = next;
+      if (hasNl) {
+        out = out.replace(/[ \t]+$/, '');
+        if (out.length && !out.endsWith('\n')) out += '\n';
+        lineStart = true;
+      } else if (!lineStart && out.length && !/[ \t\n]/.test(out[out.length - 1]) && i < code.length && !/[ \t\n]/.test(code[i])) {
+        out += ' ';
+      }
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const end = skipQuoted(code, i);
+      out += code.slice(i, end); i = end;
+      lineStart = false; regexOk = false; afterDot = false; lastWord = '';
+      continue;
+    }
+    if (c === '`') {
+      i = copyTemplate(i);
+      continue;
+    }
+    if (c === '/' && regexOk) {
+      let j = i + 1, inClass = false;
+      while (j < code.length) {
+        const ch = code[j];
+        if (ch === '\\') { j += 2; continue; }
+        if (ch === '[') { inClass = true; j++; continue; }
+        if (ch === ']') { inClass = false; j++; continue; }
+        if (ch === '/' && !inClass) { j++; break; }
+        if (ch === '\n') break;
+        j++;
+      }
+      while (j < code.length && /[a-zA-Z]/.test(code[j])) j++;
+      out += code.slice(i, j); i = j;
+      lineStart = false; regexOk = false; afterDot = false; lastWord = '';
+      continue;
+    }
+    if (ID_START.test(c)) {
+      let j = i + 1;
+      while (j < code.length && ID_CONT.test(code[j])) j++;
+      const word = code.slice(i, j);
+      out += word; i = j;
+      lineStart = false;
+      if (afterDot) { regexOk = false; lastWord = ''; afterDot = false; }
+      else { regexOk = REGEX_KW.has(word); lastWord = word; }
+      continue;
+    }
+    if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(code[i + 1] || ''))) {
+      let j = i + 1;
+      while (j < code.length && /[0-9a-zA-Z_.]/.test(code[j])) {
+        if ((code[j] === 'e' || code[j] === 'E') && (code[j + 1] === '+' || code[j + 1] === '-')) j += 2;
+        else j++;
+      }
+      out += code.slice(i, j); i = j;
+      lineStart = false; regexOk = false; afterDot = false; lastWord = '';
       continue;
     }
     lineStart = false;
-    let end = -1;
-    if (c === '"' || c === "'" || c === '`') end = skipQuoted(code, i);
-    else if (c === '/' && code[i + 1] === '/') { end = code.indexOf('\n', i); if (end < 0) end = code.length; }
-    else if (c === '/' && code[i + 1] === '*') { end = code.indexOf('*/', i + 2); end = end < 0 ? code.length : end + 2; }
-    if (end < 0) { out += c; i++; continue; }
-    out += code.slice(i, end); i = end;
+    if (c === '.') {
+      out += c; i++;
+      afterDot = true; regexOk = false; lastWord = '';
+      continue;
+    }
+    afterDot = false;
+    if (c === '(') {
+      parenStack.push(CTRL_KW.has(lastWord));
+      out += c; i++; regexOk = true; lastWord = '';
+      continue;
+    }
+    if (c === ')') {
+      regexOk = !!parenStack.pop();
+      out += c; i++; lastWord = '';
+      continue;
+    }
+    if (c === '{') {
+      braceStack.push('block');
+      out += c; i++; regexOk = true; lastWord = '';
+      continue;
+    }
+    if (c === '}') {
+      const kind = braceStack.pop();
+      if (kind === 'tmpl') { i = copyTemplate(i); continue; }
+      out += c; i++; regexOk = true; lastWord = '';
+      continue;
+    }
+    if (c === ']') {
+      out += c; i++; regexOk = false; lastWord = '';
+      continue;
+    }
+    if ((c === '+' && code[i + 1] === '+') || (c === '-' && code[i + 1] === '-')) {
+      out += code.slice(i, i + 2); i += 2; regexOk = false; lastWord = '';
+      continue;
+    }
+    out += c; i++;
+    regexOk = true; lastWord = '';
   }
-  return out;
+  return out.replace(/[ \t\n]+$/, '');
 }
 
 // Names bound by the declarators of `export const|let|var …` starting at code[i]:
@@ -211,9 +384,11 @@ function bundleModules(entryFile) {
       const line = code.slice(0, stray.index).split('\n').length;
       throw new Error(`unsupported export form in ${where} (bundled line ${line}): ${stray[0].trim().slice(0, 80)}`);
     }
-    parts.push(`// ── ${path.relative(srcDir, file).replace(/\\/g, '/')}\nconst ${id} = (() => {\n${stripLineComments(code)}\nreturn { ${exportsList.join(', ')} };\n})();`);
+    parts.push(`const ${id} = (() => {\n${stripJs(code)}\nreturn { ${exportsList.join(', ')} };\n})();`);
   }
-  return parts.join('\n\n');
+  const bundled = parts.join('\n');
+  new vm.Script('"use strict";\n' + bundled, { filename: 'index.html' });
+  return bundled;
 }
 
 function build() {
