@@ -171,9 +171,10 @@ export const tests = [
     },
   },
   {
-    name: 'S3-13 the bottom line of the display shows the next score to pass every other 3 seconds, NEW BEST past the top, and nothing in a practice game',
+    name: 'S3-13 the bottom line of the display shows Hot Springs goals before a personal score is set (W1-S1-13), then the next score to pass every other 3 seconds, NEW BEST past the top, and nothing in a practice game',
     async run(t) {
       await t.waitIdle(30000);
+      await t.page.evaluate(() => localStorage.clear());
       await t.game('applySettings', { practice: false });
       await t.game('newGame', { balls: 3, seed: 5 });
       await t.game('act', 'plunge', 0.9);
@@ -181,6 +182,15 @@ export const tests = [
       const rows = (await t.state()).scores.map((r) => r.score);
       const above = (x) => rows.filter((v) => v > x).pop();
       const line = async (ms) => { await t.game('act', 'clock', ms); return (await t.state()).dmd.line; };
+      await t.game('setState', { player: { score: 1000 } });
+      t.equal(await line(1000), 'BALL 1', 'in the first 3 s of a 6 s cycle it is the ball');
+      t.equal(await line(4000), 'SHOOT VAPORS: SOAK', 'before any personal score is set, the second 3 s shows the next Hot Springs cue instead of seeded TO BEAT (W1-S1-13)');
+      await t.game('act', 'clock', null);
+      // Once the player has recorded a personal score, the display cycles TO BEAT / NEW BEST every other 3 s
+      await t.page.evaluate(() => localStorage.setItem('hsg-pinball:stats', JSON.stringify({ v: 1, seed: 2, games: 1, best: { easy: 0, standard: 50000, expert: 0 } })));
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('act', 'plunge', 0.9);
+      await t.page.waitForFunction(() => !/SKILL SHOT/.test(window.__game.getState().dmd.line || 'SKILL SHOT'), null, { timeout: 15000 });
       await t.game('setState', { player: { score: 1000 } });
       t.equal(await line(1000), 'BALL 1', 'in the first 3 s of a 6 s cycle it is the ball');
       t.equal(await line(4000), 'TO BEAT ' + above(1000).toLocaleString('en-US'), 'in the second it is the lowest table score above yours');
@@ -198,6 +208,7 @@ export const tests = [
       t.equal(await line(4000), 'BALL 1', 'a practice game is not ranked, so there is nothing to beat');
       await t.game('act', 'clock', null);
       await t.game('applySettings', { practice: false });
+      await t.page.evaluate(() => localStorage.clear());
     },
   },
   // ---------------------------------------------------------------------------------------------- S4-05

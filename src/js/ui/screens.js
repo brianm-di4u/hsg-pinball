@@ -530,7 +530,7 @@ export function createScreens(root, app) {
                 <li><b>Extra ball:</b> 300 spins fill the Fifth Season meter. At most ${EB_CAP === 2 ? 'two' : EB_CAP} extra balls a game (every 300 spins after pays a 50,000 Fifth Season bonus).</li>
                 <li><b>Bonus</b> at the end of each ball: 2,000 a bathhouse, 10,000 a tower level, ${fmt(LADDER.bonusWon)} a mode won (${fmt(LADDER.bonusPlayed)} if only played) and 10 a spin, times the S·P·A multiplier.</li>
                 <li><b>Match:</b> a score that ends in the match number is a match, stamped in your records.</li>
-                <li><b>Beat the table:</b> the display shows the next high score to pass.</li>
+                <li><b>Beat the table:</b> once you post a score, the display shows the next high score to pass.</li>
               </ul>
             </div>
           </div>

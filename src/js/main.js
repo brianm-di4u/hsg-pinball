@@ -3,7 +3,7 @@
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
-import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, isBoiling, WIZARD } from './sim/rules.js';
+import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, isBoiling, WIZARD } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
@@ -13,7 +13,7 @@ import { createInput, applyKeys, customKeys, keyName, KEYS } from './ui/input.js
 import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
 import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
-import { store, loadSettings, saveSettings, loadScores, qualifies, addScore, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey } from './save.js';
+import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, addScore, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, pruneDays, setToday } from './progress.js';
 import { createView2D, PLUNGER_ANIM, plungerCancelPull } from './gfx/view2d.js';
 import { createView3D, probeGL } from './gfx/view3d.js';
@@ -42,7 +42,11 @@ const app = {
 };
 
 let G = createGame(T, { seed: TEST ? 1 : (Date.now() & 0xffff) });
-let beat = [];   // the high-score table of the game being played, best first: the display shows the next score to pass (S3-13)
+let beat = [], personalBeat = false;   // the high-score table of the game being played, best first: shows Hot Springs cues until the player sets a personal score, then the next score to pass (S3-13 / W1-S1-13)
+function refreshBeat() {
+  beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty);   // a practice game is not ranked, so it has nothing to beat (W1-P-N05: by balls and difficulty)
+  personalBeat = !G.settings.practice && hasPersonalScore(storageFailed() ? app.stats : loadStats());   // W1-S1-13: prefer Hot Springs cues until the player sets a personal score
+}
 let demo = true, bot = null, paused = false, acc = 0, lastNow = performance.now(), timeScale = 1, slowLeft = 0;
 const SLOW_EASE = 0.18;   // final 180 ms ease-out back to 1.0x visual relief (W4-S2-03)
 let renderClock = null, clockBase = 0, pausedAt = null, view = null, view2d = null, view3d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0, overShow = null, overReadyAt = 0;
@@ -309,7 +313,7 @@ app.start = (resume = null, o = {}) => {
     G.cues = G.cues.filter((c) => c.k !== 'dmd');
     G.cues.push({ t: G.t, k: 'dmd', text: 'BALL ' + G.player.ball, sub: fmt(G.player.score), ms: 1600, prio: 2, anim: null });
   }
-  beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty);   // a practice game is not ranked, so it has nothing to beat (W1-P-N05: by balls and difficulty)
+  refreshBeat();
   lastScore = G.player.score;
   coach.disarm();
   coachLastBath = 0; coachLastLocks = 0; coachLastSpa = false; coachLastMode = false; coachOutlaneSeen = false;
@@ -903,8 +907,8 @@ window.addEventListener('storage', (e) => {
     app.settings = loadSettings();
     syncSettingsEffects(prev);
   }
-  if (!demo && G && !G.settings.practice && (e.key === null || e.key === 'hsg-pinball:scores' || e.key === 'hsg-pinball:scores5')) {
-    beat = loadScores(G.player.ballsPerGame, G.difficulty);
+  if (!demo && G && !G.settings.practice && (e.key === null || e.key === 'hsg-pinball:scores' || e.key === 'hsg-pinball:scores5' || e.key === 'hsg-pinball:stats')) {
+    refreshBeat();
   }
   if (screens.current === 'title') screens.title();
   else if (screens.current === 'records' && (e.key === null || e.key === 'hsg-pinball:stats' || e.key === 'hsg-pinball:daily' || e.key === 'hsg-pinball:resume')) screens.records('title');
@@ -1033,7 +1037,7 @@ function coasterScreen(d, s) {
   d.center(statusLine(), 23, 1, 2);
 }
 // the bottom line of the display between callouts: the ball, the mode and its clock, the multiball or the skill shot, and on the
-// plain ball line every other 3 s the next score to pass (S3-13)
+// plain ball line every other 3 s either an actionable Hot Springs goal (before the player sets a personal score, W1-S1-13) or the next score to pass (S3-13)
 // W1-S2-02: a mode and a multiball at once take turns on the line, 2 s each, so neither is hidden (a paused mode waits behind the wizard)
 const MB_LINE = { arlington: 'ARLINGTON MULTIBALL', soak: 'GRAND SOAK', valley: 'VALLEY OF THE VAPORS' }, BOTH_SECS = 2;
 function statusLine() {
@@ -1045,8 +1049,31 @@ function statusLine() {
   if (modeLine && mbLine) line = Math.floor(now() / BOTH_SECS) % 2 ? mbLine : modeLine;
   else if (modeLine || mbLine) line = modeLine || mbLine;
   else if (G.ball.inLane) line = 'SKILL SHOT: LANE ' + 'SPA'[G.ball.skillLane];
-  else if (beat.length && Math.floor(now() / 3) % 2) line = beatLine(p.score) || line;
+  else if (beat.length && Math.floor(now() / 3) % 2) line = (personalBeat ? beatLine(p.score) : hotSpringsCue()) || line;
   return line;
+}
+// W1-S1-13: actionable Hot Springs progression cues preferred on the idle DMD bar until the player sets a personal score (<= 21 chars each)
+function hotSpringsCues() {
+  const f = G.f;
+  if (G.player.tilted) return [];
+  if (f.wizardLit) return ['VALLEY AT THE VAPORS'];
+  if (f.grandSoakLit) return ['GRAND SOAK AT VAPORS'];
+  if (f.ebLit) return ['EXTRA BALL AT VAPORS'];
+  const out = ['SHOOT VAPORS: ' + MODES[nextModeIndex(f)].short];
+  if (f.locksLit > 0) out.push('LOCK ' + (f.locks + 1) + ' AT ARLINGTON');
+  else if (f.locks < 3) {
+    const need = Math.max(1, rampsForLock(f) - (f.lockRamps || 0));
+    out.push(need + (need === 1 ? ' RAMP TO LOCK' : ' RAMPS TO LOCK'));
+  }
+  const bathsLeft = f.row.filter((v) => !v).length;
+  if (bathsLeft > 0 && bathsLeft <= 2) out.push(bathsLeft + (bathsLeft === 1 ? ' BATH TO GRAND SOAK' : ' BATHS TO GRAND SOAK'));
+  return out;
+}
+function hotSpringsCue() {
+  const cues = hotSpringsCues();
+  if (!cues.length) return '';
+  const i = Math.floor(now() / 6);
+  return cues[((i % cues.length) + cues.length) % cues.length];
 }
 // W1-S3-01: what a running mode and multiball are worth now, not only their names: the Raid's hurry-up value as it falls, the Derby
 // place, the Valley's clock, multiplier and shots, the Arlington jackpot's state and the houses left in Grand Soak (21 characters at most)
@@ -1391,7 +1418,7 @@ window.__game = {
     else if (name === 'over') { if (demo) app.start(); api.endMode(G, false); G.scene = 'over'; screens.over(G.player.score, 0, false, null, false, didOf(), nextRunOf()); }
     return screens.current || G.scene;
   },
-  newGame(o = {}) { if (o.balls) app.settings.balls = o.balls; if (o.difficulty) app.settings.difficulty = o.difficulty; app.start(); if (o.seed != null) { resetVisualState(); G = createGame(T, { seed: o.seed }); newGame(G, { balls: o.balls || 3, practice: o.practice != null ? !!o.practice : app.settings.practice, difficulty: app.settings.difficulty, seed: o.seed }); beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty); lastScore = G.player.score; dmd.queue.length = 0; dmd.cur = null; } return true; },
+  newGame(o = {}) { if (o.balls) app.settings.balls = o.balls; if (o.difficulty) app.settings.difficulty = o.difficulty; app.start(); if (o.seed != null) { resetVisualState(); G = createGame(T, { seed: o.seed }); newGame(G, { balls: o.balls || 3, practice: o.practice != null ? !!o.practice : app.settings.practice, difficulty: app.settings.difficulty, seed: o.seed }); refreshBeat(); lastScore = G.player.score; dmd.queue.length = 0; dmd.cur = null; } return true; },
   act(name, ...a) {
     const w = G.w;
     switch (name) {

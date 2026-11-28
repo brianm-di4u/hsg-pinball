@@ -133,6 +133,13 @@ export function loadScores(balls = 3, difficulty = 'standard') {
   if (rows.length) return rows;
   return seedRows(seedKind() === 2 ? DEFAULT_ROWS_2 : DEFAULT_ROWS, diff);
 }
+/** Whether the player has recorded a personal score (saved High Score row or non-zero lifetime best), rather than only seeded defaults (W1-S1-13). */
+export function hasPersonalScore(stats = null) {
+  if (cleanScoreRows(3).length > 0 || cleanScoreRows(5).length > 0) return true;
+  const st = stats || loadStats();
+  if (!st || !st.best) return false;
+  return DIFFICULTIES.some((d) => (st.best[d] || 0) > 0);
+}
 export function qualifies(score, table = loadScores(3)) { return score > 0 && (table.length < 10 || score > table[table.length - 1].score); }
 export function addScore(initials, score, difficulty = 'standard', balls = 3) {
   const diff = pick(difficulty, DIFFICULTIES, 'standard');
