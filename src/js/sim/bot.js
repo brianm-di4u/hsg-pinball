@@ -11,13 +11,13 @@ import { flipper, nudge, rampsForLock } from './rules.js';
 import { autoPlunge } from './physics.js';
 import { BATHHOUSES } from './table-spa-city.js';
 
-export const AIM = {   // regenerated from `node tools/shot-map.mjs --aim` (each window's middle); W5-B02: the orbit guide, the re-angled bank
+export const AIM = {   // regenerated from `node tools/shot-map.mjs --aim` (each window's middle); W5-B02: the orbit guide, the re-angled bank, the ramp mouth
   roll: {
-    L: { lock: 0.23, reserve: 0.575, ramp: 0.675, bh: { Buckstaff: 0.48, Fordyce: 0.305, Lamar: 0.345, Ozark: 0.72, Maurice: 0.96 } },
+    L: { lock: 0.23, reserve: 0.545, ramp: 0.78, orbit: 0.635, bh: { Buckstaff: 0.465, Fordyce: 0.305, Lamar: 0.345, Maurice: 0.96 } },
     R: { lock: 0.23, reserve: 0.99, vapors: 0.57, orbit: 0.885, bh: { Quapaw: 0.96, Maurice: 0.255 } },
   },
   cradle: {
-    L: { lock: 0.325, reserve: 0.645, bh: { Buckstaff: 0.47, Fordyce: 0.145, Lamar: 0.36, Quapaw: 0.395 } },
+    L: { lock: 0.325, reserve: 0.505, ramp: 0.715, bh: { Buckstaff: 0.59, Fordyce: 0.145, Lamar: 0.36, Quapaw: 0.395, Maurice: 0.67 } },
     R: { lock: 0.325, vapors: 0.55, orbit: 0.86, bh: { Hale: 0.115, Quapaw: 0.14, Maurice: 0.245, Fordyce: 0.395 } },
   },
 };

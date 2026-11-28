@@ -150,12 +150,14 @@ for (const x of [336, 376, 416, 456]) { const top = ARCH_Y + Math.sqrt(216.5 ** 
 
 // Mountain Tower ramp: an angled mouth aimed along left-flipper shots, up the right side, a tight turnaround inside
 // the arch, then a wire down over the shooter lane into the right inlane. Layer 1 cannot reach the block under it.
-export const RAMP = { E0: [392, 470], d: [0.45, 0.893], hw: 26 };
+// W6-S3-02: the mouth is 58 mm (hw 29, was 52) and narrows to 42 mm (hw1 21, was 38) over its first 70 mm; it moved 11 mm left and 4 mm down
+// and turned from 63.3 to 61.5 degrees, so a ball let go from the left cradle goes in (tools/shot-map.mjs --aim: no cradle window before), with
+// its right rail still clear of the Mountain Tower (35 mm from it, was 30) and its left post clear of the Reserve Street shots (W6-P-N02).
+export const RAMP = { E0: [381, 466], d: [0.4772, 0.8788], hw: 29, hw1: 21 };
 {
-  const [ex, ey] = RAMP.E0, [dx, dy] = RAMP.d, px = dy, py = -dx, hw = RAMP.hw;
+  const [ex, ey] = RAMP.E0, [dx, dy] = RAMP.d, px = dy, py = -dx, { hw, hw1 } = RAMP;
   const at = (s, t) => [ex + dx * s + px * t, ey + dy * s + py * t];
-  // a 52 mm mouth that narrows to 38 mm as it climbs
-  const L0 = at(0, -hw), R0 = at(0, hw), L1 = at(70, -19), R1 = at(70, 19);
+  const L0 = at(0, -hw), R0 = at(0, hw), L1 = at(70, -hw1), R1 = at(70, hw1);
   // playfield side: the block boundary (also the ramp's left rail)
   wall([L0, L1, [441, 610], [441, 832]], { r: 4, e: 0.3, mask: LAYER.FIELD | LAYER.RAMP, name: 'rampBlockL', vis: 'rampRail' });
   wall([R0, [479, R0[1]]], { r: 4, e: 0.3, name: 'rampBlockLow' });
@@ -168,7 +170,7 @@ export const RAMP = { E0: [392, 470], d: [0.45, 0.893], hw: 26 };
   triggers.push({ a: at(10, -hw + 2), b: at(10, hw - 2), sw: 'rampEnter', layer: [LAYER.FIELD, LAYER.RAMP], mask: LAYER.FIELD | LAYER.RAMP, name: 'rampEnter' });
   // crossing downward in the descent moves the ball from the ramp to the wire
   triggers.push({ a: [513, 800], b: [482, 800], sw: 'rampMade', layer: [LAYER.RAMP, LAYER.WIRE], mask: LAYER.RAMP | LAYER.WIRE, name: 'rampMade' });
-  ramps.push({ name: 'towerRamp', layer: LAYER.RAMP, pts: [[ex, ey, 0], [423, 532, 20], [459.5, 620, 40], [459.5, 800, 66], [478.5, 852, 70], [498, 800, 72], [498, 780, 72]] });
+  ramps.push({ name: 'towerRamp', layer: LAYER.RAMP, pts: [[ex, ey, 0], [...at(70, 0), 20], [459.5, 620, 40], [459.5, 800, 66], [478.5, 852, 70], [498, 800, 72], [498, 780, 72]] });
 }
 // wire return (layer 4)
 wall([[481, 805], [481, 440], [425, 392], [400, 362]], { r: 2.5, e: 0.2, mask: LAYER.WIRE, name: 'wireL', vis: 'wire' });

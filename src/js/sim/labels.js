@@ -1,6 +1,6 @@
 // The playfield's fixed lettering: text, position (table mm), size, angle and style. Shared by the playfield painter
 // (gfx/playfield.js) and tools/check-layout.mjs, which fails when a label's box hits an insert, a wall or a toy.
-import { CX, VAP, BATHHOUSES, BANKS } from './table-spa-city.js';
+import { CX, VAP, BATHHOUSES, BANKS, RAMP } from './table-spa-city.js';
 import { MODES } from './rules.js';
 
 // Lettering size for the screen (S4-11). The printed sizes below are in table mm; on a phone the whole table is about 0.7 CSS
@@ -22,7 +22,7 @@ export const FEATURE_LABELS = [
   ['SPA CITY', CX + 14, 528, 27, '#8e743b', 0, 900, false, 'serif'],
   ['CENTRAL AVENUE', 40, 800, 7.5, '#9fdcff', Math.PI / 2, 700, true],
   ['RESERVE ST', 424, 735, 7, '#8ff0dc', Math.PI / 2, 700, false],
-  ['MOUNTAIN TOWER', 319.5, 325.5, 8.5, '#ffd877', Math.atan2(0.893, 0.45), 800, true],
+  ['MOUNTAIN TOWER', RAMP.E0[0] - RAMP.d[0] * 161.7, RAMP.E0[1] - RAMP.d[1] * 161.7, 8.5, '#ffd877', Math.atan2(RAMP.d[1], RAMP.d[0]), 800, true],   // on the ramp's line, 162 mm short of its mouth
   ['THE VAPORS', 200, 582, 7, '#ff9a7e', 0, 800, true],
   ['LOCK', CX, 610, 8, '#ff7e70', 0, 700, true],
   ['THE ARLINGTON', CX, 678, 6.5, '#ffb0a8', 0, 700, false],
