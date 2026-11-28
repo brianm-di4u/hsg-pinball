@@ -13,7 +13,7 @@ export const MODE_MAX_SCALE = 1.05;    // the six mode names under their inserts
 export const BATH_ROW_GAP = 10;        // mm between the two rows of bathhouse names
 // How far each feature label may grow before its box meets an insert, a wall, a toy or another label: measured with
 // tools/check-layout.mjs, which fails if any of these is too big. A label with no entry may grow to LABEL_MAX_SCALE.
-export const LABEL_CAPS = { 'SPA CITY': 1, 'MOUNTAIN TOWER': 1.2, 'THE VAPORS': 1, 'THE ARLINGTON': 1.25, 'EXTRA BALL': 1.15, 'VALLEY OF THE VAPORS': 1.05, 'SHOOT AGAIN': 1.7, '2X': 1.3, '3X': 1.3, '4X': 1.3, '5X': 1.3, '143°F BOIL': 1.45, 'FIFTH SEASON': 1.5 };
+export const LABEL_CAPS = { 'SPA CITY': 1, 'MOUNTAIN TOWER': 1, 'THE VAPORS': 1, 'THE ARLINGTON': 1.25, 'EXTRA BALL': 1.15, 'VALLEY OF THE VAPORS': 1.05, 'SHOOT AGAIN': 1.7, '2X': 1.3, '3X': 1.3, '4X': 1.3, '5X': 1.3, '143°F BOIL': 1.45, 'FIFTH SEASON': 1.5 };
 /** The factor for a label printed at `size` mm where the table shows cssPerMm CSS pixels per mm. */
 export const labelScale = (cssPerMm, size, cap = LABEL_MAX_SCALE) => (cssPerMm > 0 ? Math.min(cap, Math.max(1, LABEL_MIN_PX / (size * cssPerMm))) : 1);
 
@@ -22,7 +22,7 @@ export const FEATURE_LABELS = [
   ['SPA CITY', CX + 14, 528, 27, '#8e743b', 0, 900, false, 'serif'],
   ['CENTRAL AVENUE', 40, 800, 7.5, '#9fdcff', Math.PI / 2, 700, true],
   ['RESERVE ST', 424, 735, 7, '#8ff0dc', Math.PI / 2, 700, false],
-  ['MOUNTAIN TOWER', 320.9, 323.7, 8.5, '#ffd877', Math.atan2(0.893, 0.45), 800, true],
+  ['MOUNTAIN TOWER', 319.5, 325.5, 8.5, '#ffd877', Math.atan2(0.893, 0.45), 800, true],
   ['THE VAPORS', 200, 582, 7, '#ff9a7e', 0, 800, true],
   ['LOCK', CX, 610, 8, '#ff7e70', 0, 700, true],
   ['THE ARLINGTON', CX, 678, 6.5, '#ffb0a8', 0, 700, false],
@@ -69,8 +69,8 @@ export function grownCentre(l, scale) {
   return [l.x + l.grow[0] * dh, l.y + l.grow[1] * dh];
 }
 
-// how wide a letter and its space are, in type sizes: 0.66 for most labels, more for the wide-lettered names (measured in Century Gothic and Trebuchet, bold)
-const EM = { 'MOUNTAIN TOWER': 0.75, 'CENTRAL AVENUE': 0.72 };
+// how wide a letter and its space are, in type sizes: 0.66 for most labels, more for the wide-lettered names in SANS_FONT + 0.12 letterSpacing
+const EM = { 'MOUNTAIN TOWER': 0.84, 'CENTRAL AVENUE': 0.72 };
 /** Approximate rotated box of a label (for layout checks), at `scale` times its printed size: centre, half extents along and across, angle. */
 export function labelBox(lab, scale = 1) {
   const l = Array.isArray(lab) ? { text: lab[0], x: lab[1], y: lab[2], size: lab[3], angle: lab[5], plate: !!lab[7], maxW: 0 } : lab;

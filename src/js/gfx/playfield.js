@@ -288,7 +288,7 @@ export function paintLabels(T, lamps, pxPerMm = 2, scaleOf = () => 1, list = all
     // shrink to fit a slot (bathhouse names share the bank's width)
     if (maxW) { const w0 = g.measureText(txt).width + size * k * 0.9; if (w0 > maxW * k) { size *= (maxW * k) / w0; g.font = `${wt} ${size * k}px ${font}`; } }
     if ('letterSpacing' in g) g.letterSpacing = `${size * k * spacing}px`;
-    if (plate) { const tw = g.measureText(txt).width + size * k * spacing * txt.length, ph = size * k * 1.5, pw = tw + size * k * 0.9; g.fillStyle = 'rgba(10,8,18,0.78)'; g.beginPath(); g.roundRect ? g.roundRect(-pw / 2, -ph / 2, pw, ph, ph * 0.3) : g.rect(-pw / 2, -ph / 2, pw, ph); g.fill(); g.strokeStyle = 'rgba(212,175,55,0.55)'; g.lineWidth = 0.5 * k; g.stroke(); }
+    if (plate) { const tw = g.measureText(txt).width, ph = size * k * 1.5, pw = tw + size * k * 0.9; g.fillStyle = 'rgba(10,8,18,0.78)'; g.beginPath(); g.roundRect ? g.roundRect(-pw / 2, -ph / 2, pw, ph, ph * 0.3) : g.rect(-pw / 2, -ph / 2, pw, ph); g.fill(); g.strokeStyle = 'rgba(212,175,55,0.55)'; g.lineWidth = 0.5 * k; g.stroke(); }
     g.lineWidth = size * k * 0.22; g.strokeStyle = 'rgba(8,6,14,0.85)'; g.strokeText(txt, 0, 0);
     g.fillStyle = color; g.fillText(txt, 0, 0);
     g.restore();
