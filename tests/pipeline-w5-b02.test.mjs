@@ -1,8 +1,9 @@
 // Pipeline wave 5, batch W5-B02: launch and lane geometry (wf-6 CONTRACT section 5, row W5-B). W6-S3-01: the orbit returns into the left inlane.
+// W6-S3-06: the skill-shot marks give their lanes.
 // The lane-window floors (W6-S3-02 ramp, W6-P-N02 Reserve, W6-S2-02 houses) are W5-B01's tests in pipeline-w2-b08 ('the WF-1 shot-window floors are minimums'), and the balance gates are W5-B01's in pipeline-w5-b01.
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
-import { createWorld, addBall, step, autoPlunge, TAP_STRENGTH, TICK, K } from '../src/js/sim/physics.js';
+import { createWorld, addBall, step, autoPlunge, setPlunger, queueInput, SKILL_LANES, TAP_STRENGTH, TICK, K } from '../src/js/sim/physics.js';
 
 const T = compileTable(spec);
 const SHOOTER = [498.5, 104];   // where rules.js serves a ball
@@ -30,6 +31,22 @@ function plunge(strength, dx = 0) {
   return { seen, flipper, lost, orbit: seen.has('spinner') && seen.has('orbitDown') };
 }
 const JITTER = [-2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2];   // mm across the plunger tip: the ball is never served to the hundredth
+
+/** A plunger held from rest for exactly `frac` of its full pull, as a player holds Launch, then let go: the top lane (S, P or A) the ball drops into. */
+function heldPull(frac) {
+  const w = createWorld(T), b = addBall(w, SHOOTER[0], SHOOTER[1]);
+  for (let i = 0; i < 60; i++) step(w);
+  const t0 = w.time;
+  setPlunger(w, true);
+  queueInput(w, t0 + (frac * w.plunger.maxPull) / w.plunger.pullRate, (q) => setPlunger(q, false));
+  for (let i = 0; i < 6.5 / TICK; i++) {
+    step(w);
+    for (const e of w.events) { const n = e.sw >= 0 ? T.swName[e.sw] : ''; if (/^lane[SPA]$/.test(n)) return n[4]; if (/^(bumper|orbitDown|spinner)/.test(n)) return n; }
+    w.events.length = 0;
+    if (b.y < 140 && b.x > 480 && i > 3 / TICK) break;
+  }
+  return '-';
+}
 
 export const tests = [
   // ---------------------------------------------------------------------------------------------- W6-S3-01
@@ -75,6 +92,21 @@ export const tests = [
         t.expect(rest < 3, `at ${x.toFixed(1)}, ${y.toFixed(1)} (${vx}) the ball lay still ${rest.toFixed(2)} s`);
       }
       t.expect(n > 150, 'balls dropped: ' + n + ', longest still ' + worst.toFixed(2) + ' s');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W6-S3-06
+  {
+    name: 'W6-S3-06 each skill-shot mark gives its lane: of the held pulls every 0.005 inside a marked band, at least 90% drop into that lane, and of those every 0.001 too; the marks keep the A-P-S order from the softest pull (CD-WF1-04)',
+    node: true,
+    async run(t) {
+      const [S, P, A] = SKILL_LANES;
+      t.expect(A[0] < A[1] && A[1] <= P[0] && P[0] < P[1] && P[1] <= S[0] && S[0] < S[1], 'A, then P, then S, from the softest pull: ' + JSON.stringify(SKILL_LANES));
+      for (const [lane, [lo, hi]] of [['A', A], ['P', P], ['S', S]]) for (const step_ of [0.005, 0.001]) {
+        const got = [];
+        for (let f = lo; f <= hi + 1e-9; f += step_) got.push(heldPull(f));
+        const hit = got.filter((g) => g === lane).length;
+        t.expect(got.length >= 5 && hit / got.length >= 0.9, `${lane} mark ${lo}-${hi}, every ${step_}: ${hit} of ${got.length} pulls drop into lane ${lane}${step_ === 0.005 ? ' (' + got.join('') + ')' : ''}`);
+      }
     },
   },
 ];

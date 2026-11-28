@@ -327,25 +327,26 @@ export const tests = [
       globalThis.window = { AudioContext: Ctx };
       try {
         unlock();
-        // 1. Plunger band detent tick on entering SKILL_LANES[1] ([0.30, 0.43])
+        // 1. Plunger band detent tick on entering SKILL_LANES[1] (the P mark; W6-S3-06 narrowed it from [0.30, 0.43] to its stable core, so the
+        //    pulls inside it are taken from the mark, not written as 0.35 and 0.40)
         audio.played.length = 0;
-        const bandP = SKILL_LANES[1];
+        const bandP = SKILL_LANES[1], inP = bandP[0] + (bandP[1] - bandP[0]) * 0.4, inP2 = bandP[0] + (bandP[1] - bandP[0]) * 0.8;
         setCharge(0.10, true, bandP);
         setCharge(0.25, true, bandP);
         t.equal(audio.played.filter((n) => n === 'bandTick').length, 0, 'below skill band emits no bandTick');
-        setCharge(0.35, true, bandP);
+        setCharge(inP, true, bandP);
         t.equal(audio.played.filter((n) => n === 'bandTick').length, 1, 'entering skill band emits bandTick once');
         t.equal(audio.charge.inBand, true, 'audio.charge.inBand reflects inside band');
         t.equal(audio.pans.bandTick, 0.7, 'bandTick pans to shooter lane (0.7)');
         Ctx.last.currentTime += 0.2;
-        setCharge(0.40, true, bandP);
+        setCharge(inP2, true, bandP);
         t.equal(audio.played.filter((n) => n === 'bandTick').length, 1, 'staying inside band does not re-trigger');
         setCharge(0.55, true, bandP);
         t.equal(audio.charge.inBand, false, 'leaving band clears inBand');
         Ctx.last.currentTime += 0.2;
-        setCharge(0.36, true, bandP);
+        setCharge(inP, true, bandP);
         t.equal(audio.played.filter((n) => n === 'bandTick').length, 2, 're-entering band triggers again');
-        setCharge(0.36, false, bandP);
+        setCharge(inP, false, bandP);
         t.equal(audio.charge.inBand, false, 'releasing plunger clears inBand without extra tick');
 
         // 2. Dynamic duck(db, ms) scaling per BIG cue (400-1600 ms) including tilt, modeStart, hurry

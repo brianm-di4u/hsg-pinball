@@ -78,10 +78,13 @@ export const MIN_STRENGTH = 0.7;    // a real hold never fires weaker than this:
 // The skill shot (S1-04 / W4-S2-04). A held plunger of strength 0.70 to 0.77 drops the ball into a top lane (the arch carries it to the lane
 // where it runs out of speed): A below about 0.734, P to 0.754, S to 0.767, and above that the bumpers and then the orbit. The strength
 // was MIN_STRENGTH + (1 - MIN_STRENGTH) x pull, a straight line, so each lane took about 30 ms of holding and A, the lowest, was below
-// what the shortest hold gives. These knots (pull, strength) spread the three lanes over the first half of the pull, 0.15 s or more
-// each (leaving an explicit 8%..14% buffer between TAP_PULL and lane A), and then carry on to a full launch at a full pull. SKILL_LANES is the pull each lane (S, P, A) takes, for the meter on Launch.
-export const SKILL_KNOTS = [[0, 0.70], [0.14, 0.70], [0.28, 0.727], [0.30, 0.740], [0.43, 0.7495], [0.46, 0.7545], [0.60, 0.767], [1, 1]];
-export const SKILL_LANES = [[0.46, 0.60], [0.30, 0.43], [0.14, 0.28]];
+// what the shortest hold gives. These knots (pull, strength) spread the lanes over the first part of the pull (leaving an explicit 8%..14%
+// buffer between TAP_PULL and lane A), and then carry on to a full launch at a full pull. SKILL_LANES is the pull each lane (S, P, A) takes,
+// for the meter on Launch. W6-S3-06: where the arch drops the ball is not monotonic in strength near P and S (between them a ball hits a guide
+// post and goes either way), so the knots are flat over each mark (P 0.7435, S 0.760: a steady strength where a held-pull sweep, 0.001 of
+// pull apart, lands in that lane) and the P and S marks are only those stable cores, S a step inside its flat run; A keeps its whole band. A, P, S stays the order (CD-WF1-04).
+export const SKILL_KNOTS = [[0, 0.70], [0.14, 0.70], [0.28, 0.707], [0.30, 0.7435], [0.335, 0.7435], [0.535, 0.760], [0.585, 0.760], [0.60, 0.767], [1, 1]];
+export const SKILL_LANES = [[0.535, 0.575], [0.30, 0.335], [0.14, 0.28]];
 export function heldStrength(frac) {
   const f = Math.max(0, Math.min(1, frac));
   for (let k = 1; k < SKILL_KNOTS.length; k++) {

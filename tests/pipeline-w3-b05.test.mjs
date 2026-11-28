@@ -285,7 +285,9 @@ export const tests = [
       // 1. TAP_PULL = 4 mm (100 ms, 8% pull), MIN_STRENGTH = 0.7 (CD-WF0-06), A-P-S order (CD-WF1-04) with clean gap 0.08..0.14
       t.equal(TAP_PULL, 4, 'TAP_PULL tightened to 4 mm (100 ms)');
       t.equal(MIN_STRENGTH, 0.7, 'CD-WF0-06: MIN_STRENGTH preserved at 0.7');
-      t.equal(SKILL_LANES, [[0.46, 0.60], [0.30, 0.43], [0.14, 0.28]], 'lane A starts at 0.14-0.28 leaving 0.08..0.14 gap left of A');
+      // W6-S3-06 (wave 5) narrowed the P and S marks to their stable cores inside these bands; A's band, and the gap left of it, are as they were
+      t.equal(SKILL_LANES[2], [0.14, 0.28], 'lane A starts at 0.14-0.28 leaving 0.08..0.14 gap left of A');
+      t.expect(SKILL_LANES[1][0] >= 0.30 && SKILL_LANES[1][1] <= 0.43 && SKILL_LANES[0][0] >= 0.46 && SKILL_LANES[0][1] <= 0.60 && SKILL_LANES[1][0] < SKILL_LANES[1][1] && SKILL_LANES[0][0] < SKILL_LANES[0][1], 'the P mark is inside 0.30-0.43 and the S mark inside 0.46-0.60: ' + JSON.stringify(SKILL_LANES));
       t.expect(SKILL_LANES[2][0] - TAP_PULL / 50 >= 0.055, 'clear >= 5.5% buffer between TAP_PULL (0.08) and lane A (0.14)');
       t.expect(heldStrength(TAP_PULL / 50) >= 0.7 && heldStrength(0.14) >= 0.7, 'every hold >= 4 mm clears the shooter lane');
 

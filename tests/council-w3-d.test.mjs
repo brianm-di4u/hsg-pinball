@@ -337,7 +337,7 @@ export const tests = [
   },
   // ---------------------------------------------------------------------------------------------- S1-04
   {
-    name: 'S1-04 a held plunger reaches each top lane over a window of 0.15 s or more, four times as many holds land in a lane as before, and a tap and a full pull still go round the orbit',
+    name: 'S1-04 a held plunger reaches each top lane over a window (A 0.15 s or more, P and S their stable cores, W6-S3-06), most holds inside it land in it, four times as many holds land in a lane as before, and a tap and a full pull still go round the orbit',
     node: true,
     async run(t) {
       // hold the plunger for n ticks (120 a second), let go, and name the first top lane or other shot the ball reaches
@@ -350,7 +350,9 @@ export const tests = [
       };
       const NAMES = ['S', 'P', 'A'];
       const windows = PH.SKILL_LANES.map(([a, b], i) => ({ lane: NAMES[i], from: a, to: b, secs: (b - a) / 0.8 }));
-      t.expect(windows.every((w) => w.secs >= 0.15), 'each lane has a pull window of 0.15 s or more: ' + windows.map((w) => w.lane + ' ' + w.secs.toFixed(2) + ' s').join(', '));
+      // W6-S3-06 (wave 5): the P and S marks are their measured stable cores (40-50 ms of holding), not the 0.15 s spreads that missed their lane in
+      // 40% of holds; A keeps its 0.15 s or more (pipeline-w5-b02 holds each mark to 90% of pulls, 0.005 and 0.001 apart)
+      t.expect(windows.every((w) => w.secs >= (w.lane === 'A' ? 0.15 : 0.04)), 'lane A has a pull window of 0.15 s or more, P and S 0.04 s or more: ' + windows.map((w) => w.lane + ' ' + w.secs.toFixed(2) + ' s').join(', '));
       // inside its window a lane is hit by most holds, one tick (8 ms) at a time; the sim is deterministic, so this is the same every run
       for (const [i, [a, b]] of PH.SKILL_LANES.entries()) {
         const lo = Math.ceil(a / 0.8 * 120), hi = Math.floor(b / 0.8 * 120);
