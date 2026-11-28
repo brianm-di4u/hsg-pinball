@@ -305,11 +305,11 @@ export const tests = [
       await t.waitIdle(30000);
       await still(t);
       await t.page.evaluate(() => { const g = window.__game; g.step(1200); });
-      const read = () => t.page.evaluate(() => [document.querySelector('#score').textContent, document.querySelector('#modeline').textContent, document.querySelector('#modeline').style.fontSize, document.querySelector('#score').style.fontSize]);
+      const read = () => t.page.evaluate(() => { const s = document.querySelector('#score'), m = document.querySelector('#modeline'); return [s.classList.contains('on') ? s.textContent : '', m.textContent, m.style.fontSize, s.style.fontSize]; });
       await t.page.waitForFunction(() => !window.__game.getState().dmd.text, null, { timeout: 20000 });
       await t.page.evaluate(() => { const g = window.__game; g.setState({ ball: { saveUntil: g.getState().t + 12 } }); g.step(1); });
       let v = await read();
-      t.equal(v.join('|'), '|Wins 0/4 · Tower 0/3 · SAVE 12s||', 'no callout: the display has the score');
+      t.equal(v.join('|'), '|Wins 0/4 · Tower 0/3 · SAVE 12s||', 'no callout: the display has the score (#score fades out via .on per W5-S3-04 while holding reserved .score-line height)');
       await t.page.evaluate(() => { const g = window.__game; g.setState({ player: { score: 4321 } }); g.act('mode', 2); g.step(1); });
       v = await read();
       t.expect(v[0] === '4,321' && /^Raid! 1967 · 0\/3 · [0-9]+s · SAVE 12s$/.test(v[1]) && !v[2] && !v[3], 'under a callout the score is beside the ball, and the line is the long one: ' + v.join('|'));

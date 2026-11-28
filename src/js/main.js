@@ -1061,7 +1061,16 @@ function render(alpha, still = false) {
   const p = G.player;
   const saveLeft = !demo && G.scene === 'game' && !p.tilted && G.ball.saveUntil > G.t ? ' · SAVE ' + Math.ceil(G.ball.saveUntil - G.t) + 's' : '';   // the ball save running: how long is left
   const wins = G.f.modesWon.reduce((x, y) => x + y, 0), ladder = `Wins ${wins}/${LADDER.wizardWins} · Tower ${G.f.towerLevel}/3`;
-  setLine('#score', demo || !(dmd.cur || touchChip()) ? '' : fmt(p.score));   // the display has the score except under a callout; on a phone in portrait the plate always has it
+  // W5-S3-04: keep #score populated during active play so .score-line height stays fixed and desktop crossfades smoothly over 120 ms when dmd.cur takes over (portrait plate stays always visible)
+  const scoreOn = !demo && (!!dmd.cur || touchChip());
+  setLine('#score', demo ? '' : fmt(p.score));
+  if (scoreOn !== uiCache.scoreOn) {
+    uiCache.scoreOn = scoreOn;
+    const el = $('#score');
+    el.classList.toggle('on', scoreOn);
+    if (scoreOn) el.removeAttribute('aria-hidden');
+    else el.setAttribute('aria-hidden', 'true');
+  }
   setText('#ballno', demo ? 'Demo' : G.scene === 'over' ? 'Game over' : 'Ball ' + p.ball + ' of ' + p.ballsPerGame);
   // W5-S1-02: compact DAILY / PRACTICE / non-Standard difficulty pill beside #ballno during active play
   const badge = demo || G.scene === 'over' ? null : G.daily ? ['daily', 'DAILY', 'Daily table'] : G.settings.practice ? ['practice', 'PRACTICE', 'Practice game, unranked'] : G.difficulty !== 'standard' ? ['diff', G.difficulty.toUpperCase(), (G.difficulty === 'easy' ? 'Easy' : 'Expert') + ' table'] : null;
