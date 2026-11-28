@@ -55,6 +55,7 @@ function resetVisualState() {
   effects.length = 0; prev.clear();
   hapticAt = 0; hapticPrio = 0;
   hideCalloutNow();
+  scoreEl.classList.remove('score-pop');
   unfreezeClock(); lastNow = performance.now(); restView = null;
   if (view3d && view3d.resetVisual) view3d.resetVisual();
   if (view2d && view2d.resetVisual) view2d.resetVisual();
@@ -84,7 +85,10 @@ const dmd = new DMD();
 const effects = [];   // flashes, steam, shake → the view
 
 // ------------------------------------------------------------------------------------------------- views
-const canvasGL = $('#gl'), canvas2D = $('#c2d'), tableEl = $('#table'), calloutEl = $('#callout');
+const canvasGL = $('#gl'), canvas2D = $('#c2d'), tableEl = $('#table'), calloutEl = $('#callout'), scoreEl = $('#score');
+const BIG_SCORE_JUMP = 25000;
+let lastScore = 0;
+scoreEl.addEventListener('animationend', (e) => { if (e.animationName === 'score-pop') scoreEl.classList.remove('score-pop'); });
 const CALLOUT_EXIT = 0.12;
 let calloutExitLeft = 0;
 function hideCalloutNow() {
@@ -225,6 +229,7 @@ function sizeDMD() {
 // ------------------------------------------------------------------------------------------------- game control
 function startDemo() {
   resetVisualState();
+  lastScore = 0;
   demo = true;
   cancelOver();   // a finished game's entry or game-over card must not open over the title
   G = createGame(T, { seed: TEST ? 3 : (Date.now() & 0xffff) });
@@ -289,6 +294,7 @@ app.start = (resume = null, o = {}) => {
     G.cues.push({ t: G.t, k: 'dmd', text: 'BALL ' + G.player.ball, sub: fmt(G.player.score), ms: 1600, prio: 2, anim: null });
   }
   beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty);   // a practice game is not ranked, so it has nothing to beat (W1-P-N05: by balls and difficulty)
+  lastScore = G.player.score;
   coach.disarm();
   coachLastBath = 0; coachLastLocks = 0; coachLastSpa = false; coachLastMode = false; coachOutlaneSeen = false;
   dmd.queue.length = 0; dmd.cur = null;   // a new game starts with a clean display
@@ -508,9 +514,10 @@ const input = createInput(tableEl, {
       return;
     }
     if (paused || demo || screens.current) return;
-    // W5-S1-01: after 0.65 s of the post-game wait, a flipper, Enter/Space or table tap skips straight to Game Over / Initials
+    // W5-S1-01 / W5-S4-03: after 0.65 s of the post-game wait, a flipper, Enter/Space or any table tap skips straight to Game Over / Initials
     if (overShow && G.scene === 'over') {
-      if (down && (a === 'flipL' || a === 'flipR' || a === 'plunge') && now() >= overReadyAt) overShow();
+      const tapSkip = (src === 'touch' || src === 'mouse') && a.startsWith('nudge');
+      if (down && (a === 'flipL' || a === 'flipR' || a === 'plunge' || tapSkip) && now() >= overReadyAt) overShow();
       return;
     }
     if (a === 'flipL' || a === 'flipR') {
@@ -1111,15 +1118,25 @@ function render(alpha, still = false) {
   const p = G.player;
   const saveLeft = !demo && G.scene === 'game' && !p.tilted && G.ball.saveUntil > G.t ? ' · SAVE ' + Math.ceil(G.ball.saveUntil - G.t) + 's' : '';   // the ball save running: how long is left
   const wins = G.f.modesWon.reduce((x, y) => x + y, 0), ladder = `Wins ${wins}/${LADDER.wizardWins} · Tower ${G.f.towerLevel}/3`;
-  // W5-S3-04: keep #score populated during active play so .score-line height stays fixed and desktop crossfades smoothly over 120 ms when dmd.cur takes over (portrait plate stays always visible)
+  // W5-S3-04 / W5-S4-03: keep #score populated during active play so .score-line height stays fixed, crossfade over 120 ms on desktop, and pulse 1.06x on >=25k score jumps
   const scoreOn = !demo && (!!dmd.cur || touchChip());
   setLine('#score', demo ? '' : fmt(p.score));
+  if (!demo) {
+    if (p.score - lastScore >= BIG_SCORE_JUMP && !reduced) {
+      scoreEl.classList.remove('score-pop');
+      void scoreEl.offsetWidth;
+      scoreEl.classList.add('score-pop');
+    }
+    lastScore = p.score;
+  } else {
+    lastScore = 0;
+    scoreEl.classList.remove('score-pop');
+  }
   if (scoreOn !== uiCache.scoreOn) {
     uiCache.scoreOn = scoreOn;
-    const el = $('#score');
-    el.classList.toggle('on', scoreOn);
-    if (scoreOn) el.removeAttribute('aria-hidden');
-    else el.setAttribute('aria-hidden', 'true');
+    scoreEl.classList.toggle('on', scoreOn);
+    if (scoreOn) scoreEl.removeAttribute('aria-hidden');
+    else scoreEl.setAttribute('aria-hidden', 'true');
   }
   setText('#ballno', demo ? 'Demo' : G.scene === 'over' ? 'Game over' : 'Ball ' + p.ball + ' of ' + p.ballsPerGame);
   // W5-S1-02: compact DAILY / PRACTICE / non-Standard difficulty pill beside #ballno during active play
@@ -1295,7 +1312,7 @@ window.__game = {
     else if (name === 'over') { if (demo) app.start(); api.endMode(G, false); G.scene = 'over'; screens.over(G.player.score, 0, false, null, false, didOf(), nextRunOf()); }
     return screens.current || G.scene;
   },
-  newGame(o = {}) { if (o.balls) app.settings.balls = o.balls; if (o.difficulty) app.settings.difficulty = o.difficulty; app.start(); if (o.seed != null) { resetVisualState(); G = createGame(T, { seed: o.seed }); newGame(G, { balls: o.balls || 3, practice: o.practice != null ? !!o.practice : app.settings.practice, difficulty: app.settings.difficulty, seed: o.seed }); beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty); dmd.queue.length = 0; dmd.cur = null; } return true; },
+  newGame(o = {}) { if (o.balls) app.settings.balls = o.balls; if (o.difficulty) app.settings.difficulty = o.difficulty; app.start(); if (o.seed != null) { resetVisualState(); G = createGame(T, { seed: o.seed }); newGame(G, { balls: o.balls || 3, practice: o.practice != null ? !!o.practice : app.settings.practice, difficulty: app.settings.difficulty, seed: o.seed }); beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty); lastScore = G.player.score; dmd.queue.length = 0; dmd.cur = null; } return true; },
   act(name, ...a) {
     const w = G.w;
     switch (name) {

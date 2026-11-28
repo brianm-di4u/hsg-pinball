@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SKILL_LANES } from '../src/js/sim/physics.js';
+import { BONUS_STEP } from '../src/js/sim/rules.js';
 import { DMD, DW, DH, HORSE } from '../src/js/ui/dmd.js';
 import { NAME_FLASH, nameFlashAlpha, nameFlashRise } from '../src/js/gfx/view3d.js';
 
@@ -351,6 +352,142 @@ export const tests = [
         const btn = document.getElementById('b-launch'), r = btn.getBoundingClientRect();
         btn.dispatchEvent(new PointerEvent('pointermove', { pointerId: 42, pointerType: 'touch', clientX: r.left - 35, clientY: r.top, bubbles: true, cancelable: true }));
       });
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W5-S4-03
+  {
+    name: 'W5-S4-03 upper-table tap skips gameOverFlow delay after 0.65 s with stale DMD flush, .match-stamp lands in 220 ms, .bar i eases in 250 ms, >=25k score jumps pulse 1.06x (all instant under reduced motion), and 0.45 s stepped DMD bonus tally is preserved',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      t.equal(BONUS_STEP, 0.45, '0.45 s stepped DMD bonus tally constant preserved');
+
+      // 1. >= 25k score jump triggers 1.06x .score-pop pulse; < 25k does not; reduced motion disables it
+      await clearProfile(t);
+      await t.game('applySettings', { tipsSeen: true, motion: 'full' });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('step', 40);
+
+      const scoreRes = await t.page.evaluate(() => {
+        const g = window.__game, sc = document.getElementById('score');
+        const rules = [];
+        for (const sheet of document.styleSheets) {
+          try { for (const r of sheet.cssRules) rules.push(r.cssText); } catch { /* ignore */ }
+        }
+        const cssText = rules.join('\n');
+        // Small jump (+10,000 < 25,000): must NOT pulse
+        g.setState({ player: { score: 10000 } });
+        g.step(1);
+        const smallPop = sc.classList.contains('score-pop');
+        // Big jump (+25,000 => 35,000): MUST pulse 1.06x
+        g.setState({ player: { score: 35000 } });
+        g.step(1);
+        const cs = getComputedStyle(sc);
+        const big = { pop: sc.classList.contains('score-pop'), anim: cs.animationName, dur: cs.animationDuration };
+        // Reduced motion: +50,000 jump must NOT add .score-pop
+        g.applySettings({ motion: 'reduced' });
+        sc.classList.remove('score-pop');
+        g.setState({ player: { score: 85000 } });
+        g.step(1);
+        const red = { pop: sc.classList.contains('score-pop'), anim: getComputedStyle(sc).animationName };
+        g.applySettings({ motion: 'full' });
+        return {
+          smallPop, big, red,
+          hasScale106: /@keyframes\s+score-pop[\s\S]*scale\(1\.06\)/.test(cssText),
+          hasStampKeyframes: /@keyframes\s+match-stamp-land[\s\S]*rotate\(-2\.5deg\)/.test(cssText),
+        };
+      });
+      t.equal(scoreRes.smallPop, false, '+10k score increase (< 25k) does not trigger .score-pop');
+      t.equal([scoreRes.big.pop, scoreRes.big.anim, scoreRes.big.dur], [true, 'score-pop', '0.24s'], '>= 25k score jump triggers score-pop animation: ' + JSON.stringify(scoreRes.big));
+      t.equal([scoreRes.hasScale106, scoreRes.hasStampKeyframes], [true, true], 'CSS defines 1.06x score-pop and -2.5deg match-stamp-land keyframes');
+      t.equal(scoreRes.red, { pop: false, anim: 'none' }, 'reduced motion skips >= 25k score pulse');
+
+      // 2. Records Rank .bar i has 250 ms width ease + 250 ms entrance fill (disabled under reduced motion)
+      await t.page.evaluate(() => {
+        localStorage.setItem('hsg-pinball:stats', JSON.stringify({ v: 1, games: 2, score: 350000, earned: {}, best: { easy: 0, standard: 200000, expert: 0 }, modeWins: [0, 0, 0, 0, 0, 0], mbs: [0, 0, 0] }));
+      });
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, motion: 'full' });
+      await t.game('scene', 'records');
+      const barFull = await t.page.evaluate(() => {
+        const bi = document.querySelector('.records-screen .bar i');
+        const cs = getComputedStyle(bi);
+        return { transProp: cs.transitionProperty, transDur: cs.transitionDuration, anim: cs.animationName, animDur: cs.animationDuration };
+      });
+      t.equal([barFull.transProp, barFull.transDur, barFull.anim, barFull.animDur],
+        ['width', '0.25s', 'bar-fill', '0.25s'],
+        'Records .bar i uses 250 ms width transition and 250 ms bar-fill entrance: ' + JSON.stringify(barFull));
+      await t.waitForAnimations();
+      await shot(t, 'w5-s4-03-records-bar');
+      await t.game('applySettings', { motion: 'reduced' });
+      const barRed = await t.page.evaluate(() => {
+        const bi = document.querySelector('.records-screen .bar i'), cs = getComputedStyle(bi);
+        return { transDur: cs.transitionDuration, anim: cs.animationName };
+      });
+      t.equal(barRed, { transDur: '0s', anim: 'none' }, 'reduced motion disables .bar i transition and fill animation');
+      await t.game('applySettings', { motion: 'full' });
+
+      // 3. Upper-table tap skips overDelay after 0.65 s (blocked before 0.65 s) & flushes stale non-Game-Over DMD callouts, and .match-stamp runs 220 ms rubber-stamp land
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('act', 'clock', 300000);
+      await t.game('pause');
+      await t.game('step', 30);
+      // Queue a stale non-Game-Over callout right before draining the final ball with a matching score
+      await t.game('act', 'switch', 'bhFordyce', 'target');
+      await t.game('step', 2);
+      await t.page.evaluate(() => { window.__game.overDelay = 600000; });
+      await t.game('setState', { player: { ball: 3, score: 12000 }, ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      const stOver = await t.state();
+      t.equal([stOver.scene, await t.game('overPending'), stOver.screen], ['over', true, null], 'Game Over waits on overDelay');
+      t.expect(stOver.dmd.text === 'GAME OVER' && !stOver.dmd.queue.some((q) => /FORDYCE/.test(q)), 'stale non-Game-Over DMD callouts flushed on G.scene = over: ' + JSON.stringify(stOver.dmd));
+
+      // Before 0.65 s (+400 ms): upper-table tap/click does NOT skip
+      await t.game('act', 'clock', 300400);
+      const tb = await t.page.locator('#table').boundingBox();
+      const ux = tb.x + tb.width * 0.5, uy = tb.y + tb.height * 0.2;
+      if (t.viewport === 'mobile') await t.tap([ux, uy]);
+      else await t.page.mouse.click(ux, uy);
+      await t.waitFrames(2);
+      t.equal([await t.game('overPending'), (await t.state()).screen], [true, null], 'upper-table tap before 0.65 s does not skip overDelay');
+
+      // After 0.65 s (+700 ms): upper-table tap/click skips straight to Game Over
+      await t.game('act', 'clock', 300700);
+      if (t.viewport === 'mobile') await t.tap([ux, uy]);
+      else await t.page.mouse.click(ux, uy);
+      await t.page.waitForSelector('#b-again');
+      t.equal([await t.game('overPending'), (await t.state()).screen], [false, 'over'], 'upper-table tap after 0.65 s skips overDelay straight to Game Over');
+
+      // Verify .match-stamp 220 ms rubber-stamp land animation (and instant under reduced motion)
+      // Trigger a guaranteed match by finding the match number from #o-match on Game Over, or injecting a matching Game Over screen via real drain
+      const matchNum = await t.page.evaluate(() => {
+        const m = (document.getElementById('o-match')?.textContent || '').match(/ends in (\d{2})/);
+        return m ? parseInt(m[1], 10) : 0;
+      });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('step', 20);
+      await t.page.evaluate(() => { window.__game.overDelay = 50; });
+      // seed 5 produces a deterministic match number: align score's last two digits with it (and keep score below #10 so Game Over opens directly)
+      await t.game('setState', { player: { ball: 3, score: 10000 + matchNum }, ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      await t.page.waitForSelector('#o-stamp', { timeout: 6000 });
+      const stampFull = await t.page.evaluate(() => {
+        const el = document.getElementById('o-stamp'), cs = getComputedStyle(el);
+        return { anim: cs.animationName, dur: cs.animationDuration };
+      });
+      t.equal(stampFull, { anim: 'match-stamp-land', dur: '0.22s' }, '.match-stamp runs 220 ms rubber-stamp land animation: ' + JSON.stringify(stampFull));
+      await t.waitForAnimations();
+      await shot(t, 'w5-s4-03-match-stamp');
+      await t.game('applySettings', { motion: 'reduced' });
+      const stampRed = await t.page.evaluate(() => getComputedStyle(document.getElementById('o-stamp')).animationName);
+      t.equal(stampRed, 'none', 'reduced motion disables .match-stamp land animation');
+      await t.game('applySettings', { motion: 'full' });
+      await t.page.evaluate(() => { window.__game.overDelay = null; });
+      await t.game('act', 'clock', null);
     },
   },
 ];

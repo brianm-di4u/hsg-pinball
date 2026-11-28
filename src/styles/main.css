@@ -90,8 +90,10 @@ body:not(.reduced) .mode-grid li.on { animation: mode-active-pulse 1.2s ease-in-
 /* W1-S3-03: the nudge warnings given on this ball, beside the ball number while there are any: a filled dot for each, an open one for each left (red on the last) */
 .tilt-warn { color: #ffab8f; font-size: 0.85em; white-space: nowrap; letter-spacing: 0.04em; }
 .tilt-warn.last { color: #ff6b5b; font-weight: 700; }
-.score { font: 700 1.5em/1.15 var(--display); color: var(--gold-2); font-variant-numeric: tabular-nums; opacity: 0; transition: opacity 120ms var(--ease-settle); }
+.score { font: 700 1.5em/1.15 var(--display); color: var(--gold-2); font-variant-numeric: tabular-nums; opacity: 0; transform-origin: right center; transition: opacity 120ms var(--ease-settle); }
 .score.on { opacity: 1; }
+body:not(.reduced) .score.score-pop { animation: score-pop 240ms var(--ease-snap); }
+@keyframes score-pop { 0% { transform: scale(1); } 38% { transform: scale(1.06); } 100% { transform: scale(1); } }
 .controls-hint { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 0.85em; }
 kbd { font: 600 0.82em var(--font); background: var(--surface-2); color: var(--text); border: 1px solid #4a4266; border-bottom-width: 2px; border-radius: 4px; padding: 1px 5px; }
 .buttons { display: flex; gap: 10px; }
@@ -278,8 +280,10 @@ input[type=range]:not(:disabled):active::-moz-range-thumb { transform: scale(0.9
 .scores td.diff { color: var(--muted); font-size: 0.8em; min-width: 4.5em; }
 .scores tr.hl td { background: rgba(212, 175, 55, 0.2); }
 .big-score { font: 700 2.2em var(--display); color: var(--gold-2); margin: 6px 0; font-variant-numeric: tabular-nums; }
-/* a match (S3-11): an ink stamp, drawn in CSS */
+/* a match (S3-11 / W5-S4-03): an ink stamp, drawn in CSS, with a reduced-motion-safe 220 ms rubber-stamp land */
 .match-stamp { display: block; width: fit-content; max-width: 100%; margin: 8px auto; padding: 4px 14px; border: 2px solid var(--gold-2); border-radius: 6px; color: var(--gold-2); font: 700 1.15em var(--display); letter-spacing: 0.18em; text-align: center; transform: rotate(-2.5deg); background: rgba(232, 194, 90, 0.08); }
+body:not(.reduced) .match-stamp { animation: match-stamp-land 220ms var(--ease-snap) both; }
+@keyframes match-stamp-land { 0% { opacity: 0; transform: rotate(-7deg) scale(1.32); } 72% { opacity: 1; transform: rotate(-2deg) scale(0.96); } 100% { opacity: 1; transform: rotate(-2.5deg) scale(1); } }
 .match-stamp small { display: block; font: 400 0.62em var(--font); letter-spacing: 0.02em; color: var(--cream); }
 .initials { display: flex; justify-content: center; gap: 14px; margin: 12px 0; }
 .ini { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px; border-radius: 10px; border: 2px solid transparent; }
@@ -325,7 +329,7 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .side .score-line .ballno { display: inline; flex: none; font-size: 0.72em; white-space: nowrap; }   /* the ball number stays beside the score (S2-02) */
   .side .score-line .run-badge { font-size: 0.64em; padding: 1px 5px; }
   .side .score-line .tilt-warn { flex: none; font-size: 0.72em; }
-  .side .score { min-width: 0; overflow: hidden; white-space: nowrap; line-height: 1.15; opacity: 1; transition: none; }
+  .side .score { min-width: 0; overflow: hidden; white-space: nowrap; line-height: 1.15; opacity: 1; transform-origin: center; transition: none; }
   /* the six modes as non-color-only 17px pips after the score plate (W5-S5-03): check for won, hollow dot for played, triangle for next, ring+dot for active */
   .side .mode-grid { grid-area: grid; justify-self: end; display: flex; gap: 4px; margin: 0; padding-bottom: 6px; }
   .side .mode-grid li { width: 17px; height: 17px; padding: 0; border-radius: 50%; font-size: 0; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; overflow: hidden; }
@@ -475,7 +479,9 @@ body.closeup .table { width: 100vw; }
 .summary p { margin: 2px 0; }
 .pb b { color: var(--gold-2); }
 .bar { height: 10px; border-radius: 6px; background: #231e38; border: 1px solid #5a4f80; overflow: hidden; margin: 4px 0; }
-.bar i { display: block; height: 100%; background: linear-gradient(90deg, #b8892a, #e8c25a); transition: width 250ms var(--ease-settle); }
+.bar i { display: block; height: 100%; background: linear-gradient(90deg, #b8892a, #e8c25a); transform-origin: left center; transition: width 250ms var(--ease-settle); }
+body:not(.reduced) .bar i { animation: bar-fill 250ms var(--ease-settle); }
+@keyframes bar-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .rank-name { margin: 2px 0; font-size: 1.15em; }
 .chips { list-style: none; padding: 0 !important; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .chips li { background: #231e38; border: 1px solid #3a3358; border-radius: 8px; padding: 2px 8px; font-size: 0.9em; display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; box-shadow: inset 0 1px 0 rgba(212, 175, 55, 0.28); }
