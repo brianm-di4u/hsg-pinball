@@ -191,6 +191,7 @@ body:not(.reduced) .screen { animation: screen-in var(--dur-modal) var(--ease-se
 .screen.dialog h2 { padding-inline: 44px; }
 /* W5-S2-03: restrained Art Deco brass hairline accent under dialog headings (preserving double-gilded frames, CD-WF5-04) */
 .screen.dialog h2::after { content: ""; display: block; width: min(160px, 60%); height: 1px; margin: 7px auto 0; background: linear-gradient(90deg, transparent, rgba(212, 175, 55, 0.68), transparent); }
+.screen.dialog.wide h2::after { width: 100%; margin: 7px 0 0; background: linear-gradient(90deg, rgba(212, 175, 55, 0.72), rgba(212, 175, 55, 0.14) 55%, transparent); }
 .screen.title h1 { padding-inline: 40px; }
 .screen h3 { font: 700 1.08em/1.25 var(--display); color: var(--gold-2); letter-spacing: 0.03em; margin: 16px 0 6px; }
 .screen p, .screen li, .screen td, .screen th { line-height: 1.45; }
