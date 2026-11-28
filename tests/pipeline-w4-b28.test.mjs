@@ -60,6 +60,9 @@ export const tests = [
           t.expect(zAtSill < APRON.h, `y=${y}: draining ball top at front sill y=23 (${zAtSill.toFixed(2)} mm) clears 4 mm apron lip`);
         }
       }
+      const full = T.drainY + APRON.trough.lead;
+      t.expect(full - T.drainY >= 10 && BALL_R - drainDropZ(CX, full, T.drainY) + BALL_R < APRON.h,
+        `the whole drop is reached ${full - T.drainY} mm (>= 10 mm, one 60 Hz frame at 600 mm/s) before drainY: ball top ${(2 * BALL_R - drainDropZ(CX, full, T.drainY)).toFixed(2)} mm at y=${full}`);
       const rzAtDrain = BALL_R - drainDropZ(CX, T.drainY, T.drainY);
       t.expect(rzAtDrain + BALL_R < APRON.h, `at drainY=${T.drainY}, ball top (${(rzAtDrain + BALL_R).toFixed(2)} mm) drops below 4 mm apron lip`);
     },
@@ -158,7 +161,9 @@ export const tests = [
         const minZ = Math.min(...inTrough.map((p) => p.z));
         const maxZ = Math.max(...inTrough.map((p) => p.z));
         t.expect(maxZ > 10 && minZ < 0, `${motion}: ball center drops from ${maxZ.toFixed(2)} mm down to ${minZ.toFixed(2)} mm (< 0, well below 4 mm apron lip)`);
-        t.expect(minZ + BALL_R < 6.0, `${motion}: ball top sinks to ${(minZ + BALL_R).toFixed(2)} mm near drainY=30`);
+        // every drawn frame in the last 10 mm before drainY (at this speed there are always some) shows the ball's top below the 4 mm lip
+        const last = inTrough.filter((p) => p.y <= T.drainY + APRON.trough.lead);
+        t.expect(last.length >= 1 && last.every((p) => p.z + BALL_R < APRON.h), `${motion}: ball top below the 4 mm lip in every frame of the last 10 mm: ${JSON.stringify(last.map((p) => [p.y, +(p.z + BALL_R).toFixed(2)]))}`);
       }
 
       // 4. Visual inspection screenshots: full table, close-up of ball dropping into recessed drain trough, and close-up of tapered ramp mouth

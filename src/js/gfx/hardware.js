@@ -180,9 +180,10 @@ export function rampFloorStrip(T) {
   return out;
 }
 // W2-S3-05: split enamelled apron wings framing a recessed dark drain trough (x 196..290) so draining balls drop below the 4 mm lip before drainY=30.
+// The drop is whole `lead` mm before drainY, so at least one drawn frame shows the ball sunk even at 600 mm/s (10 mm a 60 Hz frame).
 export const APRON = {
   x0: 13.5, x1: 475.5, y0: -1, y1: 63, h: 4,
-  trough: { x0: 196, x1: 290, y0: 23, y1: 63, floorZ: 0.35, drop: 23.5, exp: 1.6 },
+  trough: { x0: 196, x1: 290, y0: 23, y1: 63, floorZ: 0.35, drop: 23.5, exp: 1.6, lead: 10 },
 };
 /** The four boxes of the split apron mesh (table mm): left wing, right wing, front Deco sill, and recessed dark drain trough floor. */
 export function apronParts() {
@@ -194,11 +195,11 @@ export function apronParts() {
     { kind: 'trough', x0: G.x0, x1: G.x1, y0: G.y0, y1: G.y1, z0: 0, z1: G.floorZ },
   ];
 }
-/** Visual Z drop (mm) for a field ball entering the drain trough/apron (x within APRON, y < APRON.y1), dropping below the 4 mm lip by drainY. */
+/** Visual Z drop (mm) for a field ball under the apron (x within APRON, y < APRON.y1): 0 at the lip, the whole drop (ball top below the 4 mm lip) from drainY + lead on. */
 export function drainDropZ(x, y, drainY = 30) {
   const A = APRON, G = A.trough;
   if (x < A.x0 || x > A.x1 || y >= A.y1) return 0;
-  const u = Math.max(0, Math.min(1, (A.y1 - y) / Math.max(1, A.y1 - drainY)));
+  const u = Math.max(0, Math.min(1, (A.y1 - y) / Math.max(1, A.y1 - drainY - G.lead)));
   return G.drop * Math.pow(u, G.exp);
 }
 // How bright the lock's two lamps are: standing by, and while a lock is lit. Steady: they do not blink with the arrow.
