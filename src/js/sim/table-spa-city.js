@@ -60,10 +60,14 @@ const flippers = [
 ];
 
 // ---------------------------------------------------------------------------------------------------- upper playfield
-// Central Avenue: the left orbit lane (x 14..58), with a spinner, up into the arch. A rubber deflector below its
-// mouth turns a ball coming down the lane toward the left inlane instead of straight into the outlane.
-wall([[10, 500], [52, 432]], { r: 4, e: 0.5, kind: 'RUBBER', name: 'orbitDeflector' });
-post(52, 432, 5);
+// Central Avenue: the left orbit lane (x 14..58), with a spinner, up into the arch. Below its mouth the orbit guide (W6-S3-01) leaves the
+// outer rail at y 556 on a 167.5 mm arc, bends in 12 degrees and runs on 95 mm straight: a dead (e 0.2) rail that a ball coming down the lane
+// rides into the left inlane (inL). It replaced a rubber blade whose face pointed across the table and fired every full plunge and relaunch
+// at the right sling and outlane. The outlane stays open under its end (the divider post is 90 mm clear).
+{
+  const b = deg(12), g = arc(177.5, 556, 167.5, Math.PI, Math.PI + b, 8), [x, y] = g[8];
+  wall([...g, [x + Math.sin(b) * 95, y - Math.cos(b) * 95]], { r: 4, e: 0.2, name: 'orbitGuide' });
+}
 wall([[62, 560], [62, 880]], { r: 4, e: 0.35, name: 'orbitWall' });
 post(62, 560, 6, { name: 'orbitPostLow' }); post(62, 880, 5, { name: 'orbitPostTop' });
 triggers.push({ a: [14, 700], b: [58, 700], sw: 'spinner', spinner: true, name: 'spinner', vis: 'spinner' });

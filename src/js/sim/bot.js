@@ -11,14 +11,14 @@ import { flipper, nudge, rampsForLock } from './rules.js';
 import { autoPlunge } from './physics.js';
 import { BATHHOUSES } from './table-spa-city.js';
 
-export const AIM = {   // W1-S2-03: regenerated from `node tools/shot-map.mjs --aim` (each window's middle) for the flared lock lane
+export const AIM = {   // regenerated from `node tools/shot-map.mjs --aim` (each window's middle); W5-B02: for the orbit guide (W6-S3-01)
   roll: {
     L: { lock: 0.28, reserve: 0.61, ramp: 0.675, bh: { Buckstaff: 0.41, Quapaw: 0.255, Lamar: 0.56, Maurice: 0.96 } },
-    R: { lock: 0.28, vapors: 0.57, orbit: 0.87, bh: { Quapaw: 0.96, Maurice: 0.255 } },
+    R: { lock: 0.28, reserve: 0.99, vapors: 0.57, orbit: 0.885, bh: { Quapaw: 0.96, Maurice: 0.255 } },
   },
   cradle: {
     L: { lock: 0.325, reserve: 0.645, bh: { Buckstaff: 0.485, Fordyce: 0.145, Lamar: 0.55, Quapaw: 0.195, Ozark: 0.235 } },
-    R: { lock: 0.325, vapors: 0.55, orbit: 0.84, bh: { Hale: 0.115, Quapaw: 0.14, Maurice: 0.245 } },
+    R: { lock: 0.325, vapors: 0.55, orbit: 0.86, bh: { Hale: 0.115, Quapaw: 0.14, Maurice: 0.245 } },
   },
 };
 
