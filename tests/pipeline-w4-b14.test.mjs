@@ -2,9 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SCORES, SCENES } from '../src/js/ui/music.js';
+import { SCORES, MODE_SCORES, SCENES } from '../src/js/ui/music.js';
 import { makeAudioKit } from '../src/js/ui/audiokit.js';
-import { audio, unlock, sfx, stopMusic, duckMusic, unduckMusic } from '../src/js/ui/audio.js';
+import { audio, unlock, sfx, startMusic, stopMusic, setVolumes, duckMusic, unduckMusic } from '../src/js/ui/audio.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -423,6 +423,128 @@ export const tests = [
       await t.game('newGame', { balls: 3, seed: 6 });
       const a2 = (await t.state()).audio;
       t.expect(a2.memResets > a1.memResets, `second newGame() cleared motif cache (${a1.memResets} -> ${a2.memResets})`);
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W4-S5-03
+  {
+    name: 'W4-S5-03 modeStart, modeHit, modeWon, multiball, jackpot, superJackpot, combo, target, and gameOver lock harmonically to the active piece key/scale (C major fallback when music is off) with no diminished-7th superJackpot steps',
+    node: true,
+    async run(t) {
+      const { Ctx, nodes } = makeAudioSpy();
+      globalThis.window = { AudioContext: Ctx };
+      const freqToPc = (f) => ((Math.round(69 + 12 * Math.log2(f / 440)) % 12) + 12) % 12;
+      const scalePcs = (piece) => {
+        const sc = piece.scale || [0, 2, 4, 5, 7, 9, 11];
+        return new Set(sc.map((d) => (((piece.key + d) % 12) + 12) % 12));
+      };
+      const captureFreqs = (name, o = {}) => {
+        Ctx.last.currentTime += 1;
+        const b0 = nodes.length;
+        sfx(name, 1, 0, o);
+        // Melodic tones (180..2400 Hz: skips sub-bass/thunk transients and struck-bell 2.76x/5.4x inharmonic metal overtones)
+        return nodes.slice(b0).filter((n) => n.kind === 'osc' && n.fCalls[0] && n.fCalls[0][1] > 180 && (name !== 'superJackpot' || n.type !== 'sine' || n.fCalls[0][1] < 2400)).map((n) => n.fCalls[0][1]);
+      };
+      try {
+        unlock();
+        // 1. E-minor multiball: multiball, jackpot, superJackpot, combo, target all lock 100% to E minor [E,F#,G,A,B,C,D] (zero Eb=3 / F#=6 diminished clash!)
+        startMusic('multiball', null, true);
+        const emPcs = scalePcs(SCORES.multiball);
+        for (const [name, o] of [['multiball', {}], ['jackpot', {}], ['superJackpot', {}], ['combo', { n: 2 }], ['target', { n: 1 }]]) {
+          const fs = captureFreqs(name, o);
+          t.expect(fs.length >= 1, `${name} over E-minor emitted melodic oscillators (${fs.length})`);
+          for (const f of fs) {
+            const pc = freqToPc(f);
+            t.expect(emPcs.has(pc), `${name} over E-minor pitch ${f.toFixed(1)} Hz (pc ${pc}) belongs to E minor ${JSON.stringify([...emPcs])}`);
+          }
+        }
+        // Confirm superJackpot has zero diminished-7th Eb (pc 3) or F# (pc 6) in E minor pentatonic [4,7,9,11,2]
+        const sjEm = captureFreqs('superJackpot');
+        const sjEmPcs = new Set(sjEm.map(freqToPc));
+        t.expect(!sjEmPcs.has(3) && !sjEmPcs.has(6), 'superJackpot over E-minor uses E-minor pentatonic (zero diminished Eb/F#): ' + JSON.stringify([...sjEmPcs]));
+
+        // 2. D-minor wizard: superJackpot & jackpot lock to D minor [D,E,F,G,A,Bb,C] (zero C-diminished Eb/F#)
+        startMusic('wizard', null, true);
+        const dmPcs = scalePcs(SCORES.wizard);
+        for (const name of ['superJackpot', 'jackpot', 'combo', 'target']) {
+          const fs = captureFreqs(name, { n: 2 });
+          for (const f of fs) t.expect(dmPcs.has(freqToPc(f)), `${name} over D-minor wizard (${f.toFixed(1)} Hz, pc ${freqToPc(f)}) belongs to D minor`);
+        }
+
+        // 3. Mode scores: Derby (D Mixolydian), Raid (D minor), Coaster (A Mixolydian) -> modeStart, modeHit, modeWon lock 100% to each mode's key/scale
+        for (const [id, mIdx] of [['derby', 1], ['raid', 2], ['coaster', 5]]) {
+          startMusic('mode', id, true);
+          const pcs = scalePcs(MODE_SCORES[id]);
+          for (const [name, o] of [['modeStart', {}], ['modeHit', { m: mIdx, n: 2 }], ['modeHit', { m: mIdx, n: 4 }], ['modeWon', {}]]) {
+            const fs = captureFreqs(name, o);
+            t.expect(fs.length >= 2, `${name} in ${id} emitted melodic voices`);
+            for (const f of fs) t.expect(pcs.has(freqToPc(f)), `${name} in ${id} (${f.toFixed(1)} Hz, pc ${freqToPc(f)}) locks to ${id} scale ${JSON.stringify([...pcs])}`);
+          }
+        }
+
+        // 4. F-major results: gameOver locks to F major [F,G,A,Bb,C,D,E]
+        startMusic('results', null, true);
+        const fmPcs = scalePcs(SCORES.results);
+        for (const f of captureFreqs('gameOver')) {
+          t.expect(fmPcs.has(freqToPc(f)), `gameOver over F-major results (${f.toFixed(1)} Hz, pc ${freqToPc(f)}) locks to F major`);
+        }
+
+        // 5. Music Off fallback -> C major [C,D,E,F,G,A,B] (and target step 0 sits on A5 ~ 880 Hz)
+        setVolumes({ music: false });
+        const cmPcs = scalePcs({ key: 60, scale: [0, 2, 4, 5, 7, 9, 11] });
+        for (const [name, o] of [['modeStart', {}], ['modeHit', { m: 5, n: 1 }], ['modeWon', {}], ['multiball', {}], ['jackpot', {}], ['superJackpot', {}], ['combo', { n: 1 }], ['target', { n: 0 }]]) {
+          const fs = captureFreqs(name, o);
+          for (const f of fs) t.expect(cmPcs.has(freqToPc(f)), `${name} with Music Off (${f.toFixed(1)} Hz, pc ${freqToPc(f)}) falls back to C major`);
+        }
+        const t0 = captureFreqs('target', { n: 0 })[0];
+        t.expect(t0 >= 880 * 0.97 && t0 <= 880 * 1.03, `target step 0 with Music Off stays within 3% of 880 Hz: ${t0.toFixed(1)}`);
+
+        // 6. BIG cues scale music ducking duration to 800-1600 ms
+        setVolumes({ music: true });
+        startMusic('main', null, true);
+        const ducks = {};
+        const origDuck = audio.kit.music.duck;
+        audio.kit.music.duck = (db, ms) => { ducks.last = { db, ms }; origDuck(db, ms); };
+        for (const [name, lo, hi] of [['jackpot', 800, 1000], ['modeWon', 850, 1100], ['multiball', 950, 1300], ['complete', 1100, 1500], ['superJackpot', 1200, 1550], ['wizard', 1400, 1650]]) {
+          ducks.last = null;
+          Ctx.last.currentTime += 1;
+          sfx(name);
+          t.expect(ducks.last && ducks.last.ms >= lo && ducks.last.ms <= hi, `${name} duck duration in [${lo}, ${hi}] ms: ${JSON.stringify(ducks.last)}`);
+        }
+      } finally {
+        stopMusic();
+        audio.ctx = null; audio.hold = false; audio.paused = false; audio.muted = false; audio.music = true;
+        delete globalThis.window;
+      }
+    },
+  },
+  {
+    name: 'W4-S5-03 live browser: harmonized fanfares & ladders keep Tier-1/3 loudness hierarchy (vol 0.8) and 0 clips at vol 1.0 under modulated pieces',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.waitIdle(30000);
+      const med = async (name, opts = {}, reps = 5) => {
+        const ps = [];
+        for (let i = 0; i < reps; i++) ps.push((await t.page.evaluate(([n, o]) => window.__game.cueRender(n, o), [name, { seconds: 2.5, ...opts }])).peak);
+        ps.sort((a, b) => a - b);
+        return ps[Math.floor(ps.length / 2)];
+      };
+      const peaks = {
+        jackpot: await med('jackpot'),
+        superJackpot: await med('superJackpot'),
+        multiball: await med('multiball'),
+        modeWon: await med('modeWon'),
+        combo: await med('combo', { n: 2 }),
+        target: await med('target', { n: 2 }),
+        modeHit: await med('modeHit', { m: 5, n: 3 }),
+      };
+      const pileEm = (await t.page.evaluate(() => window.__game.cueRender('superJackpot', { seconds: 4.5, vol: 1, under: 'multiball', with: ['bumper', 'sling', 'kick', 'flipHit', 'wall'] }))).peak;
+      const pileDm = (await t.page.evaluate(() => window.__game.cueRender('superJackpot', { seconds: 4.5, vol: 1, under: 'wizard', with: ['bumper', 'sling', 'kick', 'flipHit', 'wall'] }))).peak;
+      t.log(`W4-S5-03 harmonized peaks (vol 0.8): ${JSON.stringify(peaks)}; vol=1.0 piles: Em=${pileEm}, Dm=${pileDm}`);
+      for (const n of ['jackpot', 'superJackpot', 'multiball']) t.expect(peaks[n] >= 0.34 && peaks[n] <= 0.44, `Tier-1 ${n} in [0.34, 0.44]: ${peaks[n]}`);
+      for (const n of ['combo', 'target']) t.expect(peaks[n] >= 0.18 && peaks[n] <= 0.28, `Tier-3 ${n} in [0.18, 0.28]: ${peaks[n]}`);
+      t.expect(peaks.modeWon >= 0.20 && peaks.modeWon <= 0.45 && peaks.modeHit >= 0.15 && peaks.modeHit <= 0.45, `modeWon (${peaks.modeWon}) & modeHit (${peaks.modeHit}) in cue band`);
+      t.expect(pileEm <= 0.851 && pileDm <= 0.851, `vol=1.0 modulated pile-ups stay <= 0.851: Em=${pileEm}, Dm=${pileDm}`);
     },
   },
 ];

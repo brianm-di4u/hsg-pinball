@@ -274,9 +274,32 @@ const pair = (f, t, dur, type, g, o = null) => { tone(f * 0.997, t, dur, type, C
 // peak gains of the quiet foley cues (each measured: cueRender in the test hooks) and of the new event cues
 const LV = { rollover: 0.25, spinner: 0.2, switch: 0.28, rampEnter: 0.34, wireDrop: 0.3, launch: 0.6, cue: 0.45 };
 const RAMP_SWEEP = 0.55;   // seconds: about the time a shot takes from the ramp mouth to the top
-const MODE_VOICE = [{ root: 72, wave: 'sine' }, { root: 67, wave: 'square' }, { root: 76, wave: 'triangle' }, { root: 69, wave: 'triangle' }, { root: 64, wave: 'sawtooth' }, { root: 71, wave: 'square' }];   // by mode: soak, derby, raid, tower, tub, coaster
+const MODE_VOICE = [{ wave: 'sine' }, { wave: 'square' }, { wave: 'triangle' }, { wave: 'triangle' }, { wave: 'sawtooth' }, { wave: 'square' }];   // by mode: soak, derby, raid, tower, tub, coaster (pitches lock to active piece; W4-S5-03)
 const LADDER = [0, 2, 4, 7, 9, 12, 14, 16];   // major pentatonic, two octaves, by progress
 const LADDER_RATIO = (n) => 2 ** (LADDER[Math.max(0, Math.min(LADDER.length - 1, n | 0))] / 12);   // the pitch ratio of step n of the pentatonic ladder
+// W4-S5-03: read active piece's tonic MIDI key & scale (fallback C major when music is off) so fanfares & ladders lock harmonically
+const C_MAJOR = { key: 60, scale: [0, 2, 4, 5, 7, 9, 11] };
+const PENT_MAJ = [0, 2, 4, 7, 9], PENT_MIN = [0, 3, 5, 7, 10];
+let renderScore = null;
+function activeHarmony(o) {
+  let p = renderScore;
+  if (!p && audio.music) {
+    if (o && o.score) p = o.score;
+    else if (o && o.scene) p = scoreFor(o.scene, o.modeId || null);
+    else if (audio.kit && audio.kit.music.score) p = audio.kit.music.score;
+    else if (audio.scene) p = scoreFor(audio.scene, audio.mode);
+  }
+  const src = p && typeof p.key === 'number' ? p : C_MAJOR;
+  const scale = Array.isArray(src.scale) && src.scale.length === 7 ? src.scale : C_MAJOR.scale;
+  const pc = ((src.key % 12) + 12) % 12;
+  const minor = scale.includes(3) && !scale.includes(4);
+  const pent = minor ? PENT_MIN : PENT_MAJ;
+  const tonic = (ref = 72) => ref + (((pc - (ref % 12) + 18) % 12) - 6);
+  const hz = (m) => 440 * 2 ** ((m - 69) / 12);
+  const deg = (d, ref = 72) => hz(tonic(ref) + scale[((d % 7) + 7) % 7] + 12 * Math.floor(d / 7));
+  const pen = (st, ref = 72) => hz(tonic(ref) + pent[((st % 5) + 5) % 5] + 12 * Math.floor(st / 5));
+  return { key: src.key, pc, scale, minor, pent, tonic, hz, deg, pen };
+}
 const LIT = [[523, 659, 784], [784, 988, 1319, 1568], [392, 523, 659, 784, 1047]];   // lock, extra ball, wizard
 // W4-S4-03: per-cue dynamic music ducking [db, ms] scaled to each fanfare/warning duration (400-1600 ms)
 const DUCK = {
@@ -344,8 +367,8 @@ function synth(name, v, t, o) {
     case 'wall': impact(t, MATERIAL[o.kind] || 'metal', v); break;
     case 'clack': tone(1800 * jf(), t, 0.03, 'square', 0.08 * v * jg()); noise(t, 0.02, 0.1 * v * jg(), 4000 * jf()); break;
     case 'rollover': tone(1046 * J(12), t, 0.05, 'square', LV.rollover * G(0.6)); tone(1568 * J(12), t + 0.04, 0.06, 'square', LV.rollover * 0.7 * G(0.6)); break;
-    // a standup target: the pitch climbs a step of the ladder for each hit that comes within 2 s of the last (o.n), and every repeat is detuned a little (S5-15)
-    case 'target': thunk(t, 160 * J(50), 0.25 * G(0.6)); tone(880 * LADDER_RATIO(o.n) * J(50), t, 0.08, 'triangle', 0.15 * G(0.6)); break;
+    // a standup target: climbs the active score's pentatonic ladder within 2 s (starts on A5=880 Hz in C major / music-off; W4-S5-03)
+    case 'target': { const H = activeHarmony(o); thunk(t, 160 * J(50), 0.25 * G(0.6)); tone(H.pen(4 + Math.max(0, Math.min(7, o.n | 0)), 72) * J(50), t, 0.08, 'triangle', 0.15 * G(0.6)); break; }
     case 'spinner': for (let k = 0; k < Math.round(3 + v * 8); k++) tone((1400 - k * 40) * J(12), t + k * 0.035, 0.02, 'square', LV.spinner * G(0.6)); break;
     case 'switch': tone(1200 * J(12), t, 0.025, 'square', LV.switch * G(0.6)); break;
     case 'outlane': [392, 330, 262].forEach((f, k) => { tone(f * J(12), t + k * 0.08, 0.13, 'square', 0.21 * G(0.4), 0, sfxBus, 0, { lp: 2800 }); tone((f / 2) * J(12), t + k * 0.08, 0.13, 'triangle', 0.11 * G(0.4)); }); break;
@@ -371,22 +394,22 @@ function synth(name, v, t, o) {
     case 'save': thunk(t, 120 * J(12), 0.23 * G(0.4)); [784, 988, 1175].forEach((f, k) => { tone(f * J(12), t + k * 0.07, 0.18, 'triangle', 0.29 * G(0.4), 0, sfxBus, 1); tone(f * 2 * J(12), t + k * 0.07, 0.1, 'sine', 0.08 * G(0.4), 0, sfxBus, 1); }); break;
     // a skill shot: a quick sparkle run up and a shimmer of noise
     case 'skill': [1319, 1568, 1760, 2093, 2637].forEach((f, k) => { tone(f * J(10), t + k * 0.05, 0.3, 'sine', 0.2 * CEREMONY, 0, sfxBus, 1); tone(f * 2, t + k * 0.05, 0.12, 'sine', 0.05 * CEREMONY); }); sweep(t, 0.4, 2000, 7000, 0.14 * CEREMONY, 1.2, sfxBus, 1); break;
-    // a jackpot: two brass hits (G then C held) over a sub drop
-    case 'jackpot': thunk(t, 62, 0.56 * CEREMONY); [392, 523].forEach((f, k) => { const at = t + k * 0.16, d = k ? 0.6 : 0.18; pair(f * J(10), at, d, 'sawtooth', 0.17, { a: 0.012, d: 0.06, s: 0.72, r: k ? 0.22 : 0.06, lp: 2800 }); tone(f / 2, at, d, 'square', 0.115 * CEREMONY, 0, sfxBus, 0, { a: 0.01, d: 0.05, s: 0.68, r: k ? 0.2 : 0.05, lp: 2200 }); }); sweep(t + 0.16, 0.7, 500, 3200, 0.13 * CEREMONY, 1, sfxBus, 1); break;
-    // a super jackpot (and the Valley collected): the run of ten notes over a long sub drop and a cymbal-like swell, ending on a bell
-    case 'superJackpot': { const jr = J(12); thunk(t, 52 * jr, 0.42 * CEREMONY * G(0.4)); tone(55 * jr, t, 1.2, 'sine', 0.24 * CEREMONY * G(0.4), -20, sfxBus, 0, { a: 0.008, d: 0.15, s: 0.72, r: 0.35 }); sweep(t + 0.1, 1.4, 700, 6000, 0.10 * CEREMONY, 0.9, sfxBus, 1, { a: 0.25 }); for (let k = 0; k < 10; k++) tone(523 * Math.pow(2, (k % 5) / 4) * J(12), t + k * 0.08, 0.22, 'square', 0.075 * CEREMONY, 0, sfxBus, 1, { a: 0.004, d: 0.05, s: 0.65, r: 0.08, lp: 3800 }); bell(t + 0.8, 1047 * J(12), 1, 0.15); break; }
+    // a jackpot: two brass hits (5th -> tonic of active score) over a sub drop (W4-S5-03)
+    case 'jackpot': { const H = activeHarmony(o); thunk(t, 62, 0.56 * CEREMONY); [-3, 0].forEach((d, k) => { const f = H.deg(d, 72), at = t + k * 0.16, dur = k ? 0.6 : 0.18; pair(f * J(10), at, dur, 'sawtooth', 0.17, { a: 0.012, d: 0.06, s: 0.72, r: k ? 0.22 : 0.06, lp: 2800 }); tone(f / 2, at, dur, 'square', 0.115 * CEREMONY, 0, sfxBus, 0, { a: 0.01, d: 0.05, s: 0.68, r: k ? 0.2 : 0.05, lp: 2200 }); }); sweep(t + 0.16, 0.7, 500, 3200, 0.13 * CEREMONY, 1, sfxBus, 1); break; }
+    // a super jackpot (and the Valley collected): scale-locked 2-octave pentatonic run over a sub drop and swell, ending on octave tonic bell (W4-S5-03)
+    case 'superJackpot': { const H = activeHarmony(o), jr = J(12); thunk(t, 52 * jr, 0.42 * CEREMONY * G(0.4)); tone(55 * jr, t, 1.2, 'sine', 0.24 * CEREMONY * G(0.4), -20, sfxBus, 0, { a: 0.008, d: 0.15, s: 0.72, r: 0.35 }); sweep(t + 0.1, 1.4, 700, 6000, 0.10 * CEREMONY, 0.9, sfxBus, 1, { a: 0.25 }); for (let k = 0; k < 10; k++) tone(H.pen(k, 72) * J(12), t + k * 0.08, 0.22, 'square', 0.075 * CEREMONY, 0, sfxBus, 1, { a: 0.004, d: 0.05, s: 0.65, r: 0.08, lp: 3800 }); bell(t + 0.8, H.deg(7, 72) * J(12), 1, 0.15); break; }
     case 'spa': [659, 784, 988].forEach((f, k) => tone(f * J(12), t + k * 0.09, 0.2, 'triangle', 0.28 * G(0.4), 0, sfxBus, 1)); break;
     // 143 F Boil (W4-S4-01): Tier-1 steam roar + dry sub punch + rising harmonic shimmer
     case 'boil': thunk(t, 72, 0.44); tone(65, t, 0.45, 'sine', 0.28, -22, sfxBus, 0); sweep(t, 1.0, 900, 4200, 0.32, 1.1, sfxBus, 1, { a: 0.18 }); noise(t, 1.1, 0.17, 1800, 'highpass', 0.7, sfxBus, 1, { a: 0.18 }); for (let k = 0; k < 12; k++) tone(380 + k * 95 + Math.random() * 140, t + k * 0.055, 0.12, 'sine', 0.14, 220, sfxBus, 1); break;
     // Bathhouse Row complete: a slow peal of four bright bells over a light low thump (distinct from modeWon in colour and ring length)
     case 'complete': thunk(t, 100 * J(12), 0.24 * CEREMONY * G(0.4)); [523, 659, 784, 1047].forEach((f, k) => bell(t + k * 0.17, f * J(12), 1.35, 0.24 * G(0.4))); break;
-    // a mode won: three quick notes and a held chord, da-da-da-DAAH
-    case 'modeWon': [523, 659, 784].forEach((f, k) => tone(f * J(12), t + k * 0.08, 0.14, 'square', 0.07 * CEREMONY * G(0.4), 0, sfxBus, 1, { lp: 3400 })); [1047, 784, 659].forEach((f) => tone(f * J(12), t + 0.28, 0.7, 'triangle', 0.11 * CEREMONY * G(0.4), 0, sfxBus, 1, { a: 0.015, d: 0.1, s: 0.72, r: 0.28 })); tone(2094 * J(12), t + 0.28, 0.5, 'sine', 0.04 * CEREMONY, 0, sfxBus, 1); thunk(t + 0.28, 100 * J(12), 0.2 * CEREMONY); break;
-    case 'modeStart': [392, 523, 659, 784].forEach((f, k) => tone(f * J(12), t + k * 0.12, 0.3, 'sawtooth', 0.07 * G(0.4), 0, sfxBus, 1, { a: 0.012, d: 0.06, s: 0.7, r: 0.12, lp: 3000 })); thunk(t, 60 * J(12), 0.3 * G(0.4)); break;
+    // a mode won: three quick pickup notes and a held triad locked to the active score's key/scale (W4-S5-03)
+    case 'modeWon': { const H = activeHarmony(o); [0, 2, 4].forEach((d, k) => tone(H.deg(d, 72) * J(12), t + k * 0.08, 0.14, 'square', 0.07 * CEREMONY * G(0.4), 0, sfxBus, 1, { lp: 3400 })); [7, 4, 2].forEach((d) => tone(H.deg(d, 72) * J(12), t + 0.28, 0.7, 'triangle', 0.11 * CEREMONY * G(0.4), 0, sfxBus, 1, { a: 0.015, d: 0.1, s: 0.72, r: 0.28 })); tone(H.deg(14, 72) * J(12), t + 0.28, 0.5, 'sine', 0.04 * CEREMONY, 0, sfxBus, 1); thunk(t + 0.28, 100 * J(12), 0.2 * CEREMONY); break; }
+    case 'modeStart': { const H = activeHarmony(o); [-3, 0, 2, 4].forEach((d, k) => tone(H.deg(d, 72) * J(12), t + k * 0.12, 0.3, 'sawtooth', 0.07 * G(0.4), 0, sfxBus, 1, { a: 0.012, d: 0.06, s: 0.7, r: 0.12, lp: 3000 })); thunk(t, 60 * J(12), 0.3 * G(0.4)); break; }
     case 'modeHit': {
-      // each mode has its own voice and a ladder that climbs a pentatonic scale with the progress made, so it is heard
-      const mv = MODE_VOICE[o.m] || MODE_VOICE[0], f = 440 * 2 ** ((mv.root + LADDER[Math.max(0, Math.min(LADDER.length - 1, (o.n || 1) - 1))] - 69) / 12);
-      tone(f * J(12), t, 0.12, mv.wave, 0.4 * G(0.6)); tone(f * 1.5 * J(12), t + 0.05, 0.16, mv.wave, 0.32 * G(0.6), 0, sfxBus, 1); break;
+      // each mode keeps its own waveform while locking its pentatonic ladder to the active score's key/mode (W4-S5-03)
+      const H = activeHarmony(o), mv = MODE_VOICE[o.m] || MODE_VOICE[0], st = Math.max(0, Math.min(7, (o.n || 1) - 1));
+      tone(H.pen(st, 72) * J(12), t, 0.12, mv.wave, 0.4 * G(0.6)); tone(H.pen(st + 2, 72) * J(12), t + 0.05, 0.16, mv.wave, 0.32 * G(0.6), 0, sfxBus, 1); break;
     }
     case 'saveOn': tone(520 * J(12), t, 0.16, 'triangle', LV.cue * G(0.6), 520); tone(1568 * J(12), t + 0.12, 0.14, 'sine', LV.cue * 0.6 * G(0.6), 0, sfxBus, 1); break;
     // W4-S4-03: single per-second pip driven from rules.js perTick() so remaining pips cancel immediately on drain/save
@@ -405,8 +428,8 @@ function synth(name, v, t, o) {
     case 'hurry': for (let k = 0; k < 6; k++) tone((k % 2 ? 880 : 660) * J(12), t + k * 0.1, 0.09, 'square', 0.26 * G(0.4), 0, sfxBus, 0, { lp: 3200 }); break;
     case 'towerUp': [392, 494, 587, 784].forEach((f, k) => tone(f * J(12), t + k * 0.08, 0.2, 'triangle', 0.25 * G(0.4), 0, sfxBus, 1)); break;
     case 'lock': thunk(t, 70 * J(12), 0.4 * G(0.4)); [262, 392, 523].forEach((f, k) => tone(f * J(12), t + 0.1 + k * 0.1, 0.25, 'sawtooth', 0.07 * G(0.4), 0, sfxBus, 1, { a: 0.01, d: 0.06, s: 0.68, r: 0.12, lp: 2800 })); break;
-    // multiball: a rising swoosh into a C minor arpeggio and a thump
-    case 'multiball': tone(110 * J(12), t, 0.6, 'sawtooth', 0.12 * CEREMONY * G(0.4), 330, sfxBus, 1, { a: 0.25, lp: 2600 }); sweep(t, 0.6, 300, 3000, 0.16 * CEREMONY, 1, sfxBus, 1, { a: 0.22 }); [262, 311, 392, 523].forEach((f, k) => tone(f * J(12), t + 0.5 + k * 0.07, 0.3, 'sawtooth', 0.12 * CEREMONY * G(0.4), 0, sfxBus, 1, { a: 0.012, d: 0.06, s: 0.7, r: 0.14, lp: 3200 })); thunk(t + 0.55, 70 * J(12), 0.38 * CEREMONY * G(0.4)); break;
+    // multiball: a rising swoosh into a key-locked triad arpeggio (E minor over multiball, D minor over wizard, C major fallback; W4-S5-03)
+    case 'multiball': { const H = activeHarmony(o), lo = H.deg(0, 48); tone(lo * J(12), t, 0.50, 'sawtooth', 0.11 * CEREMONY * G(0.4), lo * 2, sfxBus, 1, { a: 0.22, lp: 2600 }); sweep(t, 0.50, 300, 3000, 0.14 * CEREMONY, 1, sfxBus, 1, { a: 0.20 }); thunk(t + 0.52, 70 * J(12), 0.50 * CEREMONY * G(0.4)); [0, 2, 4, 7].forEach((d, k) => tone(H.deg(d, 60) * J(12), t + 0.55 + k * 0.07, 0.3, 'sawtooth', 0.105 * CEREMONY * G(0.4), 0, sfxBus, 1, { a: 0.014, d: 0.06, s: 0.7, r: 0.14, lp: 3200 })); break; }
     // the wizard (the Valley of the Vapors): a deep sub drop and a long swell, a dark detuned chord, two bells above
     case 'wizard': { const jr = J(12); thunk(t, 50 * jr, 0.36 * CEREMONY * G(0.4)); tone(49 * jr, t, 1.6, 'sine', 0.23 * CEREMONY * G(0.4), -10, sfxBus, 0, { a: 0.012, d: 0.2, s: 0.75, r: 0.5 }); sweep(t, 1.6, 400, 5000, 0.11 * CEREMONY, 0.8, sfxBus, 1, { a: 0.38 }); [147, 175, 220].forEach((f) => pair(f * J(12), t + 0.2, 1.3, 'sawtooth', 0.068, { a: 0.35, d: 0.18, s: 0.72, r: 0.45, lp: 2200 })); bell(t + 0.9, 587 * J(12), 1.2, 0.15); bell(t + 1.1, 698 * J(12), 1.2, 0.13); break; }
     case 'reels': for (let k = 0; k < 14; k++) tone((900 + (k % 3) * 120) * J(12), t + k * 0.05, 0.03, 'square', 0.05 * G(0.4)); thunk(t + 0.5, 120 * J(12), 0.2); thunk(t + 0.75, 120 * J(12), 0.2); thunk(t + 1.0, 120 * J(12), 0.2); break;
@@ -414,7 +437,7 @@ function synth(name, v, t, o) {
     case 'extraBall': sweep(t, 0.5, 1500, 6500, 0.12 * CEREMONY, 1, sfxBus, 1, { a: 0.18 }); [1047, 1319, 1568, 2093].forEach((f, k) => bell(t + k * 0.09, f * J(12), 0.9, 0.22 * G(0.4))); break;
     // the ball saved (the Shoot Again lamp): a short two-note ready call
     case 'shootAgain': tone(784 * J(12), t, 0.1, 'triangle', 0.2 * G(0.4), 0, sfxBus, 1); tone(1047 * J(12), t + 0.1, 0.28, 'triangle', 0.22 * G(0.4), 0, sfxBus, 1); tone(2093 * J(12), t + 0.1, 0.2, 'sine', 0.05 * G(0.4), 0, sfxBus, 1); break;
-    case 'combo': { const r = LADDER_RATIO((o.n || 1) - 1); tone(659 * r * J(50), t, 0.1, 'square', 0.21 * G(0.6)); tone(988 * r * J(50), t + 0.07, 0.15, 'square', 0.21 * G(0.6)); break; }   // each link of the chain a step higher (S5-15)
+    case 'combo': { const H = activeHarmony(o), st = Math.max(0, Math.min(7, (o.n || 1) - 1)); tone(H.pen(2 + st, 72) * J(50), t, 0.1, 'square', 0.21 * G(0.6)); tone(H.pen(4 + st, 72) * J(50), t + 0.07, 0.15, 'square', 0.21 * G(0.6)); break; }   // each link climbs the active score's pentatonic scale (S5-15 / W4-S5-03)
     case 'bonus': for (let k = 0; k < 10; k++) tone(440 + k * 44, t + k * 0.12, 0.06, 'square', 0.055, 0, sfxBus, 0, { a: 0.005, lp: 3600 }); break;   // kept deterministic for CL-01 / S5-14
     // tilted NO BONUS power-down groan (W4-S4-01: replaces ascending bonus arpeggio on rules.js tilted drain)
     case 'noBonus': thunk(t, 78 * J(12), 0.31 * G(0.4)); tone(185 * J(12), t, 0.65, 'sawtooth', 0.26 * G(0.4), -125, sfxBus, 0, { a: 0.006, d: 0.12, s: 0.65, r: 0.22, lp: 1800 }); tone(92 * J(12), t + 0.04, 0.7, 'triangle', 0.19 * G(0.4), -50); break;
@@ -426,7 +449,7 @@ function synth(name, v, t, o) {
     case 'warning': [0, 0.28].forEach((dt) => { thunk(t + dt, 110 * J(12), 0.19 * G(0.4)); tone(220 * J(12), t + dt, 0.22, 'square', 0.20 * G(0.4), 0, sfxBus, 0, { a: 0.004, d: 0.05, s: 0.75, r: 0.06, lp: 2400 }); }); break;
     case 'tilt': thunk(t, 68 * J(12), 0.28 * G(0.4)); tone(130 * J(12), t, 1.2, 'sawtooth', 0.21 * G(0.4), -75, sfxBus, 0, { a: 0.004, d: 0.14, s: 0.65, r: 0.4, lp: 1800 }); tone(65 * J(12), t, 1.1, 'triangle', 0.15 * G(0.4), -28); break;
     case 'start': [262, 330, 392, 523, 392, 523].forEach((f, k) => tone(f * J(12), t + k * 0.09, 0.2, 'triangle', 0.13 * G(0.4), 0, sfxBus, 1)); break;
-    case 'gameOver': [392, 349, 330, 262].forEach((f, k) => tone(f * J(12), t + k * 0.22, 0.4, 'triangle', 0.12 * G(0.4), 0, sfxBus, 1)); break;
+    case 'gameOver': { const H = activeHarmony(o); [4, 3, 2, 0].forEach((d, k) => tone(H.deg(d, 60) * J(12), t + k * 0.22, 0.4, 'triangle', 0.12 * G(0.4), 0, sfxBus, 1)); break; }
     // W4-S4-09: Oaklawn post-call bugle triggered once on Derby Day start (replaces random 16-30 s ambient spot)
     case 'derbyBugle':
       [[440, 0, 0.12], [587, 0.13, 0.12], [740, 0.26, 0.14], [880, 0.41, 0.18], [740, 0.60, 0.11], [880, 0.72, 0.36]].forEach(([f, at, d]) => {
@@ -762,9 +785,10 @@ export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, second
         const bedKey = AMBIENCE_FOR[under] || (typeof under === 'string' && under.startsWith('multiball:') ? AMBIENCE_FOR.multiball : null);
         const bed = SCENES[bedKey]; if (bed) kit.amb.play(bed, { at: 0, fade: 0.02 });
         kit.scheduleUntil(seconds); at = 2;
+        renderScore = underScore;
       }
       for (const cue of [name, ...also]) synth(cue, Math.max(0.15, Math.min(1, v)), at, { n, m, kind });
-    } finally { [cx, sfxBus, verb, noiseBuf, dst] = keep; quiet = false; verbSend = 1; }
+    } finally { [cx, sfxBus, verb, noiseBuf, dst] = keep; quiet = false; verbSend = 1; renderScore = null; }
     return null;
   }, seconds, { wav });
 }
