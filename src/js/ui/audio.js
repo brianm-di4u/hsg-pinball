@@ -289,7 +289,7 @@ const DUCK = {
 // rate limits, and none of the fanfares, which belong to a game the player is playing.
 const DEMO_GAIN = 0.35;
 const DEMO_CUES = new Set(['flip', 'flipDown', 'flipStop', 'flipHit', 'bumper', 'sling', 'wall', 'clack', 'target', 'rollover', 'spinner', 'switch', 'plunger', 'plungerHit', 'launch', 'kick', 'saucer', 'rampEnter', 'rampMade', 'wireDrop', 'orbit']);
-const LIMIT = { bumper: 0.045, wall: 0.03, spinner: 0.025, switch: 0.03, rollover: 0.04, target: 0.04, clack: 0.04, flipHit: 0.03, tiltClick: 0.06, bandTick: 0.08, laneTick: 0.03 };
+const LIMIT = { bumper: 0.045, wall: 0.03, spinner: 0.025, switch: 0.03, rollover: 0.04, target: 0.04, clack: 0.04, flipHit: 0.03, tiltClick: 0.06, bandTick: 0.08, laneTick: 0.03, uiStep: 0.03, uiFocus: 0.03 };
 
 // pan: -0.7 (left) to 0.7 (right), from where the thing happened on the table; o: { n, m, yNorm } step, mode, normalized Y depth (0..1).
 export function sfx(name, v = 1, pan = 0, o = {}) {
@@ -510,8 +510,34 @@ function synth(name, v, t, o) {
       noise(t, 0.012, 0.11 * G(0.6), 3800 * J(12), 'bandpass', 1.8);
       break;
     }
-    case 'ui': tone(880 * J(12), t, 0.04, 'triangle', 0.08 * G(0.4)); break;
-    case 'uiBack': tone(520 * J(12), t, 0.05, 'triangle', 0.08 * G(0.4)); break;
+    // W4-S5-01: cohesive Bathhouse Brass-Detent & Glass-Chime UI audio family with J(15) jitter and subtle room reverb
+    case 'ui':
+      noise(t, 0.012, 0.055 * G(0.4), 2900 * J(15), 'bandpass', 2.2);
+      tone(340 * J(15), t, 0.028, 'triangle', 0.055 * G(0.4), -120, sfxBus, 0, { a: 0.0015 });
+      tone(1047 * J(15), t + 0.004, 0.09, 'sine', 0.085 * G(0.4), 0, sfxBus, 1, { a: 0.002 });
+      tone(2094 * J(15), t + 0.004, 0.045, 'sine', 0.028 * G(0.4), 0, sfxBus, 1, { a: 0.002 });
+      break;
+    case 'uiBack':
+      noise(t, 0.012, 0.045 * G(0.4), 2100 * J(15), 'bandpass', 2.0);
+      tone(659 * J(15), t, 0.055, 'sine', 0.075 * G(0.4), 0, sfxBus, 1, { a: 0.002 });
+      tone(523 * J(15), t + 0.032, 0.085, 'sine', 0.08 * G(0.4), 0, sfxBus, 1, { a: 0.002 });
+      break;
+    case 'uiStep':
+      noise(t, 0.01, 0.045 * G(0.4), 3400 * J(15), 'bandpass', 2.4);
+      tone(1319 * J(15), t + 0.002, 0.052, 'sine', 0.068 * G(0.4), 0, sfxBus, 1, { a: 0.0015 });
+      tone(2637 * J(15), t + 0.002, 0.025, 'sine', 0.02 * G(0.4), 0, sfxBus, 1, { a: 0.0015 });
+      break;
+    case 'uiFocus':
+      noise(t, 0.008, 0.022 * G(0.4), 2400 * J(15), 'bandpass', 2.2);
+      tone(740 * J(15), t, 0.032, 'sine', 0.032 * G(0.4), 0, sfxBus, 1, { a: 0.002 });
+      break;
+    case 'uiWarn':
+      noise(t, 0.014, 0.05 * G(0.4), 1900 * J(15), 'bandpass', 1.8);
+      [0, 0.062].forEach((dt, k) => {
+        tone((k ? 466 : 330) * J(15), t + dt, 0.09, 'triangle', 0.095 * G(0.4), 0, sfxBus, 1, { a: 0.002 });
+        tone((k ? 932 : 659) * J(15), t + dt, 0.06, 'sine', 0.045 * G(0.4), 0, sfxBus, 1, { a: 0.002 });
+      });
+      break;
   }
 }
 
@@ -550,6 +576,18 @@ export function startMusic(name, mode = null, opt = false) {
 export function stopMusic() { pendingMusic = null; audio.scene = null; audio.mode = null; if (audio.kit) { audio.kit.music.stop(1); audio.kit.amb.stop(1.5); audio.kit.stop(); } }
 // state the music follows: 0 (a quiet table) to 1 (hurry-up, last seconds, the wizard): the rhythm section and lead lift
 export function musicIntensity(x) { audio.intensity = x; if (audio.kit) audio.kit.music.intensity(x); }
+// W4-S5-01 / CD-WF4-08: softly duck active music (e.g. main during end-of-ball bonus tally) without swapping scores
+export function duckMusic(db = 6, ms = 2600, name = 'bonus') {
+  if (!audio.ctx || audio.hold || audio.paused || audio.muted || !audio.kit) return;
+  audio.kit.music.duck(db, ms);
+  audio.lastDuck = { name, db, ms };
+}
+export function unduckMusic(name = null) {
+  if (!audio.ctx || !audio.kit || audio.hold || audio.paused || audio.muted) return;
+  if (name && (!audio.lastDuck || audio.lastDuck.name !== name)) return;
+  audio.kit.music.duck(0, 50);
+  if (name && audio.lastDuck && audio.lastDuck.name === name) audio.lastDuck = null;
+}
 // a quantity the ambience follows (steam from the spring temperature, the crowd from the race), 0..1
 export function ambienceParam(name, v) { v = Math.max(0, Math.min(1, v)); audio.params[name] = +v.toFixed(3); if (audio.kit) audio.kit.amb.set(name, v); }
 

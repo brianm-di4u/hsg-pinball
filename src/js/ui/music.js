@@ -58,7 +58,7 @@ export const SCORES = {
     perc: { k: [0, 1, 2, 3], s: [1, 3], h: [0.5, 1.5, 2.5, 3.5], gain: 0.55 }, perc2: { s: [3.25, 3.5, 3.75], h: [0.25, 1.25, 2.25, 3.25], gain: 0.45 },
     lp: 4200, delay: 0.2, delayBeats: 0.75,
   },
-  // Game over and the bonus: a slow ballad in F, vibraphone over a pad.
+  // Game over: a slow ballad in F, vibraphone over a pad (end-of-ball bonus softly ducks main instead; CD-WF4-08).
   results: {
     bpm: 72, swing: 0.12, key: 53, sevenths: ALL7, form: 'AABA',
     sections: { A: [0, 5, 1, 4, 0, 2], B: [3, 3, 0, 0, 1, 4] },

@@ -1,6 +1,11 @@
 // Pipeline wave 4, batch W4-B14: sonic world & music polish (W4-S4-09, W4-S5-01, W4-S5-04, W4-S5-03).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { SCENES } from '../src/js/ui/music.js';
-import { audio, unlock, sfx, stopMusic } from '../src/js/ui/audio.js';
+import { audio, unlock, sfx, stopMusic, duckMusic, unduckMusic } from '../src/js/ui/audio.js';
+
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function makeAudioSpy() {
   const nodes = [];
@@ -170,6 +175,151 @@ export const tests = [
 
       const playedNewBest = await runToOver(600000 + ((M + 10) % 100), 500000);
       t.equal(playedNewBest.includes('celebrateTag'), true, 'New-Best Game Over fires celebrateTag');
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W4-S5-01
+  {
+    name: 'W4-S5-01 Bathhouse Brass-Detent & Glass-Chime UI family (ui, uiBack, uiStep, uiFocus, uiWarn) routes through room reverb with J(15) variation, and music.js fixes stale bonus comment',
+    node: true,
+    async run(t) {
+      const msrc = fs.readFileSync(path.join(GAME, 'src', 'js', 'ui', 'music.js'), 'utf8');
+      t.equal(/Game over and the bonus/.test(msrc), false, 'music.js no longer carries stale "Game over and the bonus" comment (CD-WF4-08)');
+
+      const { Ctx, nodes } = makeAudioSpy();
+      globalThis.window = { AudioContext: Ctx };
+      try {
+        unlock();
+        const verbHp = nodes.find((n) => n.kind === 'biquad' && n.type === 'highpass' && n.frequency.value === 180);
+        t.expect(!!verbHp, 'reverb HPF present');
+        for (const name of ['ui', 'uiBack', 'uiStep', 'uiFocus', 'uiWarn']) {
+          const freqs = new Set();
+          let sawVerb = false, sawNoise = false, oscCount = 0;
+          for (let i = 0; i < 6; i++) {
+            Ctx.last.currentTime += 0.2;
+            const b0 = nodes.length;
+            sfx(name);
+            const made = nodes.slice(b0);
+            const oscs = made.filter((n) => n.kind === 'osc');
+            oscCount = oscs.length;
+            if (made.some((n) => n.kind === 'bufsrc')) sawNoise = true;
+            if (made.some((n) => n.kind === 'gain' && n.outs.includes(verbHp))) sawVerb = true;
+            if (oscs[0] && oscs[0].fCalls[0]) freqs.add(oscs[0].fCalls[0][1].toFixed(3));
+          }
+          t.expect(sawNoise, `${name} layers a brass detent noise transient`);
+          t.expect(sawVerb, `${name} sends subtle room reverb`);
+          t.expect(oscCount >= (name === 'uiFocus' ? 1 : 2), `${name} synthesizes chime/detent layers (${oscCount} oscs)`);
+          t.expect(freqs.size >= 4, `${name} applies J(15) pitch jitter across repeats (${freqs.size}/6 distinct)`);
+        }
+
+        // duckMusic / unduckMusic softly duck without changing score
+        const ducks = [];
+        const origDuck = audio.kit.music.duck;
+        audio.kit.music.duck = (db, ms) => { ducks.push({ db, ms }); origDuck(db, ms); };
+        duckMusic(6, 2600, 'bonus');
+        t.equal(ducks[0], { db: 6, ms: 2600 }, 'duckMusic ducks music bus for bonus duration');
+        t.equal(audio.lastDuck.name, 'bonus', 'audio.lastDuck tracks bonus duck');
+        unduckMusic('bonus');
+        t.equal(ducks[1], { db: 0, ms: 50 }, 'unduckMusic releases bonus duck smoothly');
+      } finally {
+        stopMusic();
+        audio.ctx = null; audio.hold = false; audio.paused = false; audio.muted = false;
+        delete globalThis.window;
+      }
+    },
+  },
+  {
+    name: 'W4-S5-01 live browser: UI family levels & variation, uiStep on Settings select/slider & Initials, uiFocus on gamepad nav, uiWarn on confirm arm, and bonus softly ducks main without swapping to results',
+    viewports: ['desktop'],
+    initScript: () => {
+      window.__pad = { id: 'test pad', connected: true, buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] };
+      navigator.getGamepads = () => [window.__pad];
+    },
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.mouse.click(20, 400);
+      await t.page.waitForFunction(() => window.__game.getState().audio.ctx, null, { timeout: 10000 });
+
+      // 1. Offline UI family levels, whisper-quiet uiFocus, repeat variation, and vol=1.0 headroom
+      const peaks = {};
+      for (const name of ['ui', 'uiBack', 'uiStep', 'uiFocus', 'uiWarn']) {
+        const ps = [];
+        for (let i = 0; i < 6; i++) ps.push((await t.page.evaluate((n) => window.__game.cueRender(n, { seconds: 0.6 }), name)).peak);
+        const sorted = [...ps].sort((a, b) => a - b);
+        peaks[name] = sorted[Math.floor(sorted.length / 2)];
+        t.expect(new Set(ps).size >= 3, `${name} varies across repeats (${new Set(ps).size}/6 distinct: ${ps.join(', ')})`);
+        const full = (await t.page.evaluate((n) => window.__game.cueRender(n, { seconds: 0.6, vol: 1 }), name)).peak;
+        t.expect(full < 0.5, `${name} at vol=1.0 stays well below 0.5: ${full}`);
+      }
+      t.log('W4-S5-01 UI family peaks (vol 0.8): ' + JSON.stringify(peaks));
+      t.expect(peaks.uiFocus > 0.01 && peaks.uiFocus < peaks.ui * 0.75, `uiFocus (${peaks.uiFocus}) is audible yet whisper-quiet vs ui (${peaks.ui})`);
+      t.expect(peaks.ui >= 0.04 && peaks.ui <= 0.22 && peaks.uiBack >= 0.04 && peaks.uiBack <= 0.22, `ui (${peaks.ui}) & uiBack (${peaks.uiBack}) sit in tasteful UI band`);
+      t.expect(peaks.uiStep >= 0.03 && peaks.uiStep <= 0.18 && peaks.uiWarn >= 0.06 && peaks.uiWarn <= 0.26, `uiStep (${peaks.uiStep}) & uiWarn (${peaks.uiWarn}) sit in expected bands`);
+
+      // 2. Gamepad menu nav plays uiFocus
+      await t.game('scene', 'title');
+      const padPress = async (i) => {
+        await t.page.evaluate((k) => { window.__pad.buttons[k].pressed = true; }, i);
+        await t.waitFrames(3);
+        await t.page.evaluate((k) => { window.__pad.buttons[k].pressed = false; }, i);
+        await t.waitFrames(3);
+      };
+      const focusBefore = (await t.state()).audio.played.filter((x) => x === 'uiFocus').length;
+      await padPress(13);   // D-pad Down
+      t.expect((await t.state()).audio.played.filter((x) => x === 'uiFocus').length > focusBefore, 'gamepad menu navigation plays uiFocus');
+
+      // 3. Settings <select> & range slider play uiStep
+      await t.game('scene', 'settings');
+      await t.page.waitForSelector('#s-balls');
+      await t.page.selectOption('#s-balls', '5');
+      let lastCue = (await t.state()).audio.played.slice(-1)[0];
+      t.equal(lastCue, 'uiStep', 'Settings <select> change fires uiStep');
+      await t.page.selectOption('#s-balls', '3');
+      await t.page.waitForTimeout(220);
+      await t.page.evaluate(() => { const inp = document.getElementById('s-sfxvol'); inp.value = '0.7'; inp.dispatchEvent(new Event('input', { bubbles: true })); });
+      lastCue = (await t.state()).audio.played.slice(-1)[0];
+      t.equal(lastCue, 'uiStep', 'Settings range slider drag fires uiStep');
+      await t.game('applySettings', { sfxVol: 1 });
+
+      // 4. Pause destructive confirm arm fires uiWarn (confirm tap fires uiBack)
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.page.evaluate(() => document.querySelector('#b-menu').click());
+      await t.page.waitForSelector('#b-quit');
+      await t.page.click('#b-quit');
+      t.equal((await t.state()).audio.played.slice(-1)[0], 'uiWarn', 'first tap on destructive Quit fires uiWarn');
+      await t.page.click('#b-quit');
+      t.equal((await t.state()).audio.played.slice(-1)[0], 'uiBack', 'confirming Quit fires uiBack');
+
+      // 5. Initials entry typing, arrow cycling, and slot move play uiStep (Backspace plays uiBack)
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('step', 20);
+      await t.game('setState', { player: { ball: 3, score: 9999990, tilted: true }, ball: { saveUntil: 0, inLane: false, launched: true } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      for (let i = 0; i < 80 && (await t.state()).screen !== 'entry'; i++) await t.game('step', 20);
+      await t.page.waitForSelector('#b-ok');
+      await t.page.keyboard.press('KeyH');
+      t.equal((await t.state()).audio.played.slice(-1)[0], 'uiStep', 'Initials typing fires uiStep');
+      await t.page.keyboard.press('ArrowUp');
+      t.equal((await t.state()).audio.played.slice(-1)[0], 'uiStep', 'Initials ArrowUp cycling fires uiStep');
+      await t.page.keyboard.press('ArrowRight');
+      t.equal((await t.state()).audio.played.slice(-1)[0], 'uiStep', 'Initials slot move fires uiStep');
+      await t.page.keyboard.press('Backspace');
+      t.equal((await t.state()).audio.played.slice(-1)[0], 'uiBack', 'Initials Backspace fires uiBack');
+      await t.page.click('#b-ok');
+
+      // 6. End-of-ball bonus softly ducks SCORES.main without swapping to SCORES.results (CD-WF4-08)
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('step', 20);
+      await t.game('setState', { player: { ball: 1, bonusX: 2 }, ball: { saveUntil: 0, inLane: false, launched: true } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      for (let i = 0; i < 40 && (await t.state()).scene !== 'bonus'; i++) await t.game('step', 20);
+      const sBonus = await t.state();
+      t.equal(sBonus.scene, 'bonus', 'entered bonus scene');
+      t.equal(sBonus.audio.music, 'main', 'CD-WF4-08: bonus keeps SCORES.main (never swaps to results)');
+      t.expect(sBonus.audio.lastDuck && sBonus.audio.lastDuck.name === 'bonus' && sBonus.audio.lastDuck.db >= 4 && sBonus.audio.lastDuck.ms >= 1500, 'bonus softly ducks main music: ' + JSON.stringify(sBonus.audio.lastDuck));
     },
   },
 ];

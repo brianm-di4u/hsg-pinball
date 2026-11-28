@@ -197,7 +197,7 @@ export function createScreens(root, app) {
     n.addEventListener('blur', () => disarm(false));
     onClean(() => { clearTimeout(timer); timer = 0; armed = false; window.removeEventListener('keydown', onEsc, true); document.removeEventListener('visibilitychange', onVis); });
     n.addEventListener('click', () => {
-      app.sfx(armed ? doneCue : 'ui');
+      app.sfx(armed ? doneCue : 'uiWarn');
       if (armed) { disarm(false); fn(); return; }
       armed = true;
       n.textContent = prompt;
@@ -391,7 +391,7 @@ export function createScreens(root, app) {
           syncRange(inp);
           read();
           const tNow = performance.now();
-          if (tNow - lastPreview >= 180) { lastPreview = tNow; app.sfx('ui'); }
+          if (tNow - lastPreview >= 180) { lastPreview = tNow; app.sfx('uiStep'); }
         });
         inp.addEventListener('change', () => syncRange(inp));
       });
@@ -421,7 +421,8 @@ export function createScreens(root, app) {
         Promise.resolve(enter ? document.documentElement.requestFullscreen() : document.exitFullscreen()).then(() => { b.textContent = enter ? 'Leave full screen' : 'Go full screen'; b.setAttribute('aria-pressed', String(enter)); }, () => { b.textContent = 'Full screen is not available here'; });
       });
       on('#s-tips', () => { app.showTipsAgain(); root.querySelector('#s-tips-hint').textContent = 'The tips will show on the next ball.'; });
-      root.querySelectorAll('select, input').forEach((n) => n.addEventListener('change', read));
+      root.querySelectorAll('select').forEach((n) => n.addEventListener('change', () => { app.sfx('uiStep'); read(); }));
+      root.querySelectorAll('input').forEach((n) => n.addEventListener('change', read));
       root.querySelector('#s-difficulty').addEventListener('change', (e) => { root.querySelector('#s-diff-hint').textContent = DIFF_HINT[e.target.value] + (back === 'pause' ? ' Applies to the next game.' : ''); });
       on('#b-back', () => { read(); back === 'pause' ? S.pause() : S.title(); });
       if (focusSel) { const target = root.querySelector(focusSel); if (target) target.focus({ preventScroll: false }); }
@@ -454,6 +455,7 @@ export function createScreens(root, app) {
         return;
       }
       const d = cmd === 'up' || cmd === 'left' ? -1 : 1, n = all[(at < 0 ? (d > 0 ? 0 : all.length - 1) : (at + d + all.length) % all.length)];
+      if (n !== a) app.sfx('uiFocus');
       n.focus({ preventScroll: false });
     },
     scrollMenu(dy) {
@@ -747,10 +749,10 @@ export function createScreens(root, app) {
         }
       };
       const cycle = (d) => { letters[pos] = A[(A.indexOf(letters[pos]) + d + A.length) % A.length]; sync(); };
-      const move = (d) => { const next = Math.max(0, Math.min(2, pos + d)); if (next !== pos) { pos = next; typedLast = false; app.sfx('ui'); sync(); } };
+      const move = (d) => { const next = Math.max(0, Math.min(2, pos + d)); if (next !== pos) { pos = next; typedLast = false; app.sfx('uiStep'); sync(); } };
       const finish = () => done(letters.join('').replace(/ /g, '_'));
-      root.querySelectorAll('[data-up]').forEach((b) => b.addEventListener('click', () => { app.sfx('ui'); pos = +b.dataset.up; typedLast = false; cycle(1); }));
-      root.querySelectorAll('[data-down]').forEach((b) => b.addEventListener('click', () => { app.sfx('ui'); pos = +b.dataset.down; typedLast = false; cycle(-1); }));
+      root.querySelectorAll('[data-up]').forEach((b) => b.addEventListener('click', () => { app.sfx('uiStep'); pos = +b.dataset.up; typedLast = false; cycle(1); }));
+      root.querySelectorAll('[data-down]').forEach((b) => b.addEventListener('click', () => { app.sfx('uiStep'); pos = +b.dataset.down; typedLast = false; cycle(-1); }));
       on('#b-ok', () => finish());
       // W5-P-N01 / P-N03: dedicated keyboard handling decoupled from raw plunge — ↑/↓ cycle letter, ←/→ move slots 0..2, A-Z types, Backspace steps back, Enter/Space submits only when not on a ▲/▼ button
       let typedLast = false;
@@ -758,8 +760,8 @@ export function createScreens(root, app) {
       S.entryType = (e) => {
         if (current !== 'entry') { window.removeEventListener('keydown', S.entryType, true); S.entryType = null; return; }
         if (e.ctrlKey || e.metaKey || e.altKey) return;
-        if (e.key === 'ArrowUp') { app.sfx('ui'); typedLast = false; cycle(1); }
-        else if (e.key === 'ArrowDown') { app.sfx('ui'); typedLast = false; cycle(-1); }
+        if (e.key === 'ArrowUp') { app.sfx('uiStep'); typedLast = false; cycle(1); }
+        else if (e.key === 'ArrowDown') { app.sfx('uiStep'); typedLast = false; cycle(-1); }
         else if (e.key === 'ArrowLeft') { move(-1); }
         else if (e.key === 'ArrowRight') { move(1); }
         else if (e.key === 'Backspace') {
@@ -777,7 +779,7 @@ export function createScreens(root, app) {
           if (e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); return; }
           letters[pos] = e.key.toUpperCase();
           if (pos < 2) pos++; else typedLast = true;
-          app.sfx('ui');
+          app.sfx('uiStep');
           sync();
         } else return;
         e.preventDefault(); e.stopImmediatePropagation();
@@ -785,12 +787,12 @@ export function createScreens(root, app) {
       window.addEventListener('keydown', S.entryType, true);
       onClean(() => { if (S.entryType) { window.removeEventListener('keydown', S.entryType, true); S.entryType = null; } S.entryKey = null; S.entryPad = null; });
       S.entryKey = (a) => {
-        if (a === 'flipL') { app.sfx('ui'); typedLast = false; cycle(-1); }
-        else if (a === 'flipR') { app.sfx('ui'); typedLast = false; cycle(1); }
+        if (a === 'flipL') { app.sfx('uiStep'); typedLast = false; cycle(-1); }
+        else if (a === 'flipR') { app.sfx('uiStep'); typedLast = false; cycle(1); }
       };
       S.entryPad = (cmd) => {
-        if (cmd === 'up' || cmd === 'rb') { app.sfx('ui'); typedLast = false; cycle(1); }
-        else if (cmd === 'down' || cmd === 'lb') { app.sfx('ui'); typedLast = false; cycle(-1); }
+        if (cmd === 'up' || cmd === 'rb') { app.sfx('uiStep'); typedLast = false; cycle(1); }
+        else if (cmd === 'down' || cmd === 'lb') { app.sfx('uiStep'); typedLast = false; cycle(-1); }
         else if (cmd === 'left') move(-1);
         else if (cmd === 'right') move(1);
         else if (cmd === 'back') { if (pos > 0) { pos--; typedLast = false; app.sfx('uiBack'); sync(); } }
