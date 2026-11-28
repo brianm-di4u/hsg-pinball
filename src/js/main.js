@@ -1210,9 +1210,18 @@ function render(alpha, still = false) {
       if (e.k === 'plungerCancel' && t - e.t >= 0 && t - e.t < PLUNGER_ANIM.cancelDur) { powerPull = plungerCancelPull(e.from, t - e.t, reduced); break; }
     }
   }
-  const pw = (Math.max(0, Math.min(G.w.plunger.maxPull, powerPull)) / G.w.plunger.maxPull).toFixed(2);
+  const pullFrac = Math.max(0, Math.min(G.w.plunger.maxPull, powerPull)) / G.w.plunger.maxPull;
+  const pw = pullFrac.toFixed(3);
   const lit = showLaunch && G.ball.inLane ? G.ball.skillLane : -1;   // the lane the skill shot is lit on: its mark on the Launch bar turns gold
   if (lit !== uiCache.skill) { uiCache.skill = lit; skillMarks.forEach((m, i) => m.classList.toggle('lit', i === lit)); }
+  const band = lit >= 0 ? SKILL_LANES[lit] : null;
+  const inBand = !!(band && G.w.plunger.holding && pullFrac >= band[0] && pullFrac <= band[1]);
+  const ibKey = inBand ? lit : -1;
+  if (ibKey !== uiCache.inBand) {
+    uiCache.inBand = ibKey;
+    launchBtn.classList.toggle('in-band', inBand);
+    skillMarks.forEach((m, i) => m.classList.toggle('in-band', i === ibKey));
+  }
   if (pw !== uiCache.power) { $('#power').style.setProperty('--p', pw); uiCache.power = pw; }
 }
 

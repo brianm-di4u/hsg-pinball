@@ -2,6 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SKILL_LANES } from '../src/js/sim/physics.js';
+import { DMD, DW, DH, HORSE } from '../src/js/ui/dmd.js';
+import { NAME_FLASH, nameFlashAlpha, nameFlashRise } from '../src/js/gfx/view3d.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = path.resolve(GAME, 'screenshots', 'w4-b19');
@@ -224,6 +227,130 @@ export const tests = [
         t.equal(redExit, { hidden: true, exiting: false }, 'reduced motion hides #callout immediately without exit delay');
         await t.game('applySettings', { motion: 'full' });
       }
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W5-S4-05 (Node)
+  {
+    name: 'W5-S4-05 DMD tower climb & silhouette cubic ease-out, 2-frame 7x5 Derby horses, and NAME_FLASH cubic ease-out + 0.55 s hold remain intact',
+    node: true,
+    async run(t) {
+      // Tower climb cubic ease-out (landed in ef8c9fb): at age=375 ms (u=0.5), height is 26 dots (cubic 30*(1-0.125)=26.25) vs linear 15
+      const d = new DMD();
+      const towerH = (age, still = false) => {
+        d.queue.length = 0; d.cur = null;
+        d.push({ text: 'TOWER', sub: 'UP', ms: 1500, prio: 2, anim: 'tower' });
+        d.frame(0, () => {}, still);
+        d.frame(age, () => {}, still);
+        let h = 0;
+        for (let y = 0; y < DH; y++) if (d.buf[(DH - 1 - y) * DW + 4] > 0) h++;
+        return h;
+      };
+      const hHalf = towerH(375), hFull = towerH(750), hStill = towerH(100, true);
+      t.expect(hHalf >= 25 && hHalf <= 27 && hFull === 30 && hStill === 30, `DMD tower climb uses cubic ease-out (half=${hHalf}, full=${hFull}, still=${hStill})`);
+      // 2-frame 7x5 Derby horses (landed in W3-S1-04 / 3402428)
+      t.equal([HORSE.length, HORSE[0].length, HORSE[1].length], [2, 5, 5], 'Derby horses are 2-frame 7x5 sprites');
+      t.expect(HORSE[0].join() !== HORSE[1].join(), 'Derby horse gallop frames differ');
+      // NAME_FLASH cubic ease-out & 0.55 s hold (landed in W2-S4-05 / 3402428)
+      t.equal(NAME_FLASH.holdS, 0.55, 'NAME_FLASH holds 0.55 s');
+      t.expect(nameFlashAlpha(NAME_FLASH.inS / 2) > 0.8 && nameFlashRise(0.25) > NAME_FLASH.rise * 0.8, 'NAME_FLASH uses cubic ease-out alpha & rise');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W5-S4-05 (Browser)
+  {
+    name: 'W5-S4-05 #power updates with toFixed(3) sub-1% precision and toggles warm gold .in-band glow on #b-launch and #skill i.lit strictly while holding inside SKILL_LANES[skillLane]',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearProfile(t);
+      await t.game('applySettings', { tipsSeen: true, motion: 'full' });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('step', 40);
+
+      const res = await t.page.evaluate((lanes) => {
+        const g = window.__game;
+        const btn = document.getElementById('b-launch');
+        const pwr = document.getElementById('power');
+        const marks = [...document.querySelectorAll('#skill i')];
+        const r = btn.getBoundingClientRect();
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const laneIdx = g.getState().ball.skillLane;
+        const band = lanes[laneIdx];
+        const read = () => {
+          const pStr = pwr.style.getPropertyValue('--p').trim();
+          const bcs = getComputedStyle(btn);
+          const mcs = getComputedStyle(marks[laneIdx]);
+          return {
+            pStr,
+            p: parseFloat(pStr),
+            btnIn: btn.classList.contains('in-band'),
+            markIn: marks.map((m) => m.classList.contains('in-band')),
+            markLit: marks.map((m) => m.classList.contains('lit')),
+            btnBorder: bcs.borderTopColor,
+            btnShadow: bcs.boxShadow,
+            markBg: mcs.backgroundColor,
+          };
+        };
+
+        const before = read();
+        // Hold #b-launch and step 1 tick at a time across before-band, inside-band, and past-band
+        btn.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 41, pointerType: 'touch', clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+        const pStrings = [];
+        let subPctSteps = 0, prevP = 0, preBand = null, inBand = null, postBand = null;
+        for (let k = 0; k < 120; k++) {
+          g.step(1);
+          const cur = read();
+          pStrings.push(cur.pStr);
+          if (cur.p > prevP && cur.p - prevP < 0.01 && cur.p - prevP > 0.0005) subPctSteps++;
+          prevP = cur.p;
+          if (!preBand && cur.p > 0.02 && cur.p < band[0] - 0.01) preBand = cur;
+          if (!inBand && cur.p >= band[0] && cur.p <= band[1]) inBand = cur;
+          if (!postBand && cur.p > band[1] + 0.02) postBand = cur;
+        }
+        // Slide off to cancel (> 20 px slop): .in-band must stay false throughout cancel glide
+        btn.dispatchEvent(new PointerEvent('pointermove', { pointerId: 41, pointerType: 'touch', clientX: r.left - 35, clientY: cy, bubbles: true, cancelable: true }));
+        g.step(0);
+        const afterCancel = read();
+        return { laneIdx, band, before, pStrings, subPctSteps, preBand, inBand, postBand, afterCancel };
+      }, SKILL_LANES);
+
+      t.expect(res.pStrings.every((s) => /^\d\.\d{3}$/.test(s)), '#power --p uses toFixed(3) 3-decimal precision: ' + JSON.stringify(res.pStrings.slice(0, 6)));
+      t.expect(res.subPctSteps >= 10, '#power steps smoothly below 1% increments (>=10 sub-1% steps, got ' + res.subPctSteps + ')');
+      t.equal([res.before.btnIn, res.before.markIn.some(Boolean)], [false, false], 'idle #b-launch has no .in-band');
+      t.expect(!!res.preBand && !res.preBand.btnIn && !res.preBand.markIn.some(Boolean), 'below skill band: no .in-band: ' + JSON.stringify(res.preBand));
+      t.expect(!!res.inBand && res.inBand.btnIn && res.inBand.markIn[res.laneIdx] && res.inBand.markLit[res.laneIdx],
+        'inside SKILL_LANES[skillLane]: both #b-launch and lit #skill i gain .in-band: ' + JSON.stringify(res.inBand));
+      t.equal(res.inBand.markIn.filter(Boolean).length, 1, 'strictly the one lit lane mark gets .in-band');
+      t.expect(res.inBand.markBg !== res.before.markBg, 'lit mark immediately highlights warm gold when pull enters band: ' + JSON.stringify({ before: res.before.markBg, inBand: res.inBand.markBg }));
+      t.expect(!!res.postBand && !res.postBand.btnIn && !res.postBand.markIn.some(Boolean), 'past skill band: .in-band clears cleanly: ' + JSON.stringify(res.postBand));
+      t.equal([res.afterCancel.btnIn, res.afterCancel.markIn.some(Boolean)], [false, false], 'after cancel: .in-band stays off');
+
+      // Hold inside the lit skill-shot band on a fresh serve, wait for the 40 ms crisp border/glow transition, verify settled gold styling & capture screenshot
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('step', 40);
+      await t.waitFrames(2);
+      await t.page.evaluate((lanes) => {
+        const g = window.__game, btn = document.getElementById('b-launch'), pwr = document.getElementById('power'), r = btn.getBoundingClientRect();
+        const band = lanes[g.getState().ball.skillLane];
+        btn.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 42, pointerType: 'touch', clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+        for (let k = 0; k < 120; k++) {
+          g.step(1);
+          if (parseFloat(pwr.style.getPropertyValue('--p') || '0') >= (band[0] + band[1]) / 2) break;
+        }
+      }, SKILL_LANES);
+      await t.waitForAnimations();
+      const settled = await t.page.evaluate(() => {
+        const btn = document.getElementById('b-launch'), cs = getComputedStyle(btn);
+        return { inBand: btn.classList.contains('in-band'), border: cs.borderTopColor, shadow: cs.boxShadow };
+      });
+      t.equal(settled.inBand, true, '#b-launch holds .in-band while plunger stays inside lit skill band');
+      t.expect(settled.border === 'rgb(255, 216, 119)' && /255,\s*216,\s*119/.test(settled.shadow),
+        'warm gold .in-band border and glow settle on #b-launch: ' + JSON.stringify(settled));
+      await shot(t, 'w5-s4-05-launch-in-band');
+      await t.page.evaluate(() => {
+        const btn = document.getElementById('b-launch'), r = btn.getBoundingClientRect();
+        btn.dispatchEvent(new PointerEvent('pointermove', { pointerId: 42, pointerType: 'touch', clientX: r.left - 35, clientY: r.top, bubbles: true, cancelable: true }));
+      });
     },
   },
 ];
