@@ -1631,6 +1631,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     modeInfo() { return { art: Object.fromEntries(Object.entries(artPlanes).map(([id, e]) => [id, +e.a.toFixed(3)])), opacity: Object.fromEntries(Object.entries(artPlanes).map(([id, e]) => [id, +e.plane.material.opacity.toFixed(3)])), ring: artRing.visible ? +artRing.material.opacity.toFixed(3) : 0, tint: +artTint.value.toFixed(3), tower: tw ? towerInfo() : null, arlington: { glow: +prog.arl.toFixed(3), windows: arlGlass.length, scale: ar ? [ar.scale.x, ar.scale.y, ar.scale.z] : null } }; },
     /** For tests (W2-P-N03): each mode painting's canvas as drawn: the source square it took, the colour at its left and right (x 40 and 216
      *  of 256, inside the medallion) and the mean colour of its middle 16 px square, beside the same square of the picture itself. */
+    /** For tests (W2-S3-13): the playfield painting at (x, y) table mm, the mean colour of 3x3 pixels. */
+    floorAt(x, y) { const k = pf.k, d = pf.canvas.getContext('2d').getImageData(Math.round(x * k) - 1, Math.round((T.height - y) * k) - 1, 3, 3).data, m = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) m[j] += d[i + j] / 9; return m.map(Math.round); },
     artInfo() {
       const mean = (g, x, y, n) => { const d = g.getImageData(x, y, n, n).data, s = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) s[k] += d[i + k]; return s.map((v) => +(v / (n * n)).toFixed(1)); };
       return Object.fromEntries(Object.entries(artTex).map(([key, tex]) => {

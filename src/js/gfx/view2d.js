@@ -3,7 +3,7 @@
 import { K, BALL_R } from '../sim/physics.js';
 import { chaseStates, chasePath, thermal, springHeat } from '../sim/lamps.js';
 import { allLabels, labelScale } from '../sim/labels.js';
-import { shape, paintLabels } from './playfield.js';
+import { shape, paintLabels, paintSpringPath } from './playfield.js';
 import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt } from './hardware.js';
 import { CX, VAP } from '../sim/table-spa-city.js';
 
@@ -319,6 +319,7 @@ export function createView2D(canvas, T, lamps) {
     const dk = g.createLinearGradient(0, 0, 0, h);
     dk.addColorStop(0, 'rgba(10,8,20,0.12)'); dk.addColorStop(0.5, 'rgba(10,8,20,0.17)'); dk.addColorStop(1, 'rgba(10,8,20,0.32)');   // the painting is already graded: a light shade for the flat parts to read against
     g.fillStyle = dk; g.fillRect(0, 0, w, h);
+    paintSpringPath(g, (x) => x * k, (y) => (T.height - y) * k, k);   // W2-S3-13: the spring path, as the 3D table's painting has it
     return paint;
   };
   const view = {
@@ -331,6 +332,8 @@ export function createView2D(canvas, T, lamps) {
       floorGrad = buildFloorGrad();
     },
     hasArt() { return !!ensurePaint(); },
+    /** For tests (W2-S3-13): the flat table's painting at (x, y) table mm, the mean colour of 3x3 pixels, or null before it is painted. */
+    floorAt(x, y) { const p = ensurePaint(); if (!p) return null; const k = s, d = p.getContext('2d').getImageData(Math.round(x * k) - 1, Math.round((T.height - y) * k) - 1, 3, 3).data, m = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) m[j] += d[i + j] / 9; return m.map(Math.round); },
     labelInfo() { const cssPerMm = s / dpr; return labelList.map((l) => { const sc = labelScale(cssPerMm, l.size, l.cap); return { text: l.text, size: l.size, scale: sc, px: l.size * sc * cssPerMm }; }); },
     highlightInfo() { return { ...lastHl }; },
     vfxInfo() { return { ...lastVfx }; },

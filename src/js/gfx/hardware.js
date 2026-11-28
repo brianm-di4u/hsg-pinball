@@ -256,6 +256,21 @@ export const ARL_PAVING = [[199, 752], [286, 752], [286, 786], [242.5, 806], [19
 export const RESERVE_KERB = 2.6;
 export const RESERVE_FOUNTAIN = { x: 379.5, basin: [770, 3.6], post: [779, 2.2], jug: [759, 3.2] };   // its x; the basin's, the spout's post's and the jug's y and size
 export const CENTRAL_AVE = { kerbs: [{ x0: 14, x1: 17.2, y0: 500, y1: 880 }, { x0: 54.8, x1: 58, y0: 566, y1: 874 }], brick: 6, grate: { x: 38, y: 678, w: 22, h: 10, bars: 7 } };
+// W2-S3-13: the spring path. Pale tufa stepping stones painted in the floor of the alley between Central Avenue's wall (x 62) and the Superior
+// end of the Row (x 117), from the alley's mouth up past THERMAL SPRINGS and its thermometer into the three spring bumpers; each stone a little
+// larger and brighter than the last, so the eye is led up to the springs. Flat paint only: no switch, no score, nothing a ball touches (CD-WF2-06).
+export const SPRING_PATH = { pts: [[95, 664], [104, 702], [109, 746], [114, 778], [128, 806], [150, 836]], n: 14, len: 7.2, wid: 4.6, grow: 0.34 };
+/** The spring path's stones: middle (table mm), heading along the path (radians), length and width (mm), and f, 0 at the alley's mouth to 1 at the springs. */
+export function springStones(p = SPRING_PATH) {
+  const P = p.pts, seg = P.slice(1).map((q, i) => Math.hypot(q[0] - P[i][0], q[1] - P[i][1])), tot = seg.reduce((a, b) => a + b, 0);
+  return Array.from({ length: p.n }, (_, j) => {
+    const f = j / (p.n - 1), s = 1 + p.grow * (f - 0.5);
+    let d = tot * f, i = 0;
+    while (i < seg.length - 1 && d > seg[i]) { d -= seg[i]; i++; }
+    const q = Math.min(1, d / seg[i]), [ax, ay] = P[i], [bx, by] = P[i + 1];
+    return { x: ax + (bx - ax) * q, y: ay + (by - ay) * q, a: Math.atan2(by - ay, bx - ax), len: p.len * s, wid: p.wid * s, f };
+  });
+}
 /** The Peak Trail as a flat strip: its outline (table mm). */
 export function trailOutline(t = TOWER_ROCK.trail) {
   const L = [], R = [], p = t.pts;

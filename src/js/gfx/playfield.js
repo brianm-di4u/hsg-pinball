@@ -5,7 +5,7 @@
 import { CX } from '../sim/table-spa-city.js';
 import { SKILL_LANES } from '../sim/physics.js';
 import { allLabels, grownCentre } from '../sim/labels.js';
-import { rollovers, RESERVE_INLAY, CHEVRONS, chevronX, ARL_PAVING, RESERVE_KERB, RESERVE_FOUNTAIN, CENTRAL_AVE } from './hardware.js';
+import { rollovers, RESERVE_INLAY, CHEVRONS, chevronX, ARL_PAVING, RESERVE_KERB, RESERVE_FOUNTAIN, CENTRAL_AVE, springStones } from './hardware.js';
 
 // W5-S2-02 / CD-WF0-03: unified canvas typography — Rokkitt Bold (display) + one geometric sans stack matching CSS --font / --display
 export const DISPLAY_FONT = '"Rokkitt", "Rockwell", "Bookman Old Style", Georgia, serif';
@@ -71,6 +71,7 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
   // W3-S3-02: the Arlington's paving and Central Avenue's kerbs and creek grate, under the keylines
   paintPaving(g, X, Y, k);
   paintCentralAve(g, X, Y, k);
+  paintSpringPath(g, X, Y, k);   // W2-S3-13
 
   // 4. pinstripes along every playfield wall (gold), and a glow line round the outline
   g.strokeStyle = 'rgba(212,175,55,0.55)'; g.lineWidth = 1.2 * k; g.lineCap = 'round';
@@ -194,6 +195,18 @@ function paintPaving(g, X, Y, k) {
   }
   g.restore();
   g.save(); g.globalAlpha = 0.9; g.strokeStyle = '#6e6352'; g.lineWidth = 1.8 * k; g.lineJoin = 'round'; path(); g.stroke(); g.restore();
+}
+
+// W2-S3-13: the spring path up the alley left of the Row into the Thermal Springs bumpers: pale tufa stepping stones, each a little larger and
+// brighter than the last. Flat, under the keylines and the inserts. The flat (2D) table paints it into its copy of the painting too (view2d.js).
+export const SPRING_TONES = ['#cfc4a8', '#bdb195', '#d9cfb4'];
+export function paintSpringPath(g, X, Y, k) {
+  g.save(); g.lineWidth = 0.7 * k; g.strokeStyle = '#4a4034';
+  springStones().forEach((s, i) => {
+    g.globalAlpha = 0.42 + 0.3 * s.f; g.fillStyle = SPRING_TONES[i % SPRING_TONES.length];
+    g.beginPath(); g.ellipse(X(s.x), Y(s.y), (s.len / 2) * k, (s.wid / 2) * k, -s.a, 0, Math.PI * 2); g.fill(); g.stroke();
+  });
+  g.restore();
 }
 
 // W3-S3-02: Central Avenue: a brick kerb down each side of the lane, and an iron grate over the creek that runs in a tunnel under the street.

@@ -1372,6 +1372,7 @@ window.__game = {
   applySettings(o) { app.applySettings(o); return { ...app.settings }; },
   modeInfo() { return view && view.modeInfo ? view.modeInfo() : null; },
   artInfo() { return view && view.artInfo ? view.artInfo() : null; },
+  floorAt(x, y) { return view && view.floorAt ? view.floorAt(x, y) : null; },   // tests: the painted floor's colour at (x, y) table mm (W2-S3-13)
   glowInfo() { return view && view.glowInfo ? view.glowInfo() : null; },
   vfxInfo() { return view && view.vfxInfo ? view.vfxInfo() : null; },
   landmarkInfo() { return view && view.landmarkInfo ? view.landmarkInfo() : null; },
