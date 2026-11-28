@@ -497,21 +497,27 @@ body.closeup .table { width: 100vw; }
 .toast[hidden] { display: none; }
 .toast b { color: var(--gold-2); text-transform: uppercase; font-size: 0.78em; letter-spacing: 0.08em; white-space: nowrap; }
 .toast span { color: var(--text); font-weight: 700; }
-body:not(.reduced) .toast { animation: toast-in 0.35s ease-out; }
+body:not(.reduced) .toast.entering { animation: toast-in 180ms var(--ease-settle) both; }
+body:not(.reduced) .toast.exiting { animation: toast-out 140ms var(--ease-snap) forwards; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, -10px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes toast-out { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, -8px); } }
 /* W2-S4-05: on a desktop and a phone in landscape the toast is in the side column (main.js dockToast), over the key hints or the mode list, never on the table */
 .info { position: relative; }
 .info > .toast { position: absolute; z-index: 4; top: auto; bottom: 0; left: 0; right: 0; transform: none; max-width: none; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 12px; background: #16132a; }
 .info:has(> .toast:not([hidden])) .controls-hint { visibility: hidden; }   /* the key hints step aside while it shows; they come back with it gone */
-body:not(.reduced) .info > .toast { animation: toast-dock-in 0.35s ease-out; }
+body:not(.reduced) .info > .toast.entering { animation: toast-dock-in 180ms var(--ease-settle) both; }
+body:not(.reduced) .info > .toast.exiting { animation: toast-dock-out 140ms var(--ease-snap) forwards; }
 @keyframes toast-dock-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes toast-dock-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(5px); } }
 /* portrait (phone & tablet): mounted inside #table as one compact line cleanly below .side without hardcoded pixel offsets (W2-S4-05, W5-S3-02) */
 @media (max-aspect-ratio: 4 / 5) {
   .table > .toast { position: absolute; z-index: 8; top: calc(min(14px, 1.7vh) + 8px); left: calc(10px + var(--sal)); right: calc(10px + var(--sar)); transform: none; max-width: none; padding: 3px 10px; gap: 8px; border-width: 1px; border-radius: 8px; font-size: 0.82em; white-space: nowrap; overflow: hidden; }
   .table > .toast span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  body:not(.reduced) .table > .toast { animation: toast-strip-in 0.35s ease-out; }
+  body:not(.reduced) .table > .toast.entering { animation: toast-strip-in 180ms var(--ease-settle) both; }
+  body:not(.reduced) .table > .toast.exiting { animation: toast-strip-out 140ms var(--ease-snap) forwards; }
 }
 @keyframes toast-strip-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes toast-strip-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-5px); } }
 
 /* ---------------------------------------------------------------- first-game tips (S2-01) */
 .goal-line { margin: 0 0 10px; color: var(--cream); }
@@ -536,13 +542,23 @@ body:not(.reduced) .btn.launch.coached { animation: coach-ring 1.1s ease-in-out 
   .coach-text { font-size: 0.9em; line-height: 1.2; }
   .coaching .side .mode-line { display: none; }
 }
+/* W5-S4-04: subtle 140 ms step-swap pulse when #coach advances between tips */
+body:not(.reduced) .coach.swap { animation: coach-swap 140ms var(--ease-settle); }
+body:not(.reduced) .coach.swap .coach-text { animation: coach-text-swap 140ms var(--ease-settle); }
+@keyframes coach-swap { 0% { border-color: var(--gold-2); box-shadow: 0 0 0 3px rgba(255, 216, 119, 0.42), 0 6px 24px rgba(0, 0, 0, 0.55); } 100% { border-color: var(--coach-accent); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55); } }
+@keyframes coach-text-swap { 0% { opacity: 0.35; transform: translateY(-2px); } 100% { opacity: 1; transform: none; } }
 
-/* the callout banner on the table (P-N01): the display's line and the running mode, over the dark band above the arch; a phone in portrait has the display right above the table, so it keeps that */
+/* the callout banner on the table (P-N01 / W5-S4-04): priority-tiered enter/exit transitions (routine subtle fade, prio >= 3 warm gilded highlight) */
 .callout { position: absolute; z-index: 3; top: 2.2%; left: 50%; transform: translateX(-50%); max-width: 92%; width: max-content; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 5px 14px; text-align: center; pointer-events: none; font-variant-numeric: tabular-nums;
   background: rgba(14, 11, 24, 0.82); border: 1px solid rgba(212, 175, 55, 0.7); border-radius: 10px; box-shadow: inset 0 0 0 1px rgba(255, 216, 119, 0.22), 0 4px 16px rgba(0, 0, 0, 0.5); }
+.callout.climax { background: rgba(28, 20, 42, 0.92); border-color: var(--gold-2); box-shadow: inset 0 0 0 1px rgba(255, 231, 160, 0.48), 0 0 18px rgba(212, 175, 55, 0.48), 0 6px 20px rgba(0, 0, 0, 0.6); }
 .callout[hidden] { display: none; }
 body:not(.reduced) .callout:not([hidden]) { animation: callout-in var(--dur-ui) var(--ease-settle); }
+body:not(.reduced) .callout.climax:not([hidden]) { animation: callout-climax-in var(--dur-modal) var(--ease-snap); }
+body:not(.reduced) .callout.exiting:not([hidden]) { animation: callout-out 120ms var(--ease-snap) forwards; }
 @keyframes callout-in { from { opacity: 0; transform: translate(-50%, -4px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes callout-climax-in { 0% { opacity: 0; transform: translate(-50%, -6px) scale(0.95); } 65% { opacity: 1; transform: translate(-50%, 0) scale(1.03); } 100% { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+@keyframes callout-out { from { opacity: 1; transform: translate(-50%, 0); } to { opacity: 0; transform: translate(-50%, -4px); } }
 .callout b { font: 700 1.1em var(--display); color: var(--gold-2); letter-spacing: 0.04em; text-transform: uppercase; }
 .callout span { color: var(--text); font-size: 0.86em; }
 .callout i { font-style: normal; color: var(--cream); font-size: 0.8em; letter-spacing: 0.03em; }

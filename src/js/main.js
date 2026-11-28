@@ -54,6 +54,7 @@ function resetVisualState() {
   timeScale = 1; slowLeft = 0; acc = 0;
   effects.length = 0; prev.clear();
   hapticAt = 0; hapticPrio = 0;
+  hideCalloutNow();
   unfreezeClock(); lastNow = performance.now(); restView = null;
   if (view3d && view3d.resetVisual) view3d.resetVisual();
   if (view2d && view2d.resetVisual) view2d.resetVisual();
@@ -83,7 +84,24 @@ const dmd = new DMD();
 const effects = [];   // flashes, steam, shake → the view
 
 // ------------------------------------------------------------------------------------------------- views
-const canvasGL = $('#gl'), canvas2D = $('#c2d'), tableEl = $('#table');
+const canvasGL = $('#gl'), canvas2D = $('#c2d'), tableEl = $('#table'), calloutEl = $('#callout');
+const CALLOUT_EXIT = 0.12;
+let calloutExitLeft = 0;
+function hideCalloutNow() {
+  calloutExitLeft = 0;
+  uiCache.callout = false; uiCache.coKey = ''; uiCache.coClimax = false;
+  calloutEl.classList.remove('exiting', 'climax');
+  calloutEl.hidden = true;
+  setText('#co-t', ''); setText('#co-s', ''); setText('#co-m', '');
+}
+function calloutExitFrame(dt = 0) {
+  if (!(calloutExitLeft > 0)) return;
+  if (paused || demo || G.scene !== 'game' || !app.settings.callouts || !coachEl.hidden || reducedMotion()) { hideCalloutNow(); return; }
+  if (!document.hidden && dt > 0) {
+    calloutExitLeft -= dt;
+    if (calloutExitLeft <= 0) hideCalloutNow();
+  }
+}
 function reducedMotion() { return app.settings.motion === 'reduced' || (app.settings.motion === 'auto' && matchMedia('(prefers-reduced-motion: reduce)').matches); }
 // the page's own animations follow the setting, and the system setting when that changes mid-visit. `motion-full`: the player chose Full, so the stylesheet's @media guard stands aside (W5-S4-01)
 function motionClasses() { document.body.classList.toggle('reduced', reducedMotion()); document.body.classList.toggle('motion-full', app.settings.motion === 'full'); }
@@ -541,9 +559,17 @@ const screens = createScreens($('#screens'), app);
 // Shown on the first serve of a newcomer's first game (settings.tipsSeen is false); a settings record from before the tips
 // counts as seen. The line sits over the top of the table, never over the lane, the flippers or the HUD numbers.
 const coachEl = $('#coach'), coachSkip = $('#coach-skip');
+coachEl.addEventListener('animationend', (e) => { if (e.animationName === 'coach-swap') coachEl.classList.remove('swap'); });
 const coach = createCoach({
-  show(text, id) { $('#coach-text').textContent = text; coachEl.dataset.step = id; coachSkip.textContent = coach.kind === 'key' ? 'Skip tips (T)' : 'Skip tips'; $('#b-launch').classList.toggle('coached', id === 'plunge'); const vis = !paused && !screens.current; uiCache.coach = vis; coachEl.hidden = !vis; document.body.classList.toggle('coaching', vis); },
-  hide() { coachEl.hidden = true; uiCache.coach = false; document.body.classList.remove('coaching'); $('#b-launch').classList.remove('coached'); },
+  show(text, id) {
+    const swapped = !coachEl.hidden && coachEl.dataset.step !== id;
+    $('#coach-text').textContent = text; coachEl.dataset.step = id; coachSkip.textContent = coach.kind === 'key' ? 'Skip tips (T)' : 'Skip tips';
+    $('#b-launch').classList.toggle('coached', id === 'plunge');
+    const vis = !paused && !screens.current; uiCache.coach = vis; coachEl.hidden = !vis; document.body.classList.toggle('coaching', vis);
+    if (vis && swapped && !reducedMotion()) { coachEl.classList.remove('swap'); void coachEl.offsetWidth; coachEl.classList.add('swap'); }
+    else if (!vis || reducedMotion()) coachEl.classList.remove('swap');
+  },
+  hide() { coachEl.hidden = true; coachEl.classList.remove('swap'); uiCache.coach = false; document.body.classList.remove('coaching'); $('#b-launch').classList.remove('coached'); },
   say(text) { announce(text); },
   done() { app.applySettings({ tipsSeen: true }); },
 });
@@ -659,31 +685,54 @@ function mixState() {
 // table (the bonus count, a ball waiting in the shooter lane, game over) and no dialog open (a toast a dialog interrupts shows again after
 // it). On a phone in portrait it is a line under the display, or under the first-game tip while one shows. The game-over card lists the
 // game's goals, so a toast still waiting then is dropped. On a desktop and a phone in landscape the toast lives in the side column, off the table (dockToast).
-const TOAST_SEC = 3.4;
-const toastQ = []; let toastLeft = 0, toastNow = null;
+const TOAST_SEC = 3.4, TOAST_ENTER = 0.18, TOAST_EXIT = 0.14;
+const toastQ = []; let toastLeft = 0, toastEnterLeft = 0, toastExitLeft = 0, toastPhase = 'idle', toastNow = null;
 const toastEl = $('#toast');
 const ballOver = () => demo || G.scene !== 'game' || G.w.balls.every((b) => b.x > 480 && b.y < 150);
 const toastHeld = () => paused || !!screens.current || !ballOver();
 function pumpToast() {
-  toastLeft = 0; toastNow = null;
+  toastLeft = 0; toastEnterLeft = 0; toastExitLeft = 0; toastNow = null; toastPhase = 'idle';
+  toastEl.classList.remove('entering', 'exiting');
   if (!toastQ.length || toastHeld()) { toastEl.hidden = true; return; }   // toastFrame shows it once nothing holds it
   const id = toastNow = toastQ.shift(), g = goalById(id);
   toastEl.innerHTML = '<b>Goal reached</b><span></span>'; toastEl.lastChild.textContent = g.name; toastEl.hidden = false;
+  if (!reducedMotion()) { void toastEl.offsetWidth; toastEl.classList.add('entering'); toastEnterLeft = TOAST_ENTER; toastPhase = 'enter'; }
+  else toastPhase = 'hold';
   sfx('achieve'); announce('Goal reached: ' + g.name + '. ' + g.text);
-  toastLeft = TOAST_SEC;
+  toastLeft = window.__game && window.__game.toastHoldSec != null ? window.__game.toastHoldSec : TOAST_SEC;
 }
 function toastFrame(dt = 0) {
-  if (toastNow && (paused || screens.current)) { toastQ.unshift(toastNow); pumpToast(); return; }   // a dialog or pause came over it: it waits, and shows whole again after (W5-P-N04)
+  if (toastNow && (paused || screens.current)) {
+    if (toastPhase !== 'exit') toastQ.unshift(toastNow);   // a dialog or pause came over it: it waits, and shows whole again after (W5-P-N04)
+    pumpToast();
+    return;
+  }
   if (!toastNow && toastQ.length && !toastHeld()) pumpToast();
   if (!toastNow) return;
   if (!document.hidden && dt > 0) {
-    toastLeft -= dt;
-    if (toastLeft <= 0) { pumpToast(); if (!toastNow) return; }
+    if (toastPhase === 'exit') {
+      toastExitLeft -= dt;
+      if (toastExitLeft <= 0) { pumpToast(); if (!toastNow) return; }
+    } else {
+      if (toastPhase === 'enter') {
+        toastEnterLeft -= dt;
+        if (toastEnterLeft <= 0) { toastEnterLeft = 0; toastPhase = 'hold'; toastEl.classList.remove('entering'); }
+      }
+      toastLeft -= dt;
+      if (toastLeft <= 0) {
+        toastLeft = 0;
+        if (reducedMotion()) { pumpToast(); if (!toastNow) return; }
+        else {
+          toastPhase = 'exit'; toastExitLeft = TOAST_EXIT; toastEnterLeft = 0;
+          toastEl.classList.remove('entering'); void toastEl.offsetWidth; toastEl.classList.add('exiting');
+        }
+      }
+    }
   }
   const top = touchChip() && !coachEl.hidden ? Math.round(coachEl.getBoundingClientRect().bottom - tableEl.getBoundingClientRect().top + 6) + 'px' : '';   // portrait: under the tip, inside #table (W5-S3-02)
   if (toastEl.style.top !== top) toastEl.style.top = top;
 }
-function dropToasts() { toastQ.length = 0; toastLeft = 0; pumpToast(); }
+function dropToasts() { toastQ.length = 0; toastLeft = 0; toastEnterLeft = 0; toastExitLeft = 0; toastPhase = 'idle'; toastEl.classList.remove('entering', 'exiting'); pumpToast(); }
 // desktop & phone landscape: in the side column off the playfield; portrait: inside #table cleanly below .side (W2-S4-05, W5-S3-02)
 function dockToast() {
   const home = touchChip() ? tableEl : $('#side .info');
@@ -1004,6 +1053,7 @@ function frame(ts) {
   if (frameNo % 20 === 0) mixState();
   coachFrame();
   toastFrame(dt);
+  calloutExitFrame(dt);
   // a resting demo or paused game keeps its last picture: the view is drawn once when it freezes (and again after a resize/setting/view swap)
   const still = (resting || paused) && restView === view;
   if (resting || paused) restView = view; else restView = null;
@@ -1100,11 +1150,33 @@ function render(alpha, still = false) {
   const boilTag = !demo && G.scene === 'game' && !p.tilted && isBoiling(G) ? ' · 2X BOIL' : '';   // W1-S4-01: active 143 F Boil 2x playfield indicator
   const modeText = [modeOnly, mbText].filter(Boolean).join(' · ');   // W1-S2-02: a multiball under a mode is named beside it, not hidden
   setLine('#modeline', demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder) : (modeText || ladder) + boilTag + saveLeft);
-  // the callout banner on the table (P-N01 / W5-P-N05): actionable display alerts and the running mode, where the eye already is; never routine serve clutter, stale mode/MB intros, the demo, under a first-game tip, or when turned off
+  // the callout banner on the table (P-N01 / W5-P-N05 / W5-S4-04): priority-tiered enter/exit transitions (subtle fade for routine, warm gilded highlight for prio >= 3 climaxes)
   const co = calloutBanner(dmd.cur, G);
-  const showCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden && !!(co || modeText);
-  setText('#co-t', showCo && co ? co.text || '' : ''); setText('#co-s', showCo && co ? String(co.sub || '') : ''); setText('#co-m', showCo ? modeText : '');
-  if (showCo !== uiCache.callout) { uiCache.callout = showCo; $('#callout').hidden = !showCo; }
+  const canCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden;
+  const showCo = canCo && !!(co || modeText);
+  const climax = !!(showCo && co && (co.prio || 0) >= 3);
+  const coKey = showCo ? `${co ? co.text || '' : ''}|${climax ? 1 : 0}` : '';
+  if (showCo) {
+    const wasOut = !uiCache.callout || calloutExitLeft > 0;
+    calloutExitLeft = 0;
+    calloutEl.classList.remove('exiting');
+    setText('#co-t', co ? co.text || '' : ''); setText('#co-s', co ? String(co.sub || '') : ''); setText('#co-m', modeText);
+    if (climax !== uiCache.coClimax) { uiCache.coClimax = climax; calloutEl.classList.toggle('climax', climax); }
+    if (wasOut) {
+      uiCache.callout = true;
+      calloutEl.hidden = false;
+      if (!reduced) { calloutEl.style.animation = 'none'; void calloutEl.offsetWidth; calloutEl.style.animation = ''; }
+    } else if (coKey !== uiCache.coKey && !reduced) {
+      calloutEl.style.animation = 'none'; void calloutEl.offsetWidth; calloutEl.style.animation = '';
+    }
+    uiCache.coKey = coKey;
+  } else if (uiCache.callout) {
+    if (!canCo || reduced || paused || dmd.cur) hideCalloutNow();   // hide immediately when suppressed/contradicted/reduced; fade out 120 ms on natural callout expiry (W5-P-N05 / W5-S4-04)
+    else if (calloutExitLeft <= 0) {
+      calloutExitLeft = CALLOUT_EXIT;
+      calloutEl.classList.add('exiting');
+    }
+  }
   const showLaunch = !demo && !paused && launchReady(G);   // only for a served ball: never over the right flipper's thumb while the table plunges a saved, kicked back or multiball ball (W5-S3-01)
   const mg = demo ? '' : G.f.modesPlayed.map((p, i) => ((G.mode && G.mode.i === i) || (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) ? 'on' : G.f.modesWon[i] ? 'won' : p ? 'played' : !G.mode && !G.mb && i === nextModeIndex(G.f) ? 'next' : '')).join(',');
   if (mg !== uiCache.mg) {
@@ -1150,6 +1222,7 @@ window.__game = {
   ladder: false,   // tests: rotate the first mode of each game as a player's games do; off under test so a game starts at Soak
   demoRestMs: null,   // tests: how long (ms) the title may sit untouched before the demo rests; null is the usual 30 s, and never under test
   overDelay: null,   // tests: how long (ms) after the last ball the entry or game-over card waits; null is the usual delay
+  toastHoldSec: null,   // tests: how long (s) each goal toast holds before its 140 ms exit; null is TOAST_SEC
   overPending() { return !!overTimer; },
   slowmo: false,   // tests: let the ball-save slow motion run (it is off under test so timing stays exact)
   seed(n) { G.rng = createGame(T, { seed: n }).rng; G.seedValue = n; return n; },
@@ -1183,7 +1256,7 @@ window.__game = {
   viewScreen(x, y, h = 0) { return view.toScreen(x, y, h); },
   viewScale(x, y) { const a = view.toScreen(x, y), b = view.toScreen(x + 100, y); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 100; },
   coach() { return { active: coach.active, armed: coach.armed, step: coach.step, stepId: coach.stepId, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen, shownIds: [...coach.shownIds] }; },
-  toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode === $('#side .info'), left: +Math.max(0, toastLeft).toFixed(3) }; },   // tests: the goal toast (W2-S4-05, W5-S3-02, W5-P-N04)
+  toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode === $('#side .info'), left: +Math.max(0, toastLeft).toFixed(3), phase: toastPhase, exitLeft: +Math.max(0, toastExitLeft).toFixed(3) }; },   // tests: the goal toast (W2-S4-05, W5-S3-02, W5-P-N04, W5-S4-04)
   liveState() { return { text: live.textContent, pending: liveQ.map((q) => ({ text: q.text, kind: q.kind })), active: !!liveTimer }; },   // tests: prioritized #live region state (W5-S5-05)
   timingInfo() { return { acc, timeScale: +timeScale.toFixed(4), slowLeft: +slowLeft.toFixed(4), effects: effects.length, clock: +now().toFixed(4), paused, pausedClock: pausedAt != null, visual: view3d && view3d.visualInfo ? view3d.visualInfo() : null }; },   // tests: pause freeze & timing hygiene (W4-P-N01 / W4-S2-03)
   inputInfo() { return { ...input.state(), launchHeld: launchPtr !== null }; },   // tests: multi-input state-machine hygiene (W4-S2-01)
