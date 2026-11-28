@@ -27,7 +27,8 @@ const countImages = () => {
   const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src'), list = (window.__decoded = []);
   Object.defineProperty(HTMLImageElement.prototype, 'src', { ...d, set(v) { list.push(String(v)); d.set.call(this, v); } });
 };
-const decoded = (t) => t.page.evaluate(() => Object.fromEntries(Object.entries(window.__PB_ART).map(([k, u]) => [k, window.__decoded.filter((s) => s === u).length])));
+// (the pack as shipped, read here: once the 3D table is built the page keeps only the flat table's paintings of it, W3-S4-04)
+const decoded = (t) => t.page.evaluate((pack) => Object.fromEntries(Object.entries(pack).map(([k, u]) => [k, window.__decoded.filter((s) => s === u).length])), art());
 
 export const artTests = [
   {

@@ -294,16 +294,27 @@ function softwareGL(renderer) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// asset packs: classic scripts (file:// safe) that set window.__PB_MODELS / window.__PB_ART, loaded by main.js (startLoads)
+// asset packs: classic scripts (file:// safe) that set window.__PB_MODELS / window.__PB_ART, loaded by main.js (startLoads).
+// W3-S4-04: once the 3D table is built the page lets go of their text (letGoOfPacks): the model pack whole (main.js downloads it again if the table is
+// built again after a lost context) and every painting but the two the flat table (view2d.js) and the backglass (main.js) read. The paintings this
+// view decoded are kept here, so a rebuild draws them without their text.
+const decodedArt = {};
+const FLAT_ART = ['pf-full', 'backglass'];
 async function loadPacks() {
   const art = {};
   const src = window.__PB_ART || {};
-  const decode = (keys) => Promise.all([...new Set(keys)].filter((k) => src[k] && !art[k]).map((k) => new Promise((res) => {
-    const img = new Image(); img.onload = () => { art[k] = img; res(); }; img.onerror = () => res(); img.src = src[k];
+  const decode = (keys) => Promise.all([...new Set(keys)].filter((k) => !art[k] && (decodedArt[k] || src[k])).map((k) => new Promise((res) => {
+    if (decodedArt[k]) { art[k] = decodedArt[k]; res(); return; }
+    const img = new Image(); img.onload = () => { art[k] = decodedArt[k] = img; res(); }; img.onerror = () => res(); img.src = src[k];
   })));
   await decode(['pf-full', ...Object.values(MODE_ART.map)]);   // only the paintings this view draws
   if (!art['pf-full']) await decode(['pf-mountain', 'pf-row']);   // the floor painted in zones, if the one painting cannot be read
   return { art, models: window.__PB_MODELS || {} };
+}
+function letGoOfPacks() {
+  window.__PB_MODELS = null;
+  const art = window.__PB_ART;
+  if (art) for (const k of Object.keys(art)) if (!FLAT_ART.includes(k)) delete art[k];
 }
 let gltf = null;   // one loader for all of them
 function parseGLB(THREE, b64) {
@@ -877,9 +888,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const models = {};
   const modelPacks = Object.entries(packs.models);
   for (const [i, [k, b64]] of modelPacks.entries()) { models[k] = await parseGLB(THREE, b64); await step(0.4 + 0.45 * (i + 1) / modelPacks.length); }
+  packs.models = null;   // parsed: this view never reads the pack's text again (W3-S4-04)
   const glowMats = [];
   // the toys' materials: one of each for the whole table, except those the game lights or paints part by part. Chrome is a finish of its own on each toy.
-  const DYNAMIC = /glass_lit|neon|^(bumper_body|bumper_cap|sign_panel|flipper_body|beacon)$/, sharedMats = new Map(), toys = { parts: 0, mats: new Set() }, toyMats = new Map();
+  const DYNAMIC = /glass_lit|neon|^(bumper_body|bumper_cap|sign_panel|flipper_body|beacon)$/, sharedMats = new Map(), toys = { parts: 0, mats: new Set(), names: new Set() }, toyMats = new Map();
   const matFor = (model, m) => {
     const own = DYNAMIC.test(m.name), key = `${m.name === 'chrome' ? model : ''} ${m.name} ${m.vertexColors}`;
     if (own || !sharedMats.has(key)) { const c = own ? m.clone() : m; finish(c, model); toys.mats.add(c); if (!toyMats.has(model + ' ' + m.name)) toyMats.set(model + ' ' + m.name, c); if (own) return c; sharedMats.set(key, c); }
@@ -898,7 +910,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const place = (name, x, y, h, rotY, scale = 1000) => {
     const src = models[name];
     if (!src) return null;
-    const o = src.clone(true);
+    const o = src.clone(true); toys.names.add(name);
     o.scale.setScalar(scale);
     o.position.copy(P(x, y, h)); o.rotation.y = rotY;
     o.traverse((n) => {
@@ -1013,6 +1025,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // spinner
   const spinner = place('spinner', TOYS.spinner.x, TOYS.spinner.y, 0, 0, TOYS.spinner.scale[0]);
   const spinPlate = spinner ? spinner.getObjectByName('spinner_plate') : null;
+  // W3-S4-04: every toy is placed. The parsed models go (their clones share geometry and materials with the scene, which dispose() frees), and so
+  // does the packs' text the page still holds
+  for (const k of Object.keys(models)) delete models[k];
+  letGoOfPacks();
   let spinAngle = 0, spinVel = 0;
   const spinSt = { angle: 0, vel: 0 };   // spinnerStep's scratch (no allocation a frame)
   const gateFall = { at: -1, from: 0 };   // W4-S1-01: when the lane gate began to fall shut (view clock) and from what angle
@@ -1517,7 +1533,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     kind: '3d',
     get tier() { return tierName; },
     /** What a test can read of the picture's cost and the flash: point lights in the scene, the glow sprite that stands in for a flasher, and how metal the metals are. */
-    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)), coats: coats.length, coat: Math.max(0, ...coats.map((e) => e.m.clearcoat)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y, color: '#' + r.mesh.material.color.getHexString() })), bloom: bloom ? { strength: bloom.strength, radius: bloom.radius, threshold: bloom.threshold } : null, slings: ['L', 'R'].map((s) => +slings[s].material.emissiveIntensity.toFixed(3)), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
+    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)), coats: coats.length, coat: Math.max(0, ...coats.map((e) => e.m.clearcoat)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y, color: '#' + r.mesh.material.color.getHexString() })), bloom: bloom ? { strength: bloom.strength, radius: bloom.radius, threshold: bloom.threshold } : null, slings: ['L', 'R'].map((s) => +slings[s].material.emissiveIntensity.toFixed(3)), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size, models: toys.names.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
     maxRatio: () => Q.ratio,
     busy: () => false,
     resize(w, h, ratio) {
@@ -1544,7 +1560,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     dispose() {
       freeCube();   // while the ball's material still knows its reflection
       const geos = new Set(), mats = new Set([...Object.values(M), pfMat, pfLow]), texs = new Set([...Object.values(nameTex), ...Object.values(decals).flatMap((d) => (d.isTexture ? d : Object.values(d))).filter((x) => x && x.isTexture)]);   // (decals also holds its painters and the font hook)
-      for (const root of [scene, ...Object.values(models)]) if (root) root.traverse((o) => {
+      scene.traverse((o) => {
         if (o.geometry) geos.add(o.geometry);
         for (const m of [].concat(o.material || [])) mats.add(m);
         if (o.isInstancedMesh) o.dispose();

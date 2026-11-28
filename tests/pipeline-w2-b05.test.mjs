@@ -62,7 +62,7 @@ export const loadTests = [
       give();
       await seen(t, '3d');
       t.equal(await asked(t), ALL, 'picked: each is downloaded once');
-      t.equal(await t.page.evaluate(() => Object.keys(window.__PB_MODELS).length), 14, 'every model');
+      t.equal((await t.state()).gfx.toys.models, 14, 'every model, placed on the table (W3-S4-04: the page lets go of the pack text once they are)');
       const lazy = await settle();
       for (const tier of ['2d', 'high', '2d', 'medium', 'high']) await t.game('applySettings', { tier });
       t.equal(await asked(t), ALL, 'and never again');
@@ -91,7 +91,7 @@ export const loadTests = [
       await t.page.unroute(PACKS);
       await t.game('applySettings', { tier: '2d' }); await t.game('applySettings', { tier: 'high' });
       await seen(t, '3d');
-      t.equal(await t.page.evaluate(() => Object.keys(window.__PB_MODELS || {}).length), 14, 'this time with its models');
+      t.equal((await t.state()).gfx.toys.models, 14, 'this time with its models, placed on the table (W3-S4-04)');
     },
   },
   {

@@ -155,9 +155,11 @@ canvasGL.addEventListener('webglcontextlost', (e) => {
 canvasGL.addEventListener('webglcontextrestored', () => { gl.lost = false; backTo3D(); });
 async function buildAndSwap(want, loads) {
   await loads;
+  if (gl.lost) { gl.back = true; return; }   // lost while the packs came (a rebuild downloads the models again, W3-S4-04): built when the context is back
   if (!probeGL()) return;
   let v3 = null; const losses = gl.losses;
   try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, reducedMotion, gate: whenQuiet, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) { console.error('3D view failed, using 2D', e); return; }   // an error, so tests catch it
+  finally { if (!window.__PB_MODELS) modelsP = null; }   // a built table lets go of the model pack (W3-S4-04): one built again after a lost context downloads it again
   const size = () => { const r = tableEl.getBoundingClientRect(); return [r.width, r.height, Math.min(window.devicePixelRatio || 1, v3.maxRatio())]; }, at = size();
   v3.resize(...at); await v3.warm();
   await whenQuiet();
