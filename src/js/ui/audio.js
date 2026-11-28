@@ -601,7 +601,7 @@ export function startMusic(name, mode = null, opt = false) {
   pendingMusic = null;
   if (musicOn() && piece) k.music.play(piece, { fade: o.fade, now: o.now, quantize: o.quantize }); else k.music.stop(1);
   if (ambOn() && SCENES[amb]) k.amb.play(SCENES[amb], { fade: o.now ? Math.min(1.2, Math.max(0.6, o.fade * 1.5)) : 2.5 }); else k.amb.stop(1.5);
-  if (k.music.score || k.amb.scene) { k.scheduleUntil(audio.ctx.currentTime + 0.25); k.start(); } else k.stop();   // the first bar is scheduled now, not on the next timer tick
+  if (k.music.score || k.amb.scene) { k.scheduleUntil(audio.ctx.currentTime + 0.25); k.start(); } else k.stop();   // first bar scheduled now; k.stop() keeps sweep alive until dead[] drains (W6-P-N04)
 }
 export function stopMusic() { pendingMusic = null; audio.scene = null; audio.mode = null; if (audio.kit) { audio.kit.music.stop(1); audio.kit.amb.stop(1.5); audio.kit.stop(); } }
 export function resetMusic() { if (audio.kit && audio.kit.music.clearMem) audio.kit.music.clearMem(); }
@@ -637,6 +637,7 @@ export function audioNow() {
     musicLevel: musicLevel(), sfxLevel: sfxLevel(), masterLevel: masterLevel(), muted: audio.muted, ambienceLevel: ambLevel(),
     ambienceParams: { ...audio.params },
     bars: info ? info.bars : 0, memKeys: info ? info.memKeys : 0, memResets: info ? info.memResets : 0,
+    deadCount: k ? k.deadCount : 0, kitRunning: !!(k && k.running),
     musicAt: info ? info.at : null, musicNext: info ? info.next : null, musicFade: info ? info.fade : null, musicBarDur: info ? info.barDur : null, clock: audio.ctx ? audio.ctx.currentTime : null,   // when the piece starts, where its next bar starts, fade, bar duration, and the audio clock
   };
 }

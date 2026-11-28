@@ -413,8 +413,8 @@ function pause() {
   screens.pause(); document.body.dataset.scene = 'pause';
 }
 
-// the window lost focus or the tab was hidden with a ball in play: the sim must not keep running unattended
-const autoPause = () => { if (!demo && !paused && G.scene === 'game' && G.w.balls.length) pause(); };
+// the window lost focus or the tab was hidden with a ball in play or during the end-of-ball bonus tally: the sim must not keep running unattended (W6-P-N04)
+const autoPause = () => { if (!demo && !paused && ((G.scene === 'game' && (G.w.balls.length || G.timers.length)) || G.scene === 'bonus')) pause(); };
 window.addEventListener('blur', autoPause);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { autoPause(); suspendAudio(); }

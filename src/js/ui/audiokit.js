@@ -239,11 +239,13 @@ export function makeAudioKit(ctx, out, opt = {}) {
     const bus = gain(0.0001, ambBus), nodes = [bus], beds = [];
     for (const b of def.beds || []) {
       const base = b.param && (b.param in params) ? bedGain(b, params[b.param]) : Math.max(0, b.gain ?? 0.05);
-      const g = gain(base, panTo(b.pan || 0, bus)), f = lowpass(b.freq || 600, g, b.type || 'lowpass', b.q ?? 0.7), src = noise(at);
+      const pan = b.pan ? panTo(b.pan, bus) : bus;
+      if (pan !== bus) nodes.push(pan);
+      const g = gain(base, pan), f = lowpass(b.freq || 600, g, b.type || 'lowpass', b.q ?? 0.7), src = noise(at);
       src.connect(f); nodes.push(src, g, f);
       let lg = null;
       if (b.lfo) { const l = ctx.createOscillator(); l.frequency.value = b.lfo.rate; lg = gain(lfoAmp(b, base), g.gain); l.connect(lg); l.start(at); nodes.push(l, lg); }
-      if (b.flfo) { const l = ctx.createOscillator(); l.frequency.value = b.flfo.rate; l.connect(gain(b.flfo.depth, f.frequency)); l.start(at); nodes.push(l); }
+      if (b.flfo) { const l = ctx.createOscillator(); l.frequency.value = b.flfo.rate; const flg = gain(b.flfo.depth, f.frequency); l.connect(flg); l.start(at); nodes.push(l, flg); }
       beds.push({ def: b, g, lg });
     }
     bus.gain.setValueAtTime(0.0001, at); bus.gain.linearRampToValueAtTime(1, at + Math.max(fade, 0.02));
@@ -271,6 +273,18 @@ export function makeAudioKit(ctx, out, opt = {}) {
     get scene() { return scene && scene.def; },
   };
 
+  function sweepDead(now = ctx.currentTime) {
+    for (let i = dead.length - 1; i >= 0; i--) if (dead[i].at <= now) {
+      for (const n of dead[i].nodes) { try { if (n.stop) n.stop(); } catch (e) { /* already stopped */ } try { n.disconnect(); } catch (e) { /* already gone */ } }
+      dead.splice(i, 1);
+    }
+  }
+  function flushDead() {
+    for (let i = dead.length - 1; i >= 0; i--) {
+      for (const n of dead[i].nodes) { try { if (n.stop) n.stop(); } catch (e) { /* already stopped */ } try { n.disconnect(); } catch (e) { /* already gone */ } }
+      dead.splice(i, 1);
+    }
+  }
   // --------------------------------------------------------------------------------------------- scheduler
   function scheduleUntil(T) {
     const now = ctx.currentTime;
@@ -286,7 +300,27 @@ export function makeAudioKit(ctx, out, opt = {}) {
         }
       }
     }
-    for (let i = dead.length - 1; i >= 0; i--) if (dead[i].at < now) { for (const n of dead[i].nodes) { try { if (n.stop) n.stop(); } catch (e) { /* already stopped */ } try { n.disconnect(); } catch (e) { /* already gone */ } } dead.splice(i, 1); }
+    sweepDead(now);
+  }
+  // W6-P-N04: keep the cleanup sweep alive while retired nodes are still fading out, then stop the interval once dead[] is empty
+  function start() {
+    if (timer) return;
+    timer = setInterval(() => {
+      if (ctx.state === 'closed') { flushDead(); clearInterval(timer); timer = 0; return; }
+      if (ctx.state === 'running') {
+        scheduleUntil(ctx.currentTime + 0.25);
+        if (!cur && !scene && !dead.length) { clearInterval(timer); timer = 0; }
+      }
+    }, 25);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  }
+  function stop() {
+    if (dead.length) {
+      if (ctx.state === 'closed') flushDead();
+      else { start(); return; }
+    }
+    if (timer) clearInterval(timer);
+    timer = 0;
   }
 
   return {
@@ -294,12 +328,14 @@ export function makeAudioKit(ctx, out, opt = {}) {
     // Cue variation for the game's own tone() and noise(): multiply the frequency by f and the gain by g, start
     // a noise buffer at offset o (seconds), so no two repeats of a cue are sample-identical.
     jit(cents = 25, db = 1.5) { return { f: 2 ** (rr(-cents, cents) / 1200), g: 10 ** (rr(-db, 0) / 20), o: rr(0, 1.5) }; },
-    start() { if (!timer) timer = setInterval(() => { if (ctx.state === 'running') scheduleUntil(ctx.currentTime + 0.25); }, 25); },
-    stop() { if (timer) clearInterval(timer); timer = 0; },
+    start,
+    stop,
     // Pause card or hidden tab: fade both buses out and schedule nothing until release().
     hold(tc = 0.08) { held = true; const t = ctx.currentTime; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setTargetAtTime(0, t, tc); ambBus.gain.setTargetAtTime(0, t, tc); },
     release(tc = 0.3) { held = false; const t = ctx.currentTime; musicBus.gain.setTargetAtTime(mLevel, t, tc); ambBus.gain.setTargetAtTime(aLevel, t, tc); },
     get held() { return held; },
+    get deadCount() { return dead.length; },
+    get running() { return !!timer; },
   };
 }
 
