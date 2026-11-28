@@ -156,6 +156,7 @@ export const HIGHLIGHT = {
 };
 // W4-S3-03: tighten dense Vapors/mode-arc & cluster insert halos from 2.05x to 1.55x to eliminate additive white-out
 export const HALO_SCALE = { base: 2.05, dense: 1.55 };
+export const LIT_RIM = { innerKey: [1.06, 1.2], rim: [1.2, 1.5], outerKey: [1.5, 1.64], keyColor: '#0b0a12', rimColor: '#ffffff', opacity: 0.94, renderOrder: 1.2 };
 const DENSE_HALO_GROUPS = new Set(['modes', 'row', 'locks', 'tower', 'fifth', 'temp']);
 const DENSE_HALO_NAMES = new Set(['arrowVapors', 'extraBall', 'grandSoak', 'wizard']);
 
@@ -1135,13 +1136,20 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const haloGainCache = new Float32Array(lamps.length).fill(-1);
   const rimOnCache = new Int8Array(lamps.length).fill(-1);
   const lampMeshDirty = new Uint8Array(lampMeshes.length);
-  // S2-10 / W5-S5-03: the high-contrast option gives every lit/active insert a steady NormalBlending white rim (zero 3 Hz additive strobe).
-  // Hidden instances scale to zero so NormalBlending never leaves dark outlines on unlit inserts.
+  // S2-10 / W5-S5-03 / W4-S3-05: steady NormalBlending rim + dark keyline above halos; hidden scales to 0
   const RIM_LIT = 0.55, rimInst = [], rimBase = [], rimMeshes = [], ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0);
+  const rimBand = (shp, r0, r1, hex) => {
+    const sh = shapeOf(THREE, shp, r1); sh.holes.push(new THREE.Path(shapeOf(THREE, shp, r0).getPoints()));
+    let rg = new THREE.ShapeGeometry(sh); if (rg.index) { const ni = rg.toNonIndexed(); rg.dispose(); rg = ni; }
+    rg.rotateX(-Math.PI / 2); tmpC.set(hex);
+    const n = rg.attributes.position.count * 3, col = new Float32Array(n);
+    for (let j = 0; j < n; j += 3) { col[j] = tmpC.r; col[j + 1] = tmpC.g; col[j + 2] = tmpC.b; }
+    rg.setAttribute('color', new THREE.BufferAttribute(col, 3)); return rg;
+  };
   for (const [shp, idx] of Object.entries(byShape)) {
-    const outer = shapeOf(THREE, shp, 1.5); outer.holes.push(new THREE.Path(shapeOf(THREE, shp, 1.2).getPoints()));
-    const g = new THREE.ShapeGeometry(outer); g.rotateX(-Math.PI / 2);
-    const mesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.94, blending: THREE.NormalBlending, depthWrite: false, toneMapped: false }), idx.length);
+    const L = LIT_RIM, parts = [rimBand(shp, ...L.innerKey, L.keyColor), rimBand(shp, ...L.rim, L.rimColor), rimBand(shp, ...L.outerKey, L.keyColor)];
+    const g = merge(parts); parts.forEach((p) => p.dispose());
+    const mesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: '#ffffff', vertexColors: true, transparent: true, opacity: L.opacity, blending: THREE.NormalBlending, depthWrite: false, toneMapped: false }), idx.length);
     const mi = rimMeshes.length;
     idx.forEach((li, k) => {
       const l = lamps[li];
@@ -1151,7 +1159,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       mesh.setColorAt(k, tmpC.setRGB(0, 0, 0));
       rimInst[li] = { mesh, k, mi };
     });
-    mesh.renderOrder = 1; mesh.frustumCulled = false; mesh.visible = false; scene.add(mesh); rimMeshes.push(mesh);
+    mesh.renderOrder = L.renderOrder; mesh.frustumCulled = false; mesh.visible = false; scene.add(mesh); rimMeshes.push(mesh);
   }
   const rimMeshDirty = new Uint8Array(rimMeshes.length);
   // the lake: a tiling pattern of soft streaks of light (whole numbers of waves, so it tiles) scrolled over the pool under a soft oval mask
@@ -1627,6 +1635,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         steamFadeRange: [+(Math.min(...sCol.subarray(0, Q.steam * 3))).toFixed(3), +(Math.max(...sCol.subarray(0, Q.steam * 3))).toFixed(3)],
         bumperRings: bumperObjs.map((b) => ({ scale: +b.ring.scale.x.toFixed(3), opacity: +b.ring.material.opacity.toFixed(3) })),
         haloScales: haloScaleByName,
+        litRim: rimMeshes[0] ? { blending: rimMeshes[0].material.blending === THREE.NormalBlending ? 'normal' : 'additive', vertexColors: !!rimMeshes[0].material.vertexColors, renderOrder: rimMeshes[0].renderOrder, keyline: rimMeshes.every((m) => { const a = m.geometry.attributes.color?.array; return !!a && a.some((v) => v < 0.1) && a.some((v) => v > 0.9); }) } : null,
       };
     },
     /** For tests: each bathhouse's window levels and roof glow, the Arlington's roof (its lanterns and wash), the chase's dots, where the plunger's scale lies, how each house stands on the Row's curb (its scale, lowest and highest point, mm up), and the boxes of the toys' seats and of the toys (W3-S3-02: [x0, y0, x1, y1] table mm, then low and high, mm up) and the seats' triangles. */

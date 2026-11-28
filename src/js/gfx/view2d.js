@@ -319,7 +319,7 @@ export function createView2D(canvas, T, lamps) {
         if (v > 0.5) { ctx.shadowColor = l.color; ctx.shadowBlur = 10 * s; }
         shape(ctx, l.shape, l.size * s);
         const rv = opts.rimOn ? (opts.rimOn[l.name] || 0) : v;
-        if (opts.rim && rv > RIM_LIT) { ctx.globalAlpha = 1; ctx.lineWidth = Math.max(1.5, 2 * s); ctx.strokeStyle = '#ffffff'; ctx.shadowBlur = 0; ctx.stroke(); }   // S2-10 / W5-S5-03: steady white rim on active/lit inserts
+        if (opts.rim && rv > RIM_LIT) { const w = Math.max(1.5, 2 * s); ctx.shadowBlur = 0; ctx.globalAlpha = 0.92; ctx.lineWidth = w + Math.max(2, 2.2 * s); ctx.strokeStyle = '#0b0a12'; ctx.stroke(); ctx.globalAlpha = 1; ctx.lineWidth = w; ctx.strokeStyle = '#ffffff'; ctx.stroke(); }
         ctx.restore();
       }
       ctx.shadowBlur = 0;
