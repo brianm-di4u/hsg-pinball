@@ -312,7 +312,7 @@ const DUCK = {
 // rate limits, and none of the fanfares, which belong to a game the player is playing.
 const DEMO_GAIN = 0.35;
 const DEMO_CUES = new Set(['flip', 'flipDown', 'flipStop', 'flipHit', 'bumper', 'sling', 'wall', 'clack', 'target', 'rollover', 'spinner', 'switch', 'plunger', 'plungerHit', 'launch', 'kick', 'saucer', 'rampEnter', 'rampMade', 'wireDrop', 'orbit']);
-const LIMIT = { bumper: 0.045, wall: 0.03, spinner: 0.025, switch: 0.03, rollover: 0.04, target: 0.04, clack: 0.04, flipHit: 0.03, tiltClick: 0.06, bandTick: 0.08, laneTick: 0.03, plungerRelax: 0.05, uiStep: 0.03, uiFocus: 0.03 };
+const LIMIT = { bumper: 0.045, wall: 0.03, spinner: 0.025, switch: 0.03, rollover: 0.04, target: 0.04, clack: 0.04, flipHit: 0.03, tiltClick: 0.06, bandTick: 0.08, laneTick: 0.03, uiStep: 0.03, uiFocus: 0.03 };
 
 // pan: -0.7 (left) to 0.7 (right), from where the thing happened on the table; o: { n, m, yNorm } step, mode, normalized Y depth (0..1).
 export function sfx(name, v = 1, pan = 0, o = {}) {

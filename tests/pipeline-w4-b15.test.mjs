@@ -237,6 +237,7 @@ export const tests = [
         const screen = g.getState().screen;
         const pulledAfterPause = g.getState().physics.plunger.pull;
         window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true }));
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ', bubbles: true, cancelable: true }));
         g.pause(); g.step(2);
         const afterResume = count() - c0;
         return { screen, pulledAfterPause, onPause, afterResume };
