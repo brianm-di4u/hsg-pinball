@@ -1,14 +1,23 @@
 // Pipeline wave 4, batch W4-B15: W4-S4-12 (90 ms damped plunger-cancel visual return glide + soft spring-relax click)
 // and W4-S2-05 (2D fallback kinetic feedback parity).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { cancelPlunger, setPlunger, step } from '../src/js/sim/physics.js';
 import { createGame, newGame, tick, plunger, plungerCancel } from '../src/js/sim/rules.js';
 import { audio, unlock, sfx, stopMusic } from '../src/js/ui/audio.js';
-import { PLUNGER_ANIM, plungerCancelPull } from '../src/js/gfx/view2d.js';
+import { PLUNGER_ANIM, plungerCancelPull, shakeOffset2D } from '../src/js/gfx/view2d.js';
 
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const T = compileTable(spec);
 const fresh = (seed = 51) => { const G = createGame(T, { seed }); newGame(G, { balls: 3, seed }); G.cues.length = 0; return G; };
+const shot = async (t, name) => {
+  const d = path.resolve(GAME, 'screenshots', 'w4-b15', t.viewport);
+  fs.mkdirSync(d, { recursive: true });
+  await t.page.screenshot({ path: path.join(d, name + '.png') });
+};
 
 function makeAudioSpy() {
   const nodes = [];
@@ -234,6 +243,173 @@ export const tests = [
       });
       t.equal([pauseRes.screen, pauseRes.pulledAfterPause, pauseRes.onPause, pauseRes.afterResume], ['pause', 0, 1, 1],
         'pausing while holding Space fires plungerRelax immediately once (never delayed to resume): ' + JSON.stringify(pauseRes));
+
+      await t.game('act', 'clock', null);
+      await t.game('act', 'tier', s0.tier || 'high');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-S2-05 (Node)
+  {
+    name: 'W4-S2-05 shakeOffset2D computes age-anchored directional 2D recoil (nudgeL -X, nudgeR +X, nudgeU -Y with 0 X, tilt shudder, kickback), decays to [0,0], and is strictly [0,0] under reduced motion',
+    node: true,
+    async run(t) {
+      t.equal(shakeOffset2D([], 10, false), [0, 0], 'no active effects -> [0, 0]');
+      const l0 = shakeOffset2D([{ k: 'shake', dir: 'nudgeL', t: 10 }], 10, false);
+      const l0b = shakeOffset2D([{ k: 'shake', dir: 'nudgeL', t: 10.017 }], 10.017, false);
+      const r0 = shakeOffset2D([{ k: 'shake', dir: 'nudgeR', t: 10 }], 10, false);
+      const u0 = shakeOffset2D([{ k: 'shake', dir: 'nudgeU', t: 10 }], 10, false);
+      const u40 = shakeOffset2D([{ k: 'shake', dir: 'nudgeU', t: 10 }], 10.04, false);
+      const t0 = shakeOffset2D([{ k: 'tilt', t: 10 }], 10, false);
+      const kbL = shakeOffset2D([{ k: 'kickback', side: 'L', t: 10 }], 10, false);
+      const end = shakeOffset2D([{ k: 'shake', dir: 'nudgeL', t: 10 }], 10.30, false);
+      const red = shakeOffset2D([{ k: 'shake', dir: 'nudgeL', t: 10 }, { k: 'tilt', t: 10 }], 10, true);
+      t.expect(l0[0] < -3.5 && l0[1] === 0, 'nudgeL shifts table -X with 0 Y: ' + JSON.stringify(l0));
+      t.equal(l0, l0b, 'shakeOffset2D is age-anchored across clock phases');
+      t.expect(r0[0] > 3.5 && r0[1] === 0, 'nudgeR shifts table +X with 0 Y: ' + JSON.stringify(r0));
+      t.expect(u0[0] === 0 && u0[1] < -3.5 && u40[0] === 0, 'nudgeU shifts table -Y with exact 0 X throughout decay: ' + JSON.stringify([u0, u40]));
+      t.expect(Math.abs(t0[0]) > 2 && Math.abs(t0[1]) > 1.5, 'tilt produces multi-axis shudder: ' + JSON.stringify(t0));
+      t.expect(kbL[0] < -1 && kbL[1] < -1.5, 'left kickback delivers solenoid impulse: ' + JSON.stringify(kbL));
+      t.equal(end, [0, 0], 'shake settles cleanly to [0, 0] after 250 ms');
+      t.equal(red, [0, 0], 'reduced motion strictly suppresses all 2D canvas translation');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-S2-05 (Browser)
+  {
+    name: 'W4-S2-05 2D fallback kinetic parity: directional nudge/tilt shake (pixel-verified, 0 when reduced), bumper expand/ring pulse, slingshot rubber kick/edge flash, Bathhouse target hit flare, rotating spinner, and outlane kickback pulse',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      const s0 = await t.state();
+      await t.game('applySettings', { tipsSeen: true, motion: 'full' });
+      await t.game('act', 'tier', '2d');
+      await t.waitFrames(4);
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('step', 120);
+
+      const res = await t.page.evaluate(() => {
+        const g = window.__game, c = document.getElementById('c2d'), ctx = c.getContext('2d');
+        const snap = (xMm, yMm, half = 36) => {
+          const r = c.getBoundingClientRect(), k = c.width / r.width, p = g.viewScreen(xMm, yMm);
+          const x = Math.max(0, Math.min(c.width - half * 2, Math.round(p[0] * k) - half));
+          const y = Math.max(0, Math.min(c.height - half * 2, Math.round(p[1] * k) - half));
+          return Array.from(ctx.getImageData(x, y, half * 2, half * 2).data);
+        };
+        const diffPx = (a, b) => {
+          let n = 0;
+          for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) n++;
+          return n;
+        };
+
+        // 1. Directional nudge shake + tilt shudder on #c2d (measured on static Arlington region far from ball, and zero under reduced motion)
+        g.setState({ ball: { inLane: false, saveUntil: 0 }, player: { bob: 0, warnings: 0, tilted: false } });
+        g.act('placeBall', 250, 300, 0, 0);
+        g.act('clock', 900000); g.step(0);
+        const calmTable = snap(254, 766, 60);
+        const quietInfo = g.vfxInfo();
+
+        g.act('nudge', 'left'); g.step(1);
+        const nL = g.vfxInfo().shake;
+        const leftShiftPx = diffPx(calmTable, snap(254, 766, 60));
+
+        g.act('clock', 901000); g.step(0);
+        g.setState({ player: { bob: 0, warnings: 0, tilted: false } });
+        g.act('nudge', 'right'); g.step(1);
+        const nR = g.vfxInfo().shake;
+
+        g.act('clock', 902000); g.step(0);
+        g.setState({ player: { bob: 0, warnings: 0, tilted: false } });
+        g.act('nudge', 'up'); g.step(1);
+        const nU = g.vfxInfo().shake;
+
+        g.act('clock', 903000); g.step(0);
+        g.setState({ player: { bob: 1.5, warnings: 2, tilted: false } });
+        g.act('nudge', 'up'); g.step(1);
+        const tiltShake = g.vfxInfo().shake;
+
+        // Expire tilt, switch to reduced motion, nudge -> strictly [0, 0] and 0 shifted pixels on static Arlington region
+        g.applySettings({ motion: 'reduced' });
+        g.setState({ player: { bob: 0, warnings: 0, tilted: false } });
+        g.act('placeBall', 250, 300, 0, 0);
+        g.act('clock', 904000); g.step(0);
+        const redBefore = snap(254, 766, 60);
+        g.act('nudge', 'left'); g.step(1);
+        const redShake = g.vfxInfo().shake;
+        const redShiftPx = diffPx(redBefore, snap(254, 766, 60));
+        g.applySettings({ motion: 'full' });
+
+        // 2. Bumper expand + ring pulse
+        g.act('clock', 910000); g.step(0);
+        const bBefore = snap(150, 878, 40);
+        g.act('switch', 'bumper1', 'bumper', 150); g.step(1);
+        g.act('clock', 910025); g.step(0);
+        const bInfo = g.vfxInfo(), bDiff = diffPx(bBefore, snap(150, 878, 40));
+
+        // 3. Slingshot rubber kick/bow + edge flash (and 0 bow under reduced motion)
+        g.act('clock', 920000); g.step(0);
+        const sBefore = snap(118, 260, 42);
+        g.act('switch', 'slingL', 'sling', 100); g.step(1);
+        g.act('clock', 920055); g.step(0);
+        const sInfo = g.vfxInfo(), sDiff = diffPx(sBefore, snap(118, 260, 42));
+        g.applySettings({ motion: 'reduced' });
+        g.act('clock', 921000); g.step(0);
+        g.act('switch', 'slingL', 'sling', 100); g.step(1);
+        g.act('clock', 921055); g.step(0);
+        const sRed = g.vfxInfo();
+        g.applySettings({ motion: 'full' });
+
+        // 4. Bathhouse standup target hit flare
+        g.act('clock', 930000); g.step(0);
+        const tBefore = snap(195, 650, 40);
+        g.act('switch', 'bhFordyce', 'target'); g.step(1);
+        g.act('clock', 930025); g.step(0);
+        const tInfo = g.vfxInfo(), tDiff = diffPx(tBefore, snap(195, 650, 40));
+
+        // 5. Rotating spinner bar on spin cues
+        g.act('clock', 940000); g.step(0);
+        g.act('switch', 'spinner', 'spinner', 36); g.step(1);
+        g.act('clock', 940035); g.step(0);
+        const spFast = g.vfxInfo().spin;
+
+        // 6. Outlane kickback pulse + solenoid kick
+        g.act('clock', 950000); g.step(0);
+        const kBefore = snap(35, 262, 42);
+        g.act('switch', 'outL'); g.step(1);
+        g.act('clock', 950025); g.step(0);
+        const kInfo = g.vfxInfo(), kDiff = diffPx(kBefore, snap(35, 262, 42));
+
+        return { quietInfo, nL, leftShiftPx, nR, nU, tiltShake, redShake, redShiftPx, bInfo, bDiff, sInfo, sDiff, sRed, tInfo, tDiff, spFast, kInfo, kDiff };
+      });
+
+      t.equal(res.quietInfo.shake, [0, 0], '2D starts with [0, 0] shake');
+      t.expect(res.nL[0] < -3.5 && res.nL[1] === 0 && res.leftShiftPx > 80, `2D left nudge translates table -X (${JSON.stringify(res.nL)}, ${res.leftShiftPx} changed px)`);
+      t.expect(res.nR[0] > 3.5 && res.nR[1] === 0, '2D right nudge translates table +X: ' + JSON.stringify(res.nR));
+      t.expect(res.nU[0] === 0 && res.nU[1] < -3.5, '2D up nudge translates table -Y with exact 0 X: ' + JSON.stringify(res.nU));
+      t.expect(Math.abs(res.tiltShake[0]) > 2 && Math.abs(res.tiltShake[1]) > 1.5, '2D tilt triggers multi-axis shudder: ' + JSON.stringify(res.tiltShake));
+      t.equal([res.redShake, res.redShiftPx], [[0, 0], 0], '2D reduced motion strictly zeroes table shake translation');
+      t.expect(res.bInfo.bumperPulse[0] > 0.6 && res.bInfo.rings >= 1 && res.bDiff >= 30, `2D bumper expand + ring pulse active (${JSON.stringify(res.bInfo.bumperPulse)}, ${res.bDiff} px)`);
+      t.expect(res.sInfo.slingKick[0] > 3.5 && res.sInfo.slingKick[1] === 0 && res.sDiff >= 25, `2D slingL rubber bows outward & flashes (${JSON.stringify(res.sInfo.slingKick)}, ${res.sDiff} px)`);
+      t.equal([res.sRed.slingKick[0], res.sRed.rings], [0, 0], '2D reduced motion keeps sling rigid with 0 rings');
+      t.expect(res.tInfo.targetHits.includes('bhFordyce') && res.tDiff >= 20, `2D Bathhouse target hit flare active (${JSON.stringify(res.tInfo.targetHits)}, ${res.tDiff} px)`);
+      t.expect(Math.abs(res.spFast.vel) > 2 && res.spFast.angle !== 0, '2D spinner rotates on spin cue: ' + JSON.stringify(res.spFast));
+      t.expect(res.kInfo.kickback[0] > 0.7 && res.kInfo.kickback[1] === 0 && res.kDiff >= 25, `2D left outlane kickback pulses (${JSON.stringify(res.kInfo.kickback)}, ${res.kDiff} px)`);
+
+      // Capture live 2D kinetic feedback screenshot (bumper + sling + target + kickback + spinner active together) for visual inspection
+      await t.page.evaluate(() => {
+        const g = window.__game;
+        g.newGame({ balls: 3, seed: 5 }); g.pause(); g.step(60);
+        g.setState({ ball: { inLane: false, saveUntil: 0 }, player: { bob: 0, warnings: 0, tilted: false } });
+        g.act('placeBall', 250, 500, 0, 0);
+        g.act('clock', 960000); g.step(0);
+        g.act('switch', 'bumper1', 'bumper', 150);
+        g.act('switch', 'slingL', 'sling', 100);
+        g.act('switch', 'bhFordyce', 'target');
+        g.act('switch', 'outL');
+        g.act('switch', 'spinner', 'spinner', 36);
+        g.step(1);
+        g.act('clock', 960045); g.step(0);
+      });
+      await shot(t, 'w4-s2-05-2d-kinetic');
 
       await t.game('act', 'clock', null);
       await t.game('act', 'tier', s0.tier || 'high');

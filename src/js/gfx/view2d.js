@@ -4,7 +4,7 @@ import { K, BALL_R } from '../sim/physics.js';
 import { chaseStates, chasePath, thermal, springHeat } from '../sim/lamps.js';
 import { allLabels, labelScale } from '../sim/labels.js';
 import { shape, paintLabels } from './playfield.js';
-import { kickerAt, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt } from './hardware.js';
+import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt } from './hardware.js';
 import { CX, VAP } from '../sim/table-spa-city.js';
 
 export { shape };
@@ -49,6 +49,35 @@ export function plungerCancelPull(from, age, reduced = false) {
   if (reduced || !(from > 0) || !(age >= 0) || age >= PLUNGER_ANIM.cancelDur) return 0;
   const u = age / PLUNGER_ANIM.cancelDur;
   return from * (1 - u) * (1 - u);
+}
+// W4-S2-05: age-anchored directional canvas shake offset [dx, dy] in table mm (screen X right, screen Y down) matching view3d.js recoil signs; [0, 0] under reduced motion.
+export function shakeOffset2D(fx, t, reduced = false) {
+  if (reduced || !fx || !fx.length) return [0, 0];
+  let dx = 0, dy = 0, sh = null, kb = null, bp = null, cl = null;
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const e = fx[i], age = t - e.t;
+    if (age < 0) continue;
+    if (!sh && ((e.k === 'shake' && age < 0.25) || (e.k === 'tilt' && age < 0.34))) sh = e;
+    if (!kb && e.k === 'kickback' && age < 0.16) kb = e;
+    if (!bp && e.k === 'flash' && /^bumper/.test(e.name || '') && age < 0.08) bp = e;
+    if (!cl && e.k === 'climax' && age < 0.18) cl = e;
+  }
+  if (bp) dy -= 1.0 * (1 - (t - bp.t) / 0.08);
+  if (kb) { const u = 1 - (t - kb.t) / 0.16, k = u * u; dx += (kb.side === 'L' ? -1.4 : 1.4) * k; dy -= 2.0 * k; }
+  if (cl) dy -= 1.6 * snapFade((t - cl.t) / 0.18);
+  if (sh) {
+    const dur = sh.k === 'tilt' ? 0.34 : 0.25, age = Math.max(0, t - sh.t), u = 1 - age / dur, env = u * u;
+    if (sh.k === 'tilt') {
+      dx += Math.cos(age * 52) * 5.0 * env;
+      dy += Math.cos(age * 39 + 0.5) * 4.0 * env;
+    } else {
+      const recoil = Math.cos(age * 36) * env, d = sh.dir;
+      if (d === 'nudgeL' || d === 'left') dx -= 4.5 * recoil;
+      else if (d === 'nudgeR' || d === 'right') dx += 4.5 * recoil;
+      else dy -= 4.5 * recoil;
+    }
+  }
+  return [dx, dy];
 }
 
 // W3-S1-05: a ball's rim glow on the flat table, as bright on every ball (view3d HIGHLIGHT.rim)
@@ -140,7 +169,8 @@ export function createView2D(canvas, T, lamps) {
     document.fonts.ready.then(() => { labelsFor = ''; }, () => {});   // W5-S2-02: once Rokkitt is in, the lettering is painted again (into the same canvas, ensureLabels)
   }
   let lastHl = { rims: 0, ghosts: 0, floorDark: 0, rimColors: [], rimOpacity: [], trailPts: [] };
-  let lastVfx = { active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 }, plungerVisPull: 0 };
+  const emptyVfx = () => ({ active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 }, plungerVisPull: 0, shake: [0, 0], bumperPulse: [0, 0, 0], slingKick: [0, 0], targetHits: [], kickback: [0, 0] });
+  let lastVfx = emptyVfx();
   const spin2d = { angle: 0, vel: 0 }, spinTrig = T.triggers.find((q) => q.name === 'spinner');   // W4-S1-03
   let plungerPrevPull = 0, plungerCancelFrom = 0, plungerCancelAt = -10, lastPlungerVis = 0;   // W4-S4-12
   const marks = landmarks2D(T);   // W3-S1-03
@@ -154,9 +184,17 @@ export function createView2D(canvas, T, lamps) {
   const kickers2d = kickerAt(T);
   const holeByName = Object.fromEntries(T.holes.map((h) => [h.name, h]));
   const targetMid = {};
+  const slingSegByName = {}, segSlingSide = new Map();
   for (let i = 0; i < T.segs.length; i++) {
     const sg = T.segs[i];
     if (sg.kind === K.TARGET && sg.name) targetMid[sg.name] = { x: (sg.ax + sg.bx) / 2, y: (sg.ay + sg.by) / 2, seg: sg };
+    if (sg.kind === K.SLING && sg.sw >= 0) {
+      const nm = T.swName[sg.sw];
+      if (nm === 'slingL' || nm === 'slingR') {
+        slingSegByName[nm] = { seg: sg, mx: (sg.ax + sg.bx) / 2, my: (sg.ay + sg.by) / 2, nx: sg.nx, ny: sg.ny, side: nm === 'slingL' ? 'L' : 'R' };
+        segSlingSide.set(i, nm === 'slingL' ? 'L' : 'R');
+      }
+    }
   }
   const slingAt = { slingL: { x: 118, y: 260 }, slingR: { x: 367, y: 260 } };
   const laneAt = [{ x: 356, y: 935 }, { x: 396, y: 935 }, { x: 436, y: 935 }];
@@ -298,12 +336,37 @@ export function createView2D(canvas, T, lamps) {
     vfxInfo() { return { ...lastVfx }; },
     /** For tests (W3-S1-03): the landmarks' marks drawn in the last frame, and each one's footprint's box [x0, y0, x1, y1] (table mm). */
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
-    resetVisual() { lastVfx = { active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 }, plungerVisPull: 0 }; trails2d.clear(); spin2d.angle = spin2d.vel = 0; plungerPrevPull = 0; plungerCancelFrom = 0; plungerCancelAt = -10; lastPlungerVis = 0; },
+    resetVisual() { lastVfx = emptyVfx(); trails2d.clear(); spin2d.angle = spin2d.vel = 0; plungerPrevPull = 0; plungerCancelFrom = 0; plungerCancelAt = -10; lastPlungerVis = 0; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
+      const fx = opts.effects || [], tNow = opts.t || 0, reduced = !!opts.reduced;
+      const [shx, shy] = shakeOffset2D(fx, tNow, reduced);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = '#0b0a12'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.save();
+      if (shx || shy) ctx.translate(shx * s, shy * s);
+      // W4-S2-05: per-frame kinetic state from opts.effects (newest-first, reduced-motion-safe)
+      const srch = lastFx2d(fx, (e) => e.k === 'search' && tNow - e.t >= 0 && tNow - e.t < 0.16);
+      const srchK = srch ? (reduced ? 0.45 : 1 - (tNow - srch.t) / 0.16) : 0;
+      const bumperPulse = [0, 0, 0];
+      for (let bi = 0; bi < 3; bi++) {
+        const hit = lastFx2d(fx, (e) => e.k === 'flash' && e.name === 'bumper' + (bi + 1) && tNow - e.t >= 0 && tNow - e.t < 0.18);
+        bumperPulse[bi] = Math.max(hit ? snapFade((tNow - hit.t) / 0.18) : 0, srchK * 0.4);
+      }
+      const slingBow = { L: 0, R: 0 }, kbGlow = { L: 0, R: 0 };
+      for (const side of ['L', 'R']) {
+        const hit = lastFx2d(fx, (e) => e.k === 'flash' && e.name === 'sling' + side && tNow - e.t >= 0 && tNow - e.t < 0.12);
+        const fk = reduced ? 0 : Math.max(hit ? Math.sin(((tNow - hit.t) / 0.12) * Math.PI) : 0, srchK * 0.45);
+        slingBow[side] = 5.0 * fk;
+        const ke = lastFx2d(fx, (e) => e.k === 'kickback' && e.side === side && tNow - e.t >= 0 && tNow - e.t < KICKER.flashS);
+        kbGlow[side] = Math.max(ke ? (reduced ? 1 : snapFade((tNow - ke.t) / KICKER.flashS)) : 0, srchK * 0.55);
+      }
+      const targetHitK = {}, targetHitNames = [];
+      for (const name of Object.keys(targetMid)) {
+        const hit = lastFx2d(fx, (e) => e.k === 'flash' && e.name === name && tNow - e.t >= 0 && tNow - e.t < 0.25);
+        if (hit) { targetHitK[name] = snapFade((tNow - hit.t) / 0.25); targetHitNames.push(name); }
+      }
       // playfield
       const g = ctx.createLinearGradient(0, Y(T.height), 0, Y(0));
       g.addColorStop(0, '#1d2a3a'); g.addColorStop(0.45, '#2a2437'); g.addColorStop(1, '#3a2a22');
@@ -343,7 +406,7 @@ export function createView2D(canvas, T, lamps) {
         ctx.lineWidth = (r.layer === 2 ? 36 : 30) * s; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
         ctx.beginPath(); r.pts.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1])))); ctx.stroke();
       }
-      // walls (W2-S1-05: muted brass/slate strokes so only the ball and lit inserts claim peak luminance)
+      // walls (W2-S1-05: muted brass/slate strokes so only the ball and lit inserts claim peak luminance; W4-S2-05: slingshot rubber flex & standup recoil)
       ctx.lineCap = 'round';
       for (let i = 0; i < T.segs.length; i++) {
         const sg = T.segs[i];
@@ -354,25 +417,47 @@ export function createView2D(canvas, T, lamps) {
           : sg.mask === 4 ? PALETTE_2D.wireRail
           : PALETTE_2D.wall;
         ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, sg.r * 2 * s);
-        ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.lineTo(X(sg.bx), Y(sg.by)); ctx.stroke();
+        const slSide = segSlingSide.get(i), bow = slSide ? slingBow[slSide] : 0;
+        if (bow > 0.05) {
+          const mx = (sg.ax + sg.bx) / 2 + sg.nx * bow * 2, my = (sg.ay + sg.by) / 2 + sg.ny * bow * 2;
+          ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.quadraticCurveTo(X(mx), Y(my), X(sg.bx), Y(sg.by)); ctx.stroke();
+        } else if (sg.kind === K.TARGET && sg.name && targetHitK[sg.name] && !reduced) {
+          const rec = 2.2 * targetHitK[sg.name], nx = sg.ny < 0 ? -sg.nx : sg.nx, ny = sg.ny < 0 ? -sg.ny : sg.ny;
+          ctx.beginPath(); ctx.moveTo(X(sg.ax + nx * rec), Y(sg.ay + ny * rec)); ctx.lineTo(X(sg.bx + nx * rec), Y(sg.by + ny * rec)); ctx.stroke();
+        } else {
+          ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.lineTo(X(sg.bx), Y(sg.by)); ctx.stroke();
+        }
+      }
+      // W4-S2-05: outlane brass kicker plates (matching 3D hardware.js KICKER), glowing on kickback or ball search
+      for (const k of kickers2d) {
+        const g = kbGlow[k.side] || 0;
+        ctx.fillStyle = g > 0.05 ? '#7dde7a' : PALETTE_2D.post;
+        ctx.fillRect(X(k.x - KICKER.w / 2), Y(k.y + KICKER.len / 2), KICKER.w * s, KICKER.len * s);
+        if (g > 0.05) {
+          ctx.strokeStyle = '#ffd877'; ctx.lineWidth = Math.max(1.2, 2 * s);
+          ctx.strokeRect(X(k.x - KICKER.w / 2), Y(k.y + KICKER.len / 2), KICKER.w * s, KICKER.len * s);
+        }
       }
       drawMarks(X, Y);   // W3-S1-03: over the walls, as the 3D toys stand over their rails; under the bumpers, holes, spinner, flippers and balls
       const th = thermal(springHeat(G));   // W3-S2-02: the springs' colour, teal at 100 F to white-gold at 143 F, as on the 3D table
+      let bumperIdx = 0;
       for (const c of T.circles) {
-        const cx = X(c.x), cy = Y(c.y), cr = c.r * s;
+        const cx = X(c.x), cy = Y(c.y);
         if (c.kind === K.BUMPER) {
-          // W1-S5-03 / W2-S1-05: thermal spring teal (#3fe0c5 -> #2a9d8f) & brass (#ffd877) bumper caps; W3-S2-02: warming with the springs (at 100 F those colours)
+          const bp = bumperPulse[bumperIdx++] || 0;
+          const cr = c.r * s * (reduced ? 1 : 1 + 0.16 * bp);
+          // W1-S5-03 / W2-S1-05: thermal spring teal (#3fe0c5 -> #2a9d8f) & brass (#ffd877) bumper caps; W3-S2-02: warming with the springs; W4-S2-05: expand/flash recoil
           const bg = ctx.createRadialGradient(cx, cy, cr * 0.35, cx, cy, cr);
           bg.addColorStop(0, th.glow);
           bg.addColorStop(0.68, th.glow);
           bg.addColorStop(1, th.edge);
           ctx.fillStyle = bg;
           ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = PALETTE_2D.bumperBrass; ctx.lineWidth = Math.max(1.5, 2.5 * s); ctx.stroke();
-          ctx.fillStyle = PALETTE_2D.bumperBrass; ctx.beginPath(); ctx.arc(cx, cy, cr * 0.45, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = bp > 0.1 ? '#fff4d2' : PALETTE_2D.bumperBrass; ctx.lineWidth = Math.max(1.5, (2.5 + 1.5 * bp) * s); ctx.stroke();
+          ctx.fillStyle = bp > 0.2 ? '#fff4d2' : PALETTE_2D.bumperBrass; ctx.beginPath(); ctx.arc(cx, cy, cr * 0.45, 0, Math.PI * 2); ctx.fill();
         } else {
           ctx.fillStyle = PALETTE_2D.post;
-          ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(cx, cy, c.r * s, 0, Math.PI * 2); ctx.fill();
         }
       }
       for (const h of T.holes) {
@@ -398,7 +483,7 @@ export function createView2D(canvas, T, lamps) {
       }
       if (opts.debug) for (const t of T.triggers) { ctx.strokeStyle = t.layer ? '#fff' : '#2ec4b6'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(X(t.ax), Y(t.ay)); ctx.lineTo(X(t.bx), Y(t.by)); ctx.stroke(); ctx.setLineDash([]); }
       // plunger (W4-S4-12: 90 ms damped cancel return glide + autoPull / rebound parity with 3D; compressing coil behind tip)
-      const p = G.w.plunger, fx = opts.effects || [], tNow = opts.t || 0, reduced = !!opts.reduced;
+      const p = G.w.plunger;
       const hitPl = lastFx2d(fx, (e) => e.k === 'plungerHit' && tNow - e.t >= 0 && tNow - e.t < PLUNGER_ANIM.reboundDur);
       if (!reduced && plungerPrevPull > 1 && p.pull === 0 && !p.holding && p.vel === 0 && !hitPl) {
         plungerCancelFrom = plungerPrevPull; plungerCancelAt = tNow;
@@ -473,17 +558,29 @@ export function createView2D(canvas, T, lamps) {
           vfxActive++;
           if (!vfxAt) vfxAt = [+pos.x.toFixed(1), +pos.y.toFixed(1)];
           const col = isClimax ? '#ffd877' : isKb ? '#7dde7a' : e.name && e.name.startsWith('bumper') ? th.glow : e.name === 'slingL' ? '#ff7a5c' : e.name === 'slingR' ? '#3fe0c5' : '#ffd877';
-          // Segment flare for targets and slingshots
+          // Segment flare for targets (with recoiled core) and slingshots (following bowed rubber curve)
           if (isFlash && e.name && targetMid[e.name]) {
-            const sg = targetMid[e.name].seg;
-            ctx.strokeStyle = col; ctx.globalAlpha = 0.9 * k; ctx.lineWidth = Math.max(2, (sg.r * 2 + 4) * s);
-            ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.lineTo(X(sg.bx), Y(sg.by)); ctx.stroke();
-          } else if (isFlash && e.name && slingAt[e.name]) {
-            const sg = T.segs.find((q) => q.kind === K.SLING && q.sw >= 0 && T.swName[q.sw] === e.name);
-            if (sg) {
-              ctx.strokeStyle = col; ctx.globalAlpha = 0.85 * k; ctx.lineWidth = Math.max(2, (sg.r * 2 + 5) * s);
-              ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.lineTo(X(sg.bx), Y(sg.by)); ctx.stroke();
-            }
+            const sg = targetMid[e.name].seg, rec = reduced ? 0 : 2.2 * k, nx = sg.ny < 0 ? -sg.nx : sg.nx, ny = sg.ny < 0 ? -sg.ny : sg.ny;
+            const x0 = X(sg.ax + nx * rec), y0 = Y(sg.ay + ny * rec), x1 = X(sg.bx + nx * rec), y1 = Y(sg.by + ny * rec);
+            ctx.strokeStyle = col; ctx.globalAlpha = 0.92 * k; ctx.lineWidth = Math.max(2.5, (sg.r * 2 + 5) * s);
+            ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+            ctx.strokeStyle = '#fff8e0'; ctx.globalAlpha = 0.85 * k; ctx.lineWidth = Math.max(1.2, 2.2 * s);
+            ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+          } else if (isFlash && e.name && slingSegByName[e.name]) {
+            const sl = slingSegByName[e.name], sg = sl.seg, bow = slingBow[sl.side] || 0;
+            const mx = sl.mx + sl.nx * bow * 2, my = sl.my + sl.ny * bow * 2;
+            ctx.strokeStyle = col; ctx.globalAlpha = 0.88 * k; ctx.lineWidth = Math.max(2.5, (sg.r * 2 + 5.5) * s);
+            ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay));
+            if (bow > 0.05) ctx.quadraticCurveTo(X(mx), Y(my), X(sg.bx), Y(sg.by)); else ctx.lineTo(X(sg.bx), Y(sg.by));
+            ctx.stroke();
+            ctx.strokeStyle = '#fff4d2'; ctx.globalAlpha = 0.75 * k; ctx.lineWidth = Math.max(1, 2 * s);
+            ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay));
+            if (bow > 0.05) ctx.quadraticCurveTo(X(mx), Y(my), X(sg.bx), Y(sg.by)); else ctx.lineTo(X(sg.bx), Y(sg.by));
+            ctx.stroke();
+          } else if (isKb && !reduced) {
+            // W4-S2-05: upward outlane solenoid impulse streak on kickback
+            ctx.strokeStyle = '#7dde7a'; ctx.globalAlpha = 0.85 * k; ctx.lineWidth = Math.max(2, 4.5 * s);
+            ctx.beginPath(); ctx.moveTo(X(pos.x), Y(pos.y)); ctx.lineTo(X(pos.x), Y(pos.y + 42 * ex)); ctx.stroke();
           }
           // Soft flash glow at exact impact site (steady-only under reduced motion)
           const baseR = isClimax ? 38 : isKb ? 26 : e.name && e.name.startsWith('bumper') ? 26 : 18;
@@ -497,7 +594,16 @@ export function createView2D(canvas, T, lamps) {
         }
         ctx.restore();
       }
-      lastVfx = { active: vfxActive, rings: vfxRings, lastAt: vfxAt, spin: { angle: +spin2d.angle.toFixed(4), vel: +spin2d.vel.toFixed(4) }, plungerVisPull: +lastPlungerVis.toFixed(2) };
+      lastVfx = {
+        active: vfxActive, rings: vfxRings, lastAt: vfxAt,
+        spin: { angle: +spin2d.angle.toFixed(4), vel: +spin2d.vel.toFixed(4) },
+        plungerVisPull: +lastPlungerVis.toFixed(2),
+        shake: [+shx.toFixed(3), +shy.toFixed(3)],
+        bumperPulse: bumperPulse.map((v) => +v.toFixed(3)),
+        slingKick: [+slingBow.L.toFixed(3), +slingBow.R.toFixed(3)],
+        targetHits: targetHitNames,
+        kickback: [+kbGlow.L.toFixed(3), +kbGlow.R.toFixed(3)],
+      };
       // balls (W4-S3-03: 6-sample world-position ring-buffer trails + lowest-Y multiball threat rim priority)
       let rims = 0, ghosts = 0;
       const rimColors = [], rimOpacity = [], trailPts = [];
@@ -545,6 +651,7 @@ export function createView2D(canvas, T, lamps) {
         gg.addColorStop(0, '#ffffff'); gg.addColorStop(0.5, '#b9c2cc'); gg.addColorStop(1, '#5b6270');
         ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), r, 0, Math.PI * 2); ctx.fill();
       }
+      ctx.restore();
       lastHl = { rims, ghosts, floorDark: opts.highlight ? FLOOR_DARK : 0, rimColors, rimOpacity, trailPts };
     },
   };
