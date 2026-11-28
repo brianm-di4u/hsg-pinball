@@ -1,5 +1,15 @@
 // Pipeline wave 4, batch W4-B16: Ruling 62(b) audio context rate-limit reset + WF-5 ui_ecosystem (W5-P-N05, W5-S2-03; W5-S4-13 & W5-S5-11 verified already_done).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { audio, unlock, sfx, stopMusic } from '../src/js/ui/audio.js';
+
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const shot = async (t, name) => {
+  const d = path.resolve(GAME, 'screenshots', 'w4-b16', t.viewport);
+  fs.mkdirSync(d, { recursive: true });
+  await t.page.screenshot({ path: path.join(d, name + '.png') });
+};
 
 function makeAudioSpy(startTime = 10) {
   const nodes = [];
@@ -203,6 +213,73 @@ export const tests = [
       await t.waitFrames(2);
       st = await ro();
       t.equal(st.live, 0, 'leaving overflowing dialog disconnects final ResizeObserver (live === 0): ' + JSON.stringify(st));
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W5-S2-03
+  {
+    name: 'W5-S2-03 shared bindScrollCue hides Scroll-for-more at-end across Help, Records, and Settings, and restrained Art Deco hairline accents preserve gilded-brass cabinet frames (CD-WF5-04)',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, motion: 'reduced' });
+
+      // 1. Help, Records, and Settings all share bindScrollCue: overflowing dialogs show Scroll-for-more, and scrolling to the bottom (.at-end) hides the cue & fade mask
+      for (const [scene, bodySel] of [['help', '.cols'], ['records', '.cols'], ['settings', '.form']]) {
+        await t.game('scene', scene);
+        await t.waitFrames(3);
+        const top = await t.page.evaluate((sel) => {
+          const sec = document.querySelector('.screen'), body = document.querySelector(sel);
+          const h2 = sec.querySelector('h2'), h2After = h2 ? getComputedStyle(h2, '::after') : null;
+          const cs = getComputedStyle(sec), cue = getComputedStyle(sec.querySelector('.menu'), '::before').display;
+          return {
+            overflows: body.scrollHeight > body.clientHeight + 1,
+            fits: sec.classList.contains('fits'),
+            atEnd: sec.classList.contains('at-end'),
+            cue,
+            boxShadow: cs.boxShadow,
+            borderColor: cs.borderTopColor,
+            h2LineH: h2After ? parseFloat(h2After.height) : 0,
+            h2LineBg: h2After ? h2After.backgroundImage : '',
+          };
+        }, bodySel);
+        // Preserves double-gilded frame (outer #2b1e0a bezel + gold border, CD-WF5-04) + restrained inner hairline + h2 Deco divider
+        t.expect(/inset/.test(top.boxShadow) && /rgb\(43,\s*30,\s*10\)/.test(top.boxShadow), `${scene}: .screen preserves outer #2b1e0a gilded bezel and adds inner hairline: ${top.boxShadow}`);
+        t.expect(top.h2LineH >= 0.9 && top.h2LineH <= 2 && /gradient/.test(top.h2LineBg), `${scene}: h2 renders 1px Art Deco brass hairline accent: h=${top.h2LineH}`);
+        if (top.overflows) {
+          t.equal([top.fits, top.atEnd], [false, false], `${scene}: starts overflowing (not fits, not at-end)`);
+          t.expect(top.cue !== 'none', `${scene}: Scroll for more cue visible while overflowing`);
+          await t.page.evaluate((sel) => {
+            const body = document.querySelector(sel);
+            body.scrollTop = body.scrollHeight;
+            body.dispatchEvent(new Event('scroll'));
+          }, bodySel);
+          await t.waitFrames(2);
+          const end = await t.page.evaluate((sel) => {
+            const sec = document.querySelector('.screen'), body = document.querySelector(sel);
+            return {
+              atEnd: sec.classList.contains('at-end'),
+              cue: getComputedStyle(sec.querySelector('.menu'), '::before').display,
+              mask: getComputedStyle(body).webkitMaskImage || getComputedStyle(body).maskImage,
+            };
+          }, bodySel);
+          t.equal([end.atEnd, end.cue, end.mask], [true, 'none', 'none'], `${scene}: scrolling to bottom clears Scroll-for-more cue and fade mask`);
+        } else {
+          t.equal([top.fits, top.cue], [true, 'none'], `${scene}: fitting content hides Scroll-for-more cue`);
+        }
+        const contrast = await t.contrastReport({ selector: '#screens' });
+        t.equal(contrast.fails.length, 0, `${scene}: passes WCAG >= 4.5:1 contrast: ` + JSON.stringify(contrast.fails.slice(0, 3)));
+        await t.checkLayout({ allowScrollY: true });
+        await shot(t, `w5-s2-03-${scene}`);
+      }
+
+      // 2. Records chips carry restrained top brass hairline without breaking contrast
+      await t.game('scene', 'records');
+      await t.waitFrames(2);
+      const chipShadow = await t.page.evaluate(() => {
+        const li = document.querySelector('.chips li');
+        return li ? getComputedStyle(li).boxShadow : '';
+      });
+      t.expect(/inset/.test(chipShadow), 'Records .chips li carries restrained inner brass hairline: ' + chipShadow);
     },
   },
 ];
