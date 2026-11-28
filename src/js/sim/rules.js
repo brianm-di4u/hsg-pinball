@@ -1056,6 +1056,16 @@ function modeEvent(G, kind, arg) {
 // a hit that moves a mode on: the voice is the mode's own and climbs a step with each one
 function modeHit(G, step) { sound(G, 'modeHit', 1, undefined, { n: Math.max(1, Math.min(8, step)), m: G.mode.i }); }
 function placeOf(m) { const h = m.data.horses; const ahead = h.slice(1).filter((x) => x > h[0]).length; return ['1ST', '2ND', '3RD', '4TH'][ahead]; }
+// W5-S1-05: progress-delta sub-line for timed mode expirations and Derby losses (fits 128 px DMD without scrolling)
+function modeMissSub(m) {
+  if (m.id === 'derby') {
+    const p = Math.round(m.data && m.data.horses ? m.data.horses[0] : (m.progress || 0));
+    return placeOf(m) + ' · ' + p + '/' + m.need + '%';
+  }
+  const p = Math.floor(m.progress || 0);
+  const short = Math.max(0, m.need - p);
+  return p + '/' + m.need + ' · ' + short + ' SHORT';
+}
 
 function tickMode(G) {
   const m = G.mode;
@@ -1091,7 +1101,7 @@ function tickMode(G) {
     if (h[0] >= 100) { const first = h.slice(1).every((x) => x < 100); score(G, modeWorth(G, first ? 150000 : 50000, false)); dmd(G, first ? 'YOU WIN THE DERBY' : 'YOU PLACED', fact('derby1936'), 2200, 3); return endMode(G, first); }
     if (h.slice(1).some((x) => x >= 100) && h[0] < 100) {
       // a rival has crossed the line first: second place (that one rival alone ahead) still pays, otherwise the race is lost
-      if (rank === 1) { score(G, modeWorth(G, 50000, false)); dmd(G, 'YOU PLACED 2ND', fact('derby1936'), 2200, 3); } else dmd(G, 'BEATEN AT THE WIRE', '', 1600, 2);
+      if (rank === 1) { score(G, modeWorth(G, 50000, false)); dmd(G, 'YOU PLACED 2ND', fact('derby1936'), 2200, 3); } else dmd(G, 'BEATEN AT THE WIRE', modeMissSub(m), 1600, 2);
       return endMode(G, false);
     }
   }
@@ -1119,7 +1129,7 @@ function tickMode(G) {
       endMode(G, false);
       return;
     }
-    dmd(G, M.name + ' OVER', '', 1500, 2);
+    dmd(G, M.name + ' OVER', modeMissSub(m), 1500, 2);
     endMode(G, false);
   }
 }

@@ -464,6 +464,9 @@ body.closeup .table { width: 100vw; }
 .menu .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .did { margin: 4px 0; color: var(--cream); font-size: 0.92em; }
 .next-run { margin: 6px 0 2px; color: var(--gold-2); font-size: 0.88em; }
+.hs-gap { margin: 2px 0; }
+.match-foot { margin: 8px 0 0; padding-top: 6px; border-top: 1px solid rgba(212, 175, 55, 0.22); }
+.live-note { margin: 0 0 6px; color: var(--gold-2); }
 .credits { text-align: left; }
 .summary { margin: 6px 0 2px; }
 .summary p { margin: 2px 0; }

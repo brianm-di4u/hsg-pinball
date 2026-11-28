@@ -607,7 +607,7 @@ export function createScreens(root, app) {
     records(back) {
       if (current === 'title' || current === 'pause') pushTrigger(current);
       current = 'records';
-      const P = app.progress(), st = P.stats, r = P.rank, d = P.daily;
+      const P = app.recordsProgress ? app.recordsProgress() : app.progress(), st = P.stats, r = P.rank, d = P.daily;
       const have = (id) => st.earned[id];
       const nGoals = GOALS.filter((g) => have(g.id)).length;
       const factKeys = Object.keys(FACTS), seenFacts = new Set(st.facts || []), nFacts = factKeys.filter((k) => seenFacts.has(k)).length;
@@ -629,6 +629,7 @@ export function createScreens(root, app) {
         <div class="cols" tabindex="0" role="region" aria-label="Records">
           <div>
             <div class="rp rp-a" id="rp-a"${portrait ? ' role="tabpanel" aria-labelledby="rt-a"' : ''}>
+            ${P.inProgress ? `<p class="small live-note" id="r-live-note">${P.inProgress === 'active' ? 'Includes your game in progress.' : 'Includes your saved game in progress.'}</p>` : ''}
             <h3>Rank</h3>
             <p class="rank-name"><b id="r-rank">${esc(r.name)}</b> <span class="small">(${r.i + 1} of ${RANKS.length})</span></p>
             <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(r.frac * 100)}" aria-valuetext="${Math.round(r.frac * 100)}% of the way to ${esc(r.next || r.name)}" aria-label="Rank progress toward ${esc(r.next || r.name)}"><i style="width:${Math.round(r.frac * 100)}%"></i></div>
@@ -684,10 +685,28 @@ export function createScreens(root, app) {
     over(score, match, won, res, practice, did, next = null) {
       focusStack.length = 0;
       current = 'over';
-      const isDaily = !!(app.isDaily && app.isDaily());
+      const r = app.runInfo ? app.runInfo() : { balls: 3, daily: false, practice: !!practice, difficulty: (res && res.diff) || 'standard' };
+      const isDaily = !!(r.daily || (app.isDaily && app.isDaily()));
+      const diff = (res && res.diff) || r.difficulty || 'standard';
+      const diffName = DIFF_NAME[diff] || 'Standard';
+      const balls = r.balls || 3;
       const againLabel = isDaily ? 'Play daily again' : 'Play again';
       const P = app.progress ? app.progress() : null;
       const dailyOpen = !isDaily && !!(P && P.daily && (!P.daily.days[P.today] || !P.daily.days[P.today].plays));
+      const pill = isDaily
+        ? '<span class="run-badge daily">DAILY</span>'
+        : practice
+          ? '<span class="run-badge practice">PRACTICE · UNRANKED</span>'
+          : `<span class="run-badge diff">${diffName.toUpperCase()}</span>`;
+      const metaHtml = `<p class="pause-meta" id="o-meta">${pill}<span>${balls}-ball${isDaily || practice ? ' · ' + diffName : ' table'}</span></p>`;
+      let hsGapHtml = '';
+      if (!practice && app.scores) {
+        const tbl = app.scores(balls, diff);
+        const cutoff = tbl && tbl.length >= 10 ? tbl[tbl.length - 1].score : 0;
+        if (cutoff > 0 && score <= cutoff) {
+          hsGapHtml = `<p class="small hs-gap" id="o-hs-gap">${score < cutoff ? fmt(cutoff - score) + ' points below #10 on the ' + diffName + ' table (' + fmt(cutoff) + ')' : 'Tied with #10 on the ' + diffName + ' table (' + fmt(cutoff) + ')'}</p>`;
+        }
+      }
       const nextMode = next && MODES[next.modeIndex] ? modeTitle(MODES[next.modeIndex]) : '';
       const nextParts = [];
       if (nextMode) nextParts.push((isDaily ? "Today's daily opens with " : 'Next run opens with ') + nextMode);
@@ -696,14 +715,15 @@ export function createScreens(root, app) {
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="o-h">
         <div class="title-art" aria-hidden="true"></div>
         <h2 id="o-h">Game over</h2>
+        ${metaHtml}
         <p class="big-score">${fmt(score)}</p>
-        <p>Match <b>${String(match).padStart(2, '0')}</b></p>
         ${matchStamp(score, won, practice)}
-        <p class="small" id="o-match">Match: a score that ends in ${String(match).padStart(2, '0')} is a match, and is stamped in your records.</p>
         ${didLine(did)}
         ${summary(res, false)}
+        ${hsGapHtml}
         ${nextHtml}
         ${practice ? '<p class="small">Practice game: not ranked</p>' : ''}
+        <p class="small match-foot" id="o-match">Match: a score that ends in ${String(match).padStart(2, '0')} is a match, and is stamped in your records.</p>
         <div class="menu">
           <button type="button" id="b-again" class="btn primary" autofocus>${againLabel}</button>
           ${dailyOpen ? '<button type="button" id="b-daily" class="btn">Play today\'s Daily table</button>' : ''}

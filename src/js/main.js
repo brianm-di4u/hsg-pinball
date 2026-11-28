@@ -294,8 +294,37 @@ function liveStats() {
   const best = { ...st.best, [diff]: Math.max(st.best[diff] || 0, G.player.score) };
   return { ...st, ...merged, best };
 }
+// W5-S1-05: sanitize a saved resume snapshot into a tally without mutating storage, so Records opened from Title
+// while a ranked Continue exists never contradicts mid-game earned Goals with 0 lifetime counts.
+function resumeTally(res) {
+  const p = res.player || {}, f = res.features || {};
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+  const arr = (v, n) => Array.from({ length: n }, (_, i) => (Array.isArray(v) ? num(v[i]) : 0));
+  return {
+    games: 0, matches: 0, score: num(p.score), skillShots: num(p.skillShots),
+    baths: num(f.bathHits), rows: num(f.rowsDone), boils: num(f.boils),
+    jackpots: num(f.jackpots), wizards: num(f.wizards), extraBalls: num(p.eb),
+    mbs: arr(f.mbs, 3), modeWins: arr(f.modeWins, 6),
+  };
+}
+function recordsStats() {
+  const st = app.stats;
+  if (!demo && G && G.scene !== 'over' && !G.settings.practice) return { stats: liveStats(), inProgress: 'active' };
+  if (demo) {
+    const res = loadResume();
+    if (res && !res.practice) {
+      const t = resumeTally(res);
+      const merged = addTally(st, t);
+      const diff = res.difficulty || 'standard';
+      const best = { ...st.best, [diff]: Math.max(st.best[diff] || 0, t.score) };
+      return { stats: { ...st, ...merged, best }, inProgress: 'resume' };
+    }
+  }
+  return { stats: st, inProgress: null };
+}
 // what the Records screen and the title show, read fresh from the saves (plus the active ranked game's live tally when open mid-game)
 app.progress = () => { const today = todayKey(), daily = loadDaily(today), stats = liveStats(); return { stats, rank: rankOf(stats.score), daily, today, streak: streakOf(daily.days, today) }; };
+app.recordsProgress = () => { const today = todayKey(), daily = loadDaily(today), { stats, inProgress } = recordsStats(); return { stats, rank: rankOf(stats.score), daily, today, streak: streakOf(daily.days, today), inProgress }; };
 app.resume = () => { resumeAudio(); unfreezeClock(); paused = false; acc = 0; restView = null; screens.close(); document.body.dataset.scene = demo ? 'title' : 'game'; lastNow = performance.now(); tableEl.focus({ preventScroll: true }); };
 app.quit = () => { clearLive(); resumeAudio(); unfreezeClock(); paused = false; acc = 0; coach.disarm(); startDemo(); screens.title(); };
 // the speaker button and the M key: silence everything for this visit (nothing in the saved settings changes)
