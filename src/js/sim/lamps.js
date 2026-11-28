@@ -1,7 +1,7 @@
 // Playfield inserts (lamps): where each one sits, its shape and colour, and its brightness from the rules state.
 // Shape carries meaning as well as colour (colourblind-safe): arrows = shots, circles = progress, stars = awards,
 // rectangles = targets, triangles = multiplier. Pure function of the game state, so tests can read lamp states.
-import { VAP, RAMP, CX, BATHHOUSES } from './table-spa-city.js';
+import { VAP, RAMP, CX, BATHHOUSES, BANKS } from './table-spa-city.js';
 import { MODES, nextModeIndex, kickbacksLeft, SOAK } from './rules.js';
 
 const C = { gold: '#ffc94a', red: '#ff4a3d', blue: '#4fc3ff', teal: '#3fe0c5', coral: '#ff7a5c', white: '#fff4dc', green: '#7dde7a', violet: '#c48cff' };
@@ -26,10 +26,8 @@ export function buildLamps() {
   for (let i = 0; i < 3; i++) add('tower' + i, RAMP.E0[0] - dx * (78 + i * 15) + 14, RAMP.E0[1] - dy * (78 + i * 15) - 6, 'circle', 'gold', { size: 5, group: 'tower' });
   for (let i = 0; i < 3; i++) add('lockLamp' + i, CX - 14 + i * 14, 628, 'circle', 'red', { size: 4.5, group: 'locks' });
   for (let i = 0; i < 3; i++) add('fifth' + i, 36, 612 + i * 18, 'circle', 'blue', { size: 4.5, group: 'fifth' });
-  // bathhouse target inserts: just in front of each target face
-  // (the bank geometry: left bank (117,650)→(203,694), right (282,694)→(368,650))
-  const banks = [[[117, 650], [203, 694], 0], [[2 * CX - 203, 694], [2 * CX - 117, 650], 4]];
-  for (const [a, b, off] of banks) {
+  // bathhouse target inserts: just in front of each target face (the banks as table-spa-city.js builds them)
+  for (const [a, b, off] of BANKS) {
     const Lb = Math.hypot(b[0] - a[0], b[1] - a[1]);
     let nx = -(b[1] - a[1]) / Lb, ny = (b[0] - a[0]) / Lb; if (ny > 0) { nx = -nx; ny = -ny; }
     for (let i = 0; i < 4; i++) {

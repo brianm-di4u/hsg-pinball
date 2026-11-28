@@ -1,6 +1,6 @@
 // The playfield's fixed lettering: text, position (table mm), size, angle and style. Shared by the playfield painter
 // (gfx/playfield.js) and tools/check-layout.mjs, which fails when a label's box hits an insert, a wall or a toy.
-import { CX, VAP, BATHHOUSES } from './table-spa-city.js';
+import { CX, VAP, BATHHOUSES, BANKS } from './table-spa-city.js';
 import { MODES } from './rules.js';
 
 // Lettering size for the screen (S4-11). The printed sizes below are in table mm; on a phone the whole table is about 0.7 CSS
@@ -13,7 +13,7 @@ export const MODE_MAX_SCALE = 1.05;    // the six mode names under their inserts
 export const BATH_ROW_GAP = 10;        // mm between the two rows of bathhouse names
 // How far each feature label may grow before its box meets an insert, a wall, a toy or another label: measured with
 // tools/check-layout.mjs, which fails if any of these is too big. A label with no entry may grow to LABEL_MAX_SCALE.
-export const LABEL_CAPS = { 'SPA CITY': 1, 'MOUNTAIN TOWER': 1, 'THE VAPORS': 1, 'THE ARLINGTON': 1.25, 'EXTRA BALL': 1.15, 'VALLEY OF THE VAPORS': 1.05, 'SHOOT AGAIN': 1.7, '2X': 1.3, '3X': 1.3, '4X': 1.3, '5X': 1.3, '143°F BOIL': 1.45, 'FIFTH SEASON': 1.5 };
+export const LABEL_CAPS = { 'SPA CITY': 1, 'MOUNTAIN TOWER': 1, 'THE VAPORS': 1, 'THE ARLINGTON': 1.2, 'EXTRA BALL': 1.15, 'VALLEY OF THE VAPORS': 1.05, 'SHOOT AGAIN': 1.7, '2X': 1.3, '3X': 1.3, '4X': 1.3, '5X': 1.3, '143°F BOIL': 1.45, 'FIFTH SEASON': 1.5 };
 /** The factor for a label printed at `size` mm where the table shows cssPerMm CSS pixels per mm. */
 export const labelScale = (cssPerMm, size, cap = LABEL_MAX_SCALE) => (cssPerMm > 0 ? Math.min(cap, Math.max(1, LABEL_MIN_PX / (size * cssPerMm))) : 1);
 
@@ -44,8 +44,7 @@ export const FEATURE_LABELS = [
 export function allLabels(lamps) {
   const out = FEATURE_LABELS.map(([text, x, y, size, color, angle, weight, plate, font]) => ({ text, x, y, size, color, angle, weight, plate: !!plate, spacing: text === 'SPA CITY' ? 0.08 : 0.12, maxW: 0, cap: LABEL_CAPS[text] || LABEL_MAX_SCALE, serif: font === 'serif' }));
   ['S', 'P', 'A'].forEach((text, i) => out.push({ text, x: 356 + i * 40, y: 908, size: 11, color: '#ffd877', angle: 0, weight: 700, plate: false, spacing: 0.12, maxW: 0, cap: 1.3 }));
-  const banks = [[[117, 650], [203, 694], 0], [[2 * CX - 203, 694], [2 * CX - 117, 650], 4]];
-  for (const [a, b, off] of banks) {
+  for (const [a, b, off] of BANKS) {
     const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
     let nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L; if (ny > 0) { nx = -nx; ny = -ny; }
     const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);

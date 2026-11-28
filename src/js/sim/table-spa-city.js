@@ -102,13 +102,21 @@ const bank = (a, b, names) => {
   const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
   let nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
   if (ny < 0) { nx = -nx; ny = -ny; }  // the back faces up the table
-  wall([[a[0] + nx * 9, a[1] + ny * 9], [b[0] + nx * 9, b[1] + ny * 9]], { r: 3, e: 0.3, name: 'bankBack', vis: 'bankBack' });
+  const back = [[a[0] + nx * 9, a[1] + ny * 9], [b[0] + nx * 9, b[1] + ny * 9]];
+  wall(back, { r: 3, e: 0.3, name: 'bankBack', vis: 'bankBack' });
+  return back;
 };
-bank([117, 650], [203, 694], BATHHOUSES.slice(0, 4));
-bank([mx(203), 694], [mx(117), 650], BATHHOUSES.slice(4));
-post(117, 650, 5); post(mx(117), 650, 5);
-wall([[199, 703], [212.8, 712]], { r: 3, e: 0.3, name: 'bankJoinL', vis: 'bankBack' });
-wall([[mx(212.8), 712], [mx(199), 703]], { r: 3, e: 0.3, name: 'bankJoinR', vis: 'bankBack' });
+// The left bank runs from Superior's end (a) to Fordyce's (b) at the lock; the right bank is its mirror. BANKS is both, [from, to, index of
+// the first house], for the inserts (lamps.js) and the names (labels.js). Each bank's back rail is joined at its lock end to the lock lane's flare.
+// W6-S2-02: re-angled from (117,650)-(203,694) (27 degrees) to 21 degrees, its Superior end 5 mm right and 3 mm up (no nearer the Vapors: 70 mm
+// from its scoop, was 68) and its lock end 9 mm lower, 88 mm long: Fordyce and Quapaw get a shot window (0.01 and 0.02 before) and, on the
+// mirror, the Lamar end moves 5 mm toward the middle, which opens the Reserve Street entry to the left flipper (W6-P-N02). tools/shot-map.mjs --aim
+export const BANK = { a: [122, 653], b: [204, 685] };
+export const BANKS = [[BANK.a, BANK.b, 0], [[mx(BANK.b[0]), BANK.b[1]], [mx(BANK.a[0]), BANK.a[1]], 4]];
+const [backL, backR] = BANKS.map(([a, b, i]) => bank(a, b, BATHHOUSES.slice(i, i + 4)));
+post(...BANK.a, 5); post(...BANKS[1][1], 5);
+wall([backL[1], [212.8, 712]], { r: 3, e: 0.3, name: 'bankJoinL', vis: 'bankBack' });
+wall([[mx(212.8), 712], backR[0]], { r: 3, e: 0.3, name: 'bankJoinR', vis: 'bankBack' });
 
 // The Arlington: a centre lane up to the ball lock. Its mouth is flared (W1-S2-03): the posts stand 14 mm out and 8 mm down from the lane's
 // walls, which bend in to the lane at y 724, so a shot a little off the middle is turned in instead of stopped on a post (the cradle

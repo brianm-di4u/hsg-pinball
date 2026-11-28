@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
-import { spec } from '../src/js/sim/table-spa-city.js';
+import { spec, BANK } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, LOCK_RAMPS } from '../src/js/sim/rules.js';
 import { buildLamps, lampStates, COACH_SPOT } from '../src/js/sim/lamps.js';
 import { allLabels, BATH_MAX_SCALE } from '../src/js/sim/labels.js';
@@ -172,7 +172,7 @@ export const tests = [
       t.expect(!!m, 'check-layout measures it: ' + r.stdout.slice(0, 300));
       if (m) { t.expect(+m[1] >= 0.99, 'clear of the guides by ' + m[1] + ' mm (1 mm)'); t.equal(+m[2], 0, 'nothing of it over the hole'); }
       t.equal(r.status, 0, 'and check-layout passes: ' + r.stdout.trim().split('\n').slice(-3).join(' | '));
-      const sup = allLabels(LAMPS).find((l) => l.text === 'SUPERIOR'), a = [117, 650], b = [203, 694], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const sup = allLabels(LAMPS).find((l) => l.text === 'SUPERIOR'), { a, b } = BANK, L = Math.hypot(b[0] - a[0], b[1] - a[1]);   // the left bank as built (W6-S2-02 re-angled it from (117,650)-(203,694))
       const along = ((sup.x - a[0]) * (b[0] - a[0]) + (sup.y - a[1]) * (b[1] - a[1])) / L / L, out = Math.abs(((sup.x - a[0]) * (b[1] - a[1]) - (sup.y - a[1]) * (b[0] - a[0])) / L);
       t.expect(Math.abs(along - 0.125) < 0.01 && out < 12, `SUPERIOR stands under its own target, at its foot: ${(along * 100).toFixed(1)}% along the bank (12.5), ${out.toFixed(1)} mm out`);
       t.equal(sup.cap, BATH_MAX_SCALE, 'and keeps its phone enlargement, as the other names');

@@ -503,7 +503,7 @@ export function createScreens(root, app) {
                 <li><b>Skill shot:</b> plunge into the flashing S·P·A lane. Flippers move the lit lane. Hold ${app.touch ? 'Launch' : esc(keyList('plunge')) + ' (or Launch)'} and let go when the bar reaches the lit lane's mark (soft A to hard S).</li>
                 <li><b>S·P·A lanes:</b> light all three for a bonus multiplier (up to 5×).</li>
                 <li><b>Thermal springs</b> (pop bumpers, S·P·A and 3-way+ combos) heat up to 143 °F, then boil for 2× playfield points.</li>
-                <li><b>Bathhouse Row:</b> hit all eight, ${BATHHOUSES.join(', ')}, to light <b>Grand Soak</b> multiball (a second Row while lit boosts it to 1.5×).</li>
+                <li><b>Bathhouse Row:</b> hit all eight, ${BATHHOUSES.join(', ')}, to light <b>Grand Soak</b> multiball (a second Row while lit boosts it to 1.5×). In Grand Soak every house is a jackpot, and all eight light the <b>Super Jackpot</b> at the Vapors.</li>
                 <li><b>Mountain Tower ramp:</b> each ramp lights a lock and every 3 raise the tower.</li>
                 <li><b>The Arlington:</b> lock 3 balls for <b>Arlington Multiball</b>. Jackpots on the ramp grow with Tower level, and stacking a mode with multiball adds 50% to mode steps. Dropping to one ball in Arlington or Grand Soak gives 10 seconds to shoot the Arlington or the Vapors to restart it once.</li>
                 <li><b>Central Avenue orbit:</b> the spinner fills the Fifth Season meter for an extra ball (or a 50,000 bonus every 300 spins past the cap).</li>
