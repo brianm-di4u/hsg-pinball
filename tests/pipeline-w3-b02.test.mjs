@@ -229,8 +229,8 @@ export const tests = [
       await shot(t, 'w5-s3-05-settings-top');
       await t.checkLayout({ allowScrollY: true });
 
-      // 2. Live 'input' on Ambience volume slider: updates output/aria-valuetext/--pct/audio.ambienceLevel + rate-limited >= 180 ms preview ping
-      const beforePlayed = (await t.state()).audio.played.filter((x) => x === 'ui').length;
+      // 2. Live 'input' on Ambience volume slider: updates output/aria-valuetext/--pct/audio.ambienceLevel + rate-limited >= 180 ms preview ping (uiStep since W4-S5-01 / 6501911)
+      const beforePlayed = (await t.state()).audio.played.filter((x) => x === 'uiStep').length;
       const t0 = await t.page.evaluate(() => {
         const start = performance.now();
         const n = document.getElementById('s-ambvol');
@@ -242,7 +242,7 @@ export const tests = [
       });
       await t.waitFrames(2);
       let s = await t.state();
-      const afterBurst = s.audio.played.filter((x) => x === 'ui').length;
+      const afterBurst = s.audio.played.filter((x) => x === 'uiStep').length;
       t.equal(afterBurst - beforePlayed, 1, '5 rapid input events fire strictly 1 rate-limited preview ping (>= 180 ms)');
       t.equal(s.settings.ambienceVol, 0.35, 'settings.ambienceVol updated live on input');
       t.expect(Math.abs(s.audio.ambienceLevel - 0.35) < 1e-6, 'audio.ambienceLevel scaled to 0.35: ' + s.audio.ambienceLevel);
@@ -257,7 +257,7 @@ export const tests = [
         const n = document.getElementById('s-ambvol');
         n.value = '0.4';
         n.dispatchEvent(new Event('input', { bubbles: true }));
-        return window.__game.getState().audio.played.filter((x) => x === 'ui').length >= want;
+        return window.__game.getState().audio.played.filter((x) => x === 'uiStep').length >= want;
       }, { want: afterBurst + 1 }, { timeout: 2000 });
       const elapsed = await t.page.evaluate((start) => performance.now() - start, t0);
       s = await t.state();
