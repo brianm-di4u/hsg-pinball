@@ -1,0 +1,151 @@
+// Pipeline wave 6, batch W6-B03 (W6-A, discovery): W6-S2-03 every Scrapbook fact is shown in play and an undiscovered one says where.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { compileTable } from '../src/js/sim/table.js';
+import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
+import { api, createGame, newGame, tick, mystery, MODES } from '../src/js/sim/rules.js';
+import { autoPlunge } from '../src/js/sim/physics.js';
+import { FACTS, FACT_WHERE } from '../src/js/sim/facts.js';
+import { reachable } from '../tools/lib/fact-reach.mjs';
+
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const T = compileTable(spec);
+const fresh = (seed = 1) => { const G = createGame(T, { seed }); newGame(G, { seed }); G.cues.length = 0; return G; };
+const run = (G, secs) => { for (let i = 0; i < Math.round(secs * 120); i++) tick(G); };
+const launched = (G) => { autoPlunge(G.w, 0.9); run(G, 3); G.ball.saveUntil = G.t + 600; G.cues.length = 0; return G; };
+const hit = (G, name, type = 'hit') => { G.w.events.push({ t: type, sw: T.sw[name], speed: 1000, dir: 1, ball: G.w.balls[0].id, x: 242 }); tick(G); };
+const subs = (G, title) => G.cues.filter((c) => c.k === 'dmd' && c.text === title).map((c) => c.sub);
+const KEY = new Map(Object.entries(FACTS).map(([k, f]) => [f.text, k]));
+const NEW18 = ['hottest', 'age', 'springs', 'flow', 'reserved', 'older', 'park', 'baden', 'spa', 'valley', 'rowCount', 'landmark', 'fordyceCost', 'vapors', 'raid', 'vapors1959', 'madden', 'casinos'];
+const shot = async (t, name) => {
+  await t.waitForAnimations();
+  const d = path.resolve(GAME, 'screenshots', 'w6-b03', t.viewport);
+  fs.mkdirSync(d, { recursive: true });
+  await t.page.screenshot({ path: path.join(d, name + '.png') });
+};
+
+export const tests = [
+  // ---------------------------------------------------------------------------------------------- W6-S2-03
+  {
+    name: 'W6-S2-03 check-facts: every one of the 51 facts has a fact() site in rules.js and a Scrapbook hint, and the check fails when a cue that shows facts is taken out',
+    node: true,
+    async run(t) {
+      t.equal(Object.keys(FACTS).length, 51, 'the Scrapbook still counts 51 facts (CD-WF6-16)');
+      const src = fs.readFileSync(path.join(GAME, 'src', 'js', 'sim', 'rules.js'), 'utf8');
+      const reach = reachable(src);
+      t.equal(Object.keys(FACTS).filter((k) => !reach.has(k)), [], 'every key is reached from rules.js');
+      t.equal(Object.keys(FACTS).filter((k) => !FACT_WHERE[k]), [], 'every key has a place hint');
+      let ok = true, out = '';
+      try { out = execFileSync(process.execPath, [path.join(GAME, 'tools', 'check-facts.mjs')], { encoding: 'utf8' }); } catch (e) { ok = false; out = e.stdout; }
+      t.expect(ok, 'check-facts passes: ' + out.trim());
+      // the guard can fail: without the heat-step line, or the Mystery's, those facts are unreachable again
+      const noHeat = src.replace(/^.*factTurn\(G, HEAT_FACTS.*$/m, '');
+      t.equal(['hottest', 'age', 'springs', 'flow'].filter((k) => reachable(noHeat).has(k)), [], 'without the heat step the four spring facts are reported');
+      const noTown = src.replace(/^.*factTurn\(G, TOWN_FACTS.*$/m, '');
+      t.equal(['reserved', 'older', 'park', 'baden', 'spa', 'valley'].filter((k) => reachable(noTown).has(k)), [], 'without the Mystery line the six town facts are reported');
+      t.expect(!reachable(src.replace(/fact\('raid'\)/, "fact('nothing')")).has('raid'), 'and without the Raid line, the raid fact');
+    },
+  },
+  {
+    name: 'W6-S2-03 in play the 18 facts that were never shown now are: the springs heating into the 130s, a finished Row, a mode starting at The Vapors, the Raid hurry-up and the Mystery reels; every other line is as before',
+    node: true,
+    async run(t) {
+      const seen = new Set();
+      const note = (G) => { for (const c of G.cues) if (c.k === 'dmd') for (const s of [c.text, c.sub]) if (KEY.has(s)) seen.add(KEY.get(s)); G.cues.length = 0; };
+      for (let seed = 1; seed <= 8; seed++) {
+        // the springs: a bumper that takes them from 128 to 131 says a spring fact; the other steps still give the temperature
+        const H = launched(fresh(seed));
+        H.f.springTemp = 128; hit(H, 'bumper1', 'bumper');
+        const heat = H.cues.filter((c) => c.k === 'dmd');
+        t.equal(heat.map((c) => [c.text, c.ms, c.prio]), [['SPRINGS AT 131°F', 1600, 1]], `seed ${seed}: the 130s step names the heat and holds for a read`);
+        t.expect(['hottest', 'age', 'springs', 'flow'].includes(KEY.get(heat[0].sub)), `seed ${seed}: with a spring fact: ${heat[0].sub}`);
+        note(H);
+        H.f.springTemp = 118; hit(H, 'bumper2', 'bumper');
+        t.equal(H.cues.filter((c) => c.k === 'dmd').map((c) => [c.text, c.sub]), [['SPRING NO. 46', '121°F']], `seed ${seed}: the 120s step is as before`);
+        H.cues.length = 0;
+        // the Row: the eighth house, then the Row's own line once the award has been read
+        const R = launched(fresh(seed));
+        R.f.row = [1, 1, 1, 1, 1, 1, 1, 0];
+        hit(R, 'bh' + BATHHOUSES[7], 'hit');
+        t.equal(subs(R, 'BATHHOUSE ROW COMPLETE'), ['GRAND SOAK AT THE VAPORS'], `seed ${seed}: the award line is unchanged`);
+        t.equal(subs(R, 'BATHHOUSE ROW'), [], 'the fact waits');
+        note(R); run(R, 2.7);
+        const row = R.cues.filter((c) => c.k === 'dmd' && c.text === 'BATHHOUSE ROW');
+        t.expect(row.length === 1 && ['rowCount', 'landmark', 'fordyceCost'].includes(KEY.get(row[0].sub)), `seed ${seed}: the Row fact follows: ${JSON.stringify(row.map((c) => c.sub))}`);
+        note(R);
+        // a mode at The Vapors (the Raid has its clubs line instead), and the Raid hurry-up
+        for (let i = 0; i < MODES.length; i++) {
+          const M = launched(fresh(seed));
+          api.startMode(M, i); run(M, 3.4);
+          const v = subs(M, 'THE VAPORS');
+          if (MODES[i].id === 'raid') t.equal(v, [], `seed ${seed}: the Raid keeps THE CLUBS`);
+          else t.expect(v.length === 1 && ['vapors', 'vapors1959', 'madden', 'casinos'].includes(KEY.get(v[0])), `seed ${seed} ${MODES[i].id}: a Vapors fact after the start: ${v}`);
+          note(M);
+        }
+        const D = launched(fresh(seed));
+        api.startMode(D, MODES.findIndex((m) => m.id === 'raid')); run(D, 2.4);
+        D.mode.lit = [0]; D.mode.progress = D.mode.need - 1; D.cues.length = 0;
+        hit(D, 'bh' + BATHHOUSES[0], 'hit');
+        t.equal(subs(D, 'HURRY UP'), ['SHOOT THE VAPORS'], `seed ${seed}: the hurry-up line is unchanged`);
+        run(D, 2);
+        t.equal(subs(D, 'THE RAID'), [FACTS.raid.text], `seed ${seed}: then the raid itself`);
+        note(D);
+        // the Mystery: the reels pick a town fact, shown once the award has been read
+        for (const id of ['pts10', 'pts25', 'bonusx']) {
+          const Y = launched(fresh(seed * 7 + id.length));
+          mystery(Y, id);
+          t.equal(subs(Y, 'HOT SPRINGS'), [], 'the town fact waits for the award');
+          note(Y); run(Y, 1.9);
+          const y = subs(Y, 'HOT SPRINGS');
+          t.expect(y.length === 1 && ['reserved', 'older', 'park', 'baden', 'spa', 'valley'].includes(KEY.get(y[0])), `a town fact after the Mystery: ${y}`);
+          note(Y);
+        }
+      }
+      t.equal(NEW18.filter((k) => !seen.has(k)), [], 'across eight seeds every one of the 18 is shown in play: ' + [...seen].filter((k) => NEW18.includes(k)).length + ' of 18');
+      // a drain takes the waiting line with it: nothing of the ball is left waiting
+      const W = launched(fresh(3));
+      W.f.row = [1, 1, 1, 1, 1, 1, 1, 0]; hit(W, 'bh' + BATHHOUSES[7], 'hit');
+      W.ball.saveUntil = 0; for (const b of W.w.balls) Object.assign(b, { x: 242, y: 30, px: 242, py: 30, vx: 0, vy: -900, held: null });
+      for (let i = 0; i < 240 && W.scene === 'game'; i++) tick(W);
+      t.equal([W.scene, W.timers.filter((q) => !q.bonus).length], ['bonus', 0], 'a drain before the Row line drops it');
+    },
+  },
+  {
+    name: 'W6-S2-03 a ranked game records a fact from the new cues in the Scrapbook, and an undiscovered row says where it is found',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.page.evaluate(() => localStorage.clear());
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.game('setState', { ball: { saveUntil: 1e9 } });
+      await t.game('act', 'award', 'pts10');
+      await t.game('step', 240);
+      const prog = await t.game('progress');
+      const town = ['reserved', 'older', 'park', 'baden', 'spa', 'valley'].filter((k) => prog.stats.facts.includes(k));
+      t.equal(town.length, 1, 'the Mystery records one town fact: ' + JSON.stringify(prog.stats.facts));
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.page.click('#b-records');
+      await t.waitFrames(2);
+      if (t.viewport === 'mobile') { await t.page.click('#rt-c'); await t.waitFrames(2); }
+      const rows = await t.page.evaluate(() => [...document.querySelectorAll('#r-scrapbook li')].map((li) => ({ got: li.classList.contains('got'), text: li.textContent.trim() })));
+      t.equal(rows.length, 51, 'all 51 rows');
+      const keys = Object.keys(FACTS);
+      const k = keys.indexOf(town[0]);
+      t.expect(rows[k].got && rows[k].text === FACTS[town[0]].text, 'the found fact is shown in its place: ' + JSON.stringify(rows[k]));
+      const todo = rows.map((r, i) => [r, keys[i]]).filter(([r]) => !r.got);
+      t.equal(todo.filter(([r, key]) => r.text !== `Fact #${keys.indexOf(key) + 1} · not yet discovered · found ${FACT_WHERE[key]}`).map(([r]) => r.text), [], 'every undiscovered row says where it is found');
+      t.expect(todo.some(([r]) => /found on Central Avenue$/.test(r.text)), 'for example, on Central Avenue');
+      t.expect((await t.page.textContent('#rp-c')).includes(`Hot Springs Scrapbook (${prog.stats.facts.length} of 51)`), 'the count is what was found, of 51: ' + prog.stats.facts.length);
+      await t.page.locator('#r-scrapbook').scrollIntoViewIfNeeded();
+      await t.checkLayout();
+      await shot(t, 'w6-s2-03-scrapbook-hints');
+    },
+  },
+];

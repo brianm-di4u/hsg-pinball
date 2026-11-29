@@ -68,3 +68,23 @@ export const FACTS = {
 
 export const ATTRACT_FACTS = ['reserved', 'older', 'park', 'spa', 'valley', 'baden', 'temp', 'springs', 'rowCount', 'landmark', 'jug', 'tower', 'fifth', 'vapors', 'vapors1959', 'madden', 'casinos', 'leased'];
 export const fact = (k) => FACTS[k].text;
+// W6-S2-03: where play shows each fact (rules.js), for the Scrapbook's hint on one not yet found. tools/check-facts.mjs checks every key has one.
+const WHERE = {
+  'when the springs boil': ['temp', 'deep'],
+  'as the springs heat up': ['hottest', 'age', 'springs', 'flow'],
+  'on Bathhouse Row': ['bhSuperior', 'bhHale', 'bhMaurice', 'bhFordyce', 'bhQuapaw', 'bhOzark', 'bhBuckstaff', 'bhLamar'],
+  'by completing Bathhouse Row': ['rowCount', 'landmark', 'fordyceCost'],
+  'on Reserve Street': ['jug', 'leased'],
+  'by winning Bathhouse Soak': ['baths21'],
+  'on the Mountain Tower ramp': ['woolman', 'rix', 'tower'],
+  'on Central Avenue': ['valleySt', 'creek', 'greatSt', 'holiday', 'festival', 'scotch', 'fifth', 'oaklawn'],
+  'in Derby Day': ['derby1936'],
+  'when a mode starts at The Vapors': ['vapors', 'vapors1959', 'madden', 'casinos'],
+  'in the Raid': ['raid', 'ohio'],
+  'by winning the Raid': ['slots111', 'slots'],
+  'at the Arlington': ['arlington', 'three', 'capone'],
+  'by winning the Tub Race': ['tubs'],
+  'by winning Coaster Hill': ['coaster'],
+  'in a Mystery at The Vapors': ['reserved', 'older', 'park', 'baden', 'spa', 'valley'],
+};
+export const FACT_WHERE = Object.fromEntries(Object.entries(WHERE).flatMap(([w, keys]) => keys.map((k) => [k, w])));

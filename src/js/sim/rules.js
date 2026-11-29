@@ -153,6 +153,14 @@ function addEbLit(G) {
 }
 export const SPRINGS = ['DISPLAY SPRING', 'SPRING NO. 46', 'HOT WATER CASCADE'];
 const ARLINGTON_FACTS = ['three', 'arlington', 'capone'];   // W6-S2-04: sourced Arlington facts for unlit saucer check-in (CD-WF0-10)
+// W6-S2-03: every fact the Scrapbook counts is shown in play (CD-WF6-16; tools/check-facts.mjs checks each key has a fact() site here).
+// These cues take turns through their facts, starting each game at a place set by its seed, so a fact a cue reaches rarely in one game
+// still comes round over a player's games. No random number is drawn for it: the same seed is the same game.
+const HEAT_FACTS = ['hottest', 'age', 'springs', 'flow'];   // a bumper takes the springs into the 130s
+const ROW_FACTS = ['rowCount', 'landmark', 'fordyceCost'];   // after Bathhouse Row is completed
+const VAPORS_FACTS = ['vapors', 'vapors1959', 'madden', 'casinos'];   // a mode starts at The Vapors (the Raid names its clubs instead)
+const TOWN_FACTS = ['reserved', 'older', 'park', 'baden', 'spa', 'valley'];   // the Mystery reels pick one once they stop
+const factTurn = (G, keys, n) => fact(keys[((G.seedValue >>> 0) + n) % keys.length]);
 const SHOOTER = { x: 498.5, y: 104 };
 export const MAJOR = { rampMade: 'R', orbitTop: 'L', reserve: 'R', vapors: 'L', lock: 'C' };
 const MYSTERY = [
@@ -579,7 +587,8 @@ function bumper(G, i, e) {
   score(G, (500 + 10 * f.springTemp) * boilMult(G));
   sound(G, 'bumper', 1); cue(G, { k: 'flash', name: 'bumper' + (i + 1) }); cue(G, { k: 'steam', i });
   if (!boiled && Math.floor(f.springTemp / 10) > Math.floor(prevTemp / 10) && f.springTemp < 143) {
-    dmd(G, SPRINGS[i], f.springTemp + '°F', 700, 0);
+    if (Math.floor(f.springTemp / 10) === 13) dmd(G, 'SPRINGS AT ' + f.springTemp + '°F', factTurn(G, HEAT_FACTS, f.boils), 1600, 1);   // W6-S2-03: one step a heat-up says what the water is
+    else dmd(G, SPRINGS[i], f.springTemp + '°F', 700, 0);
   }
 }
 
@@ -627,6 +636,8 @@ function bathhouse(G, i, e) {
         dmd(G, 'BATHHOUSE ROW COMPLETE', 'GRAND SOAK AT THE VAPORS', 2400, 3, 'row');
       }
       sound(G, 'complete'); show(G, 'row', 1600);
+      const rowFact = factTurn(G, ROW_FACTS, f.rowsDone - 1);   // W6-S2-03: once the award has been read, the Row itself
+      after(G, 2.6, () => { if (G.scene === 'game') dmd(G, 'BATHHOUSE ROW', rowFact, 1600, 1); });
     }
   } else { const v = score(G, 500 * boilMult(G)); if (!G.mode) dmd(G, name.toUpperCase(), fmt(v), 700, 0); }   // a house already lit: its name again, so the player knows which one it was
 }
@@ -836,6 +847,8 @@ export function mystery(G, forced) {
   }
   dmd(G, 'THE VAPORS', label, 1700, 2, { kind: 'reels', reels });
   sound(G, 'reels');
+  const townFact = factTurn(G, TOWN_FACTS, reels.reduce((a, r) => a * REEL.length + REEL.indexOf(r), 0));   // W6-S2-03: the reels that stopped pick a town fact
+  after(G, 1.8, () => { if (G.scene === 'game') dmd(G, 'HOT SPRINGS', townFact, 1600, 1); });
   // each award has its own short payoff once the reels have stopped
   after(G, 1.15, () => {
     const pay = { pts10: ['payPts', 0], pts25: ['payPts', 1], lock: ['lit', 0], heat: ['payHeat'], tower: ['towerUp'], save: ['saveOn'], bonusx: ['multUp', G.player.bonusX - 1], eb: ['lit', 1] }[m.id];
@@ -907,6 +920,7 @@ function startMode(G, forceIdx) {
   const back = f.held && f.held.i === i ? takeHeld(G, m) : f.modeCarry[i] > 0 ? takeCarry(G, m) : null;   // W1-S2-06 held drain / W1-S4-07 lost-mode carryover
   f.nextMode = (i + 1) % 6;
   if (M.id === 'raid') after(G, 3.2, () => { if (G.mode && G.mode.id === 'raid' && G.mode.phase === 1) dmd(G, 'THE CLUBS', fact('ohio'), 1500, 1); });   // S4-05
+  else after(G, 3.2, () => { if (G.mode && G.mode.i === i && G.mode.paused == null) dmd(G, 'THE VAPORS', factTurn(G, VAPORS_FACTS, i), 1500, 1); });   // W6-S2-03: the club the modes start in
   dmd(G, M.name, back || modeCue(M, m.need), 2200, 3, { kind: 'mode', id: M.id }); sound(G, 'modeStart'); show(G, 'mode', 1800);
   cue(G, { k: 'mode', id: M.id, on: true });
 }
@@ -1013,6 +1027,7 @@ function modeEvent(G, kind, arg) {
         m.phase = 2; m.data.value = worth(G, 200000); m.data.nextTick = G.t + 1.5;
         m.end = Math.max(m.end, G.t + RAID_HURRY_SECS);   // W1-P-N03: a third target made late still leaves time to reach the Vapors
         dmd(G, 'HURRY UP', 'SHOOT THE VAPORS', 1600, 3); sound(G, 'hurry');
+        after(G, 1.8, () => { if (G.mode && G.mode.id === 'raid' && G.mode.phase === 2) dmd(G, 'THE RAID', fact('raid'), 1500, 1); });   // W6-S2-03
       }
     } else if (m.phase === 2 && kind === 'lock') {
       const v = score(G, modeWorth(G, 25000, true)); boilSustain(G, rx); modeHit(G, m.need);

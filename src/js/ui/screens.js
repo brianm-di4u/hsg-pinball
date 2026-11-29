@@ -2,7 +2,7 @@
 // touch and gamepad reachable: every control is a real button; focus moves into each dialog.
 import { MODES, LADDER, COMBO_MAX, EB_CAP } from '../sim/rules.js';
 import { BATHHOUSES } from '../sim/table-spa-city.js';
-import { FACTS } from '../sim/facts.js';
+import { FACTS, FACT_WHERE } from '../sim/facts.js';
 import { GOALS, RANKS, MODE_NAMES, shiftDay } from '../progress.js';
 import { GOAL_LINE } from './coach.js';
 import { KEYS, REBIND, ACTION_NAME, keyList, keyName, keyOwner, customKeys } from './input.js';
@@ -690,7 +690,7 @@ export function createScreens(root, app) {
             <div class="rp rp-c" id="rp-c"${portrait ? ' role="tabpanel" aria-labelledby="rt-c"' : ''}>
             <h3>Hot Springs Scrapbook (${nFacts} of ${factKeys.length})</h3>
             <p class="small">Sourced town facts spotted on the display during ranked games.</p>
-            <ul class="scrapbook" id="r-scrapbook">${factKeys.map((k, i) => seenFacts.has(k) ? `<li class="got">${ico('pipOn')}<b>${esc(FACTS[k].text)}</b></li>` : `<li class="todo">${ico('pip')}Fact #${i + 1} · not yet discovered</li>`).join('')}</ul>
+            <ul class="scrapbook" id="r-scrapbook">${factKeys.map((k, i) => seenFacts.has(k) ? `<li class="got">${ico('pipOn')}<b>${esc(FACTS[k].text)}</b></li>` : `<li class="todo">${ico('pip')}Fact #${i + 1} · not yet discovered · <span class="where">found ${esc(FACT_WHERE[k] || 'in play')}</span></li>`).join('')}</ul>
             </div>
           </div>
         </div>
