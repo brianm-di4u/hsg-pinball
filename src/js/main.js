@@ -1448,6 +1448,7 @@ window.__game = {
   chargeRender(seconds, wantWav) { return chargeRender(seconds, wantWav); },
   rimLevel(name) { return view && view.rimLevel ? view.rimLevel(name) : null; },   // tests: how bright the white rim of a lamp is drawn (3D view)
   rimInfo() { return view && view.rimInfo ? view.rimInfo() : null; },
+  rowPadInfo() { return view && view.rowPadInfo ? view.rowPadInfo() : null; },   // tests: the wanted Row houses' rest pads and gold under-rings (W6-S4-01)
   drawnFlippers(alpha) { return interpolated(alpha).flippers.map((f) => f.angle); },   // tests: the angles the picture would draw at this fraction of a tick
   isIdle() { return !loading && (!view || !view.busy || !view.busy()); },
   step(n = 1) { for (let i = 0; i < n; i++) { capturePrev(); if (bot) bot(); tick(G); routeCues(); } mixState(); render(1); return G.w.tick; },

@@ -1,11 +1,11 @@
 // 2D canvas renderer: the fallback when WebGL is missing or too slow (tier '2d'), and the `?debug=physics` overlay.
 // Draws the same sim and lamp states as the 3D view, top-down.
 import { K, BALL_R } from '../sim/physics.js';
-import { chaseStates, chasePath, thermal, springHeat } from '../sim/lamps.js';
+import { chaseStates, chasePath, thermal, springHeat, rowWanted } from '../sim/lamps.js';
 import { allLabels, labelScale } from '../sim/labels.js';
 import { shape, paintLabels, paintSpringPath } from './playfield.js';
 import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt } from './hardware.js';
-import { CX, VAP } from '../sim/table-spa-city.js';
+import { CX, VAP, BATHHOUSES } from '../sim/table-spa-city.js';
 
 export { shape };
 
@@ -82,6 +82,12 @@ export function shakeOffset2D(fx, t, reduced = false) {
 
 // W3-S1-05: a ball's rim glow on the flat table, as bright on every ball (view3d HIGHLIGHT.rim)
 export const RIM_2D = 0.55;
+// W6-S4-01: behind each Row house a mode or Grand Soak wants (lamps.js rowWanted), and only then, a steady dark rest pad and a thin warm-gold
+// under-ring, so a wanted house stands apart from the houses it does not want at every phase of its blink (Tier 2, a secondary state; CD-WF2-07).
+// The pad is view3d.js MODE_ART.rest's recipe (the cabinet's near-black `dark` at `alpha` in the middle, 0.7 of that at 0.55 of the way out,
+// nothing at the edge), `pad` insert sizes out along the insert and across it; the ring lies `ring` mm (inner, outer) outside the insert's edge.
+// The 3D table (view3d.js) and this flat one draw the same. The painted Row band is not touched (CD-WF6-13).
+export const ROW_PAD = { dark: '#08060e', alpha: 0.6, pad: [1.7, 1.2], ring: [1.0, 2.2], gold: '#e3b558', ringOpacity: 0.92, lit: [0.65, 0.35] };   // lit: the flat table's opacity of a wanted insert, lit[0] + lit[1] x its level
 const RIM_LIT = 0.55;   // S2-10: a lamp at this brightness or more counts as lit for the white rim
 // W2-S1-05: lower-field darkening under Ball highlight (matching view3d HIGHLIGHT.floorDark / floorTo)
 export const FLOOR_DARK = 0.40;
@@ -164,6 +170,9 @@ export function createView2D(canvas, T, lamps) {
   // painted once into a canvas at the current size, with the 3D table's night grade, and that canvas is what each frame draws.
   let paint = null, paintImg = null, paintFor = '';
   const labelList = allLabels(lamps);
+  const rowLamp = BATHHOUSES.map((h) => lamps.find((l) => l.name === 'bh' + h));   // W6-S4-01: the Row's inserts, in Row order
+  const padRgba = (a) => { const c = [1, 3, 5].map((i) => parseInt(ROW_PAD.dark.slice(i, i + 2), 16)); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
+  let padsDrawn = [];
   let labels = null, labelsFor = '', floorGrad = null;
   if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
     document.fonts.ready.then(() => { labelsFor = ''; }, () => {});   // W5-S2-02: once Rokkitt is in, the lettering is painted again (into the same canvas, ensureLabels)
@@ -338,6 +347,8 @@ export function createView2D(canvas, T, lamps) {
     highlightInfo() { return { ...lastHl }; },
     vfxInfo() { return { ...lastVfx }; },
     /** For tests (W3-S1-03): the landmarks' marks drawn in the last frame, and each one's footprint's box [x0, y0, x1, y1] (table mm). */
+    /** W6-S4-01: the Row houses (indices into BATHHOUSES) whose rest pad and gold under-ring the last frame drew. */
+    rowPadInfo() { return { drawn: [...padsDrawn], visible: padsDrawn.length > 0, pad: ROW_PAD.pad, ring: ROW_PAD.ring, gold: ROW_PAD.gold }; },
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
     resetVisual() { lastVfx = emptyVfx(); trails2d.clear(); spin2d.angle = spin2d.vel = 0; plungerPrevPull = 0; plungerCancelFrom = 0; plungerCancelAt = -10; lastPlungerVis = 0; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
@@ -385,11 +396,28 @@ export function createView2D(canvas, T, lamps) {
         ctx.fillRect(ox, oy + (T.height - T.height * FLOOR_TO) * s, T.width * s, T.height * FLOOR_TO * s);
         ctx.restore();
       }
+      // W6-S4-01: the wanted Row houses' rest pads and gold under-rings (ROW_PAD), under their inserts
+      padsDrawn = rowWanted(G);
+      for (const i of padsDrawn) {
+        const l = rowLamp[i], r = l.size, hw = r * 0.45, [i0, i1] = ROW_PAD.ring, [pa, pc] = ROW_PAD.pad;
+        ctx.save(); ctx.translate(X(l.x), Y(l.y)); ctx.rotate(-l.angle);
+        ctx.save(); ctx.scale(pa, pc);
+        const d = ctx.createRadialGradient(0, 0, 0, 0, 0, r * s);
+        d.addColorStop(0, padRgba(ROW_PAD.alpha)); d.addColorStop(0.55, padRgba(ROW_PAD.alpha * 0.7)); d.addColorStop(1, padRgba(0));
+        ctx.fillStyle = d; ctx.beginPath(); ctx.arc(0, 0, r * s, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+        ctx.globalAlpha = ROW_PAD.ringOpacity; ctx.strokeStyle = ROW_PAD.gold; ctx.lineWidth = (i1 - i0) * s;
+        const m = (i0 + i1) / 2; ctx.strokeRect((-r - m) * s, (-hw - m) * s, 2 * (r + m) * s, 2 * (hw + m) * s);
+        ctx.restore();
+      }
       // lamps
+      const wantedRow = new Set(padsDrawn.map((i) => rowLamp[i].name));
       for (const l of lamps) {
         const v = lampOn[l.name] || 0;
         ctx.save(); ctx.translate(X(l.x), Y(l.y)); ctx.rotate(-l.angle);
-        ctx.globalAlpha = 0.25 + 0.75 * v;
+        // W6-S4-01: a wanted Row house is lit plastic over its dark pad: at the bottom of its blink it is still 0.84 opaque (it was 0.66 at 0.55, and the pad
+        // under it showed through), so it stays 3:1 over every house not wanted at every phase, as in 3D
+        ctx.globalAlpha = wantedRow.has(l.name) ? ROW_PAD.lit[0] + ROW_PAD.lit[1] * v : 0.25 + 0.75 * v;
         ctx.fillStyle = v > 0.05 ? l.color : '#3a3442';
         if (v > 0.5) { ctx.shadowColor = l.color; ctx.shadowBlur = 10 * s; }
         shape(ctx, l.shape, l.size * s);

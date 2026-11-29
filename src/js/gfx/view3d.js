@@ -5,12 +5,12 @@
 import { K, BALL_R, LAYER } from '../sim/physics.js';
 import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE, DISPLAY_FONT, SANS_FONT } from './playfield.js';
 import { allLabels, labelScale } from '../sim/labels.js';
-import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM } from '../sim/lamps.js';
+import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM, rowWanted } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
-import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull } from './view2d.js';
+import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull, ROW_PAD } from './view2d.js';
 
 export const SPARK_MAX = 48;   // W4-S3-02: pooled single-draw-call burst spark cap (zero per-frame allocations, off under reduced motion)
 
@@ -1184,6 +1184,33 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     mesh.renderOrder = L.renderOrder; mesh.frustumCulled = false; mesh.visible = false; scene.add(mesh); rimMeshes.push(mesh);
   }
   const rimMeshDirty = new Uint8Array(rimMeshes.length);
+  // W6-S4-01: the wanted Row houses' rest pads and gold under-rings (ROW_PAD), one instanced mesh each, hidden while no house is wanted
+  const rowLamps = BATHHOUSES.map((h) => lamps.find((l) => l.name === 'bh' + h));
+  const rowPad = (() => {
+    // the pad is a disc of vertex colours, not a texture (CD-WF3-03 keeps the 64 px canvases to the soft disc and the flasher's glow): the rest's
+    // near-black, its alpha (MODE_ART.rest[0]) at the middle, 0.7 of it at 0.55 of the radius and none at the edge, as MODE_ART.rest's gradient stops are
+    const a = ROW_PAD.alpha, N = 32, pos = [0, 0, 0], col = [], idx = [], dark = new THREE.Color(ROW_PAD.dark);
+    col.push(dark.r, dark.g, dark.b, a);
+    for (const [rad, al] of [[0.5 * 0.55, a * 0.7], [0.5, 0]]) for (let i = 0; i < N; i++) { const q = (i / N) * Math.PI * 2; pos.push(Math.cos(q) * rad, 0, Math.sin(q) * rad); col.push(dark.r, dark.g, dark.b, al); }
+    for (let i = 0; i < N; i++) { const j = (i + 1) % N; idx.push(0, 1 + j, 1 + i, 1 + i, 1 + j, 1 + N + i, 1 + j, 1 + N + j, 1 + N + i); }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3)); geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 4)); geo.setIndex(idx);
+    const pads = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: '#ffffff', vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }), rowLamps.length);
+    const r = rowLamps[0].size, hw = r * 0.45, [i0, i1] = ROW_PAD.ring;   // the Row's inserts are one size (lamps.js), a rect 2r by 0.9r
+    const box = (a, b) => { const q = new THREE.Shape(); q.moveTo(-a, -b); q.lineTo(a, -b); q.lineTo(a, b); q.lineTo(-a, b); q.closePath(); return q; };
+    const band = box(r + i1, hw + i1); band.holes.push(new THREE.Path(box(r + i0, hw + i0).getPoints()));
+    const rg = new THREE.ShapeGeometry(band); rg.rotateX(-Math.PI / 2);
+    const rings = new THREE.InstancedMesh(rg, new THREE.MeshBasicMaterial({ color: ROW_PAD.gold, transparent: true, opacity: ROW_PAD.ringOpacity, depthWrite: false, toneMapped: false }), rowLamps.length);
+    const padAt = [], ringAt = [];
+    rowLamps.forEach((l, k) => {
+      tmpQ.setFromEuler(tmpE.set(0, l.angle, 0));
+      padAt[k] = new THREE.Matrix4().compose(P(l.x, l.y, 0.28), tmpQ, tmpS.set(2 * l.size * ROW_PAD.pad[0], 1, 2 * l.size * ROW_PAD.pad[1]));
+      ringAt[k] = new THREE.Matrix4().compose(P(l.x, l.y, 0.32), tmpQ, tmpS.set(1, 1, 1));
+      pads.setMatrixAt(k, ZERO_M); rings.setMatrixAt(k, ZERO_M);
+    });
+    pads.renderOrder = 0.6; rings.renderOrder = 0.8; pads.frustumCulled = rings.frustumCulled = false; pads.visible = rings.visible = false;
+    scene.add(pads); scene.add(rings);
+    return { pads, rings, padAt, ringAt, mask: 0 };
+  })();
   // the lake: a tiling pattern of soft streaks of light (whole numbers of waves, so it tiles) scrolled over the pool under a soft oval mask
   const ripple = [];
   {
@@ -1764,6 +1791,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     /** 'full' (default framing) or a close view {x, y, z, dist, pitch, yaw} in table mm and radians (review captures, attract). */
     /** The rendered (uploaded) brightness of a lamp's insert, for tests. */
     rimLevel(name) { const i = lamps.findIndex((l) => l.name === name); if (i < 0) return null; const ri = rimInst[i], c = new THREE.Color(); ri.mesh.getColorAt(ri.k, c); return ri.mesh.visible ? Math.max(c.r, c.g, c.b) : 0; },
+    /** W6-S4-01: the Row houses whose rest pad and gold under-ring are drawn now (indices into BATHHOUSES), and whether those meshes show. */
+    rowPadInfo() { return { drawn: BATHHOUSES.map((_, i) => i).filter((i) => (rowPad.mask >> i) & 1), visible: rowPad.pads.visible && rowPad.rings.visible, pad: ROW_PAD.pad, ring: ROW_PAD.ring, gold: ROW_PAD.gold }; },
     rimInfo() { return { blending: rimMeshes[0] ? (rimMeshes[0].material.blending === THREE.NormalBlending ? 'normal' : 'additive') : null }; },
     lampLevel(name) { const i = lamps.findIndex((l) => l.name === name); if (i < 0) return null; const li = lampInst[i], c = new THREE.Color(); li.mesh.getColorAt(li.k, c); return li.mesh.instanceColor.version > 0 ? Math.max(c.r, c.g, c.b) : 0; },
     setCamera(m) {
@@ -1980,6 +2009,14 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         }
         for (let m = 0; m < rimMeshes.length; m++) if (rimMeshDirty[m]) { rimMeshes[m].instanceMatrix.needsUpdate = true; rimMeshes[m].instanceColor.needsUpdate = true; }
       }
+      // W6-S4-01: the wanted Row houses' pads and rings, uploaded only when the set changes
+      { let mask = 0; for (const i of rowWanted(G)) mask |= 1 << i;
+        if (mask !== rowPad.mask) {
+          rowPad.mask = mask;
+          for (let k = 0; k < rowLamps.length; k++) { const on = (mask >> k) & 1; rowPad.pads.setMatrixAt(k, on ? rowPad.padAt[k] : ZERO_M); rowPad.rings.setMatrixAt(k, on ? rowPad.ringAt[k] : ZERO_M); }
+          rowPad.pads.instanceMatrix.needsUpdate = rowPad.rings.instanceMatrix.needsUpdate = true;
+          rowPad.pads.visible = rowPad.rings.visible = mask !== 0;
+        } }
       const run = chaseStates(G, o.reduced);
       chase.visible = !!run;
       if (run) { run.forEach((v, i) => chase.setColorAt(i, tmpC.copy(chaseGold).multiplyScalar(1.3 * v))); chase.instanceColor.needsUpdate = true; }

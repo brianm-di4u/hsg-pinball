@@ -74,6 +74,23 @@ function swept(G, l) {
 }
 const offeringSkill = (G) => G.ball.inLane || G.ball.skillUntil > G.t;
 
+// W6-S4-01: a Row house a mode or Grand Soak wants (rowWanted) blinks between 1 and `lo` at the strobe ceiling (3 Hz, as every 'fast' lamp), never
+// down into the dark the houses it does not want sit in: it blinked 1 to 0.15, so in the trough a wanted 7 mm insert could not be told from an
+// unwanted one at 0 for half of every cycle. Under reduced motion it is steady at 1, and Bathhouse Soak's last-second warning holds it at `lo`
+// (it stepped back to CALM.next) instead of blinking. While a mode asks for houses, a house it does not want that the Row has already counted
+// steps back to CALM.done in both motions (it stayed at 1 in full motion, beside the wanted ones). The views draw a steady dark rest pad and a
+// warm-gold under-ring behind each wanted house while it is wanted (view3d.js / view2d.js ROW_PAD). The painted Row band is not touched (CD-WF6-13).
+export const ROW_WANT = { lo: 0.55 };
+/** The Row houses (indices into BATHHOUSES) a mode or Grand Soak asks for now: Soak's pair, the Raid's lit targets in Phase 1, and the houses a
+ * Grand Soak has not had yet. A paused mode asks for none. */
+export function rowWanted(G) {
+  const m = G.mode && G.mode.paused == null ? G.mode : null, mb = G.mb, out = [];
+  if (G.scene !== 'game') return out;
+  const modeWants = m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1));
+  for (let i = 0; i < BATHHOUSES.length; i++) if ((modeWants && m.lit.includes(i)) || (mb && mb.kind === 'soak' && !mb.hit[i])) out.push(i);
+  return out;
+}
+
 // The last houses of the Row (W2-S2-10): in open play, with no more than `houses` still to hit, their inserts breathe; until then an unhit one is dark (CD-WF2-07).
 export const ROW_HINT = { houses: 2, level: 0.12, hz: 1.2 };
 // A ramp that lights the lock sends a golden light from the tower's top lamp to the lock arrow (W2-S2-10): `dots` soft lights along the way,
@@ -146,13 +163,14 @@ function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
   for (let i = 0; i < 3; i++) set('lockLamp' + i, i < f.locks ? 1 : (i < f.locks + (f.locksLit ?? (f.lockLit ? 1 : 0))) ? (reduced ? CALM.next : slow) : 0);
   for (let i = 0; i < 3; i++) set('fifth' + i, f.ebLit ? fast : (f.fifth >= (i + 1) * 100 ? 1 : 0));
   // W1-S2-06: Bathhouse Soak's pair is steady while it stays and blinks for the last SOAK.warn seconds before it steps on (under reduced motion it steps back to CALM.next instead)
-  const soakWarn = m && m.id === 'soak' && G.t >= m.data.nextMove - SOAK.warn, soakLevel = soakWarn ? (reduced ? CALM.next : fast) : 1;
+  const want = steady || (Math.floor(t * 6) % 2) ? 1 : ROW_WANT.lo;   // W6-S4-01: a wanted house's blink, <= 3 Hz, never under ROW_WANT.lo
+  const soakWarn = m && m.id === 'soak' && G.t >= m.data.nextMove - SOAK.warn, soakLevel = soakWarn ? (reduced ? ROW_WANT.lo : want) : 1;
   const unhit = f.row.filter((v) => !v).length, hint = !m && !mb && unhit <= ROW_HINT.houses ? ROW_HINT.level * (reduced ? 1 : 0.5 + 0.5 * Math.sin(t * 2 * Math.PI * ROW_HINT.hz)) : 0;
   BATHHOUSES.forEach((b, i) => {
     let v = f.row[i] ? 1 : hint;
     const wanted = m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1)) && m.lit.includes(i);
-    if (m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1))) { if (wanted) v = m.id === 'soak' ? soakLevel : fast; else if (reduced && v) v = CALM.done; }
-    if (mb && mb.kind === 'soak') v = Math.max(mb.hit[i] ? 0.25 : fast, wanted ? fast : 0);   // W1-S2-02: a house the mode wants stays lit under Grand Soak
+    if (m && (m.id === 'soak' || (m.id === 'raid' && m.phase === 1))) { if (wanted) v = m.id === 'soak' ? soakLevel : want; else if (v) v = CALM.done; }   // W6-S4-01: a counted house steps back in both motions
+    if (mb && mb.kind === 'soak') v = Math.max(mb.hit[i] ? 0.25 : want, wanted ? want : 0);   // W1-S2-02: a house the mode wants stays lit under Grand Soak; W6-S4-01: Grand Soak's wanted houses blink 1 to ROW_WANT.lo
     if (mb && mb.kind === 'valley' && !mb.cooldown && !f.row[i]) v = Math.max(v, reduced ? CALM.next : slow);   // W1-S4-04: Bathhouse Row targets feed Valley & light Row Super Collect
     set('bh' + b, v);
   });

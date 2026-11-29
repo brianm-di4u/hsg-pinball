@@ -8,7 +8,7 @@ import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, MODES, modeLeft, RAID_HURRY_SECS, SOAK, DERBY, nextModeIndex, heldFrom, ROUND, DIFFICULTY } from '../src/js/sim/rules.js';
 import { createWorld, addBall, step as simStep } from '../src/js/sim/physics.js';
 import { simulate, TARGETS, trackedLine } from '../tools/balance.mjs';
-import { buildLamps, lampStates, CALM } from '../src/js/sim/lamps.js';
+import { buildLamps, lampStates, CALM, ROW_WANT } from '../src/js/sim/lamps.js';
 
 const T = compileTable(spec);
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -132,8 +132,10 @@ export const tests = [
       t.equal(lit.map((n) => [peak(G, n), least(G, n)]), [[1, 1], [1, 1]], 'steady at full while it stays');
       run(G, SOAK.dwell - SOAK.warn - 0.2 + 0.2); G.lampShow = null;   // into the last second
       t.expect(G.t >= G.mode.data.nextMove - SOAK.warn && G.mode.lit.map((i) => 'bh' + BATHHOUSES[i]).join() === lit.join(), 'the same pair, in its last second');
-      t.expect(lit.every((n) => peak(G, n) === 1 && least(G, n) < 0.5), 'blinks: ' + lit.map((n) => least(G, n)).join());
-      t.equal(lit.map((n) => [peak(G, n, true), least(G, n, true)]), [[CALM.next, CALM.next], [CALM.next, CALM.next]], 'reduced motion: steady, a step down');
+      // W6-S4-01 (W6-B04): a wanted Row house blinks 1 to ROW_WANT.lo (0.55), never into the dark (it blinked 1 to 0.15, asserted here as under 0.5),
+      // and under reduced motion holds at ROW_WANT.lo (it stepped down to CALM.next, 0.5); the blink and the step down are kept, at the new trough
+      t.expect(lit.every((n) => peak(G, n) === 1 && least(G, n) === ROW_WANT.lo), 'blinks 1 to ' + ROW_WANT.lo + ': ' + lit.map((n) => least(G, n)).join());
+      t.equal(lit.map((n) => [peak(G, n, true), least(G, n, true)]), [[ROW_WANT.lo, ROW_WANT.lo], [ROW_WANT.lo, ROW_WANT.lo]], 'reduced motion: steady, a step down to ' + ROW_WANT.lo);
     },
   },
   {
