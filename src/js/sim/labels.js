@@ -69,7 +69,7 @@ export function allLabels(lamps) {
 // Arlington, its lock) and inside `edge`, so Reserve Street, above `at.R`, stays clear too. A bank's live tags run in Row order across its side,
 // centred on the bank where they fit, in as many rows as they need, each further row one tag further from the bank. `pad`: the plaque's room each
 // side of the name, in type sizes. `at`, `clear`, `edge` and `lift` are NAME_FLASH's (a test holds them equal).
-export const NAME_TAG = { px: 10, pad: 0.2, at: { L: 735, R: 600 }, clear: 50, edge: [14, 472], lift: 30, gap: 2 };
+export const NAME_TAG = { px: 10, pad: 0.2, at: { L: 735, R: 600 }, clear: 50, edge: [14, 472], lift: 30, gap: 4 };
 /** Where the live houses' tags stand, for the houses set in `mask` (bit i: BATHHOUSES[i]); `size(i, y)` is a tag's [width, height] in table mm
  * on its row at table y. Returns [{ i, x, y, w, h }] (centres, table mm), in Row order. */
 export function nameTagLayout(mask, size) {
