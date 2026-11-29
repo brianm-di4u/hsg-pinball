@@ -44,7 +44,8 @@ function rideCeremony(R, t, secs) {
   const last = R.lastAt < t ? R.lastAt : R.prevAt, sounding = last > t - CONTACT_TAIL;   // a contact struck before this instant may still be sounding
   if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(t); else g.cancelScheduledValues(t);
   let t1 = t;
-  if (v0 > low && sounding) { g.setValueAtTime(v0, t); t1 = t + RIDE_ATTACK; g.linearRampToValueAtTime(low, t1); }
+  // a sounding contact is ramped to the new level, down or up (up: the Valley ended during a release, so RIDE sits above where it has got to)
+  if (v0 !== low && sounding) { g.setValueAtTime(v0, t); t1 = t + RIDE_ATTACK; g.linearRampToValueAtTime(low, t1); }
   else g.setValueAtTime(low, t);   // nothing sounds through the ride yet (or it is already this low): set at the instant itself
   g.setValueAtTime(low, u); g.linearRampToValueAtTime(1, u + RIDE_RELEASE);
   R.seg = { t0: t, v0, t1, low, u, t2: u + RIDE_RELEASE };

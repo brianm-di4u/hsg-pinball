@@ -238,6 +238,11 @@ export const tests = [
       // the Valley: the contacts sit RIDE lower, eased in and out as the scene changes; under a ceremony RIDE x RIDE more
       const v = await R([['@valley', 0.2], ['bumper', 0.6], ['jackpot', 0.8], ['@open', 2.4]], { seconds: 3, windows: [[0, 3]] });
       t.expect(near(v.ms[100], 1) && near(v.ms[600], RIDE) && near(v.ms[900], RIDE * RIDE * RIDE) && near(v.ms[2900], 1, 0.01) && v.steps[0] < 0.004, `Valley: ${v.ms[100]} -> ${v.ms[600]} -> ${v.ms[900]} -> ${v.ms[2900]}, largest jump ${v.steps[0]}`);
+      // C1 (verifier 1b, wave 5): a Valley ride letting go, the Valley ends during the release, then a ceremony lands with a contact sounding; the
+      // new level (RIDE, above where the release has got to) is ramped up to, not stepped (25913dc stepped 0.423 -> 0.571 in one sample)
+      const c1 = await R([['@valley', 0.1], ['bumper', 0.3], ['jackpot', 0.4], ['@open', 1.26], ['bumper', 1.27], ['jackpot', 1.3]], { seconds: 2.5, windows: [[1.25, 1.35], [0, 2.5]] });
+      t.log(`C1: largest jump ${c1.steps[0]} at the jackpot, ${c1.steps[1]} anywhere; level ${c1.ms[1299]} -> ${c1.ms[1305]} -> ${c1.ms[1320]}`);
+      t.expect(c1.steps[0] < 0.002 && c1.steps[1] < 0.002,`the Valley ended in a release, then a jackpot over a sounding bumper: no sample jump over 0.002 (${c1.steps[0]} at the jackpot, ${c1.steps[1]} anywhere): ${c1.ms[1299]} -> ${c1.ms[1305]} -> ${c1.ms[1320]}`);
     },
   },
 ];
