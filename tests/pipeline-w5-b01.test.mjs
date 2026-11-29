@@ -5,14 +5,14 @@ import fs from 'node:fs';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, MODES } from '../src/js/sim/rules.js';
-import { SHOT_SOUND, GATES, TARGETS, OWNER_TRACKED, verdict, ownerTracked, runGates, emptyTally, gameTally, tallyCue } from '../tools/balance.mjs';
+import { SHOT_SOUND, GATES, TARGETS, OWNER_TRACKED, WINDOW_FLOORS, HOUSE_FLOOR, verdict, windowVerdict, ownerTracked, failing, trackedLine, runGates, emptyTally, gameTally, tallyCue } from '../tools/balance.mjs';
 
 const T = compileTable(spec);
 const pkg = () => JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 // a run's numbers that meet every target, for the verdict to be judged against one number at a time
 const passing = () => ({ rotate: true, ballAvg: 60, sideShare: 0.2, reachShare: Object.fromEntries([...MODES.map((m) => m.id), 'arlington'].map((k) => [k, 0.5])),
   modes: Object.fromEntries(MODES.map((m) => [m.id, 10])), ends: Object.fromEntries(MODES.map((m) => [m.id, { ends: 10, wins: 5 }])), winShare: Object.fromEntries(MODES.map((m) => [m.id, 0.5])),
-  boilsPerGame: 1, soaks: 10, soakSupers: 5, superShare: 0.5, valleyShare: 0.5 });
+  boilsPerGame: 1, soaks: 10, soakSupers: 5, superShare: 0.5, valleyShare: 0.5, aim: { 'reserve/cradle': { made: 5, tried: 10 }, 'reserve/cradle+fast': { made: 5, tried: 10 } } });
 
 // a seeded game in play with its one ball held still mid-table, so nothing drains while a shot's switch is made by hand
 function inPlay(seed) {
@@ -81,7 +81,7 @@ export const tests = [
     },
   },
   {
-    name: 'W6-S6-04 the balance gates hold the contract: Standard at skill 0.8 and 0.95 (100 games) and raw Expert, side drains under 35% on each, mode wins, the Boil, the Grand Soak Super and the Valley at skill 0.95 (owner-tracked, not in verify)',
+    name: 'W6-S6-04 the balance gates hold the contract: Standard at skill 0.8 and 0.95 (100 games) and raw Expert, side drains under 35% on each, mode wins, the Boil, the Grand Soak Super, the Valley and Reserve Street in play at skill 0.95; a miss of an owner-tracked line is marked with its decision id on its own gate only',
     node: true,
     async run(t) {
       const by = Object.fromEntries(GATES.map((g) => [g.id, g]));
@@ -91,20 +91,39 @@ export const tests = [
       t.expect(x80 && x80.difficulty === 'expert' && x80.games >= 100, 'raw Expert, 100 games or more: ' + JSON.stringify(x80));
       for (const g of GATES) t.expect(g.checks.includes('side'), g.id + ' holds side drains');
       for (const c of ['ball', 'reach', 'wins', 'boil']) t.expect(s80.checks.includes(c), 'skill 0.8 holds ' + c);
-      for (const c of ['wins', 'boil', 'super', 'valley']) t.expect(s95.checks.includes(c), 'skill 0.95 holds ' + c);
-      // the numbers are the contract's (wf-6 CONTRACT section 4; W6-S3-05) or stricter
-      t.expect(TARGETS.sideMax <= 0.35 && TARGETS.winMin >= 0.25 && TARGETS.boilsMin >= 0.5 && TARGETS.superMin >= 0.2 && TARGETS.valleyMin >= 0.1, 'targets: ' + JSON.stringify(TARGETS));
-      t.equal(OWNER_TRACKED, ['valley'], 'only the Valley is owner-tracked (ruling 71)');
+      for (const c of ['wins', 'boil', 'super', 'valley', 'reserve']) t.expect(s95.checks.includes(c), 'skill 0.95 holds ' + c);
+      // the numbers are the contract's (wf-6 CONTRACT section 4; W6-S3-05; W6-P-N02) or stricter
+      t.expect(TARGETS.sideMax <= 0.35 && TARGETS.winMin >= 0.25 && TARGETS.boilsMin >= 0.5 && TARGETS.superMin >= 0.2 && TARGETS.valleyMin >= 0.1 && TARGETS.reserveCradleMin >= 0.25, 'targets: ' + JSON.stringify(TARGETS));
       // each target fails a run that misses it, and only that one
-      const one = (check, change) => verdict({ ...passing(), ...change }, [check]);
+      const one = (check, change, gate = null) => verdict({ ...passing(), ...change }, [check], gate);
       t.equal(verdict(passing(), GATES.flatMap((g) => g.checks)), [], 'a run that meets every target misses none');
+      for (const g of GATES) t.equal(verdict(passing(), g.checks, g.id), [], g.id + ': a run that meets every target misses none');
       t.expect(one('side', { sideShare: 0.35 }).length === 1, 'side drains at 35% are a miss');
       const w = one('wins', { winShare: { ...passing().winShare, tower: 0.24 } });
       t.expect(w.length === 1 && /^tower won in 24%/.test(w[0]), 'Tower won in 24% of its starts is a miss: ' + w);
       t.expect(one('boil', { boilsPerGame: 0.49 }).length === 1, '0.49 Boils a game is a miss');
       t.expect(one('super', { superShare: 0.19 }).length === 1 && one('super', { soaks: 0, soakSupers: 0, superShare: 0 }).length === 1, 'a Super in 19% of Grand Soaks, or no Grand Soak at all, is a miss');
-      const v = one('valley', { valleyShare: 0.09 });
-      t.expect(v.length === 1 && ownerTracked(v[0]) && !one('super', { superShare: 0.19 }).some(ownerTracked), 'the Valley in 9% of games is an owner-tracked miss, the others are not: ' + v);
+      const rv = one('reserve', { aim: { 'reserve/cradle': { made: 3, tried: 24 }, 'reserve/cradle+fast': { made: 8, tried: 24 }, 'reserve/roll': { made: 9, tried: 9 } } });
+      t.expect(rv.length === 1 && /made 11 of 48 \(23%\), under 25%/.test(rv[0]), 'Reserve aimed from the left cradle 11 of 48 (rolls aside) is a miss: ' + rv);
+      t.expect(one('reserve', { aim: { 'reserve/cradle': { made: 12, tried: 48 } } }).length === 0 && one('reserve', { aim: {} }).length === 1, 'Reserve 12 of 48 (25%) meets it; no aimed cradle shot is a miss');
+      // ruling 79: a miss is owner-tracked only on the gate its line names, and is printed with its decision id
+      const v = one('valley', { valleyShare: 0.09 }, 'standard-0.95');
+      t.expect(v.length === 1 && v[0] === 'owner-tracked (OQ-WF6-R2-01): Valley of the Vapors played in 9% of games, under 10%', 'the Valley in 9% of games at skill 0.95 is owner-tracked (OQ-WF6-R2-01): ' + v);
+      t.expect(one('valley', { valleyShare: 0.09 }).every((m) => !ownerTracked(m)) && one('super', { superShare: 0.19 }, 'expert-0.8').every((m) => !ownerTracked(m)), 'off its gate the same miss is not owner-tracked');
+      const lose = { winShare: { ...passing().winShare, tower: 0.24 }, superShare: 0.19, valleyShare: 0.09, aim: {} };
+      for (const g of ['standard-0.8', 'standard-0.95']) t.expect(one('wins', lose, g).every((m) => m.startsWith('owner-tracked (OQ-WF6-R2-04): tower won in 24%')), g + ': a mode-win miss is owner-tracked (OQ-WF6-R2-04): ' + one('wins', lose, g));
+      t.expect(one('super', lose, 'standard-0.95')[0].startsWith('owner-tracked (OQ-WF6-R2-05): a Super Jackpot in 19%') && one('reserve', lose, 'standard-0.95')[0].startsWith('owner-tracked (OQ-WF6-R2-05): Reserve Street'), 'the Super and Reserve in play at skill 0.95 are owner-tracked (OQ-WF6-R2-05)');
+      // every other target stays strict on every gate: ball time, side drains, reach (rotated and the Arlington), the Boil
+      const strict = [['ball', { ballAvg: 34.9 }], ['ball', { ballAvg: 90.1 }], ['side', { sideShare: 0.35 }], ['reach', { reachShare: { ...passing().reachShare, raid: 0.09 } }],
+        ['reach', { reachShare: { ...passing().reachShare, arlington: 0.19 } }], ['boil', { boilsPerGame: 0.49 }]];
+      for (const g of [null, ...GATES.map((x) => x.id)]) for (const [c, change] of strict) {
+        const m = one(c, change, g);
+        t.expect(m.length === 1 && !ownerTracked(m[0]) && failing(m).length === 1, `${c} ${JSON.stringify(change)} on ${g || 'no gate'} is a miss that fails --check: ${m}`);
+      }
+      // --check (verify) fails on every miss but the owner-tracked ones; --targets on every miss
+      const mixed = [...one('wins', lose, 'standard-0.95'), ...one('valley', lose, 'standard-0.95'), ...one('side', { sideShare: 0.4 }, 'standard-0.95')];
+      t.equal(failing(mixed).length, 1, '--check fails on the side drains only: ' + failing(mixed));
+      t.equal(failing(mixed, true).length, mixed.length, '--targets fails on every miss');
       // npm run verify runs --check, which fails on every miss but the owner-tracked; npm run balance:targets fails on those too and is not in verify
       const s = pkg().scripts;
       t.equal(s['balance:targets'], 'node tools/balance.mjs --targets', 'npm run balance:targets');
@@ -112,13 +131,49 @@ export const tests = [
     },
   },
   {
-    name: 'W6-S6-04 on this table every balance gate run meets its targets (the Valley at skill 0.95 is reported, owner-tracked); a miss here is fixed by the geometry orders or recorded by the owner, never re-pinned (CD-WF6-10)',
+    name: 'W5-B04 (ruling 79, OQ-WF6-R2-01/04/05) the owner-tracked list holds exactly these lines, each with its decision id: the mode wins at skill 0.8 and 0.95, the 8-of-8 Super, the Valley and Reserve Street in play at 0.95, and the lock, Superior, Hale, Ozark and Lamar window floors; nothing else leaves verify',
+    node: true,
+    async run(t) {
+      // adding or dropping a line, or changing its decision, fails this test: the owner decides what is on the list (STANDARDS ruling 79)
+      const lines = OWNER_TRACKED.map((o) => (o.window ? `window ${o.window}` : `${o.gate} ${o.check}`) + ' ' + o.decision);
+      t.equal(lines, [
+        'standard-0.8 wins OQ-WF6-R2-04',
+        'standard-0.95 wins OQ-WF6-R2-04',
+        'standard-0.95 super OQ-WF6-R2-05',
+        'standard-0.95 valley OQ-WF6-R2-01',
+        'standard-0.95 reserve OQ-WF6-R2-05',
+        'window lock roll OQ-WF6-R2-05',
+        'window lock cradle OQ-WF6-R2-05',
+        'window bhSuperior OQ-WF6-R2-05',
+        'window bhHale OQ-WF6-R2-05',
+        'window bhOzark OQ-WF6-R2-05',
+        'window bhLamar OQ-WF6-R2-05',
+      ], 'the owner-tracked lines');
+      for (const o of OWNER_TRACKED) t.expect(Object.keys(o).sort().join() === (o.window ? 'decision,window' : 'check,decision,gate'), 'a line names a gate check or a window floor, and its decision: ' + JSON.stringify(o));
+      // each line names something that exists: a gate that holds the check, or a window floor
+      for (const o of OWNER_TRACKED.filter((x) => x.gate)) t.expect(GATES.some((g) => g.id === o.gate && g.checks.includes(o.check)), `${o.gate} holds ${o.check}`);
+      const windows = [...WINDOW_FLOORS.map(([s, f]) => s + ' ' + f), ...BATHHOUSES.map((h) => 'bh' + h)];
+      for (const o of OWNER_TRACKED.filter((x) => x.window)) t.expect(windows.includes(o.window), o.window + ' is a window floor');
+      // the strict window floors stay strict: the ramp, Reserve and the other four houses
+      t.equal(windows.filter((w) => !trackedLine({ window: w })), ['ramp roll', 'ramp cradle', 'reserve roll', 'reserve cradle', 'bhMaurice', 'bhFordyce', 'bhQuapaw', 'bhBuckstaff'], 'the window floors that stay strict');
+      t.equal([WINDOW_FLOORS.map(([s, f, sides, min]) => `${s} ${f} ${sides} ${min}`), HOUSE_FLOOR], [['ramp roll L 0.06', 'ramp cradle L 0.04', 'lock roll LR 0.06', 'lock cradle LR 0.06', 'reserve roll L 0.06', 'reserve cradle L 0.06'], 0.03], 'the floors keep their numbers (W5-B01, 7da877a)');
+      t.equal(TARGETS, { ballMin: 35, ballMax: 90, sideMax: 0.35, reachMin: 0.2, rotatedReachMin: 0.1, winMin: 0.25, boilsMin: 0.5, superMin: 0.2, valleyMin: 0.1, reserveCradleMin: 0.25 }, 'the targets keep their numbers');
+      // a window floor miss: owner-tracked on the list, strict off it (a synthetic aim table with every window shut)
+      const shut = { roll: { L: {}, R: {} }, cradle: { L: {}, R: {} }, drop: { L: {}, R: {} } }, w = windowVerdict(shut);
+      t.equal(w.length, WINDOW_FLOORS.length + BATHHOUSES.length, 'every floor misses on a table with no windows');
+      t.equal(failing(w).map((m) => m.split(':')[0]), ['ramp roll L', 'ramp cradle L', 'reserve roll L', 'reserve cradle L', 'Maurice', 'Fordyce', 'Quapaw', 'Buckstaff'], '--check fails on the strict floors');
+      t.expect(w.filter(ownerTracked).every((m) => m.startsWith('owner-tracked (OQ-WF6-R2-05): ')) && w.filter(ownerTracked).length === 6, 'the six tracked floors are marked OQ-WF6-R2-05: ' + w.filter(ownerTracked).join('; '));
+      t.equal(failing(w, true).length, w.length, '--targets fails on every floor');
+    },
+  },
+  {
+    name: 'W6-S6-04 on this table every balance gate run meets its targets, the owner-tracked lines aside (each reported with its decision id, ruling 79); a miss here is fixed by the geometry orders or recorded by the owner, never re-pinned (CD-WF6-10)',
     node: true,
     async run(t) {
       for (const { gate, r, misses } of runGates()) {
         t.log(`${gate.label}, ${gate.games} games: ball ${r.ballAvg.toFixed(1)} s, side ${(r.sideShare * 100).toFixed(1)}%, won of started ${MODES.map((m) => `${m.id} ${r.ends[m.id].wins}/${r.modes[m.id] || 0}`).join(' ')}, wins ${r.winsAvg.toFixed(2)}/game, Boil ${r.boilsPerGame.toFixed(2)}/game, Super ${r.soakSupers}/${r.soaks} Grand Soaks, Valley ${(r.valleyShare * 100).toFixed(0)}%`);
-        for (const m of misses.filter(ownerTracked)) t.log(`${gate.label}: expected red, tracked by the owner: ${m}`);
-        for (const m of misses.filter((x) => !ownerTracked(x))) t.fail(`${gate.label}: ${m}`);
+        for (const m of misses.filter(ownerTracked)) t.log(`${gate.label}: ${m}`);
+        for (const m of failing(misses)) t.fail(`${gate.label}: ${m}`);
       }
     },
   },

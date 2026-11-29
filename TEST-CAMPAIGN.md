@@ -54,6 +54,33 @@ and the plunger tap. On v1.0.0 six of the eight fail; on v1.0.1 all pass.
 One Windows limit remains and no browser can see past it: while one Shift is held, releasing the other sends
 nothing until both are up. Z and / (or the arrows) have no such limit; the help screen says so.
 
+## Owner-tracked targets
+The balance and shot-window targets (wf-6 CONTRACT sections 4 and 5) are gates: `npm run balance:check` (part of
+`npm run verify` and the CI check) and `tests/pipeline-w2-b08` / `tests/pipeline-w5-b01` fail when one is missed. For this
+release the owner moved the lines below out of verify (STANDARDS ruling 79). They are listed, not loosened: each keeps its
+number, is measured on every run and printed as `owner-tracked (<decision>)`, and `npm run balance:targets` still exits 1
+while any of them is missed. The list is `OWNER_TRACKED` in `tools/balance.mjs`; `tests/pipeline-w5-b01` pins it exactly.
+Every other target (ball time, side drains on each run, reach, rotated reach, the Arlington, the Boil, the ramp and
+Reserve window floors, the other four houses, the orbit and Vapors keep list) stays in verify.
+
+| Line | Target | Today (8c8b084, seed 1) | Decision |
+|---|---|---|---|
+| Mode wins, Standard skill 0.8 (30 games) | each mode won in 25% of its starts | derby 1/7, tower 1/5, tub 0/6, coaster 1/6 (soak 2/6, raid 1/4) | OQ-WF6-R2-04 |
+| Mode wins, Standard skill 0.95 (100 games) | each mode won in 25% of its starts | soak 5/25, raid 3/20 (derby 15/26, tower 10/29, tub 17/27, coaster 10/25) | OQ-WF6-R2-04 |
+| The 8-of-8 Super, skill 0.95 | a Super Jackpot in 20% of Grand Soaks | 0 of 27 | OQ-WF6-R2-05 |
+| Valley of the Vapors, skill 0.95 | played in 10% of games | 0% | OQ-WF6-R2-01 (ruling 71) |
+| Reserve Street in play, skill 0.95 | an aimed left-cradle shot made 25% of the time (W6-P-N02) | 11 of 48 (23%) | OQ-WF6-R2-05 |
+| Lock window, roll | 0.06 on either flipper | 0.02 | OQ-WF6-R2-05 (ruling 79) |
+| Lock window, cradle | 0.06 on either flipper | 0.03 | OQ-WF6-R2-05 (ruling 79) |
+| Superior window | 0.03 on a roll or cradle feed | none | OQ-WF6-R2-05 |
+| Hale window | 0.03 | 0.01 | OQ-WF6-R2-05 |
+| Ozark window | 0.03 | none | OQ-WF6-R2-05 |
+| Lamar window | 0.03 | 0.02 | OQ-WF6-R2-05 |
+
+The mode wins go to the WF-1 retrofit's throughput levers (W6-S3-04); the Super, the Reserve, lock and house windows to the
+WF-1 geometry (the Vapors/Superior move, approved in OQ-WF6-R2-03 for that retrofit); the Valley to the WF-1 Valley
+retrofit. The release report and the release PR name every line.
+
 ## Not covered by any test
 Areas the suite does not exercise: gamepad input, two tabs open on the same saved scores, typed-storage corruption
 beyond the settings and scores shapes checked in `tests/council-w1-a1.test.mjs`, real (not synthetic) window blur,

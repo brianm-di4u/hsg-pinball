@@ -9,6 +9,7 @@ import { buildLamps, lampStates, MYSTERY_PULSE, CALM, IDLE_ARROW } from '../src/
 import { AIM } from '../src/js/sim/bot.js';
 import { createWorld, addBall, step as simStep } from '../src/js/sim/physics.js';
 import { aimWindows } from '../tools/shot-map.mjs';
+import { WINDOW_FLOORS as FLOORS, HOUSE_FLOOR, trackedLine } from '../tools/balance.mjs';
 
 const T = compileTable(spec);
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -54,16 +55,10 @@ let aimCache = null;
 const aim = () => (aimCache ||= aimWindows());   // tools/shot-map.mjs --aim, measured on this table (a few seconds)
 const width = (w) => (w ? +(w[1] - w[0]).toFixed(2) : 0);
 // W6-S6-04 (3): the WF-1 section 5 / 7.2 shot-window floors (wf-6 CONTRACT section 4), asserted as minimums, never pinned (CD-WF6-10). A miss stays red
-// until the geometry orders (W5-B02) widen the lane or the owner puts it on the keep list. [shot, feed, flippers (the widest of them counts), floor, why]
-const FLOORS = [
-  ['ramp', 'roll', 'L', 0.06, 'a left rolling ball, CONTRACT section 4'],
-  ['ramp', 'cradle', 'L', 0.04, 'the left cradle, CONTRACT section 4'],
-  ['lock', 'roll', 'LR', 0.06, 'WF-1 section 5: roll and cradle'],
-  ['lock', 'cradle', 'LR', 0.06, 'WF-1 section 5: roll and cradle'],
-  ['reserve', 'roll', 'L', 0.06, 'WF-1 section 5: roll and cradle, from the left flipper (W6-P-N02)'],
-  ['reserve', 'cradle', 'L', 0.06, 'WF-1 section 5: roll and cradle, from the left flipper (W6-P-N02)'],
-];
-const HOUSE_FLOOR = 0.03;   // each bathhouse, on at least one roll or cradle feed of either flipper (WF-1 section 5; W6-S2-02)
+// until the geometry widens the lane or the owner puts it on the keep list. FLOORS ([shot, feed, flippers (the widest of them counts), floor, why]) and
+// HOUSE_FLOOR (0.03 for each bathhouse, on at least one roll or cradle feed of either flipper) live in tools/balance.mjs (WINDOW_FLOORS), which --check
+// and --targets measure too. W5-B04 (ruling 79): a floor on the owner's list (tools/balance.mjs OWNER_TRACKED: the lock window and the Superior, Hale,
+// Ozark and Lamar windows, OQ-WF6-R2-05) is measured and reported with its decision id here, not failed; every other floor stays strict.
 // the keep list: lanes WF-1 section 5 keeps as they are ("strictly preserving wide Central Ave orbit [0.78, 0.90], Vapors [0.55, 0.59]"), with the windows it recorded
 const KEEP = { orbit: [['cradle', 'R', [0.78, 0.9]], ['roll', 'R', [0.83, 0.91]]], vapors: [['roll', 'R', [0.55, 0.59]], ['cradle', 'R', [0.53, 0.57]]] };
 
@@ -192,18 +187,20 @@ export const tests = [
     },
   },
   {
-    name: 'W6-S6-04 the WF-1 shot-window floors are minimums: every major lane 0.06 wide on its intended feed (the ramp 0.04 on the left cradle), every bathhouse 0.03 on a feed the bot aims from; the orbit and Vapors are on the keep list',
+    name: 'W6-S6-04 the WF-1 shot-window floors are minimums: every major lane 0.06 wide on its intended feed (the ramp 0.04 on the left cradle), every bathhouse 0.03 on a feed the bot aims from; the orbit and Vapors are on the keep list; the owner-tracked floors (lock, Superior, Hale, Ozark, Lamar; OQ-WF6-R2-05) are reported, not failed',
     node: true,
     async run(t) {
       const A = aim();
+      // an owner-tracked floor is still measured: its miss is logged with its decision id (and npm run balance:targets fails on it), not failed here
+      const hold = (line, ok, msg) => { const o = trackedLine({ window: line }); if (o) t.log(`${ok ? 'meets its floor' : 'owner-tracked (' + o.decision + ')'}: ${msg}`); else t.expect(ok, msg); };
       for (const [shot, mode, sides, min, why] of FLOORS) {
         const best = Math.max(...[...sides].map((s) => width(A[mode][s][shot])));
-        t.expect(best >= min, `${shot} ${mode} ${sides}: widest ${best} (${[...sides].map((s) => s + ' ' + JSON.stringify(A[mode][s][shot] || null)).join(', ')}), floor ${min} (${why})`);
+        hold(shot + ' ' + mode, best >= min, `${shot} ${mode} ${sides}: widest ${best} (${[...sides].map((s) => s + ' ' + JSON.stringify(A[mode][s][shot] || null)).join(', ')}), floor ${min} (${why})`);
       }
       for (const house of BATHHOUSES) {
         const feeds = ['roll', 'cradle'].flatMap((mode) => ['L', 'R'].map((s) => [mode + ' ' + s, A[mode][s]['bh' + house]])).filter(([, w]) => w);
         const best = Math.max(0, ...feeds.map(([, w]) => width(w)));
-        t.expect(best >= HOUSE_FLOOR, `${house}: widest ${best} (${feeds.map(([k, w]) => k + ' ' + JSON.stringify(w)).join(', ') || 'no window'}), floor ${HOUSE_FLOOR}`);
+        hold('bh' + house, best >= HOUSE_FLOOR, `${house}: widest ${best} (${feeds.map(([k, w]) => k + ' ' + JSON.stringify(w)).join(', ') || 'no window'}), floor ${HOUSE_FLOOR}`);
       }
       // a lane under the floor on purpose is on the keep list, and nothing else is
       t.equal(Object.keys(KEEP).sort(), ['orbit', 'vapors'], 'the keep list is WF-1 section 5\'s: the orbit and the Vapors');

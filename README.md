@@ -26,6 +26,7 @@ python art-src/blender/toys.py art-src/models   # Blender toys → art-src/model
 npm run pack:models           # art-src/models → assets/models.js
 npm run build                 # src/ → index.html
 npm run verify                # every headless check: facts, layout, build freshness, models, containment, balance
+npm run balance:targets       # the balance and window targets with the owner-tracked lines too (exits 1 while one is missed; TEST-CAMPAIGN.md)
 npm test                      # Playwright tests (add --gpu for real WebGL, --file-url for offline)
 node tools/flow.mjs           # containment fuzz: thousands of seeded balls must all drain
 node tools/shot-map.mjs       # which features each flip timing reaches

@@ -4,13 +4,14 @@
 // the Arlington reached in at least 20 percent of games. W6-S6-04 (wf-6 CONTRACT sections 4 and 5, WF-1 sections 5 and 7): the gate runs (GATES)
 // also play 100 games at skill 0.95 and 100 on raw Expert, keep side drains under 35% on each, count a mode as won from its end cue (not its
 // start), and gate the Boil, the Grand Soak Super and the Valley. A target the table misses stays red until the table meets it or the owner
-// records it (CD-WF6-10); the one owner-tracked target (OWNER_TRACKED, the Valley at skill 0.95, ruling 71) is listed but does not fail --check.
+// records it (CD-WF6-10); the owner-tracked lines (OWNER_TRACKED, each with its owner decision, rulings 71 and 79) are listed but do not fail --check.
 //   node tools/balance.mjs [--games 30] [--skill 0.8] [--seed 1] [--difficulty standard] [--ladder] [--check] [--targets] [--json]
 //   --tune kickbacks=0,saveSecs=10   override a number of the Standard tuning (rules.js STANDARD) for this run
 //   --fixed    every game starts its mode ladder at Soak (the game before CL-02); by default the start rotates, as it does for a player
 //   --ladder   the skill ladder 0.4, 0.6, 0.8, 0.95 in one table
-//   --check    play the GATES runs (their own sizes and skills; --seed, --tune and --fixed apply) and exit 1 if a target is missed, owner-tracked ones aside
-//   --targets  the same runs, and exit 1 if any target is missed, the owner-tracked ones too (it is not part of npm run verify)
+//   --check    play the GATES runs (their own sizes and skills; --seed, --tune and --fixed apply), measure the shot-window floors, and exit 1 if a target is
+//              missed, the lines on OWNER_TRACKED aside (each printed with its decision id)
+//   --targets  the same runs, and exit 1 if any target is missed, the owner-tracked lines too (it is not part of npm run verify)
 //   npm run balance  is  node tools/balance.mjs --ladder;  npm run balance:check  is  node tools/balance.mjs --check (npm run sim and npm run verify run it too);  npm run balance:targets  is  node tools/balance.mjs --targets
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
@@ -18,9 +19,10 @@ import { createGame, newGame, tick, MODES, STANDARD } from '../src/js/sim/rules.
 import { createBot } from '../src/js/sim/bot.js';
 import { BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { TICK } from '../src/js/sim/physics.js';
+import { aimWindows } from './shot-map.mjs';
 
 export const TARGETS = { ballMin: 35, ballMax: 90, sideMax: 0.35, reachMin: 0.2, rotatedReachMin: 0.1,
-  winMin: 0.25, boilsMin: 0.5, superMin: 0.2, valleyMin: 0.1 };   // W6-S6-04 / W6-S3-05: each mode won in 25% of its starts, 0.5 Boils a game, a Super in 20% of Grand Soaks, the Valley played in 10% of games (wf-6 CONTRACT section 4)   // rotatedReachMin (CL-02): with the ladder starting at a different mode each game, every mode is reached in at least this share of games   // ballMin was 40, was lowered to 30 when C4-03 cut the kickbacks from three to one a side (the ball is shorter by design: 40.7 s measured), and is 35 from K-02 so a real drop is noticed
+  winMin: 0.25, boilsMin: 0.5, superMin: 0.2, valleyMin: 0.1, reserveCradleMin: 0.25 };   // reserveCradleMin: W6-P-N02's acceptance, an aimed left-cradle Reserve Street shot made 25% of the time at skill 0.95 (owner-tracked, OQ-WF6-R2-05)   // W6-S6-04 / W6-S3-05: each mode won in 25% of its starts, 0.5 Boils a game, a Super in 20% of Grand Soaks, the Valley played in 10% of games (wf-6 CONTRACT section 4)   // rotatedReachMin (CL-02): with the ladder starting at a different mode each game, every mode is reached in at least this share of games   // ballMin was 40, was lowered to 30 when C4-03 cut the kickbacks from three to one a side (the ball is shorter by design: 40.7 s measured), and is 35 from K-02 so a real drop is noticed
 // the sound the rules play when each aimed shot is made (rules.js major(), vapors(), lockHole(), bathhouse()); tests/pipeline-w5-b01 drives each shot's switch and checks it
 // (W6-P-N01: Reserve was keyed to 'orbit' from f2cbcd3 on, so a coincidental orbit counted as a Reserve make and no real one did). The Vapors and the lock share 'saucer'.
 export const SHOT_SOUND = { vapors: 'saucer', lock: 'saucer', ramp: 'rampMade', orbit: 'orbit', reserve: 'reserve', bh: 'target' };
@@ -86,13 +88,52 @@ export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls 
 // raw Expert for side drains only; on a run a target is not listed for, its number is printed and not gated. A run's own size is its `games`.
 export const GATES = [
   { id: 'standard-0.8', label: 'Standard, skill 0.8', games: 30, skill: 0.8, checks: ['ball', 'side', 'reach', 'wins', 'boil'] },
-  { id: 'standard-0.95', label: 'Standard, skill 0.95', games: 100, skill: 0.95, checks: ['side', 'wins', 'boil', 'super', 'valley'] },
+  { id: 'standard-0.95', label: 'Standard, skill 0.95', games: 100, skill: 0.95, checks: ['side', 'wins', 'boil', 'super', 'valley', 'reserve'] },
   { id: 'expert-0.8', label: 'raw Expert, skill 0.8', games: 100, skill: 0.8, difficulty: 'expert', checks: ['side'] },
 ];
-// targets the table is known to miss for a reason outside the gates' reach, tracked by the owner: npm run balance:targets lists them, --check does not fail on them.
-// The Valley: the WF-1 retrofit owns its throughput (wf-6 CONTRACT section 6, owner decision OQ-WF6-R2-01, ruling 71); a miss reads 'owner-tracked: ...'.
-export const OWNER_TRACKED = ['valley'];
+// W6-S6-04 (3): the WF-1 section 5 / 7.2 shot-window floors (wf-6 CONTRACT section 4), asserted as minimums, never pinned (CD-WF6-10), measured with
+// tools/shot-map.mjs --aim. [shot, feed, flippers (the widest of them counts), floor, why]. tests/pipeline-w2-b08 holds the table to them; --check and --targets
+// measure them too, so one report names every target.
+export const WINDOW_FLOORS = [
+  ['ramp', 'roll', 'L', 0.06, 'a left rolling ball, CONTRACT section 4'],
+  ['ramp', 'cradle', 'L', 0.04, 'the left cradle, CONTRACT section 4'],
+  ['lock', 'roll', 'LR', 0.06, 'WF-1 section 5: roll and cradle'],
+  ['lock', 'cradle', 'LR', 0.06, 'WF-1 section 5: roll and cradle'],
+  ['reserve', 'roll', 'L', 0.06, 'WF-1 section 5: roll and cradle, from the left flipper (W6-P-N02)'],
+  ['reserve', 'cradle', 'L', 0.06, 'WF-1 section 5: roll and cradle, from the left flipper (W6-P-N02)'],
+];
+export const HOUSE_FLOOR = 0.03;   // each bathhouse, on at least one roll or cradle feed of either flipper (WF-1 section 5; W6-S2-02)
+
+// OWNER-TRACKED TARGETS (STANDARDS ruling 79; the owner's decisions in OWNER-DECISIONS.json). A line here is listed, not loosened: its target keeps its number
+// and is measured on every run, and a miss is printed as 'owner-tracked (<decision>): <miss>'. npm run balance:check (and so npm run verify and the CI
+// check) does not fail on these lines; npm run balance:targets still exits 1 while any of them is missed. Every other target (ball time, side drains,
+// reach, rotated reach, the Arlington, the Boil, the ramp and Reserve window floors, the keep list) stays strict. tests/pipeline-w5-b01 pins this list
+// exactly (adding or dropping a line fails it); the release report and the release PR name every line. A line is either a gate check
+// ({ gate, check }: a GATES run and a CHECKS name) or a shot-window floor ({ window }: '<shot> <feed>' of WINDOW_FLOORS, or 'bh<house>' for HOUSE_FLOOR).
+export const OWNER_TRACKED = [
+  // OQ-WF6-R2-04 ('Track for later'): the mode-win lines, each mode won in 25% of its starts; fixed in the WF-1 retrofit with throughput levers (W6-S3-04)
+  { gate: 'standard-0.8', check: 'wins', decision: 'OQ-WF6-R2-04' },
+  { gate: 'standard-0.95', check: 'wins', decision: 'OQ-WF6-R2-04' },
+  // OQ-WF6-R2-05 ('Later, in WF-1'): today's geometry stays for this release; the 8-of-8 Super (CD-WF6-07) waits for the Vapors/Superior move
+  { gate: 'standard-0.95', check: 'super', decision: 'OQ-WF6-R2-05' },
+  // OQ-WF6-R2-01 (ruling 71): the Valley's throughput belongs to the WF-1 retrofit (wf-6 CONTRACT section 6)
+  { gate: 'standard-0.95', check: 'valley', decision: 'OQ-WF6-R2-01' },
+  // OQ-WF6-R2-05: Reserve Street aimed from the left cradle in play (W6-P-N02's acceptance, 25% at skill 0.95); its static windows meet their floors
+  { gate: 'standard-0.95', check: 'reserve', decision: 'OQ-WF6-R2-05' },
+  // OQ-WF6-R2-05 (ruling 79): the window floors only the deferred Vapors/Superior move and the WF-1 geometry can lift; the lock goes with them
+  { window: 'lock roll', decision: 'OQ-WF6-R2-05' },
+  { window: 'lock cradle', decision: 'OQ-WF6-R2-05' },
+  { window: 'bhSuperior', decision: 'OQ-WF6-R2-05' },
+  { window: 'bhHale', decision: 'OQ-WF6-R2-05' },
+  { window: 'bhOzark', decision: 'OQ-WF6-R2-05' },
+  { window: 'bhLamar', decision: 'OQ-WF6-R2-05' },
+];
+/** The owner-tracked line a gate check or a window floor is on, or null. */
+export const trackedLine = ({ gate = null, check = null, window = null }) => OWNER_TRACKED.find((o) => (window ? o.window === window : o.gate === gate && o.check === check)) || null;
+const tag = (o, m) => (o ? `owner-tracked (${o.decision}): ${m}` : m);
 const pc = (v) => (v * 100).toFixed(0) + '%';
+// Reserve Street aimed from the left cradle in play (the bot's aimed cradle shots, slow and fast): made, tried
+const reserveCradle = (r) => Object.entries(r.aim || {}).filter(([k]) => /^reserve\/cradle/.test(k)).reduce((s, [, v]) => [s[0] + v.made, s[1] + v.tried], [0, 0]);
 const CHECKS = {
   ball: (r) => (r.ballAvg < TARGETS.ballMin || r.ballAvg > TARGETS.ballMax ? [`ball time ${r.ballAvg.toFixed(1)} s is outside ${TARGETS.ballMin}-${TARGETS.ballMax} s`] : []),
   side: (r) => (r.sideShare >= TARGETS.sideMax ? [`side drains ${pc(r.sideShare)} are not under ${TARGETS.sideMax * 100}%`] : []),
@@ -101,19 +142,37 @@ const CHECKS = {
   boil: (r) => (r.boilsPerGame < TARGETS.boilsMin ? [`the Boil ${r.boilsPerGame.toFixed(2)} times a game, under ${TARGETS.boilsMin}`] : []),
   super: (r) => (r.superShare < TARGETS.superMin ? [`a Super Jackpot in ${pc(r.superShare)} of Grand Soaks (${r.soakSupers} of ${r.soaks}), under ${TARGETS.superMin * 100}%`] : []),
   valley: (r) => (r.valleyShare < TARGETS.valleyMin ? [`Valley of the Vapors played in ${pc(r.valleyShare)} of games, under ${TARGETS.valleyMin * 100}%`] : []),
+  reserve: (r) => { const [made, tried] = reserveCradle(r), s = tried ? made / tried : 0; return s < TARGETS.reserveCradleMin ? [`Reserve Street aimed from the left cradle made ${made} of ${tried} (${pc(s)}), under ${TARGETS.reserveCradleMin * 100}%`] : []; },
 };
 const S3_03 = ['ball', 'side', 'reach'];
 
 /** What a run says against the targets: a list of the misses, empty when it meets them all. `checks` names the targets (by default S3-03's:
- * ball time, side drains, reach); a miss of an owner-tracked target starts 'owner-tracked: '. */
-export function verdict(r, checks = S3_03) {
-  return checks.flatMap((c) => CHECKS[c](r).map((m) => (OWNER_TRACKED.includes(c) ? 'owner-tracked: ' + m : m)));
+ * ball time, side drains, reach); `gate` is the GATES run it is judged as: a miss of a line on OWNER_TRACKED starts 'owner-tracked (<decision>): '. */
+export function verdict(r, checks = S3_03, gate = null) {
+  return checks.flatMap((c) => CHECKS[c](r).map((m) => tag(trackedLine({ gate, check: c }), m)));
 }
-export const ownerTracked = (m) => m.startsWith('owner-tracked: ');
+export const ownerTracked = (m) => /^owner-tracked \([^)]+\): /.test(m);
+/** The misses a run fails on: --check (and so verify) on every miss but the owner-tracked lines; --targets (all) on every miss. */
+export const failing = (misses, all = false) => misses.filter((m) => all || !ownerTracked(m));
+
+/** The shot-window floors against tools/shot-map.mjs --aim's windows (A): a list of the misses, owner-tracked ones marked as in verdict(). */
+export function windowVerdict(A) {
+  const width = (w) => (w ? +(w[1] - w[0]).toFixed(2) : 0), out = [];
+  for (const [shot, mode, sides, min, why] of WINDOW_FLOORS) {
+    const best = Math.max(...[...sides].map((s) => width(A[mode][s][shot])));
+    if (!(best >= min)) out.push(tag(trackedLine({ window: shot + ' ' + mode }), `${shot} ${mode} ${sides}: widest ${best} (${[...sides].map((s) => s + ' ' + JSON.stringify(A[mode][s][shot] || null)).join(', ')}), floor ${min} (${why})`));
+  }
+  for (const house of BATHHOUSES) {
+    const feeds = ['roll', 'cradle'].flatMap((mode) => ['L', 'R'].map((s) => [mode + ' ' + s, A[mode][s]['bh' + house]])).filter(([, w]) => w);
+    const best = Math.max(0, ...feeds.map(([, w]) => width(w)));
+    if (!(best >= HOUSE_FLOOR)) out.push(tag(trackedLine({ window: 'bh' + house }), `${house}: widest ${best} (${feeds.map(([k, w]) => k + ' ' + JSON.stringify(w)).join(', ') || 'no window'}), floor ${HOUSE_FLOOR}`));
+  }
+  return out;
+}
 
 /** Play every gate run and judge it: [{ gate, r, misses }]. */
 export function runGates({ seed = 1, rotate = true } = {}) {
-  return GATES.map((gate) => { const r = simulate({ games: gate.games, skill: gate.skill, difficulty: gate.difficulty, seed, rotate }); return { gate, r, misses: verdict(r, gate.checks) }; });
+  return GATES.map((gate) => { const r = simulate({ games: gate.games, skill: gate.skill, difficulty: gate.difficulty, seed, rotate }); return { gate, r, misses: verdict(r, gate.checks, gate.id) }; });
 }
 
 export function report(r) {
@@ -142,12 +201,17 @@ if (isMain) {
   const t0 = Date.now();
   if (has('check') || has('targets')) {
     const all = has('targets'), res = runGates({ seed, rotate });
-    if (has('json')) console.log(JSON.stringify(res.map(({ gate, r, misses }) => ({ gate: gate.id, misses, ballAvg: r.ballAvg, sideShare: r.sideShare, winShare: r.winShare, winsAvg: r.winsAvg, boilsPerGame: r.boilsPerGame, superShare: r.superShare, valleyShare: r.valleyShare, reachShare: r.reachShare, aim: r.aim }))));
-    else for (const { gate, r, misses } of res) console.log(`\n== ${gate.label}, ${gate.games} games (held to: ${gate.checks.join(', ')})\n` + report(r) + (misses.length ? '\n  missed: ' + misses.join('\n  missed: ') : '\n  meets its targets'));
-    const fail = res.flatMap(({ gate, misses }) => misses.filter((m) => all || !ownerTracked(m)).map((m) => gate.label + ': ' + m));
-    const owned = res.flatMap(({ gate, misses }) => misses.filter(ownerTracked).map((m) => gate.label + ': ' + m));
-    if (!all && owned.length) console.log('\nexpected red, tracked by the owner (npm run balance:targets fails on it, --check does not):\n  ' + owned.join('\n  '));
-    console.log(fail.length ? '\nMISSES the targets:\n  ' + fail.join('\n  ') : '\nmeets the targets');
+    const win = windowVerdict(aimWindows());   // the shot-window floors (tools/shot-map.mjs --aim) on the table as it is; --tune and --seed do not apply to them
+    if (has('json')) console.log(JSON.stringify({ gates: res.map(({ gate, r, misses }) => ({ gate: gate.id, misses, ballAvg: r.ballAvg, sideShare: r.sideShare, winShare: r.winShare, winsAvg: r.winsAvg, boilsPerGame: r.boilsPerGame, superShare: r.superShare, valleyShare: r.valleyShare, reachShare: r.reachShare, aim: r.aim })), windows: win }));
+    else {
+      for (const { gate, r, misses } of res) console.log(`\n== ${gate.label}, ${gate.games} games (held to: ${gate.checks.join(', ')})\n` + report(r) + (misses.length ? '\n  missed: ' + misses.join('\n  missed: ') : '\n  meets its targets'));
+      console.log(`\n== shot-window floors (tools/shot-map.mjs --aim: ${WINDOW_FLOORS.map(([s, f, sides, min]) => `${s} ${f} ${sides} ${min}`).join(', ')}; every bathhouse ${HOUSE_FLOOR})` + (win.length ? '\n  missed: ' + win.join('\n  missed: ') : '\n  meets its floors'));
+    }
+    const where = (w) => (ms) => ms.map((m) => w + ': ' + m);
+    const fail = [...res.flatMap(({ gate, misses: ms }) => where(gate.label)(failing(ms, all))), ...where('shot windows')(failing(win, all))];
+    const owned = [...res.flatMap(({ gate, misses: ms }) => where(gate.label)(ms.filter(ownerTracked))), ...where('shot windows')(win.filter(ownerTracked))];
+    if (owned.length) console.log(`\nowner-tracked, listed and not loosened (${all ? 'npm run balance:targets fails on them' : 'npm run balance:check and verify do not fail on them; npm run balance:targets does'}):\n  ` + owned.join('\n  '));
+    console.log(fail.length ? '\nMISSES the targets:\n  ' + fail.join('\n  ') : '\nmeets the targets' + (owned.length ? ', the owner-tracked lines aside' : ''));
     process.exitCode = fail.length ? 1 : 0;
   } else if (has('ladder')) {
     const rows = LADDER.map((skill) => simulate({ games, skill, seed, difficulty, rotate }));
