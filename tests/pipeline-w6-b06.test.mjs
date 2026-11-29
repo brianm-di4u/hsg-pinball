@@ -99,4 +99,56 @@ export const tests = [
       }
     },
   },
+  // ------------------------------------------------------------------------------------------------------ W6-S6-10
+  {
+    name: 'W6-S6-10 the wizard and goal (achieve) cues are trimmed as a whole, 1 dB each: every layer of the wizard and every note of achieve is built at its old gain x 10^(-1/20), so the shape of each cue is unchanged',
+    node: true,
+    async run(t) {
+      const { Ctx, nodes } = makeAudioSpy();
+      globalThis.window = { AudioContext: Ctx };
+      const TRIM = 10 ** (-1 / 20);
+      try {
+        unlock();
+        audio.hold = false;
+        stopMusic();
+        let b0 = nodes.length;
+        Ctx.last.currentTime += 1;
+        sfx('achieve', 1, 0, {});
+        const ach = oscsOf(nodes, b0);
+        // achieve has no gain jitter: three triangle notes at 0.45 x 0.46, their octave sines at 0.45 x 0.17, a 392 Hz sine at 0.45 x 0.29
+        const want = [...[0, 1, 2].flatMap(() => [0.45 * 0.46, 0.45 * 0.17]), 0.45 * 0.29].map((g) => +(g * TRIM).toFixed(5));
+        t.equal(ach.map((o) => +o.peak.toFixed(5)), want, 'achieve: every note at its old gain, 1 dB down');
+        b0 = nodes.length;
+        Ctx.last.currentTime += 3;
+        sfx('wizard', 1, 0, {});
+        const wiz = oscsOf(nodes, b0);
+        const saws = wiz.filter((o) => o.type === 'sawtooth');
+        t.equal(saws.length, 6, 'the wizard chord: three voices, each doubled');
+        for (const o of saws) t.expect(Math.abs(o.peak - 0.068 * TRIM) < 1e-9, `each chord voice at 0.068, 1 dB down: ${o.peak}`);
+        const sub = wiz.find((o) => o.type === 'sine' && o.f < 60 && Math.abs(o.peak - 0.23 * TRIM) <= 0.23 * TRIM * 0.05);
+        t.expect(!!sub, 'the 49 Hz swell at 0.23, 1 dB down (+/- its 0.4 dB jitter): ' + JSON.stringify(wiz.filter((o) => o.f < 60)));
+        const bells = wiz.filter((o) => o.type === 'sine' && o.f > 500 && o.f < 800).map((o) => +o.peak.toFixed(5));
+        t.equal(bells, [0.15, 0.13].map((g) => +(g * TRIM).toFixed(5)), 'the two bells at 0.15 and 0.13, 1 dB down');
+      } finally {
+        stopMusic();
+        audio.ctx = null;
+        audio.hold = false;
+        delete globalThis.window;
+      }
+    },
+  },
+  {
+    name: 'W6-S6-10 at the shipped volume (0.8) five renders of the wizard cue each peak at 0.44 or under (WF-4 Tier 1) and five of the goal cue (achieve) at 0.26 or under (Tier 4), with their medians still in their tiers',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.page.waitForFunction(() => window.__game && window.__game.cueRender, null, { timeout: 60000 });
+      const five = async (n) => { const ps = []; for (let i = 0; i < 5; i++) ps.push((await t.page.evaluate((x) => window.__game.cueRender(x, { seconds: 2.5 }), n)).peak); return ps.sort((a, b) => a - b); };
+      const w = await five('wizard'), a = await five('achieve');
+      t.log(`W6-S6-10 peaks at vol 0.8: wizard ${w.join(', ')}; achieve ${a.join(', ')}`);
+      t.expect(w[4] <= 0.44, `the wizard's loudest of five renders is 0.44 or under: ${w[4]}`);
+      t.expect(w[2] >= 0.34, `and its median is still Tier 1 (0.34 or over): ${w[2]}`);
+      t.expect(a[4] <= 0.26, `achieve's loudest of five renders is 0.26 or under: ${a[4]}`);
+      t.expect(a[2] >= 0.22, `and its median is still Tier 4 (0.22 or over): ${a[2]}`);
+    },
+  },
 ];

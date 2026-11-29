@@ -332,6 +332,11 @@ function impact(t, m, v) {
 // Ceremony cues (S4-19): each payoff has its own voice and its own contour, layered (a fundamental, a detuned octave, a noise sweep or
 // a sub drop), and they are as loud as the table's own cues. CEREMONY scales them all (each peak was measured with cueRender).
 const CEREMONY = 1;
+// W6-S6-10: the two cues whose render-to-render spread crossed their WF-4 section 4.2 tier ceiling at vol 0.8 (wizard: Tier 1, 0.44 at most;
+// achieve: Tier 4, about 0.26) are trimmed as a whole, 1 dB each; the shape of each cue is unchanged. The spread is mostly where a layer starts
+// against the others (the wizard's first bell lands on its swelling chord at t + 0.9 s in a random phase), not the +/-0.4 dB gain jitter, so
+// the 0.4-0.5 dB trim the finding estimated still left 1 in 100 wizard renders and 1 in 40 achieve renders over (400 renders each)
+const WIZARD_TRIM = 10 ** (-1 / 20), ACHIEVE_TRIM = 10 ** (-1 / 20);
 const bell = (t, f, dur, g) => { const c = CEREMONY * g; tone(f, t, dur, 'sine', c, 0, sfxBus, 1); tone(f * 2.76, t, dur * 0.45, 'sine', c * 0.32, 0, sfxBus, 1); tone(f * 5.4, t, dur * 0.2, 'sine', c * 0.12, 0, sfxBus, 1); };   // a struck bell: partials that fade faster than the fundamental
 const pair = (f, t, dur, type, g, o = null) => { tone(f * 0.997, t, dur, type, CEREMONY * g, 0, sfxBus, 1, o); tone(f * 1.003, t, dur, type, CEREMONY * g, 0, sfxBus, 1, o); };   // a voice doubled and detuned by about 5 cents each way
 
@@ -504,7 +509,7 @@ function synth(name, v, t, o) {
     // multiball: a rising swoosh into a key-locked triad arpeggio (E minor over multiball, D minor over wizard, C major fallback; W4-S5-03)
     case 'multiball': { const H = activeHarmony(o), lo = H.deg(0, 48); tone(lo * J(12), t, 0.50, 'sawtooth', 0.11 * CEREMONY * G(0.4), lo * 2, sfxBus, 1, { a: 0.22, lp: 2600 }); sweep(t, 0.50, 300, 3000, 0.14 * CEREMONY, 1, sfxBus, 1, { a: 0.20 }); thunk(t + 0.52, 70 * J(12), 0.50 * CEREMONY * G(0.4)); [0, 2, 4, 7].forEach((d, k) => tone(H.deg(d, 60) * J(12), t + 0.55 + k * 0.07, 0.3, 'sawtooth', 0.105 * CEREMONY * G(0.4), 0, sfxBus, 1, { a: 0.014, d: 0.06, s: 0.7, r: 0.14, lp: 3200 })); break; }
     // the wizard (the Valley of the Vapors): a deep sub drop and a long swell, a dark detuned chord, two bells above
-    case 'wizard': { const jr = J(12); thunk(t, 50 * jr, 0.36 * CEREMONY * G(0.4)); tone(49 * jr, t, 1.6, 'sine', 0.23 * CEREMONY * G(0.4), -10, sfxBus, 0, { a: 0.012, d: 0.2, s: 0.75, r: 0.5 }); sweep(t, 1.6, 400, 5000, 0.11 * CEREMONY, 0.8, sfxBus, 1, { a: 0.38 }); [147, 175, 220].forEach((f) => pair(f * J(12), t + 0.2, 1.3, 'sawtooth', 0.068, { a: 0.35, d: 0.18, s: 0.72, r: 0.45, lp: 2200 })); bell(t + 0.9, 587 * J(12), 1.2, 0.15); bell(t + 1.1, 698 * J(12), 1.2, 0.13); break; }
+    case 'wizard': { const jr = J(12), w = WIZARD_TRIM; thunk(t, 50 * jr, 0.36 * w * CEREMONY * G(0.4)); tone(49 * jr, t, 1.6, 'sine', 0.23 * w * CEREMONY * G(0.4), -10, sfxBus, 0, { a: 0.012, d: 0.2, s: 0.75, r: 0.5 }); sweep(t, 1.6, 400, 5000, 0.11 * w * CEREMONY, 0.8, sfxBus, 1, { a: 0.38 }); [147, 175, 220].forEach((f) => pair(f * J(12), t + 0.2, 1.3, 'sawtooth', 0.068 * w, { a: 0.35, d: 0.18, s: 0.72, r: 0.45, lp: 2200 })); bell(t + 0.9, 587 * J(12), 1.2, 0.15 * w); bell(t + 1.1, 698 * J(12), 1.2, 0.13 * w); break; }
     case 'reels': for (let k = 0; k < 14; k++) tone((900 + (k % 3) * 120) * J(12), t + k * 0.05, 0.03, 'square', 0.05 * G(0.4)); thunk(t + 0.5, 120 * J(12), 0.2); thunk(t + 0.75, 120 * J(12), 0.2); thunk(t + 1.0, 120 * J(12), 0.2); break;
     // an extra ball: four bright bells quickly up, and a rising shimmer
     case 'extraBall': sweep(t, 0.5, 1500, 6500, 0.12 * CEREMONY, 1, sfxBus, 1, { a: 0.18 }); [1047, 1319, 1568, 2093].forEach((f, k) => bell(t + k * 0.09, f * J(12), 0.9, 0.22 * G(0.4))); break;
@@ -538,7 +543,7 @@ function synth(name, v, t, o) {
       });
       break;
     // a goal reached: a bright three-note rise with a bell body underneath, a little different each time (W4-S4-01: routine/secondary ~0.26)
-    case 'achieve': [784, 988, 1319].forEach((f, k) => { tone(f * J(10), t + k * 0.1, 0.34, 'triangle', LV.cue * 0.46, 0, sfxBus, 1); tone(f * 2 * J(10), t + k * 0.1, 0.2, 'sine', LV.cue * 0.17, 0, sfxBus, 1); }); tone(392 * J(10), t, 0.5, 'sine', LV.cue * 0.29); break;
+    case 'achieve': { const a = LV.cue * ACHIEVE_TRIM; [784, 988, 1319].forEach((f, k) => { tone(f * J(10), t + k * 0.1, 0.34, 'triangle', a * 0.46, 0, sfxBus, 1); tone(f * 2 * J(10), t + k * 0.1, 0.2, 'sine', a * 0.17, 0, sfxBus, 1); }); tone(392 * J(10), t, 0.5, 'sine', a * 0.29); break; }
     // W4-S4-03: dedicated non-vocal gameplay cues (CD-WF0-08: zero speech)
     case 'valleyHit': {
       const r = LADDER_RATIO((o.n || 1) - 1);
