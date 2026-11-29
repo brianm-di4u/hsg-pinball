@@ -283,7 +283,7 @@ function mergeKnown(dst, src) {
 
 app.canContinue = () => !!loadResume();
 app.resumeInfo = () => loadResume();
-app.runInfo = () => ({ ball: G.player.ball, balls: G.player.ballsPerGame, daily: !!G.daily, practice: !!G.settings.practice, difficulty: G.difficulty, score: G.player.score });
+app.runInfo = () => ({ ball: G.player.ball, balls: G.player.ballsPerGame, daily: !!G.daily, dailyKey: G.daily || null, practice: !!G.settings.practice, difficulty: G.difficulty, score: G.player.score });
 app.isDaily = () => !!G.daily;
 app.start = (resume = null, o = {}) => {
   unlock(); resumeAudio();
@@ -823,11 +823,14 @@ function recordGame(c) {
   st.best[diff] = Math.max(prevBest, c.score);
   const today = todayKey();
   let daily = null;
-  if (G.daily && G.daily === today) {
-    const d = loadDaily(today), r = d.days[today] || { best: 0, plays: 0 }, prev = r.best;
-    r.plays++; r.best = Math.max(prev, c.score); d.days[today] = r; d.days = pruneDays(d.days, today);
-    const streak = streakOf(d.days, today); d.longest = Math.max(d.longest, streak); saveDaily(d);
-    daily = { key: today, best: r.best, newBest: prev > 0 && c.score > prev, plays: r.plays, streak };
+  // W6-P-N02: a Daily game counts on the day it was dealt (G.daily), even when it ends after midnight, while that day is still in the kept history;
+  // its streak counts back from that day. (A stale Daily *resume* still expires at midnight: loadResume, CD-WF6-02.)
+  const dealt = G.daily;
+  if (dealt && dealt <= today && pruneDays({ [dealt]: 1 }, today)[dealt]) {
+    const d = loadDaily(today), r = d.days[dealt] || { best: 0, plays: 0 }, prev = r.best;
+    r.plays++; r.best = Math.max(prev, c.score); d.days[dealt] = r; d.days = pruneDays(d.days, today);
+    const streak = streakOf(d.days, dealt); d.longest = Math.max(d.longest, streak, streakOf(d.days, today)); saveDaily(d);
+    daily = { key: dealt, best: r.best, newBest: prev > 0 && c.score > prev, plays: r.plays, streak };
   }
   const ids = newlyEarned(st.earned, st, L, { difficulty: diff, streak: daily ? daily.streak : 0, daily: !!daily, finished: true });
   for (const id of ids) { st.earned[id] = today; toastQ.push(id); }

@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dailySeed } from '../src/js/progress.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shot = async (t, name) => {
@@ -154,6 +155,58 @@ export const tests = [
         t.expect(refreshNewer(), 'a newer pending entry marks the save as newer');
         t.equal(mem['hsg-pinball:pending'], JSON.stringify({ v: 2, score: 1, balls: 3, future: true }), 'and is left byte for byte');
       } finally { delete globalThis.localStorage; }
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W6-P-N02
+  {
+    name: 'W6-P-N02 a Daily table dealt before midnight and finished after it is recorded on the day it was dealt: its play and best, the streak counted from that day, Daily Soak; Play again says it deals today\'s table; a dealt day past the kept history is not written',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t, '2026-11-14');
+      await t.game('applySettings', { tipsSeen: true });
+      await put(t, 'daily', { v: 1, longest: 1, days: { '2026-11-13': { best: 50000, plays: 1 } } });
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.game('setToday', '2026-11-14');
+      t.equal(await t.game('startDaily'), '2026-11-14', 'the Daily is dealt on 2026-11-14');
+      await t.game('pause');
+      await t.game('step', 20);
+      await t.game('setState', { player: { ball: 3, score: 150000 }, ball: { saveUntil: 0 } });
+      await t.game('setToday', '2026-11-15');   // the clock passes midnight before the last ball drains
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'over', null, { timeout: 15000 });
+      const d = await read(t, 'daily');
+      const day = d && d.days['2026-11-14'];
+      t.expect(!!day && day.plays === 1 && day.best >= 150000, 'the play and its best are on 2026-11-14, the dealt day: ' + JSON.stringify(d && d.days));
+      t.equal(d && d.days['2026-11-15'], undefined, 'nothing is written for 2026-11-15, which nobody played');
+      t.equal(d && d.longest, 2, 'the streak counts back from the dealt day: Nov 13 and 14');
+      const p = await t.game('progress');
+      t.equal([p.today, p.streak], ['2026-11-15', 2], 'on Nov 15, today unplayed, the run of two days still stands');
+      t.expect(!!p.stats.earned.daily, 'Daily Soak is earned');
+      const text = (await t.page.locator('#screens').textContent()).replace(/\s+/g, ' ');
+      t.expect(/Daily table: best [\d,]+ · 2 days running/.test(text), 'the game-over card shows the Daily best and the streak: ' + text.slice(0, 300));
+      t.equal((await t.page.textContent('#b-again')).trim(), "Play today's Daily table", 'Play again names what it deals: today\'s table, not the one just played');
+      await t.checkLayout();
+      await shot(t, 'w6-p-n02-over-after-midnight');
+      await t.page.click('#b-again');
+      await t.waitFrames(4);
+      const s = await t.state();
+      t.equal([s.screen, s.seed], [null, dailySeed('2026-11-15')], 'and it deals today\'s (Nov 15) table');
+      // a Daily dealt more than DAYS_KEPT days before the clock (a tab left open for weeks) is not written
+      await t.game('setToday', '2026-11-14');
+      await t.game('startDaily');
+      await t.game('pause');
+      await t.game('setState', { player: { ball: 3, score: 70000 }, ball: { saveUntil: 0 } });
+      await t.game('setToday', '2026-12-31');
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      await t.game('step', 400);
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'over', null, { timeout: 15000 });
+      const d2 = await read(t, 'daily');
+      t.equal(d2.days['2026-11-14'].plays, 1, 'a dealt day past the kept history (47 days back) gets no second play');
+      t.equal(d2.days['2026-12-31'], undefined, 'nor is the clock day written');
+      t.equal((await t.game('progress')).stats.games, 2, 'the game still counts in the lifetime records (2 finished games)');
     },
   },
 ];

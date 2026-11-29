@@ -177,7 +177,9 @@ export function createScreens(root, app) {
     if (nextMode) nextParts.push((isDaily ? "Today's daily opens with " : 'Next run opens with ') + nextMode);
     if (next && next.nearMiss) nextParts.push(next.nearMiss);
     const nextHtml = nextParts.length ? `<p class="next-run" id="o-next">${esc(nextParts.join(' · '))}</p>` : '';
-    return { isDaily, againLabel: isDaily ? 'Play daily again' : 'Play again', dailyOpen, nextHtml };
+    // a Daily dealt on an earlier day (it ended after midnight): Play again deals today's table, so it says so (W6-P-N02)
+    const dealtEarlier = isDaily && !!(r.dailyKey && P && P.today && r.dailyKey !== P.today);
+    return { isDaily, againLabel: isDaily ? (dealtEarlier ? "Play today's Daily table" : 'Play daily again') : 'Play again', dailyOpen, nextHtml };
   };
   // a destructive button (W5-S5-05 / W5-P-N04): first tap arms with coral warning styling and an explicit #live announcement;
   // stays armed for >=6 s (6.5 s) or until blur, Escape, or screen close (pausing countdown while tab is hidden); second tap confirms.
