@@ -237,7 +237,10 @@ export function showStates(G, lamps, t) {
 // followed the heat (S4-08); the bumpers stayed teal from 100 F to the boil.
 export const THERMAL = [
   { at: 0, glow: '#3fe0c5', body: '#1f7f78', edge: '#2a9d8f', cap: ['#2fbfae', '#1f7f78', '#0f3f44'] },
-  { at: 0.35, glow: '#d9e08a', body: '#5f6a34', edge: '#9aa85a', cap: ['#b4c46a', '#5f6a34', '#2c3318'] },   // a pale gold between, so the way from teal to amber is never a grey mud
+  // W6-S1-05 (CD-WF6-08: this stop's hue and value only): a warm sand / pale gold between, hue 42-46, so warming water reads as steaming, not as
+  // pond water. It was an olive khaki (glow #d9e08a, body #5f6a34, edge #9aa85a, cap #b4c46a / #5f6a34 / #2c3318, hue 71-76). The cap's middle keeps
+  // about the olive's value (L 0.56, was 0.59), so the gold 143°F on it is no harder to read than before (2.41:1 at its middle, was 2.10).
+  { at: 0.35, glow: '#f2dc96', body: '#7d6428', edge: '#b8954a', cap: ['#c4a45a', '#7d6428', '#3a2c10'] },
   { at: 0.7, glow: '#ffb347', body: '#8a5418', edge: '#b8732a', cap: ['#f29a3a', '#8a5418', '#40220a'] },
   { at: 1, glow: '#fff2c8', body: '#9a8650', edge: '#d6b25c', cap: ['#ffe6a6', '#b8913e', '#5a3e14'] },
 ];
