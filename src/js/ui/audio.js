@@ -9,6 +9,18 @@ import { SCORES, MODE_SCORES, MB_SCORES, scoreFor, SCENES, AMBIENCE_FOR, MUSIC_L
 export const audio = { ctx: null, on: true, music: true, ambience: true, vol: 0.8, sfxVol: 1, musicVol: 1, ambienceVol: 1, muted: false, played: [], audible: [], demoPlayed: [], last: {}, scene: null, mode: null, hold: false, paused: false, kit: null, intensity: 0, params: {}, pans: {}, depths: {}, roll: { n: 0, fs: 0, ts: 0, layer: 0, pan: 0 }, charge: { n: 0, p: 0, hz: 0, inBand: false }, lastDuck: null, dips: 0 };
 
 let master, sfxBus, verb, noiseBuf;
+// W6-S1-01 / ruling 76: the climax rides the table down, 4 dB (RIDE) a layer. While the Valley of the Vapors plays (its piece, 'wizard') the contact
+// cues (CONTACT) sit RIDE lower; while a Tier-1 ceremony (TIER1) is sounding, a contact cue or another ceremony struck under it sits RIDE lower,
+// and RIDE x RIDE in the Valley. Each cue's level is set as it starts (no ramp, no click). The Valley's mixes then stay under the limiter's knee
+// (WF-4 section 4.1: default-volume wizard-valley mixes under 0.75; tests/pipeline-w5-b01). A cue alone, and the table outside a ceremony, are unchanged.
+const CONTACT = new Set(['flipHit', 'bumper', 'sling', 'wall', 'clack']), TIER1 = new Set(['wizard', 'jackpot', 'superJackpot', 'valleyHit', 'valleyReady', 'multiball', 'boil', 'extraBall', 'complete']), RIDE = 0.63;
+let ceremonyUntil = -1;   // the context time the last Tier-1 ceremony sounds until (its DUCK length, or 0.6 s)
+function rideGain(name, t, valley, bus) {   // where a cue starting at t goes: the bus, or a gain in front of it that rides it down
+  const c = CONTACT.has(name), on = t < ceremonyUntil, k = c || TIER1.has(name) ? (c && valley ? RIDE : 1) * (on ? (valley ? RIDE * RIDE : RIDE) : 1) : 1;
+  if (TIER1.has(name)) ceremonyUntil = Math.max(ceremonyUntil, t + ((DUCK[name] || [0, 600])[1]) / 1000);
+  if (k === 1) return bus;
+  const g = cx.createGain(); g.gain.value = k; g.connect(bus); return g;
+}
 // cx is the context the cue synthesis builds on (the live one, or an offline one while a cue is rendered for a test);
 // dst is where the current cue's dry sound goes: the sfx bus, or a stereo panner / depth stage in front of it
 let cx = null, dst = null, roll = null, quiet = false, verbSend = 1;   // quiet: attract demo (no reverb); verbSend: subtle up-table reverb lift (W6-S5-05)
@@ -332,7 +344,7 @@ export function sfx(name, v = 1, pan = 0, o = {}) {
   const dk = DUCK[name];
   if (dk && !demo && audio.kit) { audio.kit.music.duck(dk[0], dk[1]); audio.lastDuck = { name, db: dk[0], ms: dk[1] }; }
   try {
-    dst = route(sfxBus, demo, pan, yNorm);
+    dst = route(demo ? sfxBus : rideGain(name, t, audio.scene === 'wizard', sfxBus), demo, pan, yNorm);
     synth(name, v, t, o);
     if (!demo) { audio.audible.push(name); if (audio.audible.length > 40) audio.audible.shift(); }   // only what was really sounded: past the missing context, the switches, the pause and the rate limit (played is every cue the game asked for)
   } catch { /* audio is optional */ }
@@ -795,7 +807,9 @@ export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, second
         kit.scheduleUntil(seconds); at = 2;
         renderScore = underScore;
       }
-      for (const cue of [name, ...also]) synth(cue, Math.max(0.15, Math.min(1, v)), at, { n, m, kind });
+      // as in play (sfx): each cue's level rides the climax (rideGain), on this render's own clock
+      const keepC = ceremonyUntil; ceremonyUntil = -1;
+      try { for (const cue of [name, ...also]) { dst = route(demo ? bus : rideGain(cue, at, under === 'wizard', bus), demo, pan, y); synth(cue, Math.max(0.15, Math.min(1, v)), at, { n, m, kind }); } } finally { ceremonyUntil = keepC; }
     } finally { [cx, sfxBus, verb, noiseBuf, dst] = keep; quiet = false; verbSend = 1; renderScore = null; }
     return null;
   }, seconds, { wav });
