@@ -14,7 +14,7 @@ import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
 import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rideRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
 import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, addScore, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, loadPending, savePending, clearPending } from './save.js';
-import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, pruneDays, setToday } from './progress.js';
+import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, pruneDays, setToday, bestWinsOf } from './progress.js';
 import { createView2D, PLUNGER_ANIM, plungerCancelPull } from './gfx/view2d.js';
 import { createView3D, probeGL } from './gfx/view3d.js';
 
@@ -355,7 +355,7 @@ function liveStats() {
   const merged = addTally(st, gameTally(G));
   const diff = G.difficulty || 'standard';
   const best = { ...st.best, [diff]: Math.max(st.best[diff] || 0, G.player.score) };
-  return { ...st, ...merged, best };
+  return { ...st, ...merged, best, bestWins: Math.max(st.bestWins || 0, bestWinsOf(G.f)) };
 }
 // W5-S1-05: sanitize a saved resume snapshot into a tally without mutating storage, so Records opened from Title
 // while a ranked Continue exists never contradicts mid-game earned Goals with 0 lifetime counts.
@@ -380,7 +380,7 @@ function recordsStats() {
       const merged = addTally(st, t);
       const diff = res.difficulty || 'standard';
       const best = { ...st.best, [diff]: Math.max(st.best[diff] || 0, t.score) };
-      return { stats: { ...st, ...merged, best }, inProgress: 'resume' };
+      return { stats: { ...st, ...merged, best, bestWins: Math.max(st.bestWins || 0, bestWinsOf(res.features)) }, inProgress: 'resume' };
     }
   }
   return { stats: st, inProgress: null };
@@ -821,6 +821,8 @@ function recordGame(c) {
   const L = gameTally(G), diff = c.difficulty || 'standard', prevBest = st.best[diff] || 0, before = rankOf(st.score);
   Object.assign(st, addTally(st, { ...L, games: 1 }));
   st.best[diff] = Math.max(prevBest, c.score);
+  const gameWins = bestWinsOf(G.f), prevWins = st.bestWins || 0;   // W6-S2-04: the best game, in modes won out of LADDER.wizardWins
+  st.bestWins = Math.max(prevWins, gameWins);
   const today = todayKey();
   let daily = null;
   // W6-P-N02: a Daily game counts on the day it was dealt (G.daily), even when it ends after midnight, while that day is still in the kept history;
@@ -837,7 +839,7 @@ function recordGame(c) {
   app.stats = st;
   saveStats(st);
   const rank = rankOf(st.score);
-  const res = { score: c.score, matched: !!c.won, diff, newBest: prevBest > 0 && c.score > prevBest, best: st.best[diff], rank, rankUp: rank.i > before.i, daily, earned: [...(G.earnedNow || []), ...ids] };
+  const res = { score: c.score, matched: !!c.won, diff, newBest: prevBest > 0 && c.score > prevBest, best: st.best[diff], rank, rankUp: rank.i > before.i, daily, earned: [...(G.earnedNow || []), ...ids], bestWins: st.bestWins, bestWinsNew: gameWins > prevWins };
   if (ids.length && !toastNow) pumpToast();
   return res;
 }

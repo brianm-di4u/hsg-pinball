@@ -46,6 +46,7 @@ function summary(res, compact) {
   else if (!compact && res.best) lines.push('<p class="small">Your best on the ' + DIFF_NAME[res.diff] + ' table: ' + fmt(res.best) + '</p>');
   if (res.rankUp) lines.push('<p class="pb"><b>Rank up!</b> You are now a ' + esc(res.rank.name) + '</p>');
   else if (!compact) lines.push('<p class="small">Rank: ' + esc(res.rank.name) + (res.rank.next ? ' · ' + fmt(res.rank.toNext) + ' points to ' + esc(res.rank.next) : '') + '</p>');
+  if (res.bestWinsNew) lines.push('<p class="pb" id="o-bestwins"><b>Best game:</b> ' + res.bestWins + ' of ' + LADDER.wizardWins + ' modes</p>');   // W6-S2-04: this game came closest to the Valley
   if (res.daily) lines.push('<p class="small">Daily table: best ' + fmt(res.daily.best) + (res.daily.newBest ? ' (new)' : '') + ' · ' + res.daily.streak + (res.daily.streak === 1 ? ' day' : ' days') + ' running</p>');
   if (names.length) lines.push('<p class="small goals-now">' + (names.length === 1 ? 'Goal reached: ' : 'Goals reached: ') + esc(names.join(', ')) + '</p>');
   return '<div class="summary">' + lines.join('') + '</div>';
@@ -264,7 +265,7 @@ export function createScreens(root, app) {
         ${ruleChips.length ? `<div class="t-rules" id="t-rules"><button type="button" id="b-rules-chip" class="btn sm t-rules-chip" aria-label="Change active table rules in Settings">${ruleChips.join(' · ')}</button></div>` : ''}
         <p class="hint">${app.touch ? 'Tap the left or right side to flip · hold Launch to plunge' : customKeys() ? `${keyName(KEYS.flipL[0])} and ${keyName(KEYS.flipR[0])} to flip · hold ${keyName(KEYS.plunge[0])} to plunge` : 'Z and / (or Shift) to flip · hold Space to plunge'}</p>
         ${noSave('t-nosave', true)}
-        <p class="hint" id="t-rank">Rank: ${esc(P.rank.name)}${P.daily.days[P.today] ? ' · daily played today' : ' · today\'s daily table is waiting'}</p>
+        <p class="hint" id="t-rank">Rank: ${esc(P.rank.name)}${P.stats.bestWins ? ` · Best game: ${P.stats.bestWins} of ${LADDER.wizardWins} modes` : ''}${P.daily.days[P.today] ? ' · daily played today' : ' · today\'s daily table is waiting'}</p>
       </section>`, { restoreId: restore && restore.id });
       const diffBtns = [...root.querySelectorAll('[data-tdiff]')];
       const diffLive = root.querySelector('#t-diff-live');
@@ -671,7 +672,7 @@ export function createScreens(root, app) {
             <h3>Best scores</h3>
             <table class="keys"><tbody><tr><th>Easy</th><td>${best('easy')}</td></tr><tr><th>Standard</th><td>${best('standard')}</td></tr><tr><th>Expert</th><td>${best('expert')}</td></tr></tbody></table>
             <h3>Lifetime</h3>
-            <table class="keys"><tbody>${stat('Games finished', st.games)}${stat('Matches won', st.matches || 0)}${stat('Modes won', wins)}${stat('Wizard rounds finished', st.wizards)}${stat('Valley of the Vapors reached', st.mbs[2])}${stat('Arlington Multiballs', st.mbs[0])}${stat('Grand Soaks', st.mbs[1])}${stat('Jackpots', st.jackpots)}${stat('Skill shots', st.skillShots)}${stat('Bathhouse hits', st.baths)}${stat('Bathhouse Rows completed', st.rows)}${stat('Springs boiled', st.boils)}${stat('Extra balls', st.extraBalls)}</tbody></table>
+            <table class="keys"><tbody>${stat('Games finished', st.games)}${stat('Matches won', st.matches || 0)}${stat('Modes won', wins)}<tr><th>Best game</th><td id="r-bestwins">${st.bestWins || 0} of ${LADDER.wizardWins} modes</td></tr>${stat('Wizard rounds finished', st.wizards)}${stat('Valley of the Vapors reached', st.mbs[2])}${stat('Arlington Multiballs', st.mbs[0])}${stat('Grand Soaks', st.mbs[1])}${stat('Jackpots', st.jackpots)}${stat('Skill shots', st.skillShots)}${stat('Bathhouse hits', st.baths)}${stat('Bathhouse Rows completed', st.rows)}${stat('Springs boiled', st.boils)}${stat('Extra balls', st.extraBalls)}</tbody></table>
             <h3>Wins by mode</h3>
             <ul class="chips">${MODE_NAMES.map((n, i) => `<li>${n} <b>${st.modeWins[i]}</b></li>`).join('')}</ul>
             <h3>Daily table</h3>

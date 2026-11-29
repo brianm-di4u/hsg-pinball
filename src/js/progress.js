@@ -1,7 +1,7 @@
 // Records, goals, ranks and the daily table (S3-01). Pure data and functions: no DOM, no storage (save.js keeps the
 // `stats` and `daily` keys). A "tally" is what a game or the lifetime record counts; the goals read one lifetime tally
 // that already includes the game in progress, so a goal is earned the moment the play that earns it happens.
-import { MODES } from './sim/rules.js';
+import { MODES, LADDER } from './sim/rules.js';
 
 export const DAYS_KEPT = 35;   // the daily history keeps this many days; older ones are dropped so the save never grows
 
@@ -31,6 +31,15 @@ export function gameTally(G) {
   const f = G.f, p = G.player;
   return { games: 0, matches: p.match != null && p.score % 100 === p.match ? 1 : 0, score: p.score, skillShots: p.skillShots, baths: f.bathHits || 0, rows: f.rowsDone, boils: f.boils || 0, jackpots: f.jackpots || 0, wizards: f.wizards || 0,
     extraBalls: p.eb || 0, mbs: [...(f.mbs || [0, 0, 0])], modeWins: [...(f.modeWins || [0, 0, 0, 0, 0, 0])] };
+}
+// W6-S2-04: how close one game came to the Valley of the Vapors: the modes it won (one each), out of LADDER.wizardWins. A game that lit or played the
+// Valley made all of them (its wins restart for the next round after the Valley, so the count is read from the lit state and the Valley itself).
+// Reads a live game's features or a saved game's (values anyone could have edited: only 0/1 wins count).
+export function bestWinsOf(f) {
+  if (!f || typeof f !== 'object') return 0;
+  if (f.wizardLit === true || (f.wizards | 0) > 0 || (Array.isArray(f.mbs) && f.mbs[2] > 0)) return LADDER.wizardWins;
+  const won = Array.isArray(f.modesWon) ? f.modesWon.reduce((a, b) => a + (b > 0 ? 1 : 0), 0) : 0;
+  return Math.min(LADDER.wizardWins, won);
 }
 export function addTally(a, b) {
   return { games: a.games + b.games, matches: (a.matches || 0) + (b.matches || 0), score: a.score + b.score, skillShots: a.skillShots + b.skillShots, baths: a.baths + b.baths, rows: a.rows + b.rows, boils: a.boils + b.boils,

@@ -209,4 +209,143 @@ export const tests = [
       t.equal((await t.game('progress')).stats.games, 2, 'the game still counts in the lifetime records (2 finished games)');
     },
   },
+
+  // ---------------------------------------------------------------------------------------------- W6-S2-04
+  {
+    name: 'W6-S2-04 the best game is how many of the four modes one game won (all four once the Valley was lit or played); stats.bestWins is validated, and a record from before it starts at what its tallies prove, with v still 1',
+    node: true,
+    async run(t) {
+      const { bestWinsOf } = await import('../src/js/progress.js');
+      const { LADDER } = await import('../src/js/sim/rules.js');
+      t.equal(LADDER.wizardWins, 4, 'the Valley takes four wins');
+      t.equal([bestWinsOf(null), bestWinsOf({ modesWon: [0, 0, 0, 0, 0, 0] }), bestWinsOf({ modesWon: [1, 0, 1, 0, 0, 0] }), bestWinsOf({ modesWon: [1, 1, 1, 1, 1, 0] })], [0, 0, 2, 4], 'modes won this game, capped at four');
+      t.equal([bestWinsOf({ modesWon: [0, 0, 0, 0, 0, 0], wizardLit: true }), bestWinsOf({ modesWon: [0, 0, 0, 0, 0, 0], wizards: 1 }), bestWinsOf({ modesWon: [1, 0, 0, 0, 0, 0], mbs: [0, 0, 1] })], [4, 4, 4], 'a game that lit, played or finished the Valley made all four (its wins restart after it)');
+      t.equal(bestWinsOf({ modesWon: ['x', 7, -1, null, 1, 0] }), 2, 'saved values: only positive wins count');
+      const mem = {};
+      globalThis.localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+      try {
+        const { loadStats, saveStats, refreshNewer } = await import('../src/js/save.js');
+        refreshNewer();
+        t.equal(loadStats().bestWins, 0, 'a new profile: 0');
+        const pre = { v: 1, seed: 2, games: 12, matches: 1, score: 3456000, skillShots: 9, baths: 140, rows: 2, boils: 3, jackpots: 4, wizards: 0, extraBalls: 2, started: 13, mbs: [2, 1, 0], modeWins: [0, 0, 0, 0, 0, 0], best: { easy: 0, standard: 1234500, expert: 777000 }, earned: { checkin: '2026-11-20' }, facts: ['temp'] };
+        const as = (o) => { mem['hsg-pinball:stats'] = JSON.stringify(o); return loadStats().bestWins; };
+        t.equal([as(pre), as({ ...pre, modeWins: [1, 2, 0, 1, 0, 0] }), as({ ...pre, mbs: [2, 1, 1] }), as({ ...pre, wizards: 1 })], [0, 1, 4, 4], 'a pre-wave record (no bestWins) starts at what it proves: no mode won 0, a mode won 1, the Valley reached 4');
+        t.equal([as({ ...pre, bestWins: 3 }), as({ ...pre, bestWins: 99 }), as({ ...pre, bestWins: 'x' }), as({ ...pre, bestWins: -2 }), as({ ...pre, modeWins: [1, 0, 0, 0, 0, 0], bestWins: 2.7 })], [3, 4, 0, 0, 2], 'a saved bestWins is whole, 0 to 4, and never under what the tallies prove');
+        mem['hsg-pinball:stats'] = JSON.stringify(pre);
+        const s = loadStats();
+        for (const k of Object.keys(pre)) t.equal(s[k], pre[k], 'pre-wave field ' + k + ' reads back unchanged');
+        saveStats(s);
+        const back = JSON.parse(mem['hsg-pinball:stats']);
+        t.equal(back.v, 1, 'the record is still version 1 (CD-WF0-01: an older build reads it)');
+        for (const k of Object.keys(pre)) t.equal(back[k], pre[k], 'pre-wave field ' + k + ' is written back unchanged');
+        t.equal(back.bestWins, 0, 'with bestWins beside them');
+      } finally { delete globalThis.localStorage; }
+    },
+  },
+  {
+    name: 'W6-S2-04 the best game is kept across games and shown: on Game Over (and the initials card) when a game sets it, beside Modes won on Records, and on the title rank line',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t);
+      await t.game('applySettings', { tipsSeen: true });
+      t.expect(!/Best game/.test(await t.page.textContent('#t-rank')), 'a new player\'s title has no best game yet');
+      // 1. two modes won: a new best, said on Game Over
+      await t.page.click('#b-play');
+      await t.waitFrames(4);
+      await drainLastBall(t, { score: 60000, features: { modesWon: [1, 1, 0, 0, 0, 0], modeWins: [1, 1, 0, 0, 0, 0] } });
+      await screenIs(t, 'over');
+      t.equal(await t.page.locator('#o-bestwins').count(), 1, 'Game Over says the game set a best');
+      t.equal((await t.page.textContent('#o-bestwins')).replace(/\s+/g, ' ').trim(), 'Best game: 2 of 4 modes', 'in those words');
+      t.equal((await t.game('progress')).stats.bestWins, 2, 'and it is saved');
+      await t.checkLayout();
+      await shot(t, 'w6-s2-04-over-best-game');
+      // 2. one mode won: no new best, nothing said, the best stays
+      await t.page.click('#b-again');
+      await t.waitFrames(4);
+      await drainLastBall(t, { score: 50000, features: { modesWon: [0, 0, 1, 0, 0, 0], modeWins: [0, 0, 1, 0, 0, 0] } });
+      await screenIs(t, 'over');
+      t.equal(await t.page.locator('#o-bestwins').count(), 0, 'a game under the best says nothing');
+      t.equal((await t.game('progress')).stats.bestWins, 2, 'and the best stays 2');
+      // 3. the title rank line and Records
+      await t.page.click('#b-title');
+      await screenIs(t, 'title');
+      t.expect(/Best game: 2 of 4 modes/.test(await t.page.textContent('#t-rank')), 'the title rank line shows it: ' + (await t.page.textContent('#t-rank')));
+      await t.checkLayout();
+      await shot(t, 'w6-s2-04-title-rank');
+      await t.page.click('#b-records');
+      await screenIs(t, 'records');
+      t.equal((await t.page.textContent('#r-bestwins')).trim(), '2 of 4 modes', 'Records shows it');
+      const row = await t.page.evaluate(() => { const td = document.querySelector('#r-bestwins'); const tr = td && td.closest('tr'); const prev = tr && tr.previousElementSibling; return [tr && tr.querySelector('th').textContent, prev && prev.querySelector('th').textContent, prev && prev.querySelector('td').textContent]; });
+      t.equal(row, ['Best game', 'Modes won', '3'], 'beside Modes won (3, the lifetime count)');
+      await t.checkLayout();
+      await shot(t, 'w6-s2-04-records');
+      await t.page.click('#b-back');
+      await screenIs(t, 'title');
+      // 4. a qualifying game that lit the Valley: the initials card says it, and the best is 4
+      await t.page.click('#b-play');
+      await t.waitFrames(4);
+      await drainLastBall(t, { score: 900000, features: { modesWon: [1, 1, 1, 1, 0, 0], modeWins: [1, 1, 1, 1, 0, 0], wizardLit: true } });
+      await screenIs(t, 'entry');
+      t.equal((await t.page.textContent('#o-bestwins')).replace(/\s+/g, ' ').trim(), 'Best game: 4 of 4 modes', 'the initials card says the new best');
+      await t.checkLayout();
+      await shot(t, 'w6-s2-04-entry-best-game');
+      t.equal((await t.game('progress')).stats.bestWins, 4, 'saved: 4');
+      await t.reload();
+      await screenIs(t, 'entry');   // the row is still pending (W6-S6-04)
+      await t.page.click('#b-ok');
+      await screenIs(t, 'scores');
+      await t.page.click('#b-back');
+      await screenIs(t, 'title');
+      t.expect(/Best game: 4 of 4 modes/.test(await t.page.textContent('#t-rank')), 'it survives a reload');
+    },
+  },
+  {
+    name: 'W6-A1 a save written by the pre-wave build loads with nothing lost: settings, both score tables, records, the daily calendar and a saved game; the best game starts at what the records prove; a finished game adds to every old total',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t);
+      // every key the pre-wave build (571c225) writes, in its shapes (no bestWins, no pending)
+      const PRE = {
+        settings: { v: 1, sound: true, music: false, volume: 0.6, sfxVol: 0.9, musicVol: 0.5, ambienceVol: 0.7, motion: 'auto', balls: 3, tier: 'auto', practice: false, textScale: 1, ambience: true, difficulty: 'standard', tipsSeen: true, ballGlow: false, haptics: true, callouts: true, litRim: true },
+        scores: { v: 1, table: [{ initials: 'BRN', score: 1234500, date: '2026-11-10', difficulty: 'standard' }, { initials: 'EXP', score: 777000, date: '2026-11-11', difficulty: 'expert' }] },
+        scores5: { v: 1, table: [{ initials: 'FIV', score: 2222200, date: '2026-11-12', difficulty: 'standard' }] },
+        stats: { v: 1, seed: 2, games: 12, matches: 1, score: 3456000, skillShots: 9, baths: 140, rows: 2, boils: 3, jackpots: 4, wizards: 0, extraBalls: 2, started: 13, mbs: [2, 1, 0], modeWins: [1, 2, 0, 1, 0, 0], best: { easy: 0, standard: 1234500, expert: 777000 }, earned: { checkin: '2026-11-10', win: '2026-11-11' }, facts: ['temp'] },
+        daily: { v: 1, longest: 2, days: { '2026-11-13': { best: 90000, plays: 1 }, '2026-11-14': { best: 120000, plays: 2 } } },
+        resume: { v: 1, practice: false, difficulty: 'standard', daily: null, rng: 12345, skillLane: 1,
+          player: { score: 45000, ball: 2, ballsPerGame: 3, extraBalls: 0, bonusX: 1, tilted: false, warnings: 0, bob: 0, match: null, skillShots: 0, eb: 0 },
+          features: { spa: [0, 0, 0], springTemp: 100, boilUntil: 0, row: [0, 0, 0, 0, 0, 0, 0, 0], rowsDone: 0, grandSoakLit: false, grandSoakMult: 1, ramps: 0, towerLevel: 0, locksLit: 1, lockRamps: 0, locks: 0, fifth: 0, spins: 0, ebsLit: 0, mysteryLit: false, modesPlayed: [1, 0, 0, 0, 0, 0], modesWon: [1, 0, 0, 0, 0, 0], nextMode: 1, wizardLit: false, ebLitByModes: false, bathsTotal: 0, orbits: 0, round: 0, boils: 0, reserves: 0, bathHits: 0, jackpots: 0, wizards: 0, mbs: [0, 0, 0], modeWins: [1, 0, 0, 0, 0, 0], held: null, modeCarry: [0, 0, 0, 0, 0, 0], roundModeBonus: 0 } },
+      };
+      for (const [k, v] of Object.entries(PRE)) await put(t, k, v);
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.game('setToday', '2026-11-14');
+      const s = await t.state();
+      for (const k of Object.keys(PRE.settings)) t.equal(s.settings[k], PRE.settings[k], 'setting ' + k + ' is kept');
+      t.equal((await t.game('scores', 3, 'standard')).filter((r) => r.initials === 'BRN' && r.score === 1234500).length, 1, 'the 3-ball Standard row is kept');
+      t.equal((await t.game('scores', 3, 'expert')).filter((r) => r.initials === 'EXP' && r.score === 777000).length, 1, 'the 3-ball Expert row is kept');
+      t.equal((await t.game('scores', 5, 'standard')).filter((r) => r.initials === 'FIV' && r.score === 2222200).length, 1, 'the 5-ball row is kept');
+      let p = await t.game('progress');
+      for (const k of Object.keys(PRE.stats)) t.equal(p.stats[k], PRE.stats[k], 'record ' + k + ' is kept');
+      t.equal(p.stats.bestWins, 1, 'the best game starts at what the records prove (a mode won: 1)');
+      t.equal([p.daily.days['2026-11-13'], p.daily.days['2026-11-14'], p.daily.longest, p.streak], [PRE.daily.days['2026-11-13'], PRE.daily.days['2026-11-14'], 2, 2], 'the daily calendar and streak are kept');
+      t.equal(await t.page.locator('#b-continue').count(), 1, 'the saved game is offered');
+      t.expect(/Best game: 1 of 4 modes/.test(await t.page.textContent('#t-rank')), 'the title shows the best game');
+      // the saved game continues and finishes: every old total grows by this game, nothing is lost
+      await t.page.click('#b-continue');
+      await t.waitFrames(4);
+      s.player = (await t.state()).player;
+      t.equal([s.player.ball, s.player.score >= 45000], [2, true], 'Continue resumes Ball 2 with its score');
+      await drainLastBall(t, { score: 80000, features: { modesWon: [1, 0, 0, 0, 0, 0], modeWins: [1, 0, 0, 0, 0, 0] } });
+      await t.page.waitForFunction(() => ['over', 'entry'].includes(window.__game.getState().screen), null, { timeout: 15000 });   // two real Standard rows: any score makes the table
+      const fin = (await t.state()).player.score;
+      p = await t.game('progress');
+      t.equal([p.stats.games, p.stats.started, p.stats.best.standard, p.stats.best.expert, p.stats.facts.includes('temp'), p.stats.earned.checkin, p.stats.earned.win], [13, 13, 1234500, 777000, true, '2026-11-10', '2026-11-11'], 'one more game; the bests, facts and goals as they were');
+      t.equal(p.stats.score, PRE.stats.score + fin, 'the lifetime score grows by the game (' + fin + ')');
+      t.equal(p.stats.modeWins, [2, 2, 0, 1, 0, 0], 'the mode wins grow by the game');
+      t.equal(p.stats.bestWins, 1, 'one mode won: the best game stays 1');
+      const raw = await read(t, 'stats');
+      t.equal([raw.v, raw.bestWins], [1, 1], 'the saved record is still version 1, with bestWins');
+      t.equal((await t.game('scores', 3, 'standard')).filter((r) => r.initials === 'BRN').length, 1, 'and the old rows are still on the table');
+    },
+  },
 ];
