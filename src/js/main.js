@@ -81,13 +81,18 @@ const touchChip = () => matchMedia('(max-aspect-ratio: 4 / 5)').matches;   // th
 const setText = (sel, v) => { if (uiCache[sel] === v) return false; uiCache[sel] = v; $(sel).textContent = v; return true; };
 // The phone-portrait score and status line are never cut off (W5-S3-01): a line too long for its place is set smaller, measured when its text or the layout changes.
 const FIT = ['#score', '#modeline'];
+// W6-S2-06: a line given a shorter wording (the status pill's 'Mt. Tower') takes it rather than going under LINE_MIN_PX, on the narrowest phones only.
+const LINE_MIN_PX = 11, lineShort = {};
+function shrinkLine(el) { for (let k = 0; k < 6 && el.scrollWidth > el.clientWidth; k++) el.style.fontSize = (parseFloat(getComputedStyle(el).fontSize) * Math.min(0.97, el.clientWidth / el.scrollWidth)).toFixed(2) + 'px'; }
 function fitLine(sel) {
   const el = $(sel);
   el.style.fontSize = '';
+  if (lineShort[sel] != null && el.textContent !== uiCache[sel]) el.textContent = uiCache[sel];
   if (!touchChip()) return;
-  for (let k = 0; k < 6 && el.scrollWidth > el.clientWidth; k++) el.style.fontSize = (parseFloat(getComputedStyle(el).fontSize) * Math.min(0.97, el.clientWidth / el.scrollWidth)).toFixed(2) + 'px';
+  shrinkLine(el);
+  if (lineShort[sel] && parseFloat(el.style.fontSize) < LINE_MIN_PX) { el.textContent = lineShort[sel]; el.style.fontSize = ''; shrinkLine(el); }
 }
-const setLine = (sel, v) => { if (setText(sel, v)) fitLine(sel); };
+const setLine = (sel, v, short = null) => { const changed = setText(sel, v); if (changed || short !== (lineShort[sel] ?? null)) { lineShort[sel] = short; fitLine(sel); } };
 const dmd = new DMD();
 const effects = [];   // flashes, steam, shake → the view
 
@@ -1310,7 +1315,8 @@ function render(alpha, still = false) {
   const live = !demo && G.scene === 'game' && !p.tilted, mbOn = live && G.mb && !G.mb.cooldown;
   const gs = (live && isBoiling(G) ? 'b' : '') + (mbOn ? (G.mb.kind === 'valley' ? 'v' : 'm') : '');
   if (gs !== uiCache.glassState) { uiCache.glassState = gs; const gl = $('#glass').classList; gl.toggle('st-boil', gs.includes('b')); gl.toggle('st-mb', gs.includes('m')); gl.toggle('st-valley', gs.includes('v')); }
-  setLine('#modeline', demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder) : (modeText || ladder) + boilTag + saveLeft);
+  const pill = demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder) : (modeText || ladder) + boilTag + saveLeft;
+  setLine('#modeline', pill, pill.includes(' · Mountain Tower ') ? pill.replace(' · Mountain Tower ', ' · Mt. Tower ') : null);
   // the callout banner on the table (P-N01 / W5-P-N05 / W5-S4-04): priority-tiered enter/exit transitions (subtle fade for routine, warm gilded highlight for prio >= 3 climaxes)
   const co = calloutBanner(dmd.cur, G);
   const canCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden;

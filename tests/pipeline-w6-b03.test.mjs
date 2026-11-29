@@ -228,6 +228,10 @@ export const tests = [
     name: 'W6-S2-06 the HUD line says Mountain Tower n/3, not Tower n/3 beside the Tower mode, and stays whole and one line at 100% and 130% text',
     viewports: ['desktop', 'mobile'],
     async run(t) {
+      const read = () => t.page.evaluate(() => {
+        const m = document.querySelector('#modeline'), c = getComputedStyle(m), r = m.getBoundingClientRect();
+        return { text: m.textContent, over: m.scrollWidth - m.clientWidth, font: parseFloat(c.fontSize), h: r.height, lh: parseFloat(c.lineHeight) || parseFloat(c.fontSize) * 1.2, w: r.width };
+      });
       for (const scale of [1, 1.3]) {
         await t.waitIdle(30000);
         await t.game('applySettings', { tipsSeen: true, textScale: scale });
@@ -235,10 +239,6 @@ export const tests = [
         await t.game('pause');
         await t.game('step', 1200);
         await t.page.waitForFunction(() => !window.__game.getState().dmd.text, null, { timeout: 20000 });
-        const read = () => t.page.evaluate(() => {
-          const m = document.querySelector('#modeline'), c = getComputedStyle(m), r = m.getBoundingClientRect();
-          return { text: m.textContent, over: m.scrollWidth - m.clientWidth, font: parseFloat(c.fontSize), h: r.height, lh: parseFloat(c.lineHeight) || parseFloat(c.fontSize) * 1.2, w: r.width };
-        });
         const lines = [];
         for (const [features, ball] of [[{ modesWon: [1, 0, 0, 0, 0, 0], modesPlayed: [1, 0, 0, 0, 0, 0], nextMode: 5, towerLevel: 2 }, { saveUntil: 0 }], [{ modesWon: [1, 1, 0, 0, 0, 0], modesPlayed: [1, 1, 0, 0, 0, 0], nextMode: 5, towerLevel: 3 }, { saveUntil: 1e9 }]]) {
           await t.page.evaluate(([f, b]) => { const g = window.__game; if (b.saveUntil) b.saveUntil = g.getState().t + 12; g.setState({ features: f, ball: b }); g.step(1); }, [features, ball]);
@@ -253,6 +253,19 @@ export const tests = [
         if (t.viewport === 'mobile') t.expect(lines.every((l) => l.font >= 13 * (scale > 1 ? 1.05 : 1)), `${scale}: the pill keeps its text at least as large as 100% text (13.1 px): ${lines.map((l) => l.font)}`);
         if (scale > 1) await shot(t, 'w6-s2-06-mountain-tower-130');
         else await shot(t, 'w6-s2-06-mountain-tower');
+      }
+      if (t.viewport === 'mobile') {
+        // the narrowest phone, the longest line: the pill takes 'Mt. Tower' rather than going under 11 px, and goes back to the full name when there is room
+        await t.page.setViewportSize({ width: 320, height: 568 });
+        await t.waitFrames(3);
+        await t.page.evaluate(() => { const g = window.__game; g.setState({ player: { score: 123456789 }, features: { wizardLit: false, grandSoakLit: true, towerLevel: 3 }, ball: { saveUntil: 0 } }); g.step(1); });
+        await t.waitFrames(2);
+        const narrow = await read();
+        t.expect(/^Wins \d\/4 · Mt\. Tower 3\/3 · Next Grand Soak$/.test(narrow.text) && narrow.font >= 11 && narrow.over <= 0, '320 px at 130%: the short name keeps the line whole at 11 px or more: ' + JSON.stringify(narrow));
+        await t.page.setViewportSize({ width: 390, height: 844 });
+        await t.waitFrames(3);
+        const wide = await read();
+        t.expect(/Mountain Tower 3\/3/.test(wide.text) && wide.over <= 0, 'and back at 390 px the full name returns: ' + wide.text);
       }
       await t.game('applySettings', { textScale: 1 });
     },
