@@ -2,7 +2,7 @@
 // scores, drains, how often each mode and multiball is reached and each mode won, the 143 F Boil, the Grand Soak Super Jackpot and the Valley.
 // Targets (S3-03, Standard, skill-0.8 bot, 30+ games): an average ball of 35 to 90 s, side drains under 35 percent of drains, and every mode and
 // the Arlington reached in at least 20 percent of games. W6-S6-04 (wf-6 CONTRACT sections 4 and 5, WF-1 sections 5 and 7): the gate runs (GATES)
-// also play 100 games at skill 0.95 and 100 on raw Expert, keep side drains under 35% on each, count a mode as won from its end cue (not its
+// also play 100 games at skill 0.95 and 100 on raw Expert at 0.8 and at 0.95 (W6-S3-06), keep side drains under 35% on each, count a mode as won from its end cue (not its
 // start), and gate the Boil, the Grand Soak Super and the Valley. A target the table misses stays red until the table meets it or the owner
 // records it (CD-WF6-10); the owner-tracked lines (OWNER_TRACKED, each with its owner decision, rulings 71 and 79) are listed but do not fail --check.
 //   node tools/balance.mjs [--games 30] [--skill 0.8] [--seed 1] [--difficulty standard] [--ladder] [--check] [--targets] [--json]
@@ -104,11 +104,14 @@ export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls 
 }
 
 // W6-S6-04: the gate runs. Each lists the targets it is held to: the wf-6 CONTRACT section 4 numbers name skill 0.95 for the Super and the Valley and
-// raw Expert for side drains only; on a run a target is not listed for, its number is printed and not gated. A run's own size is its `games`.
+// raw Expert (at 0.8 and, from W6-S3-06, 0.95; CONTRACT section 5 gate 5) for side drains only; on a run a target is not listed for, its number is printed
+// and not gated. A run's own size is its `games`.
 export const GATES = [
   { id: 'standard-0.8', label: 'Standard, skill 0.8', games: 30, skill: 0.8, checks: ['ball', 'side', 'reach', 'wins', 'boil'] },
   { id: 'standard-0.95', label: 'Standard, skill 0.95', games: 100, skill: 0.95, checks: ['side', 'wins', 'boil', 'super', 'valley', 'reserve'] },
   { id: 'expert-0.8', label: 'raw Expert, skill 0.8', games: 100, skill: 0.8, difficulty: 'expert', checks: ['side'] },
+  // W6-S3-06 (OQ-WF6-R3-03): raw Expert at skill 0.95 too, held to the side-drain ceiling only; the report gives its left:right split, which is not gated
+  { id: 'expert-0.95', label: 'raw Expert, skill 0.95', games: 100, skill: 0.95, difficulty: 'expert', checks: ['side'] },
 ];
 // W6-S6-04 (3): the WF-1 section 5 / 7.2 shot-window floors (wf-6 CONTRACT section 4), asserted as minimums, never pinned (CD-WF6-10), measured with
 // tools/shot-map.mjs --aim. [shot, feed, flippers (the widest of them counts), floor, why]. tests/pipeline-w2-b08 holds the table to them; --check and --targets
@@ -146,6 +149,10 @@ export const OWNER_TRACKED = [
   { window: 'bhHale', decision: 'OQ-WF6-R2-05' },
   { window: 'bhOzark', decision: 'OQ-WF6-R2-05' },
   { window: 'bhLamar', decision: 'OQ-WF6-R2-05' },
+  // OQ-WF6-R3-03 ('Track now, fix in WF-1'): side drains on raw Expert at skill 0.95 (39% at 571c225, over the 35% ceiling) since the wave-5 orbit guide drops
+  // its returns on the left sling; the guide's exit is re-aimed in the WF-1 retrofit, and the owner's Expert play check covers it by hand. On this gate only:
+  // side drains stay strict on every other run
+  { gate: 'expert-0.95', check: 'side', decision: 'OQ-WF6-R3-03' },
 ];
 /** The owner-tracked line a gate check or a window floor is on, or null. */
 export const trackedLine = ({ gate = null, check = null, window = null }) => OWNER_TRACKED.find((o) => (window ? o.window === window : o.gate === gate && o.check === check)) || null;

@@ -63,23 +63,34 @@ while any of them is missed. The list is `OWNER_TRACKED` in `tools/balance.mjs`;
 Every other target (ball time, side drains on each run, reach, rotated reach, the Arlington, the Boil, the ramp and
 Reserve window floors, the other four houses, the orbit and Vapors keep list) stays in verify.
 
-| Line | Target | Today (8c8b084, seed 1) | Decision |
-|---|---|---|---|
-| Mode wins, Standard skill 0.8 (30 games) | each mode won in 25% of its starts | derby 1/7, tower 1/5, tub 0/6, coaster 1/6 (soak 2/6, raid 1/4) | OQ-WF6-R2-04 |
-| Mode wins, Standard skill 0.95 (100 games) | each mode won in 25% of its starts | soak 5/25, raid 3/20 (derby 15/26, tower 10/29, tub 17/27, coaster 10/25) | OQ-WF6-R2-04 |
-| The 8-of-8 Super, skill 0.95 | a Super Jackpot in 20% of Grand Soaks | 0 of 27 | OQ-WF6-R2-05 |
-| Valley of the Vapors, skill 0.95 | played in 10% of games | 0% | OQ-WF6-R2-01 (ruling 71) |
-| Reserve Street in play, skill 0.95 | an aimed left-cradle shot made 25% of the time (W6-P-N02) | 11 of 48 (23%) | OQ-WF6-R2-05 |
-| Lock window, roll | 0.06 on either flipper | 0.02 | OQ-WF6-R2-05 (ruling 79) |
-| Lock window, cradle | 0.06 on either flipper | 0.03 | OQ-WF6-R2-05 (ruling 79) |
-| Superior window | 0.03 on a roll or cradle feed | none | OQ-WF6-R2-05 |
-| Hale window | 0.03 | 0.01 | OQ-WF6-R2-05 |
-| Ozark window | 0.03 | none | OQ-WF6-R2-05 |
-| Lamar window | 0.03 | 0.02 | OQ-WF6-R2-05 |
+Each line's value before wave 5 (ruling 83; the wave-5 base `7ca503e`, or `7109ed1` where the old tool did not print the
+count, from `wf-7/wave-5-SUMMARY.md`), at the wave-6 base (`571c225`, read with the bot before W6-S3-09) and today (the
+honest bot of W6-S3-09; the table and rules are the wave-6 base's, so a change in that column is the instrument's, not the
+game's). Seed 1; **worse** marks a line today's reading puts further from its target than the wave-6 base did.
+
+| # | Line | Target | Before wave 5 | Wave-6 base (571c225) | Today (W6-B01) | Decision |
+|---|---|---|---|---|---|---|
+| 1 | Mode wins, Standard skill 0.8 (30 games) | each mode won in 25% of its starts | soak 2/7, derby 5/10, raid 0/11, tower 2/10, tub 1/8, coaster 4/8: 3 missed | derby 1/7, tower 1/5, tub 0/6, coaster 1/6 missed (soak 2/6, raid 1/4): 4 missed | soak 2/15, raid 2/13 missed (derby 8/13, tower 4/16, tub 6/19, coaster 12/15): 2 missed; soak and raid **worse** | OQ-WF6-R2-04 |
+| 2 | Mode wins, Standard skill 0.95 (100 games) | each mode won in 25% of its starts | all met (soak 17/52 ... coaster 29/44) | soak 5/25, raid 3/20 missed (derby 15/26, tower 10/29, tub 17/27, coaster 10/25) | soak 12/86, raid 13/84 missed (derby 49/69, tower 39/95, tub 27/77, coaster 51/56); soak **worse** (14%, was 20%) | OQ-WF6-R2-04 |
+| 3 | The 8-of-8 Super, skill 0.95 | a Super Jackpot in 20% of Grand Soaks | 1 of 62 (2%) | 0 of 27 | 2 of 108 (2%) | OQ-WF6-R2-05 |
+| 4 | Valley of the Vapors, skill 0.95 | played in 10% of games | 4% | 0% | 16%: **met** | OQ-WF6-R2-01 (ruling 71) |
+| 5 | Reserve Street in play, skill 0.95 | an aimed left-cradle shot made 25% of the time (W6-P-N02) | 2 of 46 (4%) | 11 of 48 (23%) | 20 of 70 (29%): **met** | OQ-WF6-R2-05 |
+| 6 | Lock window, roll | 0.06 on either flipper | 0.02 | 0.02 | 0.02 | OQ-WF6-R2-05 (ruling 79) |
+| 7 | Lock window, cradle | 0.06 on either flipper | 0.03 | 0.03 | 0.03 | OQ-WF6-R2-05 (ruling 79) |
+| 8 | Superior window | 0.03 on a roll or cradle feed | none | none | none | OQ-WF6-R2-05 |
+| 9 | Hale window | 0.03 | 0.01 | 0.01 | 0.01 | OQ-WF6-R2-05 |
+| 10 | Ozark window | 0.03 | 0.01 (cradle L) | none | none | OQ-WF6-R2-05 |
+| 11 | Lamar window | 0.03 | 0.06 (met) | 0.02 | 0.02 | OQ-WF6-R2-05 |
+| 12 | Side drains, raw Expert skill 0.95 (100 games; W6-S3-06) | under 35% of drains (left:right reported, not gated) | 35% (60 games, `7109ed1`, outL 38 : outR 42) | 39% (outL 114 : outR 42) | 37% (outL 125 : outR 44) | OQ-WF6-R3-03 |
+
+Line 12 is owner-tracked on its own gate only: side drains stay strict on every other run, raw Expert at skill 0.8 included.
+The window lines (6 to 11) are static shot-map windows; the bot does not read them. Each shot's in-play made rate beside
+its window is in every balance report (W6-S3-09).
 
 The mode wins go to the WF-1 retrofit's throughput levers (W6-S3-04); the Super, the Reserve, lock and house windows to the
 WF-1 geometry (the Vapors/Superior move, approved in OQ-WF6-R2-03 for that retrofit); the Valley to the WF-1 Valley
-retrofit. The release report and the release PR name every line.
+retrofit; the Expert side drains to the WF-1 re-aim of the orbit guide's exit (W6-S3-06). The release report and the
+release PR name every line.
 
 ## The balance bot and its instrument (W6-S3-09)
 `tools/balance.mjs` reads every balance gate off the autoplay bot (`src/js/sim/bot.js`), so the bot must aim the way the
@@ -95,6 +106,8 @@ within 1.6 s of the flip) hears it; `tests/pipeline-w6-b01` holds all of this.
 The suite cannot judge these; the owner does them by hand (wf-6 CONTRACT section 9):
 - Shoot the orbit and a ramp from a fast cradle (a ball caught at speed and let go at once): the bot's in-play rates for
   these differ most from their static windows (W6-S3-09).
+- Play Expert games and watch the left outlane: side drains on raw Expert at skill 0.95 are an owner-tracked line
+  (OQ-WF6-R3-03); a run of left-sling hits is the commonest way in.
 
 ## Not covered by any test
 Areas the suite does not exercise: gamepad input, two tabs open on the same saved scores, typed-storage corruption
