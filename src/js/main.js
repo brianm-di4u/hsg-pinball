@@ -874,7 +874,7 @@ function gameOverFlow(c) {
     cancelOver();
     dropToasts();   // the card lists every goal the game earned
     // a practice game (an endless ball save) is not ranked: no entry on the table, and the game-over card says so
-    if (!G.settings.practice && qualifies(c.score, loadScores(c.balls, c.difficulty))) screens.entry(c.score, (ini) => { const i = addScore(ini, c.score, c.difficulty, c.balls); screens.scores('over', i, c.balls, c.difficulty, did); }, res, did);
+    if (!G.settings.practice && qualifies(c.score, loadScores(c.balls, c.difficulty))) screens.entry(c.score, (ini) => { const i = addScore(ini, c.score, c.difficulty, c.balls); screens.scores('over', i, c.balls, c.difficulty, did, next, c.match); }, res, did);   // W6-P-N01: the High Scores card keeps the next-run hook
     else screens.over(c.score, c.match, c.won, res, G.settings.practice, did, next);
   };
   overShow = open;

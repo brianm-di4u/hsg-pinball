@@ -69,6 +69,8 @@ function didLine(d) {
 
 // a match (S3-11): the game-over card stamps it and the records count it; a practice game is not recorded, so it is not stamped
 const matchStamp = (score, won, practice) => (won && !practice ? `<p class="match-stamp" id="o-stamp" role="status">${ico('star')} MATCH ${ico('star')}<small>${fmt(score)} ends in the match number: added to your records</small></p>` : '');
+const matchFoot = (match) => (match == null ? '' : `<p class="small match-foot" id="o-match">Match: a score that ends in ${String(match).padStart(2, '0')} is a match, and is stamped in your records.</p>`);
+const DAILY_BTN = '<button type="button" id="b-daily" class="btn">Play today\'s Daily table</button>';
 
 export function createScreens(root, app) {
   let current = null;
@@ -163,6 +165,20 @@ export function createScreens(root, app) {
     return `<button type="button" id="b-modal-mute" class="btn icon modal-mute${muted ? ' muted' : ''}" aria-label="${muted ? 'Sound is off: turn it back on' : 'Mute all sound'}" aria-pressed="${muted}" title="Mute (M)">${ico('mute')}</button>`;
   };
   const bindModalMute = () => { const mb = root.querySelector('#b-modal-mute'); if (mb) mb.addEventListener('click', () => { app.toggleMute(); }); };
+  // the forward-looking part of a finished game's card (W2-S4-04), shared by the game-over card and the High Scores card a qualifying game ends on (W6-P-N01):
+  // the next run's starting mode and closest near-miss, the again label, and whether today's Daily table is still unplayed
+  const overHook = (next) => {
+    const r = app.runInfo ? app.runInfo() : {};
+    const isDaily = !!(r.daily || (app.isDaily && app.isDaily()));
+    const P = app.progress ? app.progress() : null;
+    const dailyOpen = !isDaily && !!(P && P.daily && (!P.daily.days[P.today] || !P.daily.days[P.today].plays));
+    const nextMode = next && MODES[next.modeIndex] ? modeTitle(MODES[next.modeIndex]) : '';
+    const nextParts = [];
+    if (nextMode) nextParts.push((isDaily ? "Today's daily opens with " : 'Next run opens with ') + nextMode);
+    if (next && next.nearMiss) nextParts.push(next.nearMiss);
+    const nextHtml = nextParts.length ? `<p class="next-run" id="o-next">${esc(nextParts.join(' · '))}</p>` : '';
+    return { isDaily, againLabel: isDaily ? 'Play daily again' : 'Play again', dailyOpen, nextHtml };
+  };
   // a destructive button (W5-S5-05 / W5-P-N04): first tap arms with coral warning styling and an explicit #live announcement;
   // stays armed for >=6 s (6.5 s) or until blur, Escape, or screen close (pausing countdown while tab is hidden); second tap confirms.
   const CONFIRM_MS = 6500;
@@ -576,19 +592,24 @@ export function createScreens(root, app) {
       fits();
       on('#b-back', () => (back === 'pause' ? S.pause() : S.title()));
     },
-    scores(back, highlight = -1, balls = app.scoresBalls(), diff = app.scoresDiff(), did = null) {
+    // back 'over': the High Scores card a qualifying game ends on (after the initials). It carries the game-over card's forward hook too (W6-P-N01):
+    // the next run's mode and near-miss (#o-next), the Daily table button while today is unplayed, and the match foot
+    scores(back, highlight = -1, balls = app.scoresBalls(), diff = app.scoresDiff(), did = null, next = null, match = null) {
       if (back !== 'over' && (current === 'title' || current === 'pause')) pushTrigger(current);
       current = 'scores';
       let curBalls = balls, curDiff = diff;
-      const againLabel = app.isDaily && app.isDaily() ? 'Play daily again' : 'Play again';
+      const isOver = back === 'over';
+      const x = isOver ? overHook(next) : null;
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="hs-h">
         <h2 id="hs-h">High scores</h2>
-        ${back === 'over' ? didLine(did) : ''}
+        ${isOver ? didLine(did) : ''}
         <div class="pair seg" role="group" aria-label="Length of game">${[3, 5].map((n) => `<button type="button" class="btn sm tab${n === curBalls ? ' active' : ''}" data-balls="${n}" aria-pressed="${n === curBalls}">${n}-ball games</button>`).join('')}</div>
         <div class="seg seg3" role="group" aria-label="Table difficulty">${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm tab${k === curDiff ? ' active' : ''}" data-diff="${k}" aria-pressed="${k === curDiff}">${name}</button>`).join('')}</div>
         <table class="scores" aria-label="High scores"><thead class="sr-only"><tr><th scope="col">Rank</th><th scope="col">Initials</th><th scope="col">Score</th></tr></thead><tbody></tbody></table>
-        <div class="menu">${back === 'over' ? `<div class="pair"><button type="button" id="b-again" class="btn primary" autofocus>${againLabel}</button><button type="button" id="b-back" class="btn">Title</button></div>` : '<button type="button" id="b-back" class="btn primary" autofocus>Back</button>'}</div>
+        ${isOver ? x.nextHtml + matchFoot(match) : ''}
+        <div class="menu">${isOver ? `<div class="pair"><button type="button" id="b-again" class="btn primary" autofocus>${x.againLabel}</button><button type="button" id="b-back" class="btn">Title</button></div>${x.dailyOpen ? DAILY_BTN : ''}` : '<button type="button" id="b-back" class="btn primary" autofocus>Back</button>'}</div>
       </section>`);
+      if (isOver && x.dailyOpen) on('#b-daily', () => app.startDaily());
       const tbody = root.querySelector('.scores tbody');
       const ballBtns = [...root.querySelectorAll('[data-balls]')];
       const diffBtns = [...root.querySelectorAll('[data-diff]')];
@@ -711,13 +732,10 @@ export function createScreens(root, app) {
       focusStack.length = 0;
       current = 'over';
       const r = app.runInfo ? app.runInfo() : { balls: 3, daily: false, practice: !!practice, difficulty: (res && res.diff) || 'standard' };
-      const isDaily = !!(r.daily || (app.isDaily && app.isDaily()));
+      const { isDaily, againLabel, dailyOpen, nextHtml } = overHook(next);
       const diff = (res && res.diff) || r.difficulty || 'standard';
       const diffName = DIFF_NAME[diff] || 'Standard';
       const balls = r.balls || 3;
-      const againLabel = isDaily ? 'Play daily again' : 'Play again';
-      const P = app.progress ? app.progress() : null;
-      const dailyOpen = !isDaily && !!(P && P.daily && (!P.daily.days[P.today] || !P.daily.days[P.today].plays));
       const pill = isDaily
         ? '<span class="run-badge daily">DAILY</span>'
         : practice
@@ -732,11 +750,6 @@ export function createScreens(root, app) {
           hsGapHtml = `<p class="small hs-gap" id="o-hs-gap">${score < cutoff ? fmt(cutoff - score) + ' points below #10 on the ' + diffName + ' table (' + fmt(cutoff) + ')' : 'Tied with #10 on the ' + diffName + ' table (' + fmt(cutoff) + ')'}</p>`;
         }
       }
-      const nextMode = next && MODES[next.modeIndex] ? modeTitle(MODES[next.modeIndex]) : '';
-      const nextParts = [];
-      if (nextMode) nextParts.push((isDaily ? "Today's daily opens with " : 'Next run opens with ') + nextMode);
-      if (next && next.nearMiss) nextParts.push(next.nearMiss);
-      const nextHtml = nextParts.length ? `<p class="next-run" id="o-next">${esc(nextParts.join(' · '))}</p>` : '';
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="o-h">
         <div class="title-art" aria-hidden="true"></div>
         <h2 id="o-h">Game over</h2>
@@ -748,10 +761,10 @@ export function createScreens(root, app) {
         ${hsGapHtml}
         ${nextHtml}
         ${practice ? '<p class="small">Practice game: not ranked</p>' : ''}
-        <p class="small match-foot" id="o-match">Match: a score that ends in ${String(match).padStart(2, '0')} is a match, and is stamped in your records.</p>
+        ${matchFoot(match)}
         <div class="menu">
           <button type="button" id="b-again" class="btn primary" autofocus>${againLabel}</button>
-          ${dailyOpen ? '<button type="button" id="b-daily" class="btn">Play today\'s Daily table</button>' : ''}
+          ${dailyOpen ? DAILY_BTN : ''}
           <button type="button" id="b-title" class="btn">Title</button>
         </div>
       </section>`);

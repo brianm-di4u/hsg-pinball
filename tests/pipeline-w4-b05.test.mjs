@@ -134,4 +134,64 @@ export const tests = [
       await t.page.evaluate(() => { window.__game.ladder = false; });
     },
   },
+  {
+    // W6-P-N01 (wave 6): a score that makes the Top 10 ends on Initials Entry -> High Scores; that card keeps the same forward hook
+    name: 'W6-P-N01 a qualifying score keeps the forward-looking Game Over: the High Scores card after the initials names the next run\'s mode and the closest near-miss, offers Play today\'s Daily table while today is unplayed, shows the match foot, and Play again stays the focused primary',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      const DAY = '2026-11-14';
+      await clearSave(t, DAY);
+      await t.game('applySettings', { tipsSeen: true });
+      await t.page.evaluate(() => { window.__game.ladder = true; });
+
+      // 1. A fresh profile's #10 is 250,000: 900,000 qualifies. Game 1 opens at Bathhouse Soak, so the next run opens with Derby Day
+      await t.page.click('#b-play');
+      await t.waitFrames(4);
+      await drainLastBall(t, {
+        score: 900000,
+        features: { modesWon: [1, 1, 1, 0, 0, 0], modeWins: [1, 1, 1, 0, 0, 0], row: [1, 1, 1, 1, 0, 0, 0, 0] },
+      });
+      await t.page.waitForSelector('#b-ok');
+      t.equal((await t.state()).screen, 'entry', 'a 900,000 game opens Initials Entry');
+      await t.page.click('#b-ok');
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'scores');
+      t.equal(await t.page.locator('.scores tr.hl').count(), 1, 'the new row is highlighted on the High Scores card');
+      t.equal(await t.page.locator('#o-next').count(), 1, '#o-next is on the High Scores card');
+      const next1 = await t.page.locator('#o-next').count() ? (await t.page.textContent('#o-next')).trim() : '';
+      t.expect(next1.includes('Next run opens with Derby Day'), 'the High Scores card teases the rotating next mode Derby Day: ' + next1);
+      t.expect(next1.includes('3/4 modes (1 shy of Valley of the Vapors)'), 'and the closest near-miss (3/4 modes over 4/8 bathhouses): ' + next1);
+      t.equal(await t.page.locator('#b-daily').count() ? await t.page.locator('#b-daily').isVisible() : false, true, 'today\'s Daily is unplayed: the Daily button is on the High Scores card');
+      t.equal(await t.page.locator('#b-daily').count() ? (await t.page.textContent('#b-daily')).trim() : '', "Play today's Daily table", 'with the game-over card\'s exact label');
+      t.equal(await t.page.locator('#o-match').count(), 1, 'the match foot is under the table');
+      t.equal(await t.page.evaluate(() => document.activeElement && document.activeElement.id), 'b-again', 'Play again is still the focused primary');
+      t.expect(await t.page.locator('#b-again').evaluate((n) => n.classList.contains('primary')), 'and is styled as the primary');
+      const btnHeights = await t.page.evaluate(() => [...document.querySelectorAll('#screens .menu button')].map((b) => Math.round(b.getBoundingClientRect().height)));
+      t.expect(btnHeights.every((h) => h >= 44), 'the card\'s buttons are >= 44 px tall: ' + JSON.stringify(btnHeights));
+      const contrast = await t.contrastReport({ selector: '#screens' });
+      t.equal(contrast.fails.length, 0, 'the High Scores card with the hook passes WCAG contrast: ' + JSON.stringify(contrast.fails.slice(0, 3)));
+      await t.checkLayout();
+      await shot(t, 'w6-p-n01-scores-hook');
+
+      // 2. Its Daily button deals today's Daily table
+      if (!(await t.page.locator('#b-daily').count())) return;
+      await t.page.click('#b-daily');
+      await t.waitFrames(4);
+      const s = await t.state();
+      t.equal([s.screen, s.seed, s.player.ballsPerGame], [null, dailySeed(DAY), 3], 'the Daily button on the High Scores card starts today\'s Daily table');
+
+      // 3. A qualifying Daily game: no Daily button, Play daily again, the hook names today's Daily mode
+      await drainLastBall(t, { score: 950000, features: { locks: 2 } });
+      await t.page.waitForSelector('#b-ok');
+      await t.page.click('#b-ok');
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'scores');
+      const nextDaily = await t.page.locator('#o-next').count() ? (await t.page.textContent('#o-next')).trim() : '';
+      t.expect(nextDaily.includes("Today's daily opens with " + modeTitle(MODES[dailySeed(DAY) % MODES.length])), 'a Daily High Scores card names today\'s Daily mode: ' + nextDaily);
+      t.expect(nextDaily.includes('2/3 locks (1 shy of Arlington Multiball)'), 'and its near-miss: ' + nextDaily);
+      t.equal(await t.page.locator('#b-daily').count(), 0, 'no Daily button after the Daily');
+      t.equal((await t.page.textContent('#b-again')).trim(), 'Play daily again', 'Play daily again');
+      await t.checkLayout();
+      await shot(t, 'w6-p-n01-scores-hook-daily');
+      await t.page.evaluate(() => { window.__game.ladder = false; });
+    },
+  },
 ];
