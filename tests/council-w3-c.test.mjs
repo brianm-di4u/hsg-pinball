@@ -317,11 +317,14 @@ export const tests = [
     },
   },
   {
-    name: 'CL-02 over 60 consecutive bot games on Standard every mode is reached in at least 10% of them, with the side drains unchanged',
+    name: 'CL-02 over 300 consecutive bot games on Standard every mode is reached in at least 10% of them, with the side drains unchanged',
     node: true,
     async run(t) {
-      const rot = simulate({ games: 60, skill: 0.8, seed: 1, rotate: true });
-      const fix = simulate({ games: 60, skill: 0.8, seed: 1, rotate: false });
+      // ruling 74b (wave 5): 300 games each, not 60. Over 60 games the two side-drain shares differ by about one standard error of their
+      // difference (3.5 points) from sampling alone, so a pair crossed the 3-point tolerance by chance; 300 games tighten the estimate to about
+      // 1.5 points. The tolerance, and every other assertion, is unchanged.
+      const rot = simulate({ games: 300, skill: 0.8, seed: 1, rotate: true });
+      const fix = simulate({ games: 300, skill: 0.8, seed: 1, rotate: false });
       const lows = Object.entries(rot.reachShare).filter(([k, v]) => MODES.some((m) => m.id === k) && v < TARGETS.rotatedReachMin).map(([k]) => k);
       t.expect(lows.length === 0, 'every mode is reached in at least 10% of games: ' + MODES.map((m) => m.id + ' ' + Math.round(rot.reachShare[m.id] * 100) + '%').join(', '));
       t.expect(MODES.some((m) => fix.reachShare[m.id] < TARGETS.rotatedReachMin), 'while with every game starting at Soak some mode is not (the thing this fixes): coaster ' + Math.round(fix.reachShare.coaster * 100) + '%');
