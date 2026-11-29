@@ -1145,12 +1145,13 @@ function mbWords(mb, short) {
   if (mb.kind === 'arlington') return (G.mode ? 'Arlington' : 'Arlington Multiball') + ' · ' + (mb.jackpotLit ? 'Ramp JP lit' : 'Orbit lights JP');
   return MB_SHORT[mb.kind] || '';
 }
-// the status line on a phone in portrait (W5-S3-01): the ball save first, then the mode and its clock and the multiball; with neither, the wins and tower, and what the Vapors serves next
+// the status line on a phone in portrait (W5-S3-01): the ball save first, then the mode and its clock and the multiball; with neither, the wins and tower, and what the Vapors serves next.
+// W6-S1-04: in the climax (the Valley, or a multiball over a paused mode) the save comes after the climax's clock, multiplier and shots.
 const MB_SHORT = { arlington: 'Arlington', soak: 'Grand Soak', valley: 'Valley' };
-function statusPill(save, running, ladder) {
+function statusPill(save, running, ladder, climax = false) {
   const f = G.f, on = running ? [running] : [];   // running: the mode and the multiball (W1-S2-02: both when both run)
   if (!on.length) on.push(ladder + (save ? '' : ' · Next ' + (f.wizardLit ? MB_SHORT.valley : f.grandSoakLit ? MB_SHORT.soak : f.ebLit ? 'Extra Ball' : modeShort(nextModeIndex(f)))));
-  return [save, ...on].filter(Boolean).join(' · ');
+  return (climax && running ? [...on, save] : [save, ...on]).filter(Boolean).join(' · ');
 }
 // the next score on the table above this one, or NEW BEST once the top is passed (S3-13)
 function beatLine(score) {
@@ -1306,16 +1307,20 @@ function render(alpha, still = false) {
     el.classList.toggle('last', warned >= allowed);
     el.setAttribute('aria-label', warned ? `Tilt warnings: ${warned} of ${allowed}` + (warned >= allowed ? ', the next one tilts' : '') : '');
   }
-  const modeOnly = G.mode ? `${G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : G.mode.id === 'raid' && G.mode.phase === 2 && G.mode.paused == null ? 'Hurry up ' + hurry(G.mode) : (G.mode.progress | 0) + '/' + G.mode.need} · ${G.mode.paused != null ? 'paused' : Math.ceil(modeLeft(G)) + 's'}` : '';   // fact: raid
+  // W6-S1-04: in the Valley, or any multiball with a paused mode, the climax leads and the paused mode follows in two words ('Derby held'),
+  // so the live clock, multiplier and shots are never the part a narrow phone or 130% text cuts off
+  const held = !!(G.mode && G.mode.paused != null), peak = held || !!(G.mb && G.mb.kind === 'valley' && !G.mb.cooldown);
+  const modeName = G.mode ? (G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)) : '';
+  const modeOnly = !G.mode ? '' : held ? modeName + ' held' : `${modeName} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : G.mode.id === 'raid' && G.mode.phase === 2 ? 'Hurry up ' + hurry(G.mode) : (G.mode.progress | 0) + '/' + G.mode.need} · ${Math.ceil(modeLeft(G))}s`;   // fact: raid
   const mr = !G.mb && G.ball.mbRestart && G.t <= G.ball.mbRestart.until ? G.ball.mbRestart : null;
   const mbText = G.mb ? mbWords(G.mb, touchChip()) : mr ? 'Restart MB · ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's' : '';   // W1-S3-01 / W1-S4-07 / W5-S1-04: live multiball or restart hurry-up state
   const boilTag = !demo && G.scene === 'game' && !p.tilted && isBoiling(G) ? ' · 2X BOIL' : '';   // W1-S4-01: active 143 F Boil 2x playfield indicator
-  const modeText = [modeOnly, mbText].filter(Boolean).join(' · ');   // W1-S2-02: a multiball under a mode is named beside it, not hidden
+  const modeText = (held ? [mbText, modeOnly] : [modeOnly, mbText]).filter(Boolean).join(' · ');   // W1-S2-02: a multiball under a mode is named beside it, not hidden
   // W2-S5-04: the backglass panel's halo follows the 143 F Boil, a multiball and the Valley of the Vapors (round the panel only, CD-WF2-01)
   const live = !demo && G.scene === 'game' && !p.tilted, mbOn = live && G.mb && !G.mb.cooldown;
   const gs = (live && isBoiling(G) ? 'b' : '') + (mbOn ? (G.mb.kind === 'valley' ? 'v' : 'm') : '');
   if (gs !== uiCache.glassState) { uiCache.glassState = gs; const gl = $('#glass').classList; gl.toggle('st-boil', gs.includes('b')); gl.toggle('st-mb', gs.includes('m')); gl.toggle('st-valley', gs.includes('v')); }
-  const pill = demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder) : (modeText || ladder) + boilTag + saveLeft;
+  const pill = demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder, peak) : (modeText || ladder) + boilTag + saveLeft;
   setLine('#modeline', pill, pill.includes(' · Mountain Tower ') ? pill.replace(' · Mountain Tower ', ' · Mt. Tower ') : null);
   // the callout banner on the table (P-N01 / W5-P-N05 / W5-S4-04): priority-tiered enter/exit transitions (subtle fade for routine, warm gilded highlight for prio >= 3 climaxes)
   const co = calloutBanner(dmd.cur, G);

@@ -50,3 +50,57 @@ export const tests = [
     },
   },
 ];
+
+// ------------------------------------------------------------------------------------------------------ W6-S1-04 (in the page)
+// A paused game in play, its ball held still, with nothing on the display
+const fresh = async (t, seed) => {
+  await t.game('newGame', { balls: 3, seed }); await t.game('pause'); await t.game('step', 241);
+  await t.game('setState', { ball: { saveUntil: 0 } }); await t.game('act', 'dmdClear'); await t.game('step', 1);
+};
+// the status line, its font size, whether it is cut, and where the first `n` characters of it end against its own box (CSS px)
+const lineInfo = (t, n) => t.page.evaluate((k) => {
+  const el = document.querySelector('#modeline'), tx = el.firstChild, r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+  let end = null;
+  if (tx && tx.nodeType === 3 && k) { const rg = document.createRange(); rg.setStart(tx, 0); rg.setEnd(tx, Math.min(k, tx.length)); const rr = rg.getBoundingClientRect(); end = rr.right - r.left; }
+  return { text: el.textContent, px: parseFloat(cs.fontSize), cut: el.scrollWidth > el.clientWidth + 0.5, end, width: el.clientWidth, shown: cs.display !== 'none' && cs.visibility !== 'hidden' };
+}, n);
+tests.push(
+  {
+    name: 'W6-S1-04 in the Valley over a paused Derby the HUD leads with the Valley\'s clock, multiplier and shots, the mode follows as "Derby held", and on a phone the ball save comes after them, at 100% and 130% text; a mode with a multiball it is not paused by keeps its order',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true, callouts: true });
+      for (const ts of [1, 1.3]) {
+        await t.game('applySettings', { textScale: ts }); await t.waitFrames(6);
+        await fresh(t, 41);
+        await t.game('act', 'mode', 1); await t.game('step', 300);
+        await t.game('act', 'multiball', 'valley'); await t.game('step', 2); await t.game('act', 'dmdClear');
+        await t.page.evaluate(() => { const g = window.__game; g.setState({ ball: { saveUntil: g.getState().t + 19.4 } }); g.step(1); });
+        await t.waitFrames(2);
+        const s = await t.state();
+        t.expect(s.mode && s.mode.id === 'derby' && s.mode.paused != null && s.mb && s.mb.kind === 'valley', 'the Valley runs over a paused Derby');
+        const head = /^Valley \d+s · \dx · \d\/6/.exec((await lineInfo(t, 0)).text), L = await lineInfo(t, head ? head[0].length : 0);
+        t.log(`${t.viewport} ${ts * 100}%: "${L.text}" at ${L.px} px${L.cut ? ', cut' : ''}; the climax ends at ${L.end && L.end.toFixed(1)} of ${L.width} px`);
+        t.expect(/^Valley \d+s · \dx · \d\/6 · Derby held · SAVE \d+s$/.test(L.text), `${ts * 100}%: the climax first, then 'Derby held', then the save: "${L.text}"`);
+        t.expect(!/paused/.test(L.text), 'the paused mode is two words, not its count and "paused"');
+        t.expect(L.shown && !L.cut && head && L.end <= L.width + 0.5, `${ts * 100}%: the Valley's clock, multiplier and shots are on screen whole (end ${L.end} of ${L.width} px)`);
+        if (t.viewport === 'mobile') t.expect(L.px >= 11, `${ts * 100}%: the phone's line stays at 11 px or more: ${L.px}`);
+        // the display's own line is unchanged
+        t.expect(/^VALLEY \d+s · 1X · 0\/6$/.test(s.dmd.line || ''), 'the display keeps its Valley line: ' + s.dmd.line);
+      }
+      await t.game('applySettings', { textScale: 1 }); await t.waitFrames(4);
+      // the Valley alone: the save after it on a phone, as above; with no climax the save stays first on the phone (W5-S3-01)
+      await fresh(t, 42);
+      await t.game('act', 'multiball', 'valley'); await t.game('step', 2); await t.game('act', 'dmdClear');
+      await t.page.evaluate(() => { const g = window.__game; g.setState({ ball: { saveUntil: g.getState().t + 12.4 } }); g.step(1); });
+      let L = await lineInfo(t, 0);
+      t.expect(t.viewport === 'mobile' ? /^Valley \d+s · \dx · \d\/6 · SAVE \d+s$/.test(L.text) : /^Valley of the Vapors · \d+s · \dx · \d\/6 · SAVE \d+s$/.test(L.text), 'the Valley alone, its save after it: ' + L.text);
+      await fresh(t, 43);
+      await t.game('act', 'mode', 3); await t.game('step', 300);
+      await t.game('act', 'multiball', 'arlington'); await t.game('step', 2); await t.game('act', 'dmdClear');
+      await t.page.evaluate(() => { const g = window.__game; g.setState({ ball: { saveUntil: g.getState().t + 6.4 } }); g.step(1); });
+      L = await lineInfo(t, 0);
+      t.expect(t.viewport === 'mobile' ? /^SAVE \d+s · Tower · 0\/3 · \d+s · Arlington$/.test(L.text) : /^Tower · 0\/3 · \d+s · Arlington · Ramp JP lit · SAVE \d+s$/.test(L.text), 'a mode the multiball does not pause keeps its place, the save first on a phone: ' + L.text);
+    },
+  },
+);
