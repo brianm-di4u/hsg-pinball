@@ -342,14 +342,17 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .side .score { min-width: 0; overflow: hidden; white-space: nowrap; line-height: 1.15; opacity: 1; transform-origin: center; transition: none; }
   /* the six modes as non-color-only 17px pips after the score plate (W5-S5-03): check for won, hollow dot for played, triangle for next, ring+dot for active */
   .side .mode-grid { grid-area: grid; justify-self: end; display: flex; gap: 4px; margin: 0; padding-bottom: 6px; }
-  .side .mode-grid li { width: 17px; height: 17px; padding: 0; border-radius: 50%; font-size: 0; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; overflow: hidden; }
-  .side .mode-grid li::before { margin-right: 0; font-size: 11px; line-height: 1; }
+  .side .mode-grid li { width: 17px; height: 17px; padding: 0; border-radius: 50%; font-size: 0; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; text-decoration: none; overflow: hidden; }
+  .side .mode-grid li::before { margin-right: 0; font-size: 6.5px; line-height: 1; }
+  /* W6-S2-07: each pip names its mode with a two-letter initial (So, De, Ra, To, Tu, Co), under its state mark and inside the same pip, so the strip does not grow */
+  .side .mode-grid li::after { content: attr(data-ini); font-family: var(--font); font-weight: 700; font-size: 8.5px; line-height: 1; letter-spacing: -0.2px; }
+  .side .mode-grid li:is(.won, .played, .next, .on)::after { font-size: 7px; }
   .side .mode-grid li.played { background: rgba(20, 18, 31, 0.72); border-width: 1.5px; }
-  .side .mode-grid li.played::before { content: '○'; font-size: 10px; color: var(--text); }
-  .side .mode-grid li.won::before { content: '✓'; color: #1d1405; font-size: 11px; }
-  .side .mode-grid li.next::before { content: '▸'; color: var(--gold-2); font-size: 11px; }
+  .side .mode-grid li.played::before { content: '○'; font-size: 6px; color: var(--text); }
+  .side .mode-grid li.won::before { content: '✓'; color: #1d1405; font-size: 6.5px; }
+  .side .mode-grid li.next::before { content: '▸'; color: var(--gold-2); font-size: 6.5px; }
   .side .mode-grid li.on { border-width: 2px; }
-  .side .mode-grid li.on::before { content: '●'; color: #fff; font-size: 8px; }
+  .side .mode-grid li.on::before { content: '●'; color: #fff; font-size: 5px; }
   .side .score { font-size: 0.95em; background: rgba(12, 10, 20, 0.72); padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(212, 175, 55, 0.5); }
   .dmd-frame { padding: 5px; border-radius: 6px; }
   .info .controls-hint { display: none; }

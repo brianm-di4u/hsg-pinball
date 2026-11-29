@@ -1,5 +1,5 @@
 // Pipeline wave 6, batch W6-B03 (W6-A, discovery): W6-S2-03 every Scrapbook fact is shown in play and an undiscovered one says where;
-// W6-S2-05 every shot a mode credits is lit, and the Derby's words name its shots; W6-S2-06 the HUD says Mountain Tower.
+// W6-S2-05 every shot a mode credits is lit, and the Derby's words name its shots; W6-S2-06 the HUD says Mountain Tower; W6-S2-07 the phone's mode pips carry initials.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -253,6 +253,50 @@ export const tests = [
         if (t.viewport === 'mobile') t.expect(lines.every((l) => l.font >= 13 * (scale > 1 ? 1.05 : 1)), `${scale}: the pill keeps its text at least as large as 100% text (13.1 px): ${lines.map((l) => l.font)}`);
         if (scale > 1) await shot(t, 'w6-s2-06-mountain-tower-130');
         else await shot(t, 'w6-s2-06-mountain-tower');
+      }
+      await t.game('applySettings', { textScale: 1 });
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W6-S2-07
+  {
+    name: 'W6-S2-07 on a phone in portrait each mode pip carries its two-letter initial beside its state mark, inside the same 17 px pip, and the strip is no taller or wider; beside the table the chips keep their names',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      for (const scale of [1, 1.3]) {
+        await t.game('applySettings', { tipsSeen: true, textScale: scale, motion: 'full' });
+        await t.game('newGame', { balls: 3, seed: 5 });
+        await t.game('pause');
+        await t.game('setState', { features: { modesWon: [1, 0, 0, 0, 0, 0], modesPlayed: [1, 1, 0, 0, 0, 0], nextMode: 5 }, ball: { inLane: false, saveUntil: 0 } });
+        await t.game('step', 1);
+        await t.waitFrames(2);
+        const read = () => t.page.evaluate(() => {
+          const grid = document.querySelector('#modegrid'), g = grid.getBoundingClientRect();
+          return { grid: { w: g.width, h: g.height }, pips: [...grid.querySelectorAll('li')].map((li) => {
+            const b = li.getBoundingClientRect(), a = getComputedStyle(li, '::after'), be = getComputedStyle(li, '::before');
+            return { cls: li.className, w: Math.round(b.width), h: Math.round(b.height), ini: a.content, iniPx: parseFloat(a.fontSize), mark: be.content, over: li.scrollWidth > li.clientWidth + 1 || li.scrollHeight > li.clientHeight + 1, label: li.getAttribute('aria-label') };
+          }) };
+        });
+        let v = await read();
+        t.log(scale + ' open: ' + JSON.stringify(v));
+        t.equal(v.pips.map((p) => p.label), ['Soak: won', 'Derby: played', 'Raid: unplayed', 'Tower: unplayed', 'Tubs: unplayed', 'Coaster: next'], scale + ': the pips keep their names for a screen reader');
+        if (t.viewport === 'mobile') {
+          t.equal(v.pips.map((p) => p.ini), ['"So"', '"De"', '"Ra"', '"To"', '"Tu"', '"Co"'], scale + ': each pip shows its initial');
+          t.equal(v.pips.map((p) => p.mark), ['"✓"', '"○"', 'none', 'none', 'none', '"▸"'], scale + ': won, played and next keep their marks');
+          t.expect(v.pips.every((p) => p.w === 17 && p.h === 17 && !p.over), scale + ': every pip is still 17 px and holds both: ' + JSON.stringify(v.pips.map((p) => [p.w, p.h, p.over])));
+          t.expect(v.pips.every((p) => p.iniPx >= 7), scale + ': the initials are at least 7 px: ' + v.pips.map((p) => p.iniPx));
+          t.equal([Math.round(v.grid.w), Math.round(v.grid.h)], [122, 23], scale + ': the strip is the size it was (122 x 23)');
+          await t.game('act', 'mode', 3);
+          await t.game('step', 2);
+          v = await read();
+          t.equal([v.pips[3].cls, v.pips[3].ini, v.pips[3].mark, v.pips[3].over], ['on', '"To"', '"●"', false], scale + ': a running mode keeps its initial under its dot');
+          await t.game('act', 'dmdClear');
+          await t.game('step', 1);
+          await t.checkLayout();
+          await shot(t, 'w6-s2-07-pips-' + Math.round(scale * 100));
+        } else {
+          t.expect(v.pips.every((p) => p.ini === 'none' || p.ini === 'normal'), 'beside the table the chips show their names, with no initial added: ' + v.pips.map((p) => p.ini));
+        }
       }
       await t.game('applySettings', { textScale: 1 });
     },
