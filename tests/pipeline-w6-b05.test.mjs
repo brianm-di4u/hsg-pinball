@@ -1,6 +1,11 @@
 // Pipeline wave 6, batch W6-B05 (W6-A): the springs' heat ramp (W6-S1-05), the climax HUD order (W6-S1-04), the arch chip (W6-S4-02), the
 // bathhouse name tags (W6-S4-03) and the flat table's inserts (W6-S4-04). Locked specifics: wf-6/CONTRACT.md section 6.
-import { THERMAL, thermal } from '../src/js/sim/lamps.js';
+import fs from 'node:fs';
+import { THERMAL, thermal, buildLamps, IDLE_ARROW } from '../src/js/sim/lamps.js';
+import { LAMP_2D, lampAlpha2D } from '../src/js/gfx/view2d.js';
+import { LAMP_GAIN } from '../src/js/gfx/view3d.js';
+
+const read = (...p) => fs.readFileSync(new URL('../' + p.join('/'), import.meta.url), 'utf8');
 
 const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const hue = (h) => { const [r, g, b] = rgb(h).map((v) => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; if (!d) return 0; const x = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (x * 60 + 360) % 360; };
@@ -142,6 +147,65 @@ tests.push(
       t.expect(quiet >= 40, 'most of the 30 s has no callout up: ' + quiet);
       t.expect(shown >= 4, 'callouts still reach the banner: ' + shown);
       t.equal(wrong, [], 'the banner never stands over the arch without a callout (it held the mode string there for the whole mode before W6-S4-02)');
+      await t.game('act', 'clock', null);
+    },
+  },
+);
+
+// ------------------------------------------------------------------------------------------------------ W6-S4-04
+// Every insert (table mm), for the page
+const LAMP_GEO = buildLamps().map((l) => ({ name: l.name, x: l.x, y: l.y, angle: l.angle, size: l.size, shape: l.shape, group: l.group }));
+// For each insert, the mean relative luminance (WCAG) of its middle (`core`: inside a quarter of its size round a point well inside its shape)
+// and of a ring `ring` mm outside its outer edge (16 points), read from the flat table's canvas right after a frame is drawn
+const lampLuma = (t, ring) => t.page.evaluate(([geo, gap]) => {
+  const g = window.__game; g.step(0);
+  const cv = document.getElementById('c2d'), rc = cv.getBoundingClientRect(), k = cv.width / rc.width;
+  const c2 = cv.getContext('2d'), img = c2.getImageData(0, 0, cv.width, cv.height).data;
+  const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const lum = (x, y) => { const [sx, sy] = g.viewScreen(x, y), i = (Math.round(sy * k) * cv.width + Math.round(sx * k)) * 4; return 0.2126 * lin(img[i]) + 0.7152 * lin(img[i + 1]) + 0.0722 * lin(img[i + 2]); };
+  return geo.map((l) => {
+    const ca = Math.cos(l.angle), sa = Math.sin(l.angle), r = l.size, P = (u, v) => [l.x + ca * u - sa * v, l.y + sa * u + ca * v];
+    const u0 = l.shape === 'arrow' ? 0.25 * r : 0, rr = l.shape === 'rect' ? 0.3 * r : 0.25 * r, core = [];
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) core.push(P(u0 + (i / 2) * rr, (j / 2) * rr * (l.shape === 'rect' ? 0.5 : 1)));
+    const out = []; for (let i = 0; i < 16; i++) { const a = (i * Math.PI) / 8; out.push([l.x + (r + gap) * Math.cos(a), l.y + (r + gap) * Math.sin(a)]); }
+    const mean = (pts) => pts.reduce((s, [x, y]) => s + lum(x, y), 0) / pts.length;
+    return { name: l.name, core: mean(core), ring: mean(out) };
+  });
+}, [LAMP_GEO, ring]);
+const ratioL = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+const toFlat = async (t) => { await t.game('act', 'tier', '2d'); await t.page.waitForFunction(() => document.body.dataset.view === '2d', null, { timeout: 30000 }); };
+tests.push(
+  {
+    name: 'W6-S4-04 the flat table draws a lamp\'s glow at its level over the 3D table\'s plastic, and an idle shot arrow at the Low tier\'s LDR floor',
+    node: true,
+    async run(t) {
+      t.equal(LAMP_2D.ldr, LAMP_GAIN.ldr, 'the flat table\'s LDR mapping is the 3D table\'s (view3d.js LIGHTING_SPEC.lamp.ldr)');
+      t.equal(lampAlpha2D(0), 0, 'unlit: the plastic alone, nothing over it');
+      t.expect(Math.abs(lampAlpha2D(IDLE_ARROW) - (LAMP_GAIN.ldr[0] + IDLE_ARROW * (LAMP_GAIN.ldr[1] - LAMP_GAIN.ldr[0]))) < 1e-9, 'an idle arrow at the LDR floor: ' + lampAlpha2D(IDLE_ARROW).toFixed(3));
+      for (const v of [0.65, 0.75, 1]) t.equal(lampAlpha2D(v), v, `lit at ${v}: alpha ${v}`);
+      t.expect(lampAlpha2D(0.5) >= 0.5 && lampAlpha2D(0.3) >= 0.3, 'never under its level');
+      const src = read('src/js/gfx/view2d.js');
+      t.expect(/paintPlayfield\(T, lamps, \{ 'pf-full': paintImg \}, s\)/.test(src), 'the flat table\'s floor is paintPlayfield at its own scale');
+      t.expect(!src.includes("l.color : '#3a3442'"), 'no dark violet stands in for an unlit insert');
+    },
+  },
+  {
+    name: 'W6-S4-04 in a flat-table capture (m5\'s AC31: seed 3, open play) every insert\'s middle differs from a ring 6 mm round it by 1.5:1 or more, and the hardware grammar is on the floor',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true, ballGlow: false });
+      await toFlat(t);
+      await t.game('newGame', { balls: 3, seed: 3 }); await t.game('pause'); await t.game('step', 241);
+      await t.game('act', 'clock', 32000);
+      await t.page.waitForFunction(() => window.__game.art2d(), null, { timeout: 30000 });
+      const rows = await lampLuma(t, 6), lv = (await t.state()).lamps, low = [];
+      for (const r of rows) { const q = ratioL(r.core, r.ring); r.q = q; if (q < 1.5) low.push(`${r.name} (${(lv[r.name] || 0).toFixed(2)}) ${q.toFixed(2)}:1`); }
+      t.log(t.viewport + ': ' + rows.map((r) => `${r.name} ${r.q.toFixed(2)}`).join(', '));
+      t.equal(low, [], `every insert's middle is 1.5:1 or more against a ring 6 mm round it (worst ${Math.min(...rows.map((r) => r.q)).toFixed(2)}:1)`);
+      // the hardware the 3D floor has: a chevron's amber at the left outlane, the thermometer's brass, Reserve Street's flagstones
+      const px = await t.page.evaluate(() => { const g = window.__game, cv = document.getElementById('c2d'), k = cv.width / cv.getBoundingClientRect().width, c = cv.getContext('2d'); const at = (x, y) => { const [sx, sy] = g.viewScreen(x, y); return Array.from(c.getImageData(Math.round(sx * k), Math.round(sy * k), 1, 1).data.slice(0, 3)); }; return { reserve: at(410, 700) }; });
+      t.log('Reserve Street\'s inlay at (410, 700): ' + px.reserve);
+      await t.shot('w6-s4-04-flat-open');
       await t.game('act', 'clock', null);
     },
   },

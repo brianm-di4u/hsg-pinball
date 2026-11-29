@@ -3,7 +3,7 @@
 import { K, BALL_R } from '../sim/physics.js';
 import { chaseStates, chasePath, thermal, springHeat, rowWanted } from '../sim/lamps.js';
 import { allLabels, labelScale } from '../sim/labels.js';
-import { shape, paintLabels, paintSpringPath } from './playfield.js';
+import { shape, paintLabels, paintPlayfield } from './playfield.js';
 import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt } from './hardware.js';
 import { CX, VAP, BATHHOUSES } from '../sim/table-spa-city.js';
 
@@ -89,6 +89,11 @@ export const RIM_2D = 0.55;
 // The 3D table (view3d.js) and this flat one draw the same. The painted Row band is not touched (CD-WF6-13).
 export const ROW_PAD = { dark: '#08060e', alpha: 0.6, pad: [1.7, 1.2], ring: [1.0, 2.2], gold: '#e3b558', ringOpacity: 0.92, lit: [0.65, 0.35] };   // lit: the flat table's opacity of a wanted insert, lit[0] + lit[1] x its level
 const RIM_LIT = 0.55;   // S2-10: a lamp at this brightness or more counts as lit for the white rim
+// W6-S4-04: how strongly a lamp's colour is laid over its plastic on the flat table: its level `v`, and never under the 3D table's LDR mapping
+// (view3d.js LIGHTING_SPEC.lamp.ldr, `ldr`: floor + v x (top - floor)), so an idle shot arrow (lamps.js IDLE_ARROW, 0.12) is drawn at 0.18 as the Low
+// tier draws it; an unlit insert (v = 0) is its plastic alone. view3d.js is not imported here (it brings three.js); a test holds the two equal.
+export const LAMP_2D = { ldr: [0.08, 0.95] };
+export const lampAlpha2D = (v) => (v > 0 ? Math.min(1, Math.max(v, LAMP_2D.ldr[0] + v * (LAMP_2D.ldr[1] - LAMP_2D.ldr[0]))) : 0);
 // W2-S1-05: lower-field darkening under Ball highlight (matching view3d HIGHLIGHT.floorDark / floorTo)
 export const FLOOR_DARK = 0.40;
 export const FLOOR_TO = 0.6;
@@ -312,6 +317,10 @@ export function createView2D(canvas, T, lamps) {
     labelsFor = key;
     return labels;
   };
+  // W6-S4-04: the flat table's floor is the 3D table's own: gfx/playfield.js paintPlayfield at this scale, so the unlit insert plastics (their tinted
+  // ground and light rim) and the hardware grammar (outlane chevrons, the thermometer, rollover slots, Reserve Street's inlay, the keylines, the
+  // shooter lane's wood, the spring path) are on it, and a lamp is drawn over its plastic only when it is lit (LAMP_2D). It re-implemented only the
+  // painting and its grade before. One canvas, made again only when the size changes (CD-WF3-03), cut to the playfield's outline.
   const ensurePaint = () => {
     const uri = typeof window !== 'undefined' && window.__PB_ART && window.__PB_ART['pf-full'];
     if (!uri) return null;
@@ -320,15 +329,11 @@ export function createView2D(canvas, T, lamps) {
     const w = Math.round(T.width * s), h = Math.round(T.height * s), key = w + 'x' + h;
     if (w < 2 || h < 2) return null;
     if (paint && paintFor === key) return paint;
-    paint = document.createElement('canvas'); paint.width = w; paint.height = h; paintFor = key;
+    paint = paintPlayfield(T, lamps, { 'pf-full': paintImg }, s).canvas; paintFor = key;
     const g = paint.getContext('2d'), k = s;
-    g.beginPath(); g.moveTo(10 * k, h); g.lineTo(10 * k, h - 830 * k); g.arc(264 * k, h - 830 * k, 254 * k, Math.PI, 0); g.lineTo(518 * k, h); g.closePath(); g.clip();
-    g.drawImage(paintImg, 0, 0, w, h);
-    g.globalCompositeOperation = 'multiply'; g.fillStyle = '#b3a9cc'; g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'source-over';   // the night grade of gfx/playfield.js
-    const dk = g.createLinearGradient(0, 0, 0, h);
-    dk.addColorStop(0, 'rgba(10,8,20,0.12)'); dk.addColorStop(0.5, 'rgba(10,8,20,0.17)'); dk.addColorStop(1, 'rgba(10,8,20,0.32)');   // the painting is already graded: a light shade for the flat parts to read against
-    g.fillStyle = dk; g.fillRect(0, 0, w, h);
-    paintSpringPath(g, (x) => x * k, (y) => (T.height - y) * k, k);   // W2-S3-13: the spring path, as the 3D table's painting has it
+    g.globalCompositeOperation = 'destination-in';   // only the playfield: the arch's corners stay the cabinet's dark, as before
+    g.beginPath(); g.moveTo(10 * k, h); g.lineTo(10 * k, h - 830 * k); g.arc(264 * k, h - 830 * k, 254 * k, Math.PI, 0); g.lineTo(518 * k, h); g.closePath(); g.fill();
+    g.globalCompositeOperation = 'source-over';
     return paint;
   };
   const view = {
@@ -417,11 +422,15 @@ export function createView2D(canvas, T, lamps) {
         ctx.save(); ctx.translate(X(l.x), Y(l.y)); ctx.rotate(-l.angle);
         // W6-S4-01: a wanted Row house is lit plastic over its dark pad: at the bottom of its blink it is still 0.84 opaque (it was 0.66 at 0.55, and the pad
         // under it showed through), so it stays 3:1 over every house not wanted at every phase, as in 3D
-        ctx.globalAlpha = wantedRow.has(l.name) ? ROW_PAD.lit[0] + ROW_PAD.lit[1] * v : 0.25 + 0.75 * v;
-        ctx.fillStyle = v > 0.05 ? l.color : '#3a3442';
-        if (v > 0.5) { ctx.shadowColor = l.color; ctx.shadowBlur = 10 * s; }
-        shape(ctx, l.shape, l.size * s);
+        // W6-S4-04: an unlit insert is its plastic on the floor (paintPlayfield), nothing over it; a lit one is its colour at `v` over the plastic, and
+        // a dim one never under the 3D table's LDR floor (an idle shot arrow at 0.12 is 0.18). It was a dark violet (#3a3442) at 0.25 + 0.75 v over the painting.
+        const a = wantedRow.has(l.name) ? ROW_PAD.lit[0] + ROW_PAD.lit[1] * v : lampAlpha2D(v);
         const rv = opts.rimOn ? (opts.rimOn[l.name] || 0) : v;
+        if (a > 0 || (opts.rim && rv > RIM_LIT)) {   // the rim strokes the insert's outline, so its path is made even when nothing is filled
+          ctx.globalAlpha = a; ctx.fillStyle = l.color;
+          if (v > 0.5) { ctx.shadowColor = l.color; ctx.shadowBlur = 10 * s; }
+          shape(ctx, l.shape, l.size * s);
+        }
         if (opts.rim && rv > RIM_LIT) { const w = Math.max(1.5, 2 * s); ctx.shadowBlur = 0; ctx.globalAlpha = 0.92; ctx.lineWidth = w + Math.max(2, 2.2 * s); ctx.strokeStyle = '#0b0a12'; ctx.stroke(); ctx.globalAlpha = 1; ctx.lineWidth = w; ctx.strokeStyle = '#ffffff'; ctx.stroke(); }
         ctx.restore();
       }
