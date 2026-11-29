@@ -96,7 +96,7 @@ tests.push(
         t.expect(L.shown && !L.cut && head && L.end <= L.width + 0.5, `${ts * 100}%: the Valley's clock, multiplier and shots are on screen whole (end ${L.end} of ${L.width} px)`);
         if (t.viewport === 'mobile') t.expect(L.px >= 11, `${ts * 100}%: the phone's line stays at 11 px or more: ${L.px}`);
         // the display's own line is unchanged
-        t.expect(/^VALLEY \d+s · 1X · 0\/6$/.test(s.dmd.line || ''), 'the display keeps its Valley line: ' + s.dmd.line);
+        t.expect(/^VALLEY \d+s · 1X · 0\/6$|^DERBY PAUSED · /.test(s.dmd.line || ''), 'the display keeps its own lines, taking turns as before (W1-S2-02): ' + s.dmd.line);
       }
       await t.game('applySettings', { textScale: 1 }); await t.waitFrames(4);
       // the Valley alone: the save after it on a phone, as above; with no climax the save stays first on the phone (W5-S3-01)
