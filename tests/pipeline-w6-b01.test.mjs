@@ -13,7 +13,6 @@ const T = compileTable(spec);
 let aimCache = null;
 const aim = () => (aimCache ||= aimWindows());   // tools/shot-map.mjs --aim on this table
 const aimOf = (from, side, shot) => { const a = AIM[from][side]; return a[shot] ?? (a.bh && a.bh[shot]); };
-
 export const tests = [
   // ---------------------------------------------------------------------------------------------- W6-S3-09 (2) the make rule
   {
@@ -64,34 +63,36 @@ export const tests = [
         const bot = createBot(G, { skill, seed: 99 + g, onFlip: (f) => flips.push(f) });
         for (let i = 0; i < 40 * 60 * 120 && G.scene !== 'over'; i++) { bot(); tick(G); G.cues.length = 0; }
       }
+      t.expect(AIM_SPEED <= 400, 'the bot aims at a ball under 400 mm/s at most (W6-S3-09): ' + AIM_SPEED);
       t.expect(flips.length >= 100, 'the bot aims: ' + flips.length + ' aimed flips in 8 games');
       t.expect(flips.some((f) => f.from === 'cradle') && flips.some((f) => f.side === 'L') && flips.some((f) => f.side === 'R'), 'from the cradle, on both flippers');
       const bad = flips.filter((f) => {
         const mid = aimOf(f.from, f.side, f.shot), step = (f.speed * TICK) / 87;   // how far along the bat one tick of roll carries the ball
-        return !(f.speed < AIM_SPEED) || mid == null || f.along < mid - spread - 1e-6 || f.along > mid + spread + step + 0.01;
+        return !(f.speed < 400) || mid == null || f.along < mid - spread - 1e-6 || f.along > mid + spread + step + 0.01;
       });
       t.expect(bad.length === 0, `${bad.length} of ${flips.length} aimed flips were not a slow ball at its aiming point: ` + bad.slice(0, 4).map((f) => JSON.stringify(f)).join(' '));
     },
   },
   {
-    name: 'W6-S3-09 a flipper leaves the other flipper\'s ball alone: a ball rolling down the left bat to its tip never makes the bot raise the right flipper (it caught it, and held the right bat up while the ball fell between the flippers)',
+    name: 'W6-S3-09 a flipper leaves the other flipper\'s ball alone: in play the bot never raises a flipper while every ball is on the other flipper\'s half (it caught balls rolling to the other bat\'s tip and held its bat up while they fell between the flippers)',
     node: true,
     async run(t) {
-      let raised = 0, runs = 0;
-      for (let seed = 1; seed <= 12; seed++) {
-        const G = createGame(T, { seed });
-        newGame(G, { balls: 3, seed });
-        Object.assign(G.ball, { inLane: false, launched: true, saveUntil: 0 });
-        const f = G.w.flippers.find((q) => q.side === 'L'), ca = Math.cos(f.rest), sa = Math.sin(f.rest), b = G.w.balls[0];
-        const u = 0.55 + 0.03 * (seed % 5), a0 = u * f.len, h = 13.5 + f.r0 + (f.r1 - f.r0) * u + 0.5, v = 260 + 10 * seed;   // on the bat's face, rolling toward its tip
-        Object.assign(b, { x: f.x + ca * a0 - sa * h, y: f.y + sa * a0 + ca * h, vx: ca * v, vy: sa * v, held: null, still: 0 });
-        b.px = b.x; b.py = b.y;
-        const bot = createBot(G, { skill: 1, seed: 5 + seed });
-        const R = G.w.flippers.find((q) => q.side === 'R');
-        runs++;
-        for (let i = 0; i < 0.5 / TICK; i++) { bot(); tick(G); G.cues.length = 0; if (R.held) { raised++; break; } }
+      let raises = 0, wrong = 0;
+      for (let g = 0; g < 6; g++) {
+        const G = createGame(T, { seed: 1 + g });
+        newGame(G, { balls: 3, seed: 1 + g, firstMode: g % 6 });
+        const bot = createBot(G, { skill: 0.95, seed: 99 + g }), mid = (G.w.flippers[0].x + G.w.flippers[1].x) / 2, was = { L: false, R: false };
+        for (let i = 0; i < 40 * 60 * 120 && G.scene !== 'over'; i++) {
+          bot();
+          for (const f of G.w.flippers) {   // a press: was it for a ball on this flipper's half?
+            if (f.held && !was[f.side]) { raises++; if (!G.w.balls.some((b) => !b.held && b.y < 300 && (b.x - mid) * f.dir <= 0)) wrong++; }
+            was[f.side] = f.held;
+          }
+          tick(G); G.cues.length = 0;
+        }
       }
-      t.expect(raised === 0, `the right flipper went up for the left flipper's ball in ${raised} of ${runs} runs`);
+      t.expect(raises > 500, 'the bot plays: ' + raises + ' presses in 6 games');
+      t.expect(wrong === 0, `${wrong} of ${raises} presses came with every ball on the other flipper's half (571c225's bot: 167 of 887)`);
     },
   },
   // ---------------------------------------------------------------------------------------------- W6-S3-09 (1) the report
