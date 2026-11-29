@@ -1257,7 +1257,7 @@ function render(alpha, still = false) {
   // side panel: touch the DOM only when a value changes
   const p = G.player;
   const saveLeft = !demo && G.scene === 'game' && !p.tilted && G.ball.saveUntil > G.t ? ' · SAVE ' + Math.ceil(G.ball.saveUntil - G.t) + 's' : '';   // the ball save running: how long is left
-  const wins = G.f.modesWon.reduce((x, y) => x + y, 0), ladder = `Wins ${wins}/${LADDER.wizardWins} · Tower ${G.f.towerLevel}/3`;
+  const wins = G.f.modesWon.reduce((x, y) => x + y, 0), ladder = `Wins ${wins}/${LADDER.wizardWins} · Mountain Tower ${G.f.towerLevel}/3`;   // W6-S2-06: the ramp's tower, not the Tower Climb mode
   // W5-S3-04 / W5-S4-03: keep #score populated during active play so .score-line height stays fixed, crossfade over 120 ms on desktop, and pulse 1.06x on >=25k score jumps
   const scoreOn = !demo && (!!dmd.cur || touchChip());
   setLine('#score', demo ? '' : fmt(p.score));

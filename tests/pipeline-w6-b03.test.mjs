@@ -1,5 +1,5 @@
 // Pipeline wave 6, batch W6-B03 (W6-A, discovery): W6-S2-03 every Scrapbook fact is shown in play and an undiscovered one says where;
-// W6-S2-05 every shot a mode credits is lit, and the Derby's words name its shots.
+// W6-S2-05 every shot a mode credits is lit, and the Derby's words name its shots; W6-S2-06 the HUD says Mountain Tower.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -221,6 +221,40 @@ export const tests = [
       const help = await t.page.textContent('#screens');
       t.expect(help.includes('In a mode it counts too, and its arrow lights: double in Derby Day, a bath in Bathhouse Soak, a lead in the Raid'), 'Help says where the Arlington counts');
       t.expect(/derby day\s*:\s*ramp, orbit, reserve: win the race/i.test(help), 'and the mode list gives the Derby its three shots');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W6-S2-06
+  {
+    name: 'W6-S2-06 the HUD line says Mountain Tower n/3, not Tower n/3 beside the Tower mode, and stays whole and one line at 100% and 130% text',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      for (const scale of [1, 1.3]) {
+        await t.waitIdle(30000);
+        await t.game('applySettings', { tipsSeen: true, textScale: scale });
+        await t.game('newGame', { balls: 3, seed: 5 });
+        await t.game('pause');
+        await t.game('step', 1200);
+        await t.page.waitForFunction(() => !window.__game.getState().dmd.text, null, { timeout: 20000 });
+        const read = () => t.page.evaluate(() => {
+          const m = document.querySelector('#modeline'), c = getComputedStyle(m), r = m.getBoundingClientRect();
+          return { text: m.textContent, over: m.scrollWidth - m.clientWidth, font: parseFloat(c.fontSize), h: r.height, lh: parseFloat(c.lineHeight) || parseFloat(c.fontSize) * 1.2, w: r.width };
+        });
+        const lines = [];
+        for (const [features, ball] of [[{ modesWon: [1, 0, 0, 0, 0, 0], modesPlayed: [1, 0, 0, 0, 0, 0], nextMode: 5, towerLevel: 2 }, { saveUntil: 0 }], [{ modesWon: [1, 1, 0, 0, 0, 0], modesPlayed: [1, 1, 0, 0, 0, 0], nextMode: 5, towerLevel: 3 }, { saveUntil: 1e9 }]]) {
+          await t.page.evaluate(([f, b]) => { const g = window.__game; if (b.saveUntil) b.saveUntil = g.getState().t + 12; g.setState({ features: f, ball: b }); g.step(1); }, [features, ball]);
+          await t.waitFrames(2);
+          lines.push(await read());
+        }
+        t.log(scale + ': ' + JSON.stringify(lines));
+        t.expect(/Wins 1\/4 · Mountain Tower 2\/3/.test(lines[0].text) && /Mountain Tower 3\/3/.test(lines[1].text), `${scale}: the line names the Mountain Tower: ${lines.map((l) => l.text).join(' | ')}`);
+        t.expect(lines.every((l) => !/(^|· )Tower \d\/3/.test(l.text)), 'and never the bare Tower n/3');
+        t.expect(lines.every((l) => l.over <= 0), `${scale}: nothing is cut off: ${lines.map((l) => l.over)}`);
+        t.expect(lines.every((l) => l.h <= l.lh * 1.5), `${scale}: one line high: ${lines.map((l) => l.h + '/' + l.lh)}`);
+        if (t.viewport === 'mobile') t.expect(lines.every((l) => l.font >= 13 * (scale > 1 ? 1.05 : 1)), `${scale}: the pill keeps its text at least as large as 100% text (13.1 px): ${lines.map((l) => l.font)}`);
+        if (scale > 1) await shot(t, 'w6-s2-06-mountain-tower-130');
+        else await shot(t, 'w6-s2-06-mountain-tower');
+      }
+      await t.game('applySettings', { textScale: 1 });
     },
   },
 ];

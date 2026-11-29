@@ -173,7 +173,7 @@ export const tests = [
       let h = await read();
       t.expect((await t.state()).dmd.text, 'a callout is up');
       t.equal(h.score.text, '123,450', 'the score under a callout');
-      t.equal(h.pill.text, 'Wins 0/4 · Tower 0/3 · Next Soak', 'the plain line');
+      t.equal(h.pill.text, 'Wins 0/4 · Mountain Tower 0/3 · Next Soak', 'the plain line');
       t.expect(h.score.shown && h.pill.shown, 'both are on screen');
       await t.page.waitForFunction(() => !window.__game.getState().dmd.text, null, { timeout: 20000 });
       h = await read();
@@ -181,7 +181,7 @@ export const tests = [
       await t.game('step', 1200);
       await g(() => { const s = window.__game.getState(); window.__game.setState({ ball: { saveUntil: s.t + 12 }, features: { modesWon: [1, 0, 0, 0, 0, 0], modesPlayed: [1, 0, 0, 0, 0, 0], towerLevel: 2 } }); });
       h = await read();
-      t.equal(h.pill.text, 'SAVE 12s · Wins 1/4 · Tower 2/3', 'the save does not take the wins off the line');
+      t.equal(h.pill.text, 'SAVE 12s · Wins 1/4 · Mountain Tower 2/3', 'the save does not take the wins off the line');
       t.expect(/^[0-9,]+$/.test(h.score.text), 'nor the score off the plate: ' + h.score.text);
       await t.game('act', 'mode', 2);
       h = await read();
@@ -309,7 +309,7 @@ export const tests = [
       await t.page.waitForFunction(() => !window.__game.getState().dmd.text, null, { timeout: 20000 });
       await t.page.evaluate(() => { const g = window.__game; g.setState({ ball: { saveUntil: g.getState().t + 12 } }); g.step(1); });
       let v = await read();
-      t.equal(v.join('|'), '|Wins 0/4 · Tower 0/3 · SAVE 12s||', 'no callout: the display has the score (#score fades out via .on per W5-S3-04 while holding reserved .score-line height)');
+      t.equal(v.join('|'), '|Wins 0/4 · Mountain Tower 0/3 · SAVE 12s||', 'no callout: the display has the score (#score fades out via .on per W5-S3-04 while holding reserved .score-line height)');
       await t.page.evaluate(() => { const g = window.__game; g.setState({ player: { score: 4321 } }); g.act('mode', 2); g.step(1); });
       v = await read();
       t.expect(v[0] === '4,321' && /^Raid! 1967 · 0\/3 · [0-9]+s · SAVE 12s$/.test(v[1]) && !v[2] && !v[3], 'under a callout the score is beside the ball, and the line is the long one: ' + v.join('|'));
