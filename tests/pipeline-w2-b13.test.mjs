@@ -105,7 +105,8 @@ export const tests = [
       t.equal([peak(G, 'arrowLock'), least(G, 'arrowLock')], [1, 0.2], 'a lit lock blinks 1 to 0.2: over the idle floor at both ends');
       G = inPlay(); G.f.lockLit = false; api.startMode(G, MODE.derby); run(G, 2.4); G.lampShow = null;
       t.equal(['arrowRamp', 'arrowOrbit', 'arrowReserve'].map((n) => peak(G, n)), [1, 1, 1], 'Derby: its three shots reach 1');
-      t.equal(least(G, 'arrowLock'), 0.12, 'and the shot it does not want rests at the floor');
+      t.equal([least(G, 'arrowLock'), peak(G, 'arrowLock')], [0.2, 1], 'the Arlington, which counts double in Derby (W6-S2-05), blinks 1 to 0.2 as a lit lock does');
+      t.equal(least(G, 'arrowVapors'), 0.12, 'and the shot it does not want rests at the floor');
     },
   },
   {

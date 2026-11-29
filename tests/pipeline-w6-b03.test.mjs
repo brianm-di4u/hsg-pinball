@@ -1,11 +1,13 @@
-// Pipeline wave 6, batch W6-B03 (W6-A, discovery): W6-S2-03 every Scrapbook fact is shown in play and an undiscovered one says where.
+// Pipeline wave 6, batch W6-B03 (W6-A, discovery): W6-S2-03 every Scrapbook fact is shown in play and an undiscovered one says where;
+// W6-S2-05 every shot a mode credits is lit, and the Derby's words name its shots.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
-import { api, createGame, newGame, tick, mystery, MODES } from '../src/js/sim/rules.js';
+import { api, createGame, newGame, tick, mystery, MODES, lockCounts } from '../src/js/sim/rules.js';
+import { buildLamps, lampStates } from '../src/js/sim/lamps.js';
 import { autoPlunge } from '../src/js/sim/physics.js';
 import { FACTS, FACT_WHERE } from '../src/js/sim/facts.js';
 import { reachable } from '../tools/lib/fact-reach.mjs';
@@ -17,6 +19,9 @@ const run = (G, secs) => { for (let i = 0; i < Math.round(secs * 120); i++) tick
 const launched = (G) => { autoPlunge(G.w, 0.9); run(G, 3); G.ball.saveUntil = G.t + 600; G.cues.length = 0; return G; };
 const hit = (G, name, type = 'hit') => { G.w.events.push({ t: type, sw: T.sw[name], speed: 1000, dir: 1, ball: G.w.balls[0].id, x: 242 }); tick(G); };
 const subs = (G, title) => G.cues.filter((c) => c.k === 'dmd' && c.text === title).map((c) => c.sub);
+const L = buildLamps();
+const TIMES = Array.from({ length: 240 }, (_, i) => i / 60);   // 4 s, 60 moments a second
+const peak = (G, n, reduced = false) => Math.max(...TIMES.map((tt) => lampStates(G, L, tt, reduced)[n]));
 const KEY = new Map(Object.entries(FACTS).map(([k, f]) => [f.text, k]));
 const NEW18 = ['hottest', 'age', 'springs', 'flow', 'reserved', 'older', 'park', 'baden', 'spa', 'valley', 'rowCount', 'landmark', 'fordyceCost', 'vapors', 'raid', 'vapors1959', 'madden', 'casinos'];
 const shot = async (t, name) => {
@@ -146,6 +151,76 @@ export const tests = [
       await t.page.locator('#r-scrapbook').scrollIntoViewIfNeeded();
       await t.checkLayout();
       await shot(t, 'w6-s2-03-scrapbook-hints');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W6-S2-05
+  {
+    name: 'W6-S2-05 every shot a mode credits (found by playing it, not from the lamps) has its arrow or target lit while the mode wants it, the Arlington included, and the check fails without the lock lamp',
+    node: true,
+    async run(t) {
+      // each shot, how the table reports it, and the insert that marks it
+      const SHOTS = [['rampMade', 'hit', 'arrowRamp'], ['orbitTop', 'hit', 'arrowOrbit'], ['reserve', 'hit', 'arrowReserve'], ['lock', 'hole', 'arrowLock'], ['vapors', 'hole', 'arrowVapors'], ['spinner', 'hit', 'arrowOrbit'],
+        ...BATHHOUSES.map((b) => ['bh' + b, 'hit', 'bh' + b])];
+      const situations = [];
+      MODES.forEach((M, i) => situations.push({ name: M.id, make: (G) => { api.startMode(G, i); run(G, 2.4); } }));
+      situations.push({ name: 'raid, the hurry-up', make: (G) => { api.startMode(G, 2); run(G, 2.4); G.mode.phase = 2; G.mode.lit = []; G.mode.data.value = 100000; } });
+      const at = (G) => JSON.stringify([G.mode && G.mode.progress, G.mode && G.mode.phase, G.mode && G.mode.lit, G.mode && G.mode.data.spins, G.mode && G.mode.data.horses && G.mode.data.horses[0], G.f.modesWon]);
+      const credited = {}, unlit = [];
+      for (const s of situations) {
+        for (const [sw, type, lamp] of SHOTS) {
+          const G = launched(fresh(11)); G.f.lockLit = false; G.f.mysteryLit = false;
+          s.make(G); G.lampShow = null;
+          const lit = peak(G, lamp), before = at(G);
+          for (let k = 0; k < (sw === 'spinner' ? 2 : 1); k++) { G.w.events.push({ t: type, sw: T.sw[sw], speed: 2000, dir: 1, ball: G.w.balls[0].id, x: 242 }); tick(G); }
+          if (at(G) === before) continue;
+          (credited[s.name] ||= []).push(sw);
+          if (lit < 1) unlit.push(`${s.name}: ${sw} counts, but ${lamp} peaks at ${lit}`);
+        }
+      }
+      t.log('credited: ' + JSON.stringify(credited));
+      t.equal(unlit, [], 'every credited shot is lit');
+      for (const id of ['soak', 'derby', 'raid', 'tower', 'tub', 'coaster']) t.expect((credited[id] || []).includes('lock'), id + ': the Arlington counts, so it is among the lit shots: ' + JSON.stringify(credited[id]));
+      t.expect(!(credited['raid, the hurry-up'] || []).includes('lock'), 'the Raid hurry-up wants only the Vapors: the lock pays a bonus there and stays a plain shot');
+      t.equal((credited.derby || []).filter((k) => k !== 'lock').sort(), ['orbitTop', 'rampMade', 'reserve'], 'Derby: the ramp, the orbit and Reserve Street, as its words say');
+      // the guard: Derby lights the Arlington; once the mode no longer counts it (the hurry-up), it is back at the floor
+      const G = launched(fresh(11)); G.f.lockLit = false; api.startMode(G, 1); run(G, 2.4); G.lampShow = null;
+      t.equal([lockCounts(G.mode), peak(G, 'arrowLock')], [true, 1], 'Derby lights the Arlington');
+      G.mode.id = 'raid'; G.mode.phase = 2;
+      t.expect(!lockCounts(G.mode) && peak(G, 'arrowLock') < 0.2, 'a mode that does not count it leaves it at the floor: ' + peak(G, 'arrowLock'));
+      // under reduced motion the lit Arlington is steady
+      const R = launched(fresh(11)); R.f.lockLit = false; api.startMode(R, 1); run(R, 2.4); R.lampShow = null;
+      t.equal(Math.min(...TIMES.map((tt) => lampStates(R, L, tt, true).arrowLock)), 1, 'reduced motion: the Arlington steady at 1 in Derby');
+    },
+  },
+  {
+    name: 'W6-S2-05 the Derby is announced with RAMP, ORBIT, RESERVE, Help says where the Arlington counts, and the lock arrow is drawn lit in Derby',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      t.equal([MODES[1].cue, MODES[1].goal], ['RAMP, ORBIT, RESERVE', 'RAMP, ORBIT, RESERVE: WIN THE RACE'], 'the words name the three arrows');
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, motion: 'full' });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('setState', { features: { lockLit: false }, ball: { inLane: false, saveUntil: 1e9 } });
+      await t.game('step', 2);
+      const level = () => t.page.evaluate(() => { const g = window.__game; let m = 0; for (const ms of [600100, 600300, 600500, 600700]) { g.act('clock', ms); g.step(0); m = Math.max(m, g.act('lampLevel', 'arrowLock')); } return m; });
+      const idle = await level();
+      await t.game('act', 'mode', 1);
+      await t.game('step', 6);
+      const s = await t.state();
+      t.equal([s.dmd.text, s.dmd.sub], ['DERBY DAY', 'RAMP, ORBIT, RESERVE'], 'the start says RAMP, ORBIT, RESERVE');
+      await t.game('step', 300);
+      const lit = await level();
+      t.expect(lit > 2 * idle && lit > 1, 'the Arlington arrow is drawn lit in Derby: ' + lit + ' (open play, lock unlit: ' + idle + ')');
+      await t.game('act', 'clock', null);
+      await shot(t, 'w6-s2-05-derby-lock-lit');
+      await t.game('scene', 'title');
+      await t.waitIdle(10000);
+      await t.page.click('#b-help');
+      await t.waitFrames(2);
+      const help = await t.page.textContent('#screens');
+      t.expect(help.includes('In a mode it counts too, and its arrow lights: double in Derby Day, a bath in Bathhouse Soak, a lead in the Raid'), 'Help says where the Arlington counts');
+      t.expect(/derby day\s*:\s*ramp, orbit, reserve: win the race/i.test(help), 'and the mode list gives the Derby its three shots');
     },
   },
 ];

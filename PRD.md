@@ -58,7 +58,7 @@ rules for high scores. Keyboard, touch and gamepad.
 | # | Mode | Goal | Award |
 |---|---|---|---|
 | 1 | **Bathhouse Soak** | Two neighbouring bathhouses are lit and the pair moves one house along the Row, north to south, every 4.75 s (blinking for the last second), and on past each one hit; hit 5 lit bathhouses ("a course of baths") | 15,000 per bath, 50,000 completion |
-| 2 | **Derby Day** | Ramps, orbits and Reserve shots advance your fictional horse against three rivals on the DMD; finish first (2nd place pays 50,000 consolation) | 25,000 per advance, 150,000 for a win |
+| 2 | **Derby Day** | Ramps, orbits and Reserve shots advance your fictional horse against three rivals on the DMD, and the Arlington lock twice as far; finish first (2nd place pays 50,000 consolation) | 25,000 per advance, 150,000 for a win |
 | 3 | **Raid! 1967** | Troopers search the clubs: hit 3 lit Bathhouse Row targets ("club leads", `CD-WF1-02`), then shoot the Vapors to collect a hurry-up counting down from 200,000 (the third target leaves at least 12 s on the clock) | 20,000 per lead + hurry-up value |
 | 4 | **Tower Climb** | 3 ramp shots climb Woolman → Rix → Mountain Tower (216 ft) | 40,000 × level, 100,000 at the top |
 | 5 | **Tub Race** | Alternate left and right shots (orbit ↔ ramp/Reserve) 5 times | 30,000 per leg |

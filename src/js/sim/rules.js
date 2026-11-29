@@ -8,12 +8,16 @@ import { FACTS, fact } from './facts.js';
 
 export const MODES = [
   { id: 'soak', name: 'BATHHOUSE SOAK', short: 'SOAK', goal: 'HIT 5 LIT BATHHOUSES', cue: 'HIT 5 BATHS', dur: 40 },
-  { id: 'derby', name: 'DERBY DAY', short: 'DERBY', goal: 'RAMPS AND ORBITS: WIN THE RACE', cue: 'RAMPS, ORBITS', dur: 45 },
+  { id: 'derby', name: 'DERBY DAY', short: 'DERBY', goal: 'RAMP, ORBIT, RESERVE: WIN THE RACE', cue: 'RAMP, ORBIT, RESERVE', dur: 45 },   // W6-S2-05: its three arrows (the Arlington, double, is in Help)
   { id: 'raid', name: 'RAID! 1967', short: 'RAID', goal: 'HIT 3 LIT TARGETS, THEN THE VAPORS', cue: 'HIT 3 LIT TARGETS', dur: 45 }, // fact: raid, slots (S2-08: it said FIND 3 SLOTS, and nobody knew the slots were the lit bathhouse targets)
   { id: 'tower', name: 'TOWER CLIMB', short: 'TOWER', goal: 'SHOOT THE RAMP 3 TIMES', cue: 'RAMP 3 TIMES', dur: 40 },
   { id: 'tub', name: 'TUB RACE', short: 'TUBS', goal: 'ALTERNATE LEFT AND RIGHT', cue: 'LEFT, RIGHT...', dur: 40 },
   { id: 'coaster', name: 'COASTER HILL', short: 'COASTER', goal: 'RIDE THE ORBIT 4 LAPS OR RAMP FOR BONUS DROPS', cue: 'ORBIT 4 LAPS', dur: 40 },
 ];
+// W6-S2-05: the modes whose goal the Arlington lock advances (modeEvent's 'lock' cases: a bath in Soak, double in Derby, a lead in the Raid
+// while its targets are lit, a ramp in Tower, a wild leg in Tub, an express lap on Coaster). lamps.js lights arrowLock from this, so the lamps,
+// the words (Help) and the scoring agree; a test checks it against modeEvent.
+export const lockCounts = (m) => !!m && (m.id === 'raid' ? m.phase === 1 && m.lit.length > 0 : true);
 // The table's tuning, in one place (S3-03, S1-17). STANDARD is the game as tuned with tools/balance.mjs; to reverse a retune
 // put the old value back (the number in the comment) and run `npm run balance` to see what it does. Easy and Expert are
 // the other two table settings; the player picks one in Settings and each score is stored with it.
