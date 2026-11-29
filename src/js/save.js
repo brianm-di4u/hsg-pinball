@@ -12,7 +12,7 @@ const PREFIX = 'hsg-pinball:';
 // A save written by a newer version of the game (a release rolled back, a stale copy of the page) is left alone: its keys carry a version
 // number above 1. When any does, nothing is written to storage for the whole visit; the game plays from defaults and what the player does
 // in this visit lives in memory only, so the newer build finds everything as it was.
-const SAVE_KEYS = ['settings', 'scores', 'scores5', 'stats', 'daily', 'resume'];
+const SAVE_KEYS = ['settings', 'scores', 'scores5', 'stats', 'daily', 'resume', 'pending'];
 const memory = new Map();   // this visit's writes while the stored save is a newer one: key -> JSON text
 let newer = null;           // refreshed on storage events, newerSave() and before every store.set() write (W6-S6-02 / CD-WF0-01)
 let writeFailed = false;
@@ -140,12 +140,13 @@ export function hasPersonalScore(stats = null) {
   if (!st || !st.best) return false;
   return DIFFICULTIES.some((d) => (st.best[d] || 0) > 0);
 }
+const isDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 export function qualifies(score, table = loadScores(3)) { return score > 0 && (table.length < 10 || score > table[table.length - 1].score); }
-export function addScore(initials, score, difficulty = 'standard', balls = 3) {
+export function addScore(initials, score, difficulty = 'standard', balls = 3, date = null) {
   const diff = pick(difficulty, DIFFICULTIES, 'standard');
   const existing = cleanScoreRows(balls);
   const mine = loadScores(balls, diff);
-  const entry = { initials, score, date: new Date().toISOString().slice(0, 10), difficulty: diff };
+  const entry = { initials, score, date: isDate(date) ? date : new Date().toISOString().slice(0, 10), difficulty: diff };   // a pending entry keeps the day its game ended (W6-S6-04)
   mine.push(entry);
   mine.sort((a, b) => b.score - a.score);
   const out = mine.slice(0, 10);
@@ -154,6 +155,17 @@ export function addScore(initials, score, difficulty = 'standard', balls = 3) {
   store.set(scoreKey(balls), { v: 1, table: combined });
   return out.indexOf(entry);
 }
+// W6-S6-04: a qualifying score whose initials are not entered yet. Written when the game ends, cleared when the row is added or the player
+// leaves the finished game in the app; a reload, a closed tab or a crash in between leaves it, and the next visit offers the entry again.
+// A new key, so an older build never reads it; through store.set, so a newer save is left alone (CD-WF0-01).
+export function loadPending() {
+  const p = store.get('pending', null);
+  if (!p || typeof p !== 'object' || Array.isArray(p) || p.v !== 1) return null;
+  if (typeof p.score !== 'number' || !Number.isFinite(p.score) || p.score <= 0 || ![3, 5].includes(p.balls)) return null;
+  return { v: 1, score: Math.floor(p.score), balls: p.balls, difficulty: pick(p.difficulty, DIFFICULTIES, 'standard'), date: isDate(p.date) ? p.date : new Date().toISOString().slice(0, 10) };
+}
+export function savePending(score, difficulty = 'standard', balls = 3) { return store.set('pending', { v: 1, score, difficulty, balls, date: new Date().toISOString().slice(0, 10) }); }
+export function clearPending() { return store.get('pending', null) == null ? true : store.set('pending', null); }
 
 // the game in progress, written at each ball start so a reload or crash can offer Continue
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);

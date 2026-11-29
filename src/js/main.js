@@ -13,7 +13,7 @@ import { createInput, applyKeys, customKeys, keyName, KEYS } from './ui/input.js
 import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
 import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rideRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
-import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, addScore, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey } from './save.js';
+import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, addScore, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, loadPending, savePending, clearPending } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, pruneDays, setToday } from './progress.js';
 import { createView2D, PLUNGER_ANIM, plungerCancelPull } from './gfx/view2d.js';
 import { createView3D, probeGL } from './gfx/view3d.js';
@@ -65,6 +65,9 @@ function resetVisualState() {
   if (view2d && view2d.resetVisual) view2d.resetVisual();
 }
 const cancelOver = () => { clearTimeout(overTimer); overTimer = 0; overShow = null; overReadyAt = 0; };
+// W6-S6-04 / S6-05: leaving a finished game in the app (the title, or a new game) before its initials are entered abandons the entry
+let overEntry = false;   // a finished game's Initials Entry is open (not the one a later visit offers)
+const abandonOver = () => { if (overShow || overEntry) clearPending(); overEntry = false; cancelOver(); };
 // The attract demo is a live game: it rests (no sim, no redraw, the last picture stays up) while the player reads a menu, under
 // reduced motion, and once nobody has touched the page for DEMO_REST_MS. Any key, tap or pointer movement wakes it. (S6-09)
 const DEMO_REST_MS = 30000;
@@ -260,7 +263,7 @@ function startDemo() {
   resetVisualState();
   lastScore = 0;
   demo = true;
-  cancelOver();   // a finished game's entry or game-over card must not open over the title
+  abandonOver();   // a finished game's entry or game-over card must not open over the title
   G = createGame(T, { seed: TEST ? 3 : (Date.now() & 0xffff) });
   newGame(G, { balls: 3, practice: true });
   bot = createBot(G, { skill: 0.9, seed: 11 });
@@ -338,7 +341,7 @@ app.start = (resume = null, o = {}) => {
   document.body.dataset.scene = 'game';
   if (!resume) resetMusic();   // W4-S5-04: clear audiokit's session motif cache on fresh games
   startMusic('main', null, true); mixState();   // a new game's music does not wait for the title's bar to end
-  cancelOver();
+  abandonOver();
   tableEl.focus({ preventScroll: true });
 };
 app.continueGame = () => { const r = loadResume(); if (r) app.start(r); };
@@ -867,6 +870,8 @@ function gameOverFlow(c) {
   if (dmd.cur && dmd.cur.text !== 'GAME OVER') dmd.cur = null;
   startMusic('results'); musicIntensity(0);
   const res = recordGame(c);
+  // W6-S6-04: a qualifying score is kept as a pending entry until its initials are in, so a reload, a closed tab or a crash during the card delay or the entry does not lose the row
+  if (!G.settings.practice && qualifies(c.score, loadScores(c.balls, c.difficulty))) savePending(c.score, c.difficulty, c.balls);
   if (c.won || (res && res.newBest)) sfx('celebrateTag');
   const delay = window.__game.overDelay ?? (TEST ? 50 : 2600);
   const open = () => {
@@ -874,12 +879,21 @@ function gameOverFlow(c) {
     cancelOver();
     dropToasts();   // the card lists every goal the game earned
     // a practice game (an endless ball save) is not ranked: no entry on the table, and the game-over card says so
-    if (!G.settings.practice && qualifies(c.score, loadScores(c.balls, c.difficulty))) screens.entry(c.score, (ini) => { const i = addScore(ini, c.score, c.difficulty, c.balls); screens.scores('over', i, c.balls, c.difficulty, did, next, c.match); }, res, did);   // W6-P-N01: the High Scores card keeps the next-run hook
-    else screens.over(c.score, c.match, c.won, res, G.settings.practice, did, next);
+    if (!G.settings.practice && qualifies(c.score, loadScores(c.balls, c.difficulty))) { overEntry = true; screens.entry(c.score, (ini) => { overEntry = false; const i = addScore(ini, c.score, c.difficulty, c.balls); clearPending(); screens.scores('over', i, c.balls, c.difficulty, did, next, c.match); }, res, did); }   // W6-P-N01: the High Scores card keeps the next-run hook
+    else { clearPending(); screens.over(c.score, c.match, c.won, res, G.settings.practice, did, next); }
   };
   overShow = open;
   overReadyAt = now() + Math.min(delay, 650) / 1000;
   overTimer = setTimeout(open, delay);
+}
+
+// W6-S6-04: a High Score whose initials were never entered (the page was reloaded or closed at the game-over card or the entry) is offered again on the next visit
+function offerPending() {
+  const p = loadPending();
+  if (!p) return false;
+  if (!qualifies(p.score, loadScores(p.balls, p.difficulty))) { clearPending(); return false; }   // the table moved on since (another tab, a newer score)
+  screens.entry(p.score, (ini) => { const i = addScore(ini, p.score, p.difficulty, p.balls, p.date); clearPending(); screens.scores('title', i, p.balls, p.difficulty); });
+  return true;
 }
 
 let renderFails = 0, errorsLogged = 0;
@@ -1480,6 +1494,7 @@ window.__game = {
     initView2D();
     startDemo();
     screens.title();
+    offerPending();
     if (qs.get('debug') === 'physics') debugReadout();
     lastNow = performance.now();
     requestAnimationFrame((ts) => {
