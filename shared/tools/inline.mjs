@@ -56,7 +56,7 @@ function stripCss(css) {
         out = out.replace(/[ \t]+$/, '');
         if (out.length && !out.endsWith('\n')) out += '\n';
         lineStart = true;
-      }
+      } else if (/[\w-]$/.test(out) && /^[\w-]/.test(css.slice(i, i + 1))) out += ' ';   // ruling 66a: a comment between two words still parts them (0/**/auto is not 0auto)
       continue;
     }
     if ((c === 'u' || c === 'U') && /^url\s*\(/i.test(css.slice(i, i + 8))) {
@@ -135,13 +135,18 @@ function blankLiterals(code) {
 // Deterministic JS comment and indentation stripper (Ruling 61): removes // line/trailing comments,
 // /* ... */ block comments, leading line indentation, trailing spaces and blank lines while keeping
 // strings, template literals (including nested ${...} expressions), and regex literals intact.
+// Rulings 65 and 70 (whitespace-only minify, no renaming): a space between two tokens goes too, unless the two would then read as one token
+// or as something else (two words, + +, - -, a / before / * or a word, a word before '.', <! and ->); line breaks stay, so ASI is unchanged.
 const REGEX_KW = new Set(['return', 'case', 'throw', 'in', 'instanceof', 'typeof', 'void', 'delete', 'new', 'of', 'yield', 'await', 'else', 'do']);
 const CTRL_KW = new Set(['if', 'while', 'for', 'with']);
 const ID_START = /[A-Za-z_$]/;
 const ID_CONT = /[A-Za-z0-9_$]/;
+const WORDISH = /[A-Za-z0-9_$\\\u0080-￿]/;
+const keepSpace = (p, c) => (WORDISH.test(p) && (WORDISH.test(c) || c === '.')) || (p === '+' && c === '+') || (p === '-' && (c === '-' || c === '>'))
+  || (p === '/' && (c === '/' || c === '*' || WORDISH.test(c))) || (p === '<' && c === '!');
 
 function stripJs(code) {
-  let out = '', lineStart = true, regexOk = true, afterDot = false, lastWord = '';
+  let out = '', lineStart = true, regexOk = true, afterDot = false, lastWord = '', pend = false;
   const parenStack = [], braceStack = [];
 
   const copyTemplate = (i) => {
@@ -168,11 +173,11 @@ function stripJs(code) {
     if (c === '\n') {
       out = out.replace(/[ \t]+$/, '');
       if (out.length && !out.endsWith('\n')) out += '\n';
-      lineStart = true; i++;
+      lineStart = true; pend = false; i++;
       continue;
     }
     if (c === ' ' || c === '\t') {
-      if (!lineStart) out += c;
+      if (!lineStart) pend = true;
       i++; continue;
     }
     if (c === '/' && code[i + 1] === '/') {
@@ -189,12 +194,11 @@ function stripJs(code) {
       if (hasNl) {
         out = out.replace(/[ \t]+$/, '');
         if (out.length && !out.endsWith('\n')) out += '\n';
-        lineStart = true;
-      } else if (!lineStart && out.length && !/[ \t\n]/.test(out[out.length - 1]) && i < code.length && !/[ \t\n]/.test(code[i])) {
-        out += ' ';
-      }
+        lineStart = true; pend = false;
+      } else if (!lineStart) pend = true;   // a comment inside a line parts its two sides like a space
       continue;
     }
+    if (pend) { if (keepSpace(out[out.length - 1] || '\n', c)) out += ' '; pend = false; }
     if (c === '"' || c === "'") {
       const end = skipQuoted(code, i);
       out += code.slice(i, end); i = end;
