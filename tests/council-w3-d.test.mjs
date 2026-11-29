@@ -15,7 +15,7 @@ import { textWidth, DW } from '../src/js/ui/dmd.js';
 import * as PH from '../src/js/sim/physics.js';
 import { autoPlunge } from '../src/js/sim/physics.js';
 import { plunger } from '../src/js/sim/rules.js';
-import { simulate, TARGETS } from '../tools/balance.mjs';
+import { simulate, TARGETS, trackedLine } from '../tools/balance.mjs';
 
 const T = compileTable(spec);
 const fresh = (seed = 1, o = {}) => { const G = createGame(T, { seed }); G.settings.difficulty = o.difficulty || 'standard'; newGame(G, { seed, ...o }); G.cues.length = 0; return G; };
@@ -95,7 +95,11 @@ export const tests = [
       // 20 games, skill 0.8, seed 1: the bot nudges at most once in 1.4 s, so its meter falls faster than it climbs
       const r = simulate({ games: 20, skill: 0.8, seed: 1, rotate: true });
       t.equal(r.tilts, 0, 'no tilt in 20 bot games: ' + r.tilts);
-      t.expect(r.ballAvg >= TARGETS.ballMin && r.ballAvg <= TARGETS.ballMax, 'the ball average stays in its target: ' + r.ballAvg.toFixed(1));
+      // ruling 88 (OQ-WF6-R3-04): the Standard skill-0.8 ball time is owner-tracked (tools/balance.mjs OWNER_TRACKED): while it is on the list a miss is
+      // logged with its decision id, not failed. The tilt count stays strict.
+      const ballOk = r.ballAvg >= TARGETS.ballMin && r.ballAvg <= TARGETS.ballMax, ballLine = trackedLine({ gate: 'standard-0.8', check: 'ball' });
+      if (ballLine && !ballOk) t.log(`owner-tracked (${ballLine.decision}): the ball average ${r.ballAvg.toFixed(1)} s is outside its target`);
+      else t.expect(ballOk, 'the ball average stays in its target: ' + r.ballAvg.toFixed(1));
     },
   },
   // ---------------------------------------------------------------------------------------------- S2-04

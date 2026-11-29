@@ -7,7 +7,7 @@ import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, nudge, MODES, STANDARD, DIFFICULTY, ROUND } from '../src/js/sim/rules.js';
 import { wantedShots, createBot } from '../src/js/sim/bot.js';
 import { TICK } from '../src/js/sim/physics.js';
-import { simulate, verdict, TARGETS, LADDER } from '../tools/balance.mjs';
+import { simulate, verdict, TARGETS, LADDER, trackedLine, ownerTracked, failing } from '../tools/balance.mjs';
 
 const T = compileTable(spec);
 const fresh = (seed = 1, o = {}) => { const G = createGame(T, { seed }); newGame(G, { seed, ...o }); G.cues.length = 0; return G; };
@@ -61,13 +61,19 @@ export const tests = [
       const r = simulate({ games: 30, skill: 0.8, seed: 1 });
       t.log(`ball avg ${r.ballAvg.toFixed(1)} s (median ${r.ballMedian.toFixed(1)}, p10 ${r.ballP10.toFixed(1)}, p90 ${r.ballP90.toFixed(1)}), side drains ${(r.sideShare * 100).toFixed(0)}% of ${r.drainTotal}, kickbacks ${r.kickbacks}, ball saves ${r.saves}`);
       t.log('reached: ' + Object.entries(r.reachShare).map(([k, v]) => `${k} ${(v * 100).toFixed(0)}%`).join(', '));
-      t.expect(r.ballAvg >= TARGETS.ballMin && r.ballAvg <= TARGETS.ballMax, `average ball ${r.ballAvg.toFixed(1)} s is inside ${TARGETS.ballMin}-${TARGETS.ballMax}`);
+      // ruling 88 (OQ-WF6-R3-04): the Standard skill-0.8 ball time is an owner-tracked line (tools/balance.mjs OWNER_TRACKED); while it is on the list a
+      // miss is logged with its decision id, not failed. Off the list it is strict again. Side drains, reach and the cap stay strict.
+      const ballOk = r.ballAvg >= TARGETS.ballMin && r.ballAvg <= TARGETS.ballMax, ballLine = trackedLine({ gate: 'standard-0.8', check: 'ball' });
+      if (ballLine && !ballOk) t.log(`owner-tracked (${ballLine.decision}): average ball ${r.ballAvg.toFixed(1)} s is outside ${TARGETS.ballMin}-${TARGETS.ballMax}`);
+      else t.expect(ballOk, `average ball ${r.ballAvg.toFixed(1)} s is inside ${TARGETS.ballMin}-${TARGETS.ballMax}`);
       t.expect(r.sideShare < TARGETS.sideMax, `side drains ${(r.sideShare * 100).toFixed(0)}% are under ${TARGETS.sideMax * 100}%`);
       t.expect(r.reachShare.soak >= TARGETS.reachMin && r.reachShare.derby >= TARGETS.reachMin, 'Soak and Derby Day are reached in at least 20% of games');
       t.equal(r.capped, 0, 'no game hit the 60-minute cap');
       // the verdict names what is still missed, so the gap is visible and not hidden
-      const misses = verdict(r);
-      t.expect(misses.every((m) => /reached in/.test(m)), 'the only misses the tool reports are mode reach: ' + misses.join('; '));
+      // judged as the Standard skill-0.8 gate (ruling 88), so an owner-tracked miss is marked with its decision id and only the others count
+      const misses = verdict(r, undefined, 'standard-0.8');
+      for (const m of misses.filter(ownerTracked)) t.log(m);
+      t.expect(failing(misses).every((m) => /reached in/.test(m)), 'the only misses the tool reports are mode reach, the owner-tracked lines aside: ' + misses.join('; '));
     },
   },
   {

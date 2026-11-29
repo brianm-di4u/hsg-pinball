@@ -61,8 +61,8 @@ The balance and shot-window targets (wf-6 CONTRACT sections 4 and 5) are gates: 
 release the owner moved the lines below out of verify (STANDARDS ruling 79). They are listed, not loosened: each keeps its
 number, is measured on every run and printed as `owner-tracked (<decision>)`, and `npm run balance:targets` still exits 1
 while any of them is missed. The list is `OWNER_TRACKED` in `tools/balance.mjs`; `tests/pipeline-w5-b01` pins it exactly.
-Every other target (ball time, side drains on each run, reach, rotated reach, the Arlington, the Boil, the ramp and
-Reserve window floors, the other four houses, the orbit and Vapors keep list) stays in verify.
+Every other target (ball time and side drains off the gate runs their lines name, reach, rotated reach, the Arlington, the
+Boil, the ramp and Reserve window floors, the other four houses, the orbit and Vapors keep list) stays in verify.
 
 Each line's value before wave 5 (ruling 83; the wave-5 base `7ca503e`, or `7109ed1` where the old tool did not print the
 count, from `wf-7/wave-5-SUMMARY.md`), at the wave-6 base (`571c225`, read with the bot before W6-S3-09) and today (the
@@ -83,15 +83,22 @@ game's). Seed 1; **worse** marks a line today's reading puts further from its ta
 | 10 | Ozark window | 0.03 | 0.01 (cradle L) | none | none | OQ-WF6-R2-05 |
 | 11 | Lamar window | 0.03 | 0.06 (met) | 0.02 | 0.02 | OQ-WF6-R2-05 |
 | 12 | Side drains, raw Expert skill 0.95 (100 games; W6-S3-06) | under 35% of drains (left:right reported, not gated) | 35% (60 games, `7109ed1`, outL 38 : outR 42) | 39% (outL 114 : outR 42) | 37% (outL 125 : outR 44) | OQ-WF6-R3-03 |
+| 13 | Ball time, Standard skill 0.8 (30 games) | an average ball of 35 to 90 s | 56.3 s (`7109ed1`) | 51.0 s | 107.4 s: **worse** (met -> missed) | OQ-WF6-R3-04 (ruling 88) |
+| 14 | Side drains, raw Expert skill 0.8 (100 games) | under 35% of drains | 29% (`7109ed1`, outL 41 : outR 54) | 31% (outL 71 : outR 34) | 42% (outL 122 : outR 38): **worse** (met -> missed) | OQ-WF6-R3-04 (ruling 88) |
 
-Line 12 is owner-tracked on its own gate only: side drains stay strict on every other run, raw Expert at skill 0.8 included.
+Line 12 is owner-tracked on its own gate only: side drains stay strict on every other run.
+Lines 13 and 14 (OQ-WF6-R3-04, "Track both for later") went red when the honest bot of W6-S3-09 (`9eea8d1`) re-measured the
+table; the table and rules did not change. Each is owner-tracked on its own gate only: ball time is held on no other gate
+run, and side drains stay strict on both Standard runs. The older node tests that read them (council-w2-c S3-03,
+council-w3-c CL-02, council-w3-d S1-19, pipeline-w2-b09 W1-S3-03, pipeline-w5-b01 W6-S6-04) log a miss of either line with
+its decision id while the line is on `OWNER_TRACKED`, and keep every other assertion as it was.
 The window lines (6 to 11) are static shot-map windows; the bot does not read them. Each shot's in-play made rate beside
 its window is in every balance report (W6-S3-09).
 
 The mode wins go to the WF-1 retrofit's throughput levers (W6-S3-04); the Super, the Reserve, lock and house windows to the
 WF-1 geometry (the Vapors/Superior move, approved in OQ-WF6-R2-03 for that retrofit); the Valley to the WF-1 Valley
-retrofit; the Expert side drains to the WF-1 re-aim of the orbit guide's exit (W6-S3-06). The release report and the
-release PR name every line.
+retrofit; the Expert side drains (lines 12 and 14) to the WF-1 re-aim of the orbit guide's exit (W6-S3-06); the Standard
+skill-0.8 ball time to the WF-1 pacing retune. The release report and the release PR name every line.
 
 ## The balance bot and its instrument (W6-S3-09)
 `tools/balance.mjs` reads every balance gate off the autoplay bot (`src/js/sim/bot.js`), so the bot must aim the way the

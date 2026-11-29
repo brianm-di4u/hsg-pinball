@@ -84,8 +84,9 @@ editing the numbers by hand.
 shot windows are measured (a slow ball on the bat, from a roll or a settled cradle) and no longer raises one flipper for the
 other's ball, so it keeps the ball far longer than the bot these numbers were set against. Seed 1: ball average 45.0 / 78.5 /
 107.4 / 160.3 s at skill 0.4 / 0.6 / 0.8 / 0.95 (it was 27.5 / 36.7 / 51.0 / 78.0); the Valley is played in 16% of games at
-skill 0.95 (was 0%). Two strict gates are red on that reading and wait for the owner (STANDARDS ruling 86): the skill-0.8
-ball (107.4 s against 35–90 s) and side drains on raw Expert at skill 0.8 (42% against 35%). See Known gaps.
+skill 0.95 (was 0%). Two strict gates went red on that reading: the skill-0.8 ball (107.4 s against 35–90 s) and side
+drains on raw Expert at skill 0.8 (42% against 35%). The owner made both owner-tracked lines for this release (OQ-WF6-R3-04,
+STANDARDS ruling 88): measured and listed, failing `balance:targets`, not loosened. See Known gaps.
 
 ## Tests
 - Playwright harness: 963/963 test runs passed (335 node, 368 desktop, 260 mobile) on a real GPU in the last full suite of
@@ -187,7 +188,8 @@ median) at full speed, and within two frames (19 ms median, 33 ms max) at 4× CP
 - **Balance (W6-B01, seed 1, `pipeline/wave-6`):**
   - The honest bot keeps the ball 107.4 s at skill 0.8 (target 35–90 s) and 159.4 s at skill 0.95 (100 games); raw Expert
     loses 42% of its balls down the sides at skill 0.8 and 37% at 0.95 (target under 35%; the Expert 0.95 line is
-    owner-tracked, OQ-WF6-R3-03). The skill-0.8 ball and Expert 0.8 side drains are red strict gates waiting for the owner.
+    owner-tracked, OQ-WF6-R3-03). The skill-0.8 ball and Expert 0.8 side drains are owner-tracked too (OQ-WF6-R3-04), each on
+    its own gate; pacing and the orbit-guide exit are re-tuned in the WF-1 retrofit.
   - Owner-tracked (`npm run balance:targets`): Soak and Raid are won in under 25% of their starts at skills 0.8 and 0.95;
     a Super Jackpot comes in 2 of 108 Grand Soaks; the lock and four house windows are under their floors. The Valley
     (16% of games) and Reserve Street from the left cradle (29%) now meet theirs.

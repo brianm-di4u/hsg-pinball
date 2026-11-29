@@ -7,7 +7,7 @@ import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, MODES, modeLeft, RAID_HURRY_SECS, SOAK, DERBY, nextModeIndex, heldFrom, ROUND, DIFFICULTY } from '../src/js/sim/rules.js';
 import { createWorld, addBall, step as simStep } from '../src/js/sim/physics.js';
-import { simulate, TARGETS } from '../tools/balance.mjs';
+import { simulate, TARGETS, trackedLine } from '../tools/balance.mjs';
 import { buildLamps, lampStates, CALM } from '../src/js/sim/lamps.js';
 
 const T = compileTable(spec);
@@ -256,7 +256,11 @@ export const tests = [
       const s95 = simulate({ games: 100, skill: 0.95, seed: 9001, rotate: true }), x80 = simulate({ games: 100, skill: 0.8, seed: 9001, rotate: true, difficulty: 'expert' });
       t.log(`Standard 0.95: side ${(s95.sideShare * 100).toFixed(1)}% of ${s95.drainTotal}, ball ${s95.ballAvg.toFixed(1)} s; Expert 0.8: side ${(x80.sideShare * 100).toFixed(1)}% of ${x80.drainTotal}, ball ${x80.ballAvg.toFixed(1)} s`);
       t.expect(s95.sideShare < TARGETS.sideMax, 'Standard, skill 0.95: side drains ' + (s95.sideShare * 100).toFixed(1) + '% (48% before)');
-      t.expect(x80.sideShare < TARGETS.sideMax, 'Expert, skill 0.8: side drains ' + (x80.sideShare * 100).toFixed(1) + '% (59% before)');
+      // ruling 88 (OQ-WF6-R3-04): side drains on raw Expert at skill 0.8 are owner-tracked (tools/balance.mjs OWNER_TRACKED): while the line is on the
+      // list a miss is logged with its decision id, not failed. Standard at skill 0.95 and the kickbacks and save stay strict.
+      const x80Line = trackedLine({ gate: 'expert-0.8', check: 'side' });
+      if (x80Line && !(x80.sideShare < TARGETS.sideMax)) t.log(`owner-tracked (${x80Line.decision}): Expert, skill 0.8: side drains ${(x80.sideShare * 100).toFixed(1)}% are not under ${TARGETS.sideMax * 100}%`);
+      else t.expect(x80.sideShare < TARGETS.sideMax, 'Expert, skill 0.8: side drains ' + (x80.sideShare * 100).toFixed(1) + '% (59% before)');
     },
   },
   {

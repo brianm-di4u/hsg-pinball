@@ -117,11 +117,17 @@ export const tests = [
       // W6-S3-06 (OQ-WF6-R3-03): side drains are owner-tracked on raw Expert at skill 0.95 only, and strict on every other gate
       const xs = one('side', { sideShare: 0.39 }, 'expert-0.95');
       t.expect(xs.length === 1 && xs[0] === 'owner-tracked (OQ-WF6-R3-03): side drains 39% are not under 35%' && failing(xs).length === 0 && failing(xs, true).length === 1, 'Expert 0.95 side drains at 39% are owner-tracked (OQ-WF6-R3-03), off --check, on --targets: ' + xs);
+      // ruling 88 (OQ-WF6-R3-04): the Standard skill-0.8 ball time and side drains on raw Expert at skill 0.8 are owner-tracked, each on its own gate only
+      const sb = [...one('ball', { ballAvg: 107.4 }, 'standard-0.8'), ...one('ball', { ballAvg: 34.9 }, 'standard-0.8')], x8 = one('side', { sideShare: 0.42 }, 'expert-0.8');
+      t.equal(sb, ['owner-tracked (OQ-WF6-R3-04): ball time 107.4 s is outside 35-90 s', 'owner-tracked (OQ-WF6-R3-04): ball time 34.9 s is outside 35-90 s'], 'Standard 0.8 ball time out of 35-90 s either way is owner-tracked (OQ-WF6-R3-04)');
+      t.expect(x8.length === 1 && x8[0] === 'owner-tracked (OQ-WF6-R3-04): side drains 42% are not under 35%', 'raw Expert 0.8 side drains at 42% are owner-tracked (OQ-WF6-R3-04): ' + x8);
+      t.expect(failing([...sb, ...x8]).length === 0 && failing([...sb, ...x8], true).length === 3, 'both off --check, on --targets');
       // every other target stays strict on every gate: ball time, side drains, reach (rotated and the Arlington), the Boil
       const strict = [['ball', { ballAvg: 34.9 }], ['ball', { ballAvg: 90.1 }], ['side', { sideShare: 0.35 }], ['reach', { reachShare: { ...passing().reachShare, raid: 0.09 } }],
         ['reach', { reachShare: { ...passing().reachShare, arlington: 0.19 } }], ['boil', { boilsPerGame: 0.49 }]];
       for (const g of [null, ...GATES.map((x) => x.id)]) for (const [c, change] of strict) {
         if (g === 'expert-0.95' && c === 'side') continue;   // the one owner-tracked side-drain line (OQ-WF6-R3-03), checked above
+        if ((g === 'standard-0.8' && c === 'ball') || (g === 'expert-0.8' && c === 'side')) continue;   // the two OQ-WF6-R3-04 lines (ruling 88), checked above
         const m = one(c, change, g);
         t.expect(m.length === 1 && !ownerTracked(m[0]) && failing(m).length === 1, `${c} ${JSON.stringify(change)} on ${g || 'no gate'} is a miss that fails --check: ${m}`);
       }
@@ -136,7 +142,7 @@ export const tests = [
     },
   },
   {
-    name: 'W5-B04 (ruling 79, OQ-WF6-R2-01/04/05, OQ-WF6-R3-03) the owner-tracked list holds exactly these lines, each with its decision id: the mode wins at skill 0.8 and 0.95, the 8-of-8 Super, the Valley and Reserve Street in play at 0.95, the lock, Superior, Hale, Ozark and Lamar window floors, and side drains on raw Expert at 0.95; nothing else leaves verify',
+    name: 'W5-B04 (ruling 79, OQ-WF6-R2-01/04/05, OQ-WF6-R3-03/04) the owner-tracked list holds exactly these lines, each with its decision id: the mode wins at skill 0.8 and 0.95, the 8-of-8 Super, the Valley and Reserve Street in play at 0.95, the lock, Superior, Hale, Ozark and Lamar window floors, side drains on raw Expert at 0.95 and at 0.8, and the Standard skill-0.8 ball time; nothing else leaves verify',
     node: true,
     async run(t) {
       // adding or dropping a line, or changing its decision, fails this test: the owner decides what is on the list (STANDARDS ruling 79)
@@ -154,6 +160,8 @@ export const tests = [
         'window bhOzark OQ-WF6-R2-05',
         'window bhLamar OQ-WF6-R2-05',
         'expert-0.95 side OQ-WF6-R3-03',
+        'standard-0.8 ball OQ-WF6-R3-04',
+        'expert-0.8 side OQ-WF6-R3-04',
       ], 'the owner-tracked lines');
       for (const o of OWNER_TRACKED) t.expect(Object.keys(o).sort().join() === (o.window ? 'decision,window' : 'check,decision,gate'), 'a line names a gate check or a window floor, and its decision: ' + JSON.stringify(o));
       // each line names something that exists: a gate that holds the check, or a window floor

@@ -128,8 +128,8 @@ export const HOUSE_FLOOR = 0.03;   // each bathhouse, on at least one roll or cr
 
 // OWNER-TRACKED TARGETS (STANDARDS ruling 79; the owner's decisions in OWNER-DECISIONS.json). A line here is listed, not loosened: its target keeps its number
 // and is measured on every run, and a miss is printed as 'owner-tracked (<decision>): <miss>'. npm run balance:check (and so npm run verify and the CI
-// check) does not fail on these lines; npm run balance:targets still exits 1 while any of them is missed. Every other target (ball time, side drains,
-// reach, rotated reach, the Arlington, the Boil, the ramp and Reserve window floors, the keep list) stays strict. tests/pipeline-w5-b01 pins this list
+// check) does not fail on these lines; npm run balance:targets still exits 1 while any of them is missed. Every other target (ball time and side drains
+// off the gates their lines name, reach, rotated reach, the Arlington, the Boil, the ramp and Reserve window floors, the keep list) stays strict. tests/pipeline-w5-b01 pins this list
 // exactly (adding or dropping a line fails it); the release report and the release PR name every line. A line is either a gate check
 // ({ gate, check }: a GATES run and a CHECKS name) or a shot-window floor ({ window }: '<shot> <feed>' of WINDOW_FLOORS, or 'bh<house>' for HOUSE_FLOOR).
 export const OWNER_TRACKED = [
@@ -153,6 +153,12 @@ export const OWNER_TRACKED = [
   // its returns on the left sling; the guide's exit is re-aimed in the WF-1 retrofit, and the owner's Expert play check covers it by hand. On this gate only:
   // side drains stay strict on every other run
   { gate: 'expert-0.95', check: 'side', decision: 'OQ-WF6-R3-03' },
+  // OQ-WF6-R3-04 ('Track both for later', STANDARDS ruling 88): two strict lines the honest bot of W6-S3-09 (9eea8d1) turned red, each on its own gate only;
+  // pacing and the orbit-guide exit are re-tuned in the WF-1 retrofit. The Standard skill-0.8 ball time (107.4 s at 9eea8d1 against 35-90 s; 51.0 s with
+  // the bot before W6-S3-09): ball time is held on no other gate run. Side drains on raw Expert at skill 0.8 (42% at 9eea8d1, 31% before): side drains stay
+  // strict on both Standard runs.
+  { gate: 'standard-0.8', check: 'ball', decision: 'OQ-WF6-R3-04' },
+  { gate: 'expert-0.8', check: 'side', decision: 'OQ-WF6-R3-04' },
 ];
 /** The owner-tracked line a gate check or a window floor is on, or null. */
 export const trackedLine = ({ gate = null, check = null, window = null }) => OWNER_TRACKED.find((o) => (window ? o.window === window : o.gate === gate && o.check === check)) || null;

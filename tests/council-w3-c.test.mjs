@@ -5,7 +5,7 @@ import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { createGovernor, GOV } from '../src/js/gfx/view3d.js';
 import { createGame, newGame, tick, api, nextModeIndex, LADDER, MODES, WIZARD } from '../src/js/sim/rules.js';
-import { simulate, verdict, TARGETS } from '../tools/balance.mjs';
+import { simulate, verdict, TARGETS, trackedLine, ownerTracked, failing } from '../tools/balance.mjs';
 import { dailySeed } from '../src/js/progress.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -329,8 +329,14 @@ export const tests = [
       t.expect(lows.length === 0, 'every mode is reached in at least 10% of games: ' + MODES.map((m) => m.id + ' ' + Math.round(rot.reachShare[m.id] * 100) + '%').join(', '));
       t.expect(MODES.some((m) => fix.reachShare[m.id] < TARGETS.rotatedReachMin), 'while with every game starting at Soak some mode is not (the thing this fixes): coaster ' + Math.round(fix.reachShare.coaster * 100) + '%');
       t.expect(Math.abs(rot.sideShare - fix.sideShare) < 0.03 && rot.sideShare < TARGETS.sideMax, 'side drains are unchanged: ' + (rot.sideShare * 100).toFixed(1) + '% against ' + (fix.sideShare * 100).toFixed(1) + '%');
-      t.expect(rot.ballAvg >= TARGETS.ballMin && rot.ballAvg <= TARGETS.ballMax, 'the ball time stays inside its target: ' + rot.ballAvg.toFixed(1) + ' s');
-      t.expect(!verdict(rot).some((m) => !/arlington/.test(m)), 'the balance verdict misses nothing but the Arlington, as before: ' + verdict(rot).join('; '));
+      // ruling 88 (OQ-WF6-R3-04): the Standard skill-0.8 ball time is owner-tracked (tools/balance.mjs OWNER_TRACKED); while it is on the list a miss is
+      // logged with its decision id, not failed, and the verdict is judged as that gate. The reach, the side drains and every other line stay strict.
+      const ballOk = rot.ballAvg >= TARGETS.ballMin && rot.ballAvg <= TARGETS.ballMax, ballLine = trackedLine({ gate: 'standard-0.8', check: 'ball' });
+      if (ballLine && !ballOk) t.log(`owner-tracked (${ballLine.decision}): the ball time ${rot.ballAvg.toFixed(1)} s is outside its target`);
+      else t.expect(ballOk, 'the ball time stays inside its target: ' + rot.ballAvg.toFixed(1) + ' s');
+      const misses = verdict(rot, undefined, 'standard-0.8');
+      for (const m of misses.filter(ownerTracked)) t.log(m);
+      t.expect(!failing(misses).some((m) => !/arlington/.test(m)), 'the balance verdict misses nothing but the Arlington, as before, the owner-tracked lines aside: ' + misses.join('; '));
     },
   },
   {
