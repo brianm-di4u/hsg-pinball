@@ -60,6 +60,27 @@ jobs:
         with:
           node-version: 24
       - run: npm run verify
+  # W6-S6-06: a short boot-and-play smoke in Playwright's Firefox and WebKit (the tests that list them in `engines`, tests/engines.test.mjs).
+  # Extra coverage, not part of the required check; Playwright's WebKit is not iOS Safari, so the owner's real-iPhone check stays the gate.
+  engines:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: shared/test-harness/package-lock.json
+      - name: Install the test harness, Firefox and WebKit
+        working-directory: shared/test-harness
+        run: |
+          npm ci
+          npx playwright install --with-deps firefox webkit
+      - name: Firefox
+        run: node shared/test-harness/run.mjs . --engine firefox --milestone engines --no-gallery
+      - name: WebKit
+        run: node shared/test-harness/run.mjs . --engine webkit --milestone engines --no-gallery
   # The one required check: it passes only when verify and every shard passed.
   test:
     needs: [suite, verify]

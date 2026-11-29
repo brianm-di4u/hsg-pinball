@@ -115,6 +115,11 @@ The suite cannot judge these; the owner does them by hand (wf-6 CONTRACT section
   (OQ-WF6-R3-03); a run of left-sling hits is the commonest way in.
 
 ## Not covered by any test
+`tests/engines.test.mjs` boots and plays the game in Playwright's Firefox and WebKit (`npm run test:engines`; the `engines` CI
+job): boot, title, a new game, plunge, flip, pause and resume, the audio unlock and a `file://` boot. Playwright's WebKit on
+Windows has no Web Audio, so there it checks the game stays silent without an error; it is not iOS Safari, and the owner's
+real-iPhone check stays the release gate (CD-WF6-11).
+
 Areas the suite does not exercise: gamepad input, two tabs open on the same saved scores, typed-storage corruption
 beyond the settings and scores shapes checked in `tests/council-w1-a1.test.mjs`, real (not synthetic) window blur,
 real game-over timing (the 2.6 s delay is 50 ms under `__TEST__`), and phone landscape in play.

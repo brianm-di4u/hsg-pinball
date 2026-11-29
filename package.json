@@ -15,6 +15,7 @@
     "balance:targets": "node tools/balance.mjs --targets",
     "verify": "node tools/check-facts.mjs && node tools/check-layout.mjs && node tools/check-build.mjs && node tools/pack-models.mjs --check && node tools/flow.mjs && node tools/balance.mjs --check",
     "build": "node tools/assets-list.mjs && node shared/tools/inline.mjs .",
-    "test": "node shared/test-harness/run.mjs ."
+    "test": "node shared/test-harness/run.mjs .",
+    "test:engines": "node shared/test-harness/run.mjs . --engine firefox --milestone engines && node shared/test-harness/run.mjs . --engine webkit --milestone engines"
   }
 }

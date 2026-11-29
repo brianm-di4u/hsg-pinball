@@ -14,6 +14,7 @@ node shared/test-harness/run.mjs games/<slug> --file touch      # only tests/*to
 node shared/test-harness/run.mjs games/<slug> --gpu              # real GPU (HS_GPU=1 does the same)
 node shared/test-harness/run.mjs games/<slug> --file-url         # load every test from file://, as a player would
 node shared/test-harness/run.mjs games/<slug> --slow --clean     # include slow tests; delete old shots first
+node shared/test-harness/run.mjs games/<slug> --engine webkit --milestone engines   # the tests written for WebKit (or firefox)
 node shared/test-harness/run.mjs smoke                           # harness self-test
 node shared/test-harness/gallery.mjs games/<slug>                # rebuild screenshots/index.html
 node shared/test-harness/sheets.mjs games/<slug> --milestone final  # contact sheets for review
@@ -28,6 +29,7 @@ node shared/test-harness/sheets.mjs games/<slug> --milestone visual-final --comp
 | `--file-url` | loads each test's `url` from `file://` instead of the local server. Catches what only file:// breaks: tainted canvases from local images, `fetch` of local files, ES-module imports. Only files inside the game's folder may load. A single test can opt in with `fileUrl: true` |
 | `--slow` | also runs tests marked `slow: true` (they always run at `--milestone final`) |
 | `--clean` | deletes the milestone's old screenshots first (files only; a Windows shell inside the folder locks it). Ignored with `--only`/`--file` |
+| `--engine <e>` | `chromium` (default: every test), `firefox` or `webkit`: Playwright's other engines (`npx playwright install firefox webkit` once), running only the tests that list that engine in `engines: [...]`, since most tests use Chromium-only CDP calls (`frameCost`, `cpuThrottle`, `touchDrag`, heap). `--gpu` applies to Chromium only. Playwright's WebKit on Windows is not iOS Safari: it does not replace a check on a real iPhone |
 
 | Viewport | Size | Scale | Touch |
 |---|---|---|---|
@@ -59,6 +61,7 @@ export const tests = [
     fileUrl: false,                     // optional, load this test from file:// (see --file-url)
     slow: false,                        // optional, skip unless --slow or --milestone final
     node: false,                        // optional, run in Node with no browser (rule solvers, data checks); t has only expect/equal/fail/log
+    engines: ['chromium', 'firefox', 'webkit'],   // optional: also run under --engine firefox / webkit (t.engine names the one running)
     async run(t) {
       await t.seed(7);
       await t.game('newGame', { mode: 'klondike' });
