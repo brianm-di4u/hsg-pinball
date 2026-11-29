@@ -1,6 +1,7 @@
 // Pipeline wave 6, batch W6-B01: the balance instrument, tests and the Expert owner-tracked line (wf-6 CONTRACT section 6, W6-B).
 // W6-S3-09 (CD-WF6-15): the bot aims only at the ball the static windows were measured on, the make rule is checked on headless traces of the
 // real rules, and every run reports each shot's in-play made rate beside its window. The numbers are reported, never pinned (CD-WF6-10).
+import fs from 'node:fs';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick } from '../src/js/sim/rules.js';
@@ -13,6 +14,13 @@ const T = compileTable(spec);
 let aimCache = null;
 const aim = () => (aimCache ||= aimWindows());   // tools/shot-map.mjs --aim on this table
 const aimOf = (from, side, shot) => { const a = AIM[from][side]; return a[shot] ?? (a.bh && a.bh[shot]); };
+const src = (f) => fs.readFileSync(new URL('../src/js/' + f, import.meta.url), 'utf8');
+/** The cue names src/js/ui/audio.js synth() plays: its own cases. */
+function synthCases() {
+  const a = src('ui/audio.js').replace(/\r\n/g, '\n'), from = a.indexOf('\nfunction synth('), body = a.slice(from, a.indexOf('\n}\n', from));
+  return [...new Set([...body.matchAll(/case '(\w+)'/g)].map((m) => m[1]))];
+}
+
 export const tests = [
   // ---------------------------------------------------------------------------------------------- W6-S3-09 (2) the make rule
   {
@@ -113,6 +121,21 @@ export const tests = [
       const r = simulate({ games: 4, skill: 0.95, seed: 3, rotate: true }), text = report(r, A);
       t.expect(Object.keys(r.shots).length > 0 && /beside their static windows/.test(text) && /made \d+\/\d+ \(\d+%\) in play; window \[/.test(text) && /predicts \d+%/.test(text), 'a run\'s report has the per-shot lines:\n' + text.split('\n').filter((l) => /in play/.test(l)).slice(0, 3).join('\n'));
       t.expect(/left:right \d+:\d+/.test(text), 'the report gives the side drains\' left:right split');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- ruling 86 (W6-S5-04, game side)
+  {
+    name: 'Ruling 86 (W6-S5-04) audioList() lists every sfx cue the game ships: every case of synth(), each name the game asks sfx() for, and nothing else, beside the pieces and the beds',
+    async run(t) {
+      const list = await t.game('audioList'), want = synthCases();
+      t.expect(Array.isArray(list.cues) && list.cues.length === want.length && want.every((n) => list.cues.includes(n)), `cues ${list.cues && list.cues.length}, synth() has ${want.length}: missing ${want.filter((n) => !(list.cues || []).includes(n)).join(', ') || 'none'}`);
+      t.expect(new Set(list.cues).size === list.cues.length, 'no name twice');
+      const asked = new Set(['main.js', 'ui/screens.js', 'ui/audio.js'].flatMap((f) => [...src(f).matchAll(/sfx\('(\w+)'/g)].map((m) => m[1])));
+      t.expect([...asked].every((n) => list.cues.includes(n)), 'every cue the game asks sfx() for by name is listed: ' + [...asked].filter((n) => !list.cues.includes(n)).join(', '));
+      for (const n of ['flip', 'bumper', 'jackpot', 'superJackpot', 'wizard', 'modeStart', 'valleyHit', 'uiFocus']) t.expect(list.cues.includes(n), n + ' is listed');
+      t.expect(list.music.length >= 6 && list.ambience.length >= 6, `the pieces (${list.music.length}) and beds (${list.ambience.length}) are still listed`);
+      const r = await t.game('cueRender', list.cues.find((n) => n === 'bumper'), { seconds: 0.5 });
+      t.expect(r && r.peak > 0, 'a listed cue renders: ' + JSON.stringify(r && { peak: r.peak }));
     },
   },
 ];

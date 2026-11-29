@@ -705,7 +705,8 @@ export function audioNow() {
     musicAt: info ? info.at : null, musicNext: info ? info.next : null, musicFade: info ? info.fade : null, musicBarDur: info ? info.barDur : null, clock: audio.ctx ? audio.ctx.currentTime : null,   // when the piece starts, where its next bar starts, fade, bar duration, and the audio clock
   };
 }
-export function audioList() { return { music: Object.keys(SCORES), ambience: Object.keys(SCENES) }; }
+// cues: every sfx cue the game ships, read off synth()'s own cases (the build drops the space after case) so the list cannot drift from it (ruling 86; the full-volume sweep, W6-S5-04, renders each)
+export function audioList() { return { music: Object.keys(SCORES), ambience: Object.keys(SCENES), cues: [...new Set([...synth.toString().matchAll(/case\s*'(\w+)'/g)].map((m) => m[1]))] }; }
 // Renders one piece or scene by itself at the level the game ships (default volume, the same compressor) on an
 // OfflineAudioContext and measures it. It never touches the live audio or the settings.
 // vol is the master volume to render at (CL-01); it defaults to the one the game starts with.
