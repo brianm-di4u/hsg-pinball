@@ -114,9 +114,10 @@ event timestamps; held keys use `keydown`/`keyup` only (auto-repeat ignored).
 ## 10. Save format (`localStorage`, all wrapped in try/catch)
 - `hsg-pinball:settings` `{v:1, sound, music, ambience, volume, sfxVol, musicVol, ambienceVol, motion, balls, difficulty, practice, tier, textScale, ballGlow, haptics, callouts, litRim, tipsSeen, keys?, tierLearned?}`
 - `hsg-pinball:scores` / `hsg-pinball:scores5` `{v:1, table:[{initials, score, date, difficulty}]}` (3-ball and 5-ball Top-10 tables partitioned by difficulty, seeded with fictional defaults)
-- `hsg-pinball:stats` `{v:1, games, score, best, earned, facts, ...}`
-- `hsg-pinball:daily` `{v:1, days, longest}`
+- `hsg-pinball:stats` `{v:1, games, score, best, bestWins, earned, facts, ...}` (`bestWins`: the most of the four modes one game won; a record from before it starts at what its tallies prove)
+- `hsg-pinball:daily` `{v:1, days, longest}` (a Daily game counts on the day it was dealt, even when it ends after midnight, while that day is in the kept history)
 - `hsg-pinball:resume` `{v:1, practice, difficulty, daily, rng, skillLane, player, features}` (single-use crash recovery, `CD-WF6-02`)
+- `hsg-pinball:pending` `{v:1, score, difficulty, balls, date}` (a qualifying score whose initials are not in yet: offered again on the next visit; cleared when the row is added or the finished game is left in the app)
 A save written by a newer version (`v > 1`) is left untouched and the visit runs in memory only (`CD-WF0-01`). The game runs with storage blocked.
 
 ## 11. `window.__game` hooks
