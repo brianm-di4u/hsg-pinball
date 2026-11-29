@@ -1310,8 +1310,8 @@ function render(alpha, still = false) {
   // W6-S1-04: in the Valley, or any multiball with a paused mode, the climax leads and the paused mode follows in two words ('Derby held'),
   // so the live clock, multiplier and shots are never the part a narrow phone or 130% text cuts off
   const held = !!(G.mode && G.mode.paused != null), peak = held || !!(G.mb && G.mb.kind === 'valley' && !G.mb.cooldown);
-  const modeName = G.mode ? (G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)) : '';
-  const modeOnly = !G.mode ? '' : held ? modeName + ' held' : `${modeName} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : G.mode.id === 'raid' && G.mode.phase === 2 ? 'Hurry up ' + hurry(G.mode) : (G.mode.progress | 0) + '/' + G.mode.need} · ${Math.ceil(modeLeft(G))}s`;   // fact: raid
+  const modeName = G.mode ? (G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)) : '';   // fact: raid
+  const modeOnly = !G.mode ? '' : held ? modeName + ' held' : `${modeName} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : G.mode.id === 'raid' && G.mode.phase === 2 ? 'Hurry up ' + hurry(G.mode) : (G.mode.progress | 0) + '/' + G.mode.need} · ${Math.ceil(modeLeft(G))}s`;
   const mr = !G.mb && G.ball.mbRestart && G.t <= G.ball.mbRestart.until ? G.ball.mbRestart : null;
   const mbText = G.mb ? mbWords(G.mb, touchChip()) : mr ? 'Restart MB · ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's' : '';   // W1-S3-01 / W1-S4-07 / W5-S1-04: live multiball or restart hurry-up state
   const boilTag = !demo && G.scene === 'game' && !p.tilted && isBoiling(G) ? ' · 2X BOIL' : '';   // W1-S4-01: active 143 F Boil 2x playfield indicator
