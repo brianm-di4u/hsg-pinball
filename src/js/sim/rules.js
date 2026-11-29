@@ -2,7 +2,7 @@
 // (seeded rng, sim time only), no DOM, so Node tools and tests drive full games headless. PRD.md §4 is the spec.
 import { createWorld, addBall, removeBall, step, setFlipper, setPlunger, cancelPlunger, autoPlunge, nudge as physNudge, kickOut,
   queueInput, snapshot, restore, TICK, LAYER } from './physics.js';
-import { BATHHOUSES } from './table-spa-city.js';
+import { BATHHOUSES, ROW_AIM } from './table-spa-city.js';
 import { makeRng } from './rng.js';
 import { FACTS, fact } from './facts.js';
 
@@ -75,6 +75,14 @@ export const DERBY = { base: 1.5, spread: 1.2, surgeRate: 4, surgeSecs: 3, surge
 export const SOAK = { lit: 2, dwell: 4.75, warn: 1, goal: 5 };
 const soakPair = (at) => Array.from({ length: SOAK.lit }, (_, k) => at + k);
 const soakNext = (at, dir = 1) => { const max = 8 - SOAK.lit; const n = at + dir; return n > max ? 0 : n < 0 ? max : n; };
+// INTERIM (OQ-WF6-R3-02, STANDARDS ruling 87): interim until the WF-1 geometry move lifts every house over 0.03; then remove ROW_WEIGHT, pickRow,
+// rowAimedFrom and soakAimed and go back to a uniform draw. Four houses sit under the WF-1 aim floor on today's geometry (table-spa-city.js ROW_AIM),
+// so a Raid that lit them, or a Soak pair of them, could hardly be won (W6-S3-02). Each house's weight is its widest aim window over the floor,
+// capped at 1: the Raid draws its targets by these weights (a house no flipper can aim at is never drawn, and the Round 1+ shift steps past it),
+// and Bathhouse Soak steps past a pair with no house at the floor. With every house at the floor every weight is 1 and nothing is skipped.
+export const ROW_AIM_FLOOR = 0.03;   // the WF-1 section 5 house floor (tools/balance.mjs HOUSE_FLOOR)
+export const ROW_WEIGHT = BATHHOUSES.map((h) => Math.min(1, Math.max(0, ROW_AIM[h] || 0) / ROW_AIM_FLOOR));
+const soakAimed = (at, dir = 1) => { for (let k = 0; k < 8 && !soakPair(at).some((i) => ROW_WEIGHT[i] >= 1); k++) at = soakNext(at, dir); return at; };
 // The wizard (S3-09): modes WON light things, not modes started. Two wins light the extra ball and four light the Valley of
 // the Vapors (it was three modes played and all six played, so a mode lost at once counted). The end-of-ball bonus pays a
 // won mode 15,000 and a mode that was only played 5,000 (it was 15,000 for every one played); a tilt does not count a mode.
@@ -905,7 +913,7 @@ function startMode(G, forceIdx) {
   const m = G.mode, rx = roundRemix(G);
   if (M.id === 'soak') {
     const dwell = (rx && rx.soakDwell) || SOAK.dwell;
-    m.need = goalFor(G, 'soak', SOAK.goal); m.data.at = 0; m.data.dir = 1; m.data.dwell = dwell; m.lit = soakPair(0); m.data.nextMove = m.t0 + dwell;
+    m.need = goalFor(G, 'soak', SOAK.goal); m.data.at = soakAimed(0); m.data.dir = 1; m.data.dwell = dwell; m.lit = soakPair(m.data.at); m.data.nextMove = m.t0 + dwell;   // OQ-WF6-R3-02 interim: the first pair with an aimable house
   }
   if (M.id === 'derby') {
     m.need = 100; m.data.horses = [0, 0, 0, 0]; m.data.rank = 3;
@@ -915,7 +923,7 @@ function startMode(G, forceIdx) {
     m.data.names = ['YOU', 'SODA POP', 'MISS VAPOR', 'RED TILE'];
   }
   if (M.id === 'raid') {
-    m.need = goalFor(G, 'raid', 3); m.lit = pickN(G, 8, m.need); m.data.value = worth(G, 200000);
+    m.need = goalFor(G, 'raid', 3); m.lit = pickRow(G, m.need); m.data.value = worth(G, 200000);   // OQ-WF6-R3-02 interim: weighted by aim window (it was a uniform pick of 3 of the 8)
     if (rx && rx.raidShift) { m.data.shiftEvery = rx.raidShift; m.data.nextShift = m.t0 + rx.raidShift; }
   }
   if (M.id === 'tower') m.need = goalFor(G, 'tower', 3);
@@ -991,7 +999,20 @@ function modeCue(M, need) {
   return { soak: 'HIT ' + need + ' BATHS', raid: 'HIT ' + need + ' LIT TARGETS', tower: 'RAMP ' + need + ' TIMES', coaster: 'ORBIT ' + need + ' LAPS' }[M.id] || M.cue;
 }
 
-function pickN(G, n, k) { const a = [...Array(n).keys()]; const out = []; while (out.length < k) out.push(a.splice(G.rng.int(a.length), 1)[0]); return out; }
+// OQ-WF6-R3-02 interim (see ROW_WEIGHT): k different houses of the Row, each drawn with the chance of its weight among those left; if fewer houses than
+// k have a weight, the rest come from the others, evenly. (Before, every house was as likely: pickN(G, 8, k).)
+function pickRow(G, k) {
+  const left = ROW_WEIGHT.map((w, i) => ({ i, w })), out = [];
+  while (out.length < k && left.length) {
+    const some = left.some((q) => q.w > 0), wt = (q) => (some ? q.w : 1);
+    let r = G.rng.next() * left.reduce((a, q) => a + wt(q), 0), j = -1;
+    for (let q = 0; q < left.length; q++) if (wt(left[q]) > 0) { j = q; if ((r -= wt(left[q])) < 0) break; }
+    out.push(left.splice(j, 1)[0].i);
+  }
+  return out;
+}
+// OQ-WF6-R3-02 interim: the next house south of i (round to the north end) that a flipper can aim at
+const rowAimedFrom = (i) => { for (let k = 1; k <= 8; k++) { const j = (i + k) % 8; if (ROW_WEIGHT[j] > 0) return j; } return (i + 1) % 8; };
 
 function boilSustain(G, rx) {
   if (rx && rx.boilExtend && isBoiling(G)) G.f.boilUntil = Math.min(G.t + HEAT.boilSecs, G.f.boilUntil + rx.boilExtend);
@@ -1009,7 +1030,7 @@ function modeEvent(G, kind, arg) {
     if (!isLock) {
       if (rx && rx.soakReverse) m.data.dir = -(m.data.dir || 1);
       const dir = m.data.dir || 1, max = 8 - SOAK.lit;
-      m.data.at = dir > 0 ? (arg + 1 > max ? 0 : arg + 1) : (arg - SOAK.lit < 0 ? max : arg - SOAK.lit);
+      m.data.at = soakAimed(dir > 0 ? (arg + 1 > max ? 0 : arg + 1) : (arg - SOAK.lit < 0 ? max : arg - SOAK.lit), dir);   // OQ-WF6-R3-02 interim: past a pair with no aimable house
       m.lit = soakPair(m.data.at); m.data.nextMove = G.t + (m.data.dwell || SOAK.dwell);
     }
   } else if (M.id === 'derby' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve' || kind === 'lock')) {
@@ -1109,10 +1130,12 @@ function tickMode(G) {
   const M = MODES[m.i], rx = roundRemix(G);
   // W1-S4-04 Round 1+: boiling springs slow the active mode clock (capped strictly under 60 s remaining)
   if (rx && rx.boilSlow && isBoiling(G) && m.end - G.t < 58) m.end += rx.boilSlow * TICK;
-  if (M.id === 'soak' && G.t > m.data.nextMove) { m.data.at = soakNext(m.data.at, m.data.dir || 1); m.lit = soakPair(m.data.at); m.data.nextMove = G.t + (m.data.dwell || SOAK.dwell); sound(G, 'soakStep', 1, null, { n: m.data.at }); }
+  if (M.id === 'soak' && G.t > m.data.nextMove) { m.data.at = soakAimed(soakNext(m.data.at, m.data.dir || 1), m.data.dir || 1); m.lit = soakPair(m.data.at); m.data.nextMove = G.t + (m.data.dwell || SOAK.dwell); sound(G, 'soakStep', 1, null, { n: m.data.at }); }
   if (M.id === 'raid' && m.phase === 1 && m.data.shiftEvery && G.t > m.data.nextShift) {
-    // W1-S4-04 Round 1+: Raid targets shift south along Bathhouse Row every shiftEvery seconds
-    m.lit = m.lit.map((idx) => (idx + 1) % 8);
+    // W1-S4-04 Round 1+: Raid targets shift south along Bathhouse Row every shiftEvery seconds (OQ-WF6-R3-02 interim: past a house no flipper can aim at)
+    const moved = [];
+    for (const idx of m.lit) { let j = rowAimedFrom(idx); for (let k = 0; k < 8 && moved.includes(j); k++) j = rowAimedFrom(j); moved.push(j); }
+    m.lit = moved;
     m.data.nextShift = G.t + m.data.shiftEvery;
   }
   if (M.id === 'derby') {

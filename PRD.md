@@ -57,15 +57,21 @@ rules for high scores. Keyboard, touch and gamepad.
 ### 4.2 Modes (started at the Vapors, rotating start each game; one at a time, 40–45 s each)
 | # | Mode | Goal | Award |
 |---|---|---|---|
-| 1 | **Bathhouse Soak** | Two neighbouring bathhouses are lit and the pair moves one house along the Row, north to south, every 4.75 s (blinking for the last second), and on past each one hit; hit 5 lit bathhouses ("a course of baths") | 15,000 per bath, 50,000 completion |
+| 1 | **Bathhouse Soak** | Two neighbouring bathhouses are lit and the pair moves one house along the Row, north to south, every 4.75 s (blinking for the last second), and on past each one hit, stepping past a pair with no house a flipper can aim at well (interim, see below); hit 5 lit bathhouses ("a course of baths") | 15,000 per bath, 50,000 completion |
 | 2 | **Derby Day** | Ramps, orbits and Reserve shots advance your fictional horse against three rivals on the DMD, and the Arlington lock twice as far; finish first (2nd place pays 50,000 consolation) | 25,000 per advance, 150,000 for a win |
-| 3 | **Raid! 1967** | Troopers search the clubs: hit 3 lit Bathhouse Row targets ("club leads", `CD-WF1-02`), then shoot the Vapors to collect a hurry-up counting down from 200,000 (the third target leaves at least 12 s on the clock) | 20,000 per lead + hurry-up value |
+| 3 | **Raid! 1967** | Troopers search the clubs: hit 3 lit Bathhouse Row targets ("club leads", `CD-WF1-02`; drawn by how well a flipper can aim at each house, interim, see below), then shoot the Vapors to collect a hurry-up counting down from 200,000 (the third target leaves at least 12 s on the clock) | 20,000 per lead + hurry-up value |
 | 4 | **Tower Climb** | 3 ramp shots climb Woolman → Rix → Mountain Tower (216 ft) | 40,000 × level, 100,000 at the top |
 | 5 | **Tub Race** | Alternate left and right shots (orbit ↔ ramp/Reserve) 5 times | 30,000 per leg |
 | 6 | **Coaster Hill** | Orbit/spinner laps (35,000) and Mountain Tower ramp bonus drops (45,000); 4 laps | 35,000 per lap / 45,000 per ramp drop |
 Finishing (or timing out of) a mode marks it played; completing it marks it **won**. A mode's clock pauses while every ball in play is held in a saucer or riding the Mountain Tower ramp or wireform (`W6-S3-04`). A mode the ball drains out of with
 something made is held over (`W1-S2-06`): it is the next one the Vapors serves, and it comes back with its count and a full clock. Timing out one shot shy pays a named near-miss bonus (with a brief grace window while a ball is on the ramp or orbit), and a lost mode keeps part of its progress when it cycles back around (`W1-S4-07`). **Two won modes** light
 the extra ball at the Vapors once (`LADDER.ebWins = 2`). **Four won modes** light the wizard mode, **Valley of the Vapors** (`LADDER.wizardWins = 4`, `CD-WF1-03`).
+
+**Interim until the WF-1 geometry move lifts every house over 0.03** (owner decision OQ-WF6-R3-02, `W6-S3-02`): on today's table four
+bathhouses sit under the 0.03 aim floor (Superior and Ozark have no aim window at all, Hale 0.01, Lamar 0.02; `table-spa-city.js` `ROW_AIM`).
+So the Raid draws its lit targets weighted by each house's widest aim window over the floor (capped at 1; a house with no window is never
+drawn, and the Round 1+ shift steps past it), and Bathhouse Soak steps past a pair with no house at the floor (today Superior and Hale).
+The Raid stays on the Row (`CD-WF1-02`). With every house at the floor the weights are equal and nothing is skipped, so the rule is removed then.
 
 ### 4.3 Multiballs
 - **Arlington Multiball** (3 balls): ramps light the lock, and lock 1 is lit at the start of each game and after each Arlington; 3 locks start it. Jackpot at the ramp (lit after any

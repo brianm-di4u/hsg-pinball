@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
-import { createGame, newGame, tick, api, mystery, MODES, HEAT, isBoiling, WIZARD, ROUND_REMIX, roundRemix, modeLeft } from '../src/js/sim/rules.js';
+import { createGame, newGame, tick, api, mystery, MODES, HEAT, isBoiling, WIZARD, ROUND_REMIX, roundRemix, modeLeft, ROW_WEIGHT } from '../src/js/sim/rules.js';
 import { buildLamps, lampStates, COACH_SPOT, CALM } from '../src/js/sim/lamps.js';
 import { textWidth, DW } from '../src/js/ui/dmd.js';
 import { STEPS, CONTEXT_TIPS, TIP_MAX_WORDS, KINDS, tipText, contextTipText, createCoach } from '../src/js/ui/coach.js';
@@ -446,7 +446,10 @@ export const tests = [
       api.startMode(G, MODE.raid); run(G, 2.4);
       const r1Lit = [...G.mode.lit];
       run(G, 7.2);
-      t.equal(G.mode.lit, r1Lit.map((idx) => (idx + 1) % 8), 'Round 1 Raid targets shift 1 house south after 7 s preserving count');
+      // W6-B04 (ruling 39): the interim Raid/Soak rule (W6-S3-02, OQ-WF6-R3-02) shifts each target to the next house south a flipper can aim at
+      // (ROW_WEIGHT > 0), past Superior and Ozark; it was (idx + 1) % 8. Still an exact, deterministic shift that keeps the count
+      const south = (idx) => { for (let k = 1; k <= 8; k++) if (ROW_WEIGHT[(idx + k) % 8] > 0) return (idx + k) % 8; return (idx + 1) % 8; };
+      t.equal(G.mode.lit, r1Lit.map(south), 'Round 1 Raid targets shift 1 house south after 7 s preserving count');
       // Boil slows mode clock (~half speed) and hitting a mode target extends Boil by +2 s
       G.f.springTemp = 143; G.f.boilUntil = G.t + 10;
       const left0 = modeLeft(G);
@@ -498,7 +501,7 @@ export const tests = [
       api.startMode(G, MODE.raid); run(G, 2.4);
       const r4Lit = [...G.mode.lit];
       run(G, 4.7);
-      t.equal(G.mode.lit, r4Lit.map((idx) => (idx + 1) % 8), 'Round 4 Raid shifts every 4.5 s');
+      t.equal(G.mode.lit, r4Lit.map(south), 'Round 4 Raid shifts every 4.5 s');
 
       // Round-up callout announces the remix label
       G = inPlay(607);

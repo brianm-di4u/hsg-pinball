@@ -78,7 +78,9 @@ export const tests = [
       const T = compileTable(spec);
       const freeze = (o) => { if (o && typeof o === 'object' && !ArrayBuffer.isView(o) && !Object.isFrozen(o)) { Object.freeze(o); for (const v of o instanceof Map ? o.values() : Object.values(o)) freeze(v); } };
       freeze(T);   // a write to it throws now
-      const got = play(T, 5), want = play(compileTable(spec), 5);
+      // W6-B04 (ruling 39): seed 1, was seed 5. The interim Raid/Soak rule (W6-S3-02, OQ-WF6-R3-02) changes what the seeded games light, and seed 5's
+      // game now ends in 148 s without a bumper hit, so it could not show a bumper's rest on a frozen table; the assertion is unchanged
+      const got = play(T, 1), want = play(compileTable(spec), 1);
       t.expect(got.hits > 0 && same(got, want), `a whole game on a frozen table: ${got.hits} bumper hits`);
     },
   },

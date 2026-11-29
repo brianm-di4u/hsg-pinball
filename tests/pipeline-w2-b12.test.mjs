@@ -158,9 +158,10 @@ export const tests = [
       // 3. Bathhouse Soak sequential north-to-south stepping (W1-S2-06 / f479bf1 regression)
       const S = fresh(13);
       api.startMode(S, MODES.findIndex((m) => m.id === 'soak'));
-      t.equal(S.mode.lit, [0, 1], 'Soak starts at Superior + Hale (0, 1)');
+      // OQ-WF6-R3-02 (interim, W6-B04): the pair steps past Superior + Hale, which has no house at the 0.03 aim floor, so it starts one house south
+      t.equal(S.mode.lit, [1, 2], 'Soak starts at Hale + Maurice (1, 2), the first pair with an aimable house (it started at Superior + Hale before the interim rule)');
       run(S, 2.2 + SOAK.dwell + 0.1);
-      t.equal(S.mode.lit, [1, 2], 'Soak steps sequentially south to Hale + Maurice (1, 2)');
+      t.equal(S.mode.lit, [2, 3], 'Soak steps sequentially south to Maurice + Fordyce (2, 3)');
 
       // 4. Ambience routing data check
       t.equal(AMBIENCE_FOR['mode:tub'], 'tub', 'Tub Race routes to tub ambience');

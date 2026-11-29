@@ -100,6 +100,16 @@ WF-1 geometry (the Vapors/Superior move, approved in OQ-WF6-R2-03 for that retro
 retrofit; the Expert side drains (lines 12 and 14) to the WF-1 re-aim of the orbit guide's exit (W6-S3-06); the Standard
 skill-0.8 ball time to the WF-1 pacing retune. The release report and the release PR name every line.
 
+## The interim Raid and Soak rule (W6-S3-02)
+Interim until the WF-1 geometry move lifts every house over 0.03 (owner decision OQ-WF6-R3-02, STANDARDS ruling 87). On
+today's table four houses are under the 0.03 aim floor, so the Raid draws its three lit targets weighted by each house's
+widest aim window over the floor (`ROW_AIM` in `table-spa-city.js`, capped at 1; Superior and Ozark, with no window, are
+never drawn), and Bathhouse Soak steps past a pair with no house at the floor (Superior and Hale). The Raid stays on the Row
+(CD-WF1-02); no geometry changes. `tests/pipeline-w6-b04` holds `ROW_AIM` to `tools/shot-map.mjs --aim`, the draw to its
+exact odds, Soak's steps, the Round 1+ shift and these interim notes. With every house at the floor every weight is 1 and no
+pair is skipped, so the rule is removed with the WF-1 move. The mode-win lines stay owner-tracked (OQ-WF6-R2-04); the
+win rates before and after are in `wf-7/batch-W6-B04-report.md`.
+
 ## The balance bot and its instrument (W6-S3-09)
 `tools/balance.mjs` reads every balance gate off the autoplay bot (`src/js/sim/bot.js`), so the bot must aim the way the
 static shot windows (`node tools/shot-map.mjs --aim`) were measured: a ball rolling slowly down the bat from rest. It aims only

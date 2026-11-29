@@ -90,6 +90,11 @@ export const VAP = { x: 138, y: 585 };
 
 // Bathhouse Row: eight standup targets in Row order, north (left) to south (right), in two banks of four
 export const BATHHOUSES = ['Superior', 'Hale', 'Maurice', 'Fordyce', 'Quapaw', 'Ozark', 'Buckstaff', 'Lamar'];
+// Interim until the WF-1 geometry move lifts every house over 0.03 (OQ-WF6-R3-02, STANDARDS ruling 87): each house's widest aim window on this
+// table, the widest roll or cradle window of either flipper from `node tools/shot-map.mjs --aim` (as tools/balance.mjs HOUSE_FLOOR reads it).
+// rules.js ROW_WEIGHT draws the Raid's targets and steps Bathhouse Soak by it. tests/pipeline-w6-b04 holds it to shot-map's numbers, so a change
+// to the table that moves a house's window fails there until this is measured again.
+export const ROW_AIM = { Superior: 0, Hale: 0.01, Maurice: 0.03, Fordyce: 0.03, Quapaw: 0.03, Ozark: 0, Buckstaff: 0.05, Lamar: 0.02 };
 const bank = (a, b, names) => {
   const n = names.length, gap = 0.12;
   for (let i = 0; i < n; i++) {
