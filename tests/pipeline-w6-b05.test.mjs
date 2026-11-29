@@ -137,19 +137,24 @@ tests.push(
       let clock = 10000;
       await t.game('act', 'clock', clock);
       await t.game('act', 'mode', 3); await t.game('step', 2);
-      await t.game('act', 'multiball', 'arlington'); await t.game('step', 2);
-      let quiet = 0, shown = 0, wrong = [];
+      await t.game('act', 'multiball', 'arlington'); await t.game('step', 240);
+      // every ball held still where it is, so the multiball runs the whole 30 s and nothing drains
+      await t.page.evaluate(() => { const g = window.__game, p = g.getState().physics; g.setState({ physics: { ...p, balls: p.balls.map((b) => ({ ...b, vx: 0, vy: 0, held: b.held || { sw: -2, since: 0 } })) } }); g.step(1); });
+      let quiet = 0, shown = 0, n = 0, wrong = [];
+      const texts = {};
       for (let k = 0; k < 120; k++) {   // 30 s in quarter seconds, the sim and the display's clock together
-        if (k % 24 === 12) await t.game('act', 'switch', k % 48 === 12 ? 'rampMade' : 'orbitTop');   // a jackpot or an orbit every 6 s: callouts come and go
+        if (k === 40 || k === 80) await t.game('act', 'switch', k === 40 ? 'rampMade' : 'orbitTop');   // a jackpot, then an orbit: callouts come and go
         clock += 250; await t.game('act', 'clock', clock); await t.game('step', 30);
         const b = await bannerNow(t);
         if (!b.mode0 && !b.mb) break;
+        n++; texts[b.dmd || '-'] = (texts[b.dmd || '-'] || 0) + 1;
         t.expect(/Tower/.test(b.line), `${(k / 4).toFixed(2)} s: the mode is on #modeline: ${b.line}`);
         if (routine(b.dmd)) { quiet++; if (!b.hidden) wrong.push(`${(k / 4).toFixed(2)} s: banner "${b.title}" / "${b.mode}" with no callout on the display`); }
         else if (!b.hidden) { shown++; if (b.title !== b.dmd) wrong.push(`${(k / 4).toFixed(2)} s: banner "${b.title}" while the display says "${b.dmd}"`); }
       }
-      t.log(`${t.viewport}: ${quiet} quarter seconds with no callout on the display, ${shown} with one on the banner`);
-      t.expect(quiet >= 40, 'most of the 30 s has no callout up: ' + quiet);
+      t.log(`${t.viewport}: ${n} quarter seconds read, ${quiet} with no callout on the display, ${shown} with one on the banner; the display's callouts: ${JSON.stringify(texts)}`);
+      t.expect(n === 120, 'the mode and the multiball ran the whole 30 s: ' + n / 4 + ' s');
+      t.expect(quiet >= 40, 'much of the 30 s has no callout up: ' + quiet);
       t.expect(shown >= 4, 'callouts still reach the banner: ' + shown);
       t.equal(wrong, [], 'the banner never stands over the arch without a callout (it held the mode string there for the whole mode before W6-S4-02)');
       await t.game('act', 'clock', null);
