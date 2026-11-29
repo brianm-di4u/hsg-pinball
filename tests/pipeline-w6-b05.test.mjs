@@ -1,9 +1,14 @@
 // Pipeline wave 6, batch W6-B05 (W6-A): the springs' heat ramp (W6-S1-05), the climax HUD order (W6-S1-04), the arch chip (W6-S4-02), the
 // bathhouse name tags (W6-S4-03) and the flat table's inserts (W6-S4-04). Locked specifics: wf-6/CONTRACT.md section 6.
 import fs from 'node:fs';
-import { THERMAL, thermal, buildLamps, IDLE_ARROW } from '../src/js/sim/lamps.js';
+import { spawnSync } from 'node:child_process';
+import { THERMAL, thermal, buildLamps, IDLE_ARROW, rowLiveMask } from '../src/js/sim/lamps.js';
 import { LAMP_2D, lampAlpha2D } from '../src/js/gfx/view2d.js';
-import { LAMP_GAIN } from '../src/js/gfx/view3d.js';
+import { LAMP_GAIN, NAME_FLASH } from '../src/js/gfx/view3d.js';
+import { NAME_TAG, nameTagLayout, allLabels, LABEL_MIN_PX, BATH_MAX_SCALE } from '../src/js/sim/labels.js';
+import { compileTable } from '../src/js/sim/table.js';
+import { spec, BATHHOUSES, CX } from '../src/js/sim/table-spa-city.js';
+import { createGame, newGame, api, MODES } from '../src/js/sim/rules.js';
 
 const read = (...p) => fs.readFileSync(new URL('../' + p.join('/'), import.meta.url), 'utf8');
 
@@ -207,6 +212,160 @@ tests.push(
       t.log('Reserve Street\'s inlay at (410, 700): ' + px.reserve);
       await t.shot('w6-s4-04-flat-open');
       await t.game('act', 'clock', null);
+    },
+  },
+);
+
+// ------------------------------------------------------------------------------------------------------ W6-S4-03
+const T5 = compileTable(spec);
+const MODE5 = Object.fromEntries(MODES.map((m, i) => [m.id, i]));
+function inPlay5(seed) {
+  const G = createGame(T5, { seed });
+  newGame(G, { balls: 3, seed });
+  Object.assign(G.w.balls[0], { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: 0 } });
+  Object.assign(G.ball, { inLane: false, launched: true, saveUntil: 0 });
+  return G;
+}
+const bits = (m) => BATHHOUSES.map((_, i) => i).filter((i) => (m >> i) & 1);
+// a tag's [width, height] in mm as check-layout takes it, at k CSS px per mm
+const tagSize = (k) => (i) => [((BATHHOUSES[i].length * 0.75 + (2 * Math.round(NAME_TAG.pad * 84) + 12) / 84) * NAME_TAG.px) / k, (NAME_TAG.px * 128) / 84 / k];
+tests.push(
+  {
+    name: 'W6-S4-03 the name tags keep the hit flash\'s places (NAME_FLASH at, clear, edge, lift) and type of LABEL_MIN_PX or more; the printed micro-plates are unchanged',
+    node: true,
+    async run(t) {
+      t.equal([NAME_TAG.at, NAME_TAG.clear, NAME_TAG.edge, NAME_TAG.lift], [NAME_FLASH.at, NAME_FLASH.clear, NAME_FLASH.edge, NAME_FLASH.lift], 'the flash\'s places');
+      t.expect(NAME_TAG.px >= LABEL_MIN_PX, `type ${NAME_TAG.px} px, ${LABEL_MIN_PX} at least`);
+      const plates = allLabels(buildLamps()).filter((l) => BATHHOUSES.map((b) => b.toUpperCase()).includes(l.text));
+      t.equal(plates.map((l) => [l.text, l.size, l.maxW, l.cap, l.plate, l.color]), BATHHOUSES.map((b) => [b.toUpperCase(), 4.6, 22.5, BATH_MAX_SCALE, true, '#f4ecd8']), 'the eight printed name plates are as they were (OQ-WF7-W2-02 leaves retiring them to the owner)');
+      t.equal(BATH_MAX_SCALE, 1.2, 'and they grow no more than before (CD-WF6-12: the bank is not enlarged)');
+    },
+  },
+  {
+    name: 'W6-S4-03 rowLiveMask names the live Row targets: Soak\'s pair, the Raid\'s lit targets in Phase 1, a Grand Soak\'s houses not yet had and the Valley\'s houses not yet hit; none in open play, in a paused mode or off the table',
+    node: true,
+    async run(t) {
+      let G = inPlay5(4);
+      t.equal(rowLiveMask(G), 0, 'none in open play');
+      api.startMode(G, MODE5.raid); const lit = [...G.mode.lit].sort((a, b) => a - b);
+      t.equal(bits(rowLiveMask(G)), lit, 'the Raid\'s lit targets: ' + lit);
+      G = inPlay5(5); api.startMode(G, MODE5.soak);
+      t.equal(bits(rowLiveMask(G)), [...G.mode.lit].sort((a, b) => a - b), 'Soak\'s pair');
+      G = inPlay5(6); G.f.row = [1, 0, 0, 1, 0, 0, 0, 0]; api.startGrandSoak(G); G.mb.hit[2] = 1;
+      t.equal(bits(rowLiveMask(G)), [0, 1, 3, 4, 5, 6, 7], 'Grand Soak: every house it has not had');
+      G = inPlay5(7); api.startMode(G, MODE5.derby); G.f.row = [1, 0, 0, 1, 0, 0, 1, 0]; api.startValley(G);
+      t.equal(bits(rowLiveMask(G)), [1, 2, 4, 5, 7], 'the Valley over a paused Derby: the houses not yet hit');
+      G.scene = 'attract';
+      t.equal(rowLiveMask(G), 0, 'nothing off the table');
+    },
+  },
+  {
+    name: 'W6-S4-03 nameTagLayout puts a bank\'s live tags in Row order across its side, clear of the middle, the first row on the flash\'s line and each next row further from the bank; all eight fit and never overlap',
+    node: true,
+    async run(t) {
+      for (const k of [0.6, 0.72]) {
+        const L = nameTagLayout(0xff, tagSize(k));
+        t.equal(L.map((q) => q.i), [0, 1, 2, 3, 4, 5, 6, 7], `${k} px/mm: all eight, in Row order`);
+        for (const q of L) {
+          const left = q.i < 4, x0 = q.x - q.w / 2, x1 = q.x + q.w / 2;
+          t.expect(left ? x0 >= NAME_TAG.edge[0] - 1e-6 && x1 <= CX - NAME_TAG.clear + 1e-6 : x0 >= CX + NAME_TAG.clear - 1e-6 && x1 <= NAME_TAG.edge[1] + 1e-6, `${k}: ${BATHHOUSES[q.i]} inside its side (${x0.toFixed(1)}-${x1.toFixed(1)})`);
+          t.expect(left ? q.y >= NAME_TAG.at.L : q.y <= NAME_TAG.at.R, `${k}: ${BATHHOUSES[q.i]} from the flash's line away from its bank (y ${q.y.toFixed(1)})`);
+        }
+        for (const a of L) for (const b of L) if (a.i < b.i) t.expect(Math.abs(a.x - b.x) >= (a.w + b.w) / 2 - 1e-6 || Math.abs(a.y - b.y) >= (a.h + b.h) / 2 - 1e-6, `${k}: ${BATHHOUSES[a.i]} and ${BATHHOUSES[b.i]} apart`);
+        t.log(`${k} px/mm: ` + L.map((q) => `${BATHHOUSES[q.i]} (${q.x.toFixed(0)}, ${q.y.toFixed(0)}) ${q.w.toFixed(0)}x${q.h.toFixed(0)} mm`).join(', '));
+      }
+      const one = nameTagLayout(1 << 6, tagSize(0.7));
+      t.equal([one.length, one[0].y], [1, NAME_TAG.at.R], 'a single live house stands on the flash\'s line');
+    },
+  },
+  {
+    name: 'W6-S4-03 check-layout holds the name tags at 9 px or more on a 390x844 phone and a 1280x800 desktop, 3D and flat, clear of the Arlington, its lock and Reserve Street',
+    node: true,
+    async run(t) {
+      const r = spawnSync(process.execPath, ['tools/check-layout.mjs'], { cwd: new URL('..', import.meta.url), encoding: 'utf8' });
+      t.equal(r.status, 0, 'check-layout passes: ' + (r.stdout || '').trim().split('\n').slice(-3).join(' | '));
+      t.expect(/name tags on a phone and a desktop, 3D and flat, at 9 px or more/.test(r.stdout), 'and checks the tags');
+    },
+  },
+);
+
+// the tags in the page, and the boxes they keep off (CSS px): on the 3D table nameInfo's, on the flat table the same table-mm boxes on its canvas
+const tagsNow = (t) => t.page.evaluate(() => {
+  const g = window.__game; g.step(0);
+  const info = g.tagInfo(), s = g.getState();
+  let clear = info && info.clear;
+  if (info && !clear) { const box = (x0, y0, x1, y1) => { const a = g.viewScreen(x0, y1), b = g.viewScreen(x1, y0); return [a[0], a[1], b[0], b[1]]; }; clear = { arlington: box(213, 746, 272, 800), lock: box(224, 600, 262, 662), reserve: box(383, 683, 428, 762) }; }
+  return { ...info, clear, view: s.view, mode: s.mode, mb: s.mb && s.mb.kind };
+});
+const meets = (a, b) => a && b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+const checkTags = (t, tag, info, want) => {
+  t.equal(info.tags.map((q) => q.i), want, `${tag}: a tag for each live house (${want.map((i) => BATHHOUSES[i]).join(', ') || 'none'})`);
+  for (const q of info.tags) {
+    t.expect(q.visible && q.px >= 9, `${tag}: ${q.name} is drawn with ${q.px} px type (9 at least)`);
+    for (const [what, b] of Object.entries(info.clear)) if (b) t.expect(!meets(q.rect, b), `${tag}: ${q.name} keeps off ${what}`);
+  }
+  for (const a of info.tags) for (const b of info.tags) if (a.i < b.i) t.expect(!meets(a.rect, b.rect), `${tag}: ${a.name} and ${b.name} do not overlap`);
+};
+tests.push(
+  {
+    name: 'W6-S4-03 in 3D and on the flat table the live houses carry name tags of 9 px or more, clear of the Arlington, its lock, Reserve Street and each other, steady while they stay live and under reduced motion: the Raid, Soak, Grand Soak and the Valley; none in open play',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true, callouts: false });
+      const screens = JSON.parse(read('tools/check-layout.mjs').match(/TAG_SCREENS = (\{[^}]+\})/)[1].replace(/'/g, '"'));
+      for (const tier of ['3d', '2d']) {
+        if (tier === '2d') await toFlat(t);
+        else if ((await t.state()).view !== '3d') { t.log('no 3D view here'); continue; }
+        await fresh(t, 4);
+        let info = await tagsNow(t);
+        t.equal(info.tags, [], tier + ': no tag in open play');
+        const cv = info.canvas, want = screens[t.viewport === 'mobile' ? 'phone 390x844' : 'desktop 1280x800'];
+        t.expect(Math.abs(cv[0] - want[0]) <= 12 && Math.abs(cv[1] - want[1]) <= 12, `${tier}: the table canvas is ${cv.map(Math.round)} CSS px, as check-layout takes it (${want})`);
+        // the Raid's lit targets, at two moments of the blink and under reduced motion: the tags do not move
+        await t.game('act', 'mode', 2); await t.game('step', 300); await t.game('act', 'dmdClear');
+        await t.game('act', 'clock', 32000);
+        let s = await t.state(); info = await tagsNow(t);
+        checkTags(t, tier + ' Raid', info, [...s.mode.lit].sort((a, b) => a - b));
+        t.log(`${t.viewport} ${tier}: ` + info.tags.map((q) => `${q.name} ${q.px} px at (${q.x}, ${q.y}) ${q.rect.map(Math.round)}`).join('; '));
+        await t.game('act', 'clock', 32167); const later = await tagsNow(t);
+        await t.game('applySettings', { motion: 'reduced' }); await t.waitFrames(2); const calm = await tagsNow(t);
+        await t.game('applySettings', { motion: 'full' }); await t.waitFrames(2);
+        t.equal([later.tags.map((q) => q.rect), calm.tags.map((q) => q.rect)], [info.tags.map((q) => q.rect), info.tags.map((q) => q.rect)], tier + ': steady through the blink and the same under reduced motion');
+        await t.shot('w6-s4-03-tags-raid-' + tier);
+        // a target made loses its tag at once
+        await t.game('act', 'switch', 'bh' + BATHHOUSES[s.mode.lit[0]]); await t.game('step', 2);
+        s = await t.state(); info = await tagsNow(t);
+        t.equal(info.tags.map((q) => q.i), [...s.mode.lit].sort((a, b) => a - b), tier + ': a made target loses its tag');
+        await t.game('act', 'endMode', false); await t.game('step', 2);
+        t.equal((await tagsNow(t)).tags, [], tier + ': none once the mode ends');
+        // Soak's pair, then all eight at the start of Grand Soak, then one fewer
+        await t.game('act', 'mode', 0); await t.game('step', 300); s = await t.state();
+        checkTags(t, tier + ' Soak', await tagsNow(t), [...s.mode.lit].sort((a, b) => a - b));
+        await t.game('act', 'endMode', false); await t.game('step', 2);
+        await t.game('act', 'multiball', 'soak'); await t.game('step', 30); await t.game('act', 'dmdClear');
+        info = await tagsNow(t);
+        checkTags(t, tier + ' Grand Soak', info, [0, 1, 2, 3, 4, 5, 6, 7]);
+        t.log(`${t.viewport} ${tier} Grand Soak: ` + info.tags.map((q) => `${q.name} ${q.px} px ${q.rect.map(Math.round)}`).join('; '));
+        await t.shot('w6-s4-03-tags-grand-soak-' + tier);
+        await t.game('act', 'switch', 'bhQuapaw'); await t.game('step', 2);
+        checkTags(t, tier + ' Grand Soak after Quapaw', await tagsNow(t), [0, 1, 2, 3, 5, 6, 7]);
+        // the Valley: the houses not yet hit
+        await fresh(t, 7);
+        await t.game('setState', { features: { row: [1, 0, 0, 1, 0, 0, 1, 0] } });
+        await t.game('act', 'multiball', 'valley'); await t.game('step', 2); await t.game('act', 'dmdClear');
+        checkTags(t, tier + ' Valley', await tagsNow(t), [1, 2, 4, 5, 7]);
+        await t.game('act', 'clock', null);
+      }
+    },
+  },
+  {
+    name: 'W6-S4-03 the attract demo draws no name tag',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('scene', 'title'); await t.waitFrames(20);
+      const info = await t.page.evaluate(() => window.__game.tagInfo());
+      t.equal(info ? info.tags : [], [], 'no tag over the demo');
     },
   },
 );

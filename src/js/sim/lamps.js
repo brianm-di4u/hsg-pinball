@@ -91,6 +91,17 @@ export function rowWanted(G) {
   return out;
 }
 
+/** W6-S4-03: the Row houses that are live targets now, as a bit mask over BATHHOUSES (bit i is house i): every house rowWanted names (Soak's
+ * pair, the Raid's lit targets in Phase 1, the houses a Grand Soak has not had) and, in the Valley of the Vapors, every house not yet hit, which
+ * the Valley lights as a shot. The views name each of them in a readable tag while it stays live. */
+export function rowLiveMask(G) {
+  if (G.scene !== 'game') return 0;
+  let mask = 0;
+  for (const i of rowWanted(G)) mask |= 1 << i;
+  if (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) for (let i = 0; i < BATHHOUSES.length; i++) if (!G.f.row[i]) mask |= 1 << i;
+  return mask;
+}
+
 // The last houses of the Row (W2-S2-10): in open play, with no more than `houses` still to hit, their inserts breathe; until then an unhit one is dark (CD-WF2-07).
 export const ROW_HINT = { houses: 2, level: 0.12, hz: 1.2 };
 // A ramp that lights the lock sends a golden light from the tower's top lamp to the lock arrow (W2-S2-10): `dots` soft lights along the way,

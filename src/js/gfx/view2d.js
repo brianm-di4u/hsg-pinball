@@ -1,9 +1,9 @@
 // 2D canvas renderer: the fallback when WebGL is missing or too slow (tier '2d'), and the `?debug=physics` overlay.
 // Draws the same sim and lamp states as the 3D view, top-down.
 import { K, BALL_R } from '../sim/physics.js';
-import { chaseStates, chasePath, thermal, springHeat, rowWanted } from '../sim/lamps.js';
-import { allLabels, labelScale } from '../sim/labels.js';
-import { shape, paintLabels, paintPlayfield } from './playfield.js';
+import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask } from '../sim/lamps.js';
+import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
+import { shape, paintLabels, paintPlayfield, DISPLAY_FONT } from './playfield.js';
 import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt } from './hardware.js';
 import { CX, VAP, BATHHOUSES } from '../sim/table-spa-city.js';
 
@@ -178,6 +178,27 @@ export function createView2D(canvas, T, lamps) {
   const rowLamp = BATHHOUSES.map((h) => lamps.find((l) => l.name === 'bh' + h));   // W6-S4-01: the Row's inserts, in Row order
   const padRgba = (a) => { const c = [1, 3, 5].map((i) => parseInt(ROW_PAD.dark.slice(i, i + 2), 16)); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
   let padsDrawn = [];
+  // W6-S4-03: the live houses' name tags, as the 3D table draws them (labels.js NAME_TAG): the flash's plaque, the type NAME_TAG.px CSS pixels tall,
+  // laid out again only when the live houses or the size change; drawn under the balls, and only while a house is live
+  const tags2d = { key: '', list: [] }, TAG_K = 128 / 84;
+  let tagsShown = [];
+  const drawTags = (mask, X, Y) => {
+    const fpx = NAME_TAG.px * dpr, key = mask + ':' + s + ':' + dpr;
+    ctx.save();
+    ctx.font = `700 ${fpx}px ${DISPLAY_FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    if (key !== tags2d.key) {
+      tags2d.key = key;
+      tags2d.list = nameTagLayout(mask, (i) => [(ctx.measureText(BATHHOUSES[i].toUpperCase()).width + ((2 * Math.round(NAME_TAG.pad * 84) + 12) * fpx) / 84) / s, (fpx * TAG_K) / s]);
+    }
+    for (const q of tags2d.list) {
+      const w = q.w * s, h = q.h * s, x = X(q.x) - w / 2, y = Y(q.y) - h / 2, m = (h * 6) / 128;
+      ctx.fillStyle = 'rgba(10,8,18,0.86)'; ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x + m, y + m, w - 2 * m, h - 2 * m, (h * 26) / 128); else ctx.rect(x + m, y + m, w - 2 * m, h - 2 * m);
+      ctx.fill(); ctx.lineWidth = m; ctx.strokeStyle = '#d4af37'; ctx.stroke();
+      ctx.fillStyle = '#fff3cf'; ctx.fillText(BATHHOUSES[q.i].toUpperCase(), X(q.x), y + (h * 68) / 128);
+    }
+    ctx.restore();
+  };
   let labels = null, labelsFor = '', floorGrad = null;
   if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
     document.fonts.ready.then(() => { labelsFor = ''; }, () => {});   // W5-S2-02: once Rokkitt is in, the lettering is painted again (into the same canvas, ensureLabels)
@@ -354,6 +375,13 @@ export function createView2D(canvas, T, lamps) {
     /** For tests (W3-S1-03): the landmarks' marks drawn in the last frame, and each one's footprint's box [x0, y0, x1, y1] (table mm). */
     /** W6-S4-01: the Row houses (indices into BATHHOUSES) whose rest pad and gold under-ring the last frame drew. */
     rowPadInfo() { return { drawn: [...padsDrawn], visible: padsDrawn.length > 0, pad: ROW_PAD.pad, ring: ROW_PAD.ring, gold: ROW_PAD.gold }; },
+    /** W6-S4-03: the live houses' tags the last frame drew: name, centre (table mm), type height (CSS px) and box (CSS px [x0, y0, x1, y1]). */
+    tagInfo() {
+      return { mask: tagsShown.reduce((m, q) => m | (1 << q.i), 0), canvas: [W, H], tags: tagsShown.map((q) => {
+        const [cx, cy] = this.toScreen(q.x, q.y), hw = (q.w * s) / dpr / 2, hh = (q.h * s) / dpr / 2;
+        return { name: BATHHOUSES[q.i].toUpperCase(), i: q.i, x: +q.x.toFixed(1), y: +q.y.toFixed(1), visible: true, px: NAME_TAG.px, rect: [cx - hw, cy - hh, cx + hw, cy + hh] };
+      }) };
+    },
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
     resetVisual() { lastVfx = emptyVfx(); trails2d.clear(); spin2d.angle = spin2d.vel = 0; plungerPrevPull = 0; plungerCancelFrom = 0; plungerCancelAt = -10; lastPlungerVis = 0; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
@@ -644,6 +672,10 @@ export function createView2D(canvas, T, lamps) {
         targetHits: targetHitNames,
         kickback: [+kbGlow.L.toFixed(3), +kbGlow.R.toFixed(3)],
       };
+      // W6-S4-03: the live houses' name tags, under the balls
+      const tagMask = opts.demo ? 0 : rowLiveMask(G);
+      if (tagMask) drawTags(tagMask, X, Y);
+      tagsShown = tagMask ? tags2d.list : [];
       // balls (W4-S3-03: 6-sample world-position ring-buffer trails + lowest-Y multiball threat rim priority)
       let rims = 0, ghosts = 0;
       const rimColors = [], rimOpacity = [], trailPts = [];

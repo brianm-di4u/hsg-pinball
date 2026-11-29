@@ -6,9 +6,10 @@ import fs from 'node:fs';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, CX } from '../src/js/sim/table-spa-city.js';
 import { buildLamps } from '../src/js/sim/lamps.js';
-import { allLabels, labelBox, labelScale } from '../src/js/sim/labels.js';
+import { allLabels, labelBox, labelScale, LABEL_MIN_PX, NAME_TAG, nameTagLayout } from '../src/js/sim/labels.js';
 import { LAYER } from '../src/js/sim/physics.js';
-import { cameraFor, seenOnFloor } from '../src/js/gfx/camera.js';
+import { cameraFor, seenOnFloor, FOV } from '../src/js/gfx/camera.js';
+import { BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { TOYS, pathZ, pathOf, entryPosts, wireTies, ENTRY, FLANGE, BLADE, ROLL } from '../src/js/gfx/hardware.js';
 const T = compileTable(spec), L = buildLamps();
 const local = (b, x, y) => { const dx = x - b.x, dy = y - b.y, c = Math.cos(b.angle), s = Math.sin(b.angle); return [dx * c + dy * s, -dx * s + dy * c]; };
@@ -97,5 +98,36 @@ for (const aspect of [0.48, 0.56, 0.62, 0.72]) {
   if (near(rails, 1.7 + 2)) problems.push('the tower is seen over the wire');
   if (near(ties, 1.1 + 10)) problems.push('a tie of the wire crowds the tower');
 }
+// W6-S4-03: the live houses' name tags (labels.js NAME_TAG) on a 390x844 phone and a 1280x800 desktop, on the 3D table and the flat one: the type is
+// LABEL_MIN_PX CSS pixels or more, and every tag, all eight at once included, stays inside the field, off the Arlington, its lock and Reserve Street,
+// and off the other tags. TAG_SCREENS are the table canvases there (CSS px; pipeline-w6-b05 measures them in the page and holds these to them).
+// A tag's width is taken from its name at TAG_EM type sizes a letter, more than the display face's capitals take, so the boxes here are no smaller
+// than the ones drawn; the 3D table sizes each tag so its type is NAME_TAG.px tall where it stands on the floor, and draws it NAME_TAG.lift mm up.
+const TAG_SCREENS = { 'phone 390x844': [390, 709], 'desktop 1280x800': [496, 800] };
+const TAG_EM = 0.75, TAG_K = 128 / 84, TAG_FIELD = [10, 479], TAG_KEEP_OFF = { the_Arlington: [213, 746, 272, 800], its_lock: [224, 600, 262, 662], Reserve_Street: [383, 683, 428, 762] };
+let tagsChecked = 0;
+for (const [screen, [cw, ch]] of Object.entries(TAG_SCREENS)) {
+  const cam = cameraFor(cw / ch, T.width, T.height), f = 1 / Math.tan((FOV * Math.PI) / 360);
+  const depth = (y, z) => cam.d - z * Math.cos(cam.pitch) + (y - T.height * 0.47) * Math.sin(cam.pitch);   // along the view, as cameraFor (AIM 0.47)
+  const perMm3d = (y, z = 0) => (f * ch) / (2 * depth(y, z)), perMm2d = () => Math.min(cw / T.width, ch / T.height);
+  for (const [view, perMm] of [['3D', perMm3d], ['flat', perMm2d]]) {
+    for (const mask of [0xff, 0x0f, 0xf0, 0b10100101]) {
+      const tags = nameTagLayout(mask, (i, y) => { const k = perMm(y), px = NAME_TAG.px; return [((BATHHOUSES[i].length * TAG_EM + (2 * Math.round(NAME_TAG.pad * 84) + 12) / 84) * px) / k, (px * TAG_K) / k]; });
+      const boxes = tags.map((q) => {
+        const z = view === '3D' ? NAME_TAG.lift : 0, corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [q.x + (a * q.w) / 2, q.y + (b * q.h) / 2]);
+        const seen = view === '3D' ? corners.map(([x, y]) => seenOnFloor([x, y, z], cam)) : corners;
+        const px = view === '3D' ? (q.h * perMm3d(q.y, z)) / TAG_K : (q.h * perMm2d()) / TAG_K;
+        tagsChecked++;
+        if (!(px >= LABEL_MIN_PX)) problems.push(`${screen} ${view}: the ${BATHHOUSES[q.i]} tag's type is ${px.toFixed(2)} CSS px (${LABEL_MIN_PX} at least)`);
+        return { name: BATHHOUSES[q.i], b: [Math.min(...seen.map((p) => p[0])), Math.min(...seen.map((p) => p[1])), Math.max(...seen.map((p) => p[0])), Math.max(...seen.map((p) => p[1]))] };
+      });
+      for (const { name, b } of boxes) {
+        if (b[0] < TAG_FIELD[0] || b[2] > TAG_FIELD[1]) problems.push(`${screen} ${view}: the ${name} tag leaves the field (${b.map((v) => v.toFixed(0))})`);
+        for (const [what, k] of Object.entries(TAG_KEEP_OFF)) if (b[0] < k[2] && k[0] < b[2] && b[1] < k[3] && k[1] < b[3]) problems.push(`${screen} ${view}: the ${name} tag covers ${what.replace(/_/g, ' ')}`);
+        for (const o of boxes) if (o.name < name && b[0] < o.b[2] && o.b[0] < b[2] && b[1] < o.b[3] && o.b[1] < b[3]) problems.push(`${screen} ${view}: the ${name} and ${o.name} tags overlap`);
+      }
+    }
+  }
+}
 const uniq = [...new Set(problems)];
-if (uniq.length) { console.log(uniq.join('\n')); process.exitCode = 1; } else console.log(`check-layout: ${LABELS.length} labels, at printed size and fully grown, clear of inserts, walls, posts and holes, and of the spinner, the tower, the Vapors and the ramp from the play camera`);
+if (uniq.length) { console.log(uniq.join('\n')); process.exitCode = 1; } else console.log(`check-layout: ${LABELS.length} labels, at printed size and fully grown, clear of inserts, walls, posts and holes, and of the spinner, the tower, the Vapors and the ramp from the play camera; ${tagsChecked} name tags on a phone and a desktop, 3D and flat, at ${LABEL_MIN_PX} px or more and clear of the Arlington, its lock, Reserve Street and each other`);

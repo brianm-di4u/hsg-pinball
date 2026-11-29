@@ -61,6 +61,40 @@ export function allLabels(lamps) {
   return out;
 }
 
+// W6-S4-03: the printed bathhouse names stay as they are (the micro-plates, CD-WF0-11, OQ-WF7-W2-02), and while a house is a live target (lamps.js
+// rowLiveMask: Soak's pair, the Raid's lit targets, a Grand Soak's houses not yet had, the Valley's houses not yet hit) its name is also shown in a
+// tag in the hit flash's style (view3d.js NAME_FLASH: a dark plaque, a gold rule, cream type), its type `px` CSS pixels tall (LABEL_MIN_PX or more)
+// whatever the screen, steady while it stays live (no motion, so the same under reduced motion). The tags keep the flash's places: a left-bank
+// name stands above its bank from table y `at.L`, a right-bank name under its bank from `at.R`, each side's tags `clear` mm off the middle (the
+// Arlington, its lock) and inside `edge`, so Reserve Street, above `at.R`, stays clear too. A bank's live tags run in Row order across its side,
+// centred on the bank where they fit, in as many rows as they need, each further row one tag further from the bank. `pad`: the plaque's room each
+// side of the name, in type sizes. `at`, `clear`, `edge` and `lift` are NAME_FLASH's (a test holds them equal).
+export const NAME_TAG = { px: 10, pad: 0.2, at: { L: 735, R: 600 }, clear: 50, edge: [14, 472], lift: 30, gap: 2 };
+/** Where the live houses' tags stand, for the houses set in `mask` (bit i: BATHHOUSES[i]); `size(i, y)` is a tag's [width, height] in table mm
+ * on its row at table y. Returns [{ i, x, y, w, h }] (centres, table mm), in Row order. */
+export function nameTagLayout(mask, size) {
+  const N = NAME_TAG, out = [];
+  BANKS.forEach(([a, b, first], side) => {
+    const lo = side ? CX + N.clear : N.edge[0], hi = side ? N.edge[1] : CX - N.clear, dir = side ? -1 : 1, mid = (a[0] + b[0]) / 2;
+    let y = side ? N.at.R : N.at.L, row = [], used = 0;
+    const place = () => {
+      if (!row.length) return;
+      let x = Math.max(lo, Math.min(hi - used, mid - used / 2));
+      const h = Math.max(...row.map((q) => q.h));
+      for (const q of row) { out.push({ i: q.i, x: x + q.w / 2, y, w: q.w, h: q.h }); x += q.w + N.gap; }
+      y += dir * (h + N.gap); row = []; used = 0;
+    };
+    for (let i = first; i < first + 4; i++) {
+      if (!((mask >> i) & 1)) continue;
+      let [w, h] = size(i, y);
+      if (row.length && used + N.gap + w > hi - lo) { place(); [w, h] = size(i, y); }
+      used += (row.length ? N.gap : 0) + w; row.push({ i, w, h });
+    }
+    place();
+  });
+  return out;
+}
+
 /** Where a label's centre is once it is enlarged by `scale`: it grows away from `grow`'s opposite side (see allLabels). */
 export function grownCentre(l, scale) {
   if (!l.grow || scale <= 1) return [l.x, l.y];

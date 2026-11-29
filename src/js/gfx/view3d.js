@@ -4,8 +4,8 @@
 // glow). Geometry for walls, ramp and wire is generated from the physics table so the picture always matches play.
 import { K, BALL_R, LAYER } from '../sim/physics.js';
 import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE, DISPLAY_FONT, SANS_FONT } from './playfield.js';
-import { allLabels, labelScale } from '../sim/labels.js';
-import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM, rowWanted } from '../sim/lamps.js';
+import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
+import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM, rowWanted, rowLiveMask } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
@@ -1500,15 +1500,17 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const nameTex = {};
   const nameFont = `700 84px ${DISPLAY}`;
   decals.font.used.name = nameFont;
-  const nameTexture = (name) => nameTex[name] || (nameTex[name] = (() => {
+  // the plaque: a dark ground, a gold rule and the name in cream, as wide as the name and `pad` px (at the 84 px type) each side of it
+  const plaque = (name, pad) => {
     const c = document.createElement('canvas'), g = c.getContext('2d'); g.font = nameFont;
-    c.width = Math.ceil(g.measureText(name).width) + 2 * NAME_FLASH.pad + 12; c.height = 128;   // as wide as the name (W2-S4-05)
+    c.width = Math.ceil(g.measureText(name).width) + 2 * pad + 12; c.height = 128;   // as wide as the name (W2-S4-05)
     g.fillStyle = 'rgba(10,8,18,0.86)'; g.beginPath(); g.roundRect ? g.roundRect(6, 6, c.width - 12, 116, 26) : g.rect(6, 6, c.width - 12, 116); g.fill();
     g.lineWidth = 6; g.strokeStyle = '#d4af37'; g.stroke();
     g.fillStyle = '#fff3cf'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = nameFont;
     g.fillText(name, c.width / 2, 68);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.userData.aspect = c.width / c.height; return t;
-  })());
+  };
+  const nameTexture = (name) => nameTex[name] || (nameTex[name] = plaque(name, NAME_FLASH.pad));
   const nameSprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false }));
   nameSprite.renderOrder = 6; nameSprite.visible = false; scene.add(nameSprite);
   let nameShown = '';
@@ -1525,6 +1527,28 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const right = mx > CX, x = Math.max(N.edge[0] + hw, Math.min(N.edge[1] - hw, mx));
     P(right ? Math.max(x, CX + N.clear + hw) : Math.min(x, CX - N.clear - hw), right ? N.at.R : N.at.L, N.lift + nameFlashRise(age, reduced), nameSprite.position);
     nameSprite.material.opacity = Math.max(0, Math.min(1, a)); nameSprite.visible = true;
+  }
+
+  // W6-S4-03: the live houses' name tags (labels.js NAME_TAG, nameTagLayout): a sprite for each house, made the first time it is live, under the
+  // flash (renderOrder 5), its plaque the flash's with NAME_TAG.pad. They are laid out again only when the live houses or the canvas's width change;
+  // a frame otherwise compares one mask. Nothing moves, under reduced motion or not.
+  const tagTex = {}, tagSprites = [], tagState = { mask: 0, w: 0, list: [] };
+  const TAG_K = 128 / 84;   // a plaque's height in its type sizes (the texture's 128 px over its 84 px type)
+  const tagTexture = (name) => tagTex[name] || (tagTex[name] = plaque(name, Math.round(NAME_TAG.pad * 84)));
+  function nameTags(G, demo, w) {
+    const mask = demo ? 0 : rowLiveMask(G);
+    if (mask === tagState.mask && w === tagState.w) return;
+    tagState.mask = mask; tagState.w = w;
+    for (const sp of tagSprites) if (sp) sp.visible = false;
+    tagState.list = mask ? nameTagLayout(mask, (i, y) => {
+      const h = (NAME_TAG.px * TAG_K) / Math.max(0.2, cssPerMm(i < 4 ? CX - 80 : CX + 80, y, w));   // type NAME_TAG.px CSS pixels tall
+      return [h * tagTexture(BATHHOUSES[i].toUpperCase()).userData.aspect, h];
+    }) : [];
+    for (const q of tagState.list) {
+      let sp = tagSprites[q.i];
+      if (!sp) { sp = tagSprites[q.i] = new THREE.Sprite(new THREE.SpriteMaterial({ map: tagTexture(BATHHOUSES[q.i].toUpperCase()), transparent: true, depthTest: false, depthWrite: false, toneMapped: false })); sp.renderOrder = 5; scene.add(sp); }
+      sp.scale.set(q.w, q.h, 1); P(q.x, q.y, NAME_TAG.lift, sp.position); sp.visible = true;
+    }
   }
 
   // ------------------------------------------------------------------------------------------- post
@@ -1778,6 +1802,21 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         rect: box([c.clone().add(R).add(U), c.clone().add(R).sub(U), c.clone().sub(R).add(U), c.clone().sub(R).sub(U)]),
         clear: { arlington: arl ? box(corners(arl.min, arl.max)) : null, lock: inTable(224, 600, 262, 662), reserve: inTable(383, 683, 428, 762) } };
     },
+    /** For tests (W6-S4-03): the live houses' tags as drawn: each one's name, centre (table mm), the height of its type on the canvas (CSS px, from
+     * the projected plaque) and its box there (CSS px [x0, y0, x1, y1]); and the boxes they keep off, as nameInfo gives them. */
+    tagInfo() {
+      camera.updateMatrixWorld(); scene.updateMatrixWorld();
+      const r = canvas.getBoundingClientRect(), on = (v) => { const q = v.clone().project(camera); return [(q.x + 1) / 2 * r.width, (1 - q.y) / 2 * r.height]; };
+      const R = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), U = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+      const tags = tagState.list.map((q) => {
+        const sp = tagSprites[q.i], c = sp.position, hx = R.clone().multiplyScalar(sp.scale.x / 2), hy = U.clone().multiplyScalar(sp.scale.y / 2);
+        const pts = [c.clone().add(hx).add(hy), c.clone().add(hx).sub(hy), c.clone().sub(hx).add(hy), c.clone().sub(hx).sub(hy)].map(on);
+        const top = on(c.clone().add(hy)), bot = on(c.clone().sub(hy));
+        return { name: BATHHOUSES[q.i].toUpperCase(), i: q.i, x: +q.x.toFixed(1), y: +q.y.toFixed(1), visible: sp.visible, px: +(Math.hypot(top[0] - bot[0], top[1] - bot[1]) / TAG_K).toFixed(2),
+          rect: [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))] };
+      });
+      return { mask: tagState.mask, tags, clear: this.nameInfo().clear, canvas: [r.width, r.height] };
+    },
     highlightInfo() {
       return {
         rims: ballPool.filter((B) => B.rim.visible).length,
@@ -1819,6 +1858,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (const e of Object.values(artPlanes)) { e.a = 0; e.plane.visible = false; e.plane.material.opacity = 0; }
       artRing.visible = false; artRing.material.opacity = 0;
       nameSprite.visible = false; nameShown = '';
+      for (const sp of tagSprites) if (sp) sp.visible = false;
+      tagState.mask = -1;
       for (const l of flashers) l.intensity = 0;
       glowSprite.visible = false; glowSprite.material.opacity = 0;
       spAlive.fill(0); spActive = 0; spGeo.setDrawRange(0, 0); sparks.visible = false;
@@ -1960,7 +2001,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         }
       });
       pfDark.value = o.highlight ? HIGHLIGHT.floorDark : 0;
-      if (o.demo) { nameSprite.visible = false; } else nameFlash(o.effects, o.t, o.reduced, canvas.getBoundingClientRect().width);
+      if (o.demo) { nameSprite.visible = false; if (tagState.mask) nameTags(G, true, tagState.w); }
+      else { const cw = canvas.getBoundingClientRect().width; nameFlash(o.effects, o.t, o.reduced, cw); nameTags(G, false, cw); }
       for (let i = interp.balls.length; i < ballPool.length; i++) { const B = ballPool[i]; B.m.visible = B.sh.visible = B.rim.visible = false; B.ghosts.forEach((g) => { g.visible = false; }); B.lastId = -1; B.trailLen = 0; B.trailHead = 0; B.wasHeld = false; B.heldAt = -10; B.popAt = -10; }
       // W6-S5-07: saucer/scoop under-cup glow ramps up during kickPrep anticipation
       for (let hi = 0; hi < holeGlowList.length; hi++) {
