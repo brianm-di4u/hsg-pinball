@@ -1,0 +1,117 @@
+// Pipeline wave 6, batch W6-B01: the balance instrument, tests and the Expert owner-tracked line (wf-6 CONTRACT section 6, W6-B).
+// W6-S3-09 (CD-WF6-15): the bot aims only at the ball the static windows were measured on, the make rule is checked on headless traces of the
+// real rules, and every run reports each shot's in-play made rate beside its window. The numbers are reported, never pinned (CD-WF6-10).
+import { compileTable } from '../src/js/sim/table.js';
+import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
+import { createGame, newGame, tick } from '../src/js/sim/rules.js';
+import { createBot, AIM, AIM_SPEED } from '../src/js/sim/bot.js';
+import { TICK } from '../src/js/sim/physics.js';
+import { aimWindows } from '../tools/shot-map.mjs';
+import { MAKE_SECS, MIN_TRIES, madeBy, predictedRate, shotTable, simulate, report, validateMakes, traceShot } from '../tools/balance.mjs';
+
+const T = compileTable(spec);
+let aimCache = null;
+const aim = () => (aimCache ||= aimWindows());   // tools/shot-map.mjs --aim on this table
+const aimOf = (from, side, shot) => { const a = AIM[from][side]; return a[shot] ?? (a.bh && a.bh[shot]); };
+
+export const tests = [
+  // ---------------------------------------------------------------------------------------------- W6-S3-09 (2) the make rule
+  {
+    name: 'W6-S3-09 the make rule hears every real make: each position of every roll and cradle window, shot on the real rules, is heard as its own shot within MAKE_SECS (the orbit from both flippers too)',
+    node: true,
+    async run(t) {
+      const makes = validateMakes(aim());
+      t.expect(makes.length >= 20, 'every window of both flippers is traced: ' + makes.length);
+      for (const m of makes) {
+        t.expect(m.positions > 0, `${m.shot} ${m.mode} ${m.side}: the physics makes it from its window`);
+        t.expect(m.heard === m.positions, `${m.shot} ${m.mode} ${m.side} [${m.window}]: heard ${m.heard} of ${m.positions}, not heard at ${m.missed.join(', ')}`);
+        t.expect(m.slowest < MAKE_SECS, `${m.shot} ${m.mode} ${m.side}: the slowest make is heard ${m.slowest} s after the flip, inside ${MAKE_SECS} s`);
+      }
+      const orbit = makes.filter((m) => m.shot === 'orbit');
+      t.expect(orbit.some((m) => m.side === 'L') && orbit.some((m) => m.side === 'R'), 'the orbit is driven from both flippers\' windows: ' + orbit.map((m) => m.mode + ' ' + m.side).join(', '));
+      for (const m of makes) t.log(`${m.shot} ${m.mode} ${m.side}: ${m.heard}/${m.positions}, slowest ${m.slowest} s${m.also.length ? ', also heard ' + m.also.join(' ') : ''}`);
+    },
+  },
+  {
+    name: 'W6-S3-09 a made shot is its own target: the saucer twins are told apart by where the saucer sounds, a bathhouse by its own flash, not by the sound every house shares',
+    node: true,
+    async run(t) {
+      const hole = (n) => T.holes.find((h) => h.name === n);
+      const saucer = (n) => ({ k: 'sound', name: 'saucer', x: hole(n).x, y: hole(n).y });
+      t.expect(madeBy('vapors', saucer('vapors')) && !madeBy('lock', saucer('vapors')), 'the Vapors\' saucer is the Vapors, not the lock');
+      t.expect(madeBy('lock', saucer('lock')) && !madeBy('vapors', saucer('lock')), 'the lock\'s saucer is the lock, not the Vapors');
+      t.expect(!madeBy('lock', { k: 'sound', name: 'saucer' }), 'a saucer sound with no place is no lock');
+      for (const h of BATHHOUSES) {
+        t.expect(madeBy(h, { k: 'flash', name: 'bh' + h }), h + ': its flash makes it');
+        t.expect(!madeBy(h, { k: 'sound', name: 'target' }), h + ': the shared target sound alone does not');
+        for (const o of BATHHOUSES.filter((x) => x !== h)) t.expect(!madeBy(h, { k: 'flash', name: 'bh' + o }), `${h}: ${o}'s flash does not`);
+      }
+      for (const [s, snd] of [['ramp', 'rampMade'], ['orbit', 'orbit'], ['reserve', 'reserve']]) t.expect(madeBy(s, { k: 'sound', name: snd }) && !madeBy(s, { k: 'sound', name: 'saucer', x: 0, y: 0 }), s + ' is its own sound');
+      // a real trace: the lock from its roll window on the left flipper is heard as the lock
+      const lw = aim().roll.L.lock, tr = traceShot('L', +((lw[0] + lw[1]) / 2).toFixed(2), 'roll');
+      t.expect(tr.flipped && tr.heard.some((h) => h.shot === 'lock' && h.dt < MAKE_SECS) && !tr.heard.some((h) => h.shot === 'vapors'), 'the lock from its window is heard as the lock only: ' + JSON.stringify(tr.heard));
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W6-S3-09 (3) the bot's aim
+  {
+    name: 'W6-S3-09 the bot aims only at the ball the windows were measured on: every aimed flip is a ball rolling on its bat under AIM_SPEED, flipped at its aiming point (within the aim spread and one tick of roll), never before it',
+    node: true,
+    async run(t) {
+      const skill = 0.95, spread = (1 - skill) * 0.1, flips = [];
+      for (let g = 0; g < 8; g++) {
+        const G = createGame(T, { seed: 1 + g });
+        newGame(G, { balls: 3, seed: 1 + g, firstMode: g % 6 });
+        const bot = createBot(G, { skill, seed: 99 + g, onFlip: (f) => flips.push(f) });
+        for (let i = 0; i < 40 * 60 * 120 && G.scene !== 'over'; i++) { bot(); tick(G); G.cues.length = 0; }
+      }
+      t.expect(flips.length >= 100, 'the bot aims: ' + flips.length + ' aimed flips in 8 games');
+      t.expect(flips.some((f) => f.from === 'cradle') && flips.some((f) => f.side === 'L') && flips.some((f) => f.side === 'R'), 'from the cradle, on both flippers');
+      const bad = flips.filter((f) => {
+        const mid = aimOf(f.from, f.side, f.shot), step = (f.speed * TICK) / 87;   // how far along the bat one tick of roll carries the ball
+        return !(f.speed < AIM_SPEED) || mid == null || f.along < mid - spread - 1e-6 || f.along > mid + spread + step + 0.01;
+      });
+      t.expect(bad.length === 0, `${bad.length} of ${flips.length} aimed flips were not a slow ball at its aiming point: ` + bad.slice(0, 4).map((f) => JSON.stringify(f)).join(' '));
+    },
+  },
+  {
+    name: 'W6-S3-09 a flipper leaves the other flipper\'s ball alone: a ball rolling down the left bat to its tip never makes the bot raise the right flipper (it caught it, and held the right bat up while the ball fell between the flippers)',
+    node: true,
+    async run(t) {
+      let raised = 0, runs = 0;
+      for (let seed = 1; seed <= 12; seed++) {
+        const G = createGame(T, { seed });
+        newGame(G, { balls: 3, seed });
+        Object.assign(G.ball, { inLane: false, launched: true, saveUntil: 0 });
+        const f = G.w.flippers.find((q) => q.side === 'L'), ca = Math.cos(f.rest), sa = Math.sin(f.rest), b = G.w.balls[0];
+        const u = 0.55 + 0.03 * (seed % 5), a0 = u * f.len, h = 13.5 + f.r0 + (f.r1 - f.r0) * u + 0.5, v = 260 + 10 * seed;   // on the bat's face, rolling toward its tip
+        Object.assign(b, { x: f.x + ca * a0 - sa * h, y: f.y + sa * a0 + ca * h, vx: ca * v, vy: sa * v, held: null, still: 0 });
+        b.px = b.x; b.py = b.y;
+        const bot = createBot(G, { skill: 1, seed: 5 + seed });
+        const R = G.w.flippers.find((q) => q.side === 'R');
+        runs++;
+        for (let i = 0; i < 0.5 / TICK; i++) { bot(); tick(G); G.cues.length = 0; if (R.held) { raised++; break; } }
+      }
+      t.expect(raised === 0, `the right flipper went up for the left flipper's ball in ${raised} of ${runs} runs`);
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W6-S3-09 (1) the report
+  {
+    name: 'W6-S3-09 every run reports each aimed shot\'s in-play made rate beside its static window and what the window predicts for the bot\'s aim, and flags a shot made under half of that (reported, not gated)',
+    node: true,
+    async run(t) {
+      // the prediction: the share of the aim spread, (1 - skill) x 0.2 of the bat, inside the window (each 0.01 step standing for +-0.005)
+      t.expect(predictedRate([0.31, 0.34], 0.325, 0.95) === 1 && predictedRate([0.31, 0.34], 0.325, 1) === 1, 'a window wider than the spread predicts every flip');
+      t.expect(Math.abs(predictedRate([0.11, 0.12], 0.115, 0.8) - 0.5) < 1e-9, 'a 0.02 window under a 0.04 spread predicts half: ' + predictedRate([0.11, 0.12], 0.115, 0.8));
+      t.expect(predictedRate(null, 0.5, 0.95) === 0 && predictedRate([0.1, 0.2], 0.5, 0.95) === 0, 'no window, or an aim outside it, predicts nothing');
+      const A = aim();
+      const fake = { skill: 0.95, shots: { 'ramp cradle L': { tried: 40, made: 30 }, 'vapors cradle R': { tried: 40, made: 10 }, 'lock cradle R': { tried: 4, made: 0 } } };
+      const rows = Object.fromEntries(shotTable(fake, A).map((x) => [`${x.shot} ${x.from} ${x.side}`, x]));
+      t.expect(rows['ramp cradle L'].window && rows['ramp cradle L'].predicted === 1 && !rows['ramp cradle L'].flag, 'the ramp made 75% against a 100% prediction is not flagged');
+      t.expect(rows['vapors cradle R'].flag, 'the Vapors made 25% against a 100% prediction is flagged');
+      t.expect(!rows['lock cradle R'].flag && MIN_TRIES > 4, 'four tries are too few to judge');
+      const r = simulate({ games: 4, skill: 0.95, seed: 3, rotate: true }), text = report(r, A);
+      t.expect(Object.keys(r.shots).length > 0 && /beside their static windows/.test(text) && /made \d+\/\d+ \(\d+%\) in play; window \[/.test(text) && /predicts \d+%/.test(text), 'a run\'s report has the per-shot lines:\n' + text.split('\n').filter((l) => /in play/.test(l)).slice(0, 3).join('\n'));
+      t.expect(/left:right \d+:\d+/.test(text), 'the report gives the side drains\' left:right split');
+    },
+  },
+];

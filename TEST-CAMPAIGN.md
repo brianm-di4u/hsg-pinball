@@ -81,6 +81,21 @@ The mode wins go to the WF-1 retrofit's throughput levers (W6-S3-04); the Super,
 WF-1 geometry (the Vapors/Superior move, approved in OQ-WF6-R2-03 for that retrofit); the Valley to the WF-1 Valley
 retrofit. The release report and the release PR name every line.
 
+## The balance bot and its instrument (W6-S3-09)
+`tools/balance.mjs` reads every balance gate off the autoplay bot (`src/js/sim/bot.js`), so the bot must aim the way the
+static shot windows (`node tools/shot-map.mjs --aim`) were measured: a ball rolling slowly down the bat from rest. It aims only
+at a ball rolling on its bat's face under 400 mm/s (`AIM_SPEED`), from a roll or from a cradle the ball had settled in, and a
+flipper leaves a ball on the other flipper's half alone. Every run prints each aimed shot's in-play made rate beside its
+window and the rate that window predicts for the bot's aim, and flags a shot made under half of that (reported and
+explained, not gated; wf-6 CONTRACT section 5 gate 7). `node tools/balance.mjs --makes` drives every position of every
+roll and cradle window on the real rules and checks that the make rule (the shot's own sound, saucer or bathhouse flash
+within 1.6 s of the flip) hears it; `tests/pipeline-w6-b01` holds all of this.
+
+## Human checks owed before release
+The suite cannot judge these; the owner does them by hand (wf-6 CONTRACT section 9):
+- Shoot the orbit and a ramp from a fast cradle (a ball caught at speed and let go at once): the bot's in-play rates for
+  these differ most from their static windows (W6-S3-09).
+
 ## Not covered by any test
 Areas the suite does not exercise: gamepad input, two tabs open on the same saved scores, typed-storage corruption
 beyond the settings and scores shapes checked in `tests/council-w1-a1.test.mjs`, real (not synthetic) window blur,
