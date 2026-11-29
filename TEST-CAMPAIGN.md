@@ -17,6 +17,7 @@ node tools/flow.mjs --n 4000 --seed 2026
 | Three-ball physics | campaign › three-ball fuzz | 600 runs × 6 s | no escapes, no overlaps deeper than 4 mm |
 | Rules vs shadow model | campaign › state-fuzz | 40 games, ~15,000 random switch events plus drains, nudges, flips and saucer kicks | 6,250 simple-switch scores checked, 0 mismatches; invariants held (score finite and non-negative, multiplier 1–5, spring 100–143 °F, locks ≤ 2, tower ≤ 3, ball within the game, mode timers bounded, no NaN balls) |
 | Soak | campaign › 150 bot games | about 180 simulated minutes | every game ends; 0 exceptions |
+| Long-session soak (W6-S6-05, `--slow`) | pipeline-w6-b01 › a long session leaks nothing | one of everything, then ten 150 s attract games with three forced multiballs, a Valley and two tier cycles (high, low, 2d, medium, high), desktop and mobile | GPU geometries back where they were before the ten games and textures at their post-boot count; heap within 4 MB; a 60 s frame window logged |
 | Shot coverage | m1 › AC3, `tools/shot-map.mjs` | 3 feeds × 2 flippers × ~1 ms flip steps | every feature reached; ramp, orbit, Vapors and lock from both flippers |
 | Determinism | m1 › AC5 | 60 s scripted game twice | identical snapshots |
 | Edge cases | campaign › edge tests | see below | pass |

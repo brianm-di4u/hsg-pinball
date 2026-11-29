@@ -159,4 +159,58 @@ export const tests = [
       t.expect((await read()) === null, 'without ?debug=physics there is no readout');
     },
   },
+  // ---------------------------------------------------------------------------------------------- W6-S6-05 the long-session soak
+  {
+    name: 'W6-S6-05 a long session leaks nothing: after one of everything (the objects a first multiball, Valley or tier swap makes once), ten attract games with three forced multiballs and a Valley and the tiers switched high, low, 2d, medium, high twice leave the GPU objects where they were, the textures at their post-boot count and the heap within 4 MB; a 60 s frame window is logged beside the 3 s one',
+    slow: true,
+    async run(t) {
+      await t.waitIdle(30000);
+      const settle = async () => { await t.waitIdle(30000); await t.waitFrames(30); };
+      const tier = async (n) => { const r = await t.game('act', 'tier', n); await settle(); return r; };
+      const gc = async () => { const c = await t.page.context().newCDPSession(t.page); await c.send('HeapProfiler.collectGarbage'); await c.send('HeapProfiler.collectGarbage'); await c.detach(); };
+      const mem = async () => {
+        await t.waitFrames(10); await gc();
+        const s = await t.state(), m = (s.gfx && s.gfx.memory) || {};
+        return { view: s.view, tier: s.tier, geometries: m.geometries, textures: m.textures, heap: await t.memoryMB() };
+      };
+      await tier('high');
+      const base = await mem();
+      t.log('post-boot baseline at high: ' + JSON.stringify(base));
+      t.expect(base.view === '3d' && base.geometries > 0 && base.textures > 0, 'the 3D table is up at High: ' + JSON.stringify(base));
+      // one of everything first: a few objects are made once, the first time a thing happens (measured: +4 in the first demo game, +1 in the first
+      // Grand Soak, +1 in the first tier swap, and none again however often it repeats), so the leak check is against the table after that
+      const play = async (k) => { for (let i = 0; i < k; i++) await t.game('step', 1200); };
+      for (const kind of [null, 'arlington', 'soak', 'valley']) { await t.game('act', 'demo', true); await t.game('step', 240); if (kind) await t.game('act', 'multiball', kind); await play(15); }
+      for (const n of ['high', 'low', '2d', 'medium', 'high']) await tier(n);
+      const warm = await mem();
+      t.log('after one of everything: ' + JSON.stringify(warm) + ` (${warm.geometries - base.geometries} geometries made once)`);
+      t.expect(warm.geometries - base.geometries <= 8 && warm.textures === base.textures, `one of everything makes at most 8 geometries once and no texture: +${warm.geometries - base.geometries} geometries, textures ${base.textures} -> ${warm.textures}`);
+      // the attract demo is endless practice (every drain is saved), so a 'game' here is a fresh demo game played for 150 s of table time, stepped
+      // 10 s at a time and drawn after each step
+      const forced = { 2: 'arlington', 4: 'soak', 6: 'arlington', 8: 'valley' }, cycles = { 3: true, 7: true };
+      const tiers = [];
+      let valley = false, multiballs = 0, played = 0;
+      for (let g = 1; g <= 10; g++) {
+        await t.game('act', 'demo', true);
+        await t.game('step', 240);
+        if (forced[g]) { await t.game('act', 'multiball', forced[g]); if (forced[g] === 'valley') valley = true; else multiballs++; }
+        if (cycles[g]) for (const n of ['high', 'low', '2d', 'medium', 'high']) tiers.push(n + ' ' + (await tier(n)));
+        await play(15);
+        const s = await t.state();
+        if (s.demo && s.scene === 'game' && s.t >= 150) played++;
+      }
+      t.expect(played === 10, `ten attract games of 150 s each played (${played})`);
+      t.expect(multiballs === 3 && valley, `three multiballs and the Valley forced (${multiballs}, ${valley})`);
+      t.log('tier switches: ' + tiers.join(', '));
+      await tier('high');
+      const end = await mem();
+      t.log('after the soak at high: ' + JSON.stringify(end) + `; heap ${end.heap == null || base.heap == null ? '?' : (end.heap - base.heap).toFixed(1)} MB over the post-boot baseline, ${end.heap == null || warm.heap == null ? '?' : (end.heap - warm.heap).toFixed(1)} MB over the warmed one`);
+      t.equal([end.view, end.geometries, end.textures], [warm.view, warm.geometries, base.textures], 'the GPU objects are where they were before the ten games, the textures at their post-boot count');
+      if (base.heap != null && end.heap != null) t.expect(end.heap - base.heap < 4, `the heap grew ${(end.heap - base.heap).toFixed(1)} MB over the post-boot baseline, under 4 MB`);
+      // the frame rate after the soak: a 3 s window and a 60 s one, logged (the governor is off under __TEST__; a frame budget belongs to m5)
+      const f3 = await t.frameCost(3000), f60 = await t.frameCost(60000);
+      t.log(`frame windows after the soak: 3 s ${f3.fps} fps (${f3.taskMs} ms main thread a frame), 60 s ${f60.fps} fps (${f60.taskMs} ms)`);
+      t.expect(f60.frames > 0 && f3.frames > 0, 'both windows drew frames');
+    },
+  },
 ];
