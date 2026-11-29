@@ -475,7 +475,10 @@ function synth(name, v, t, o) {
     case 'complete': thunk(t, 100 * J(12), 0.24 * CEREMONY * G(0.4)); [523, 659, 784, 1047].forEach((f, k) => bell(t + k * 0.17, f * J(12), 1.35, 0.24 * G(0.4))); break;
     // a mode won: three quick pickup notes and a held triad locked to the active score's key/scale (W4-S5-03)
     case 'modeWon': { const H = activeHarmony(o); [0, 2, 4].forEach((d, k) => { tone(H.deg(d, 72) * J(12), t + k * 0.075, 0.12, 'square', 0.075 * CEREMONY * G(0.4), 0, sfxBus, 1, { lp: 4200 }); tone(H.deg(d + 7, 72) * J(12), t + k * 0.075, 0.08, 'sine', 0.045 * CEREMONY, 0, sfxBus, 1); }); [7, 4, 2].forEach((d) => tone(H.deg(d, 72) * J(12), t + 0.25, 0.46, 'triangle', 0.11 * CEREMONY * G(0.4), 0, sfxBus, 1, { a: 0.012, d: 0.07, s: 0.65, r: 0.16 })); tone(H.deg(14, 72) * J(12), t + 0.25, 0.36, 'sine', 0.045 * CEREMONY, 0, sfxBus, 1); thunk(t + 0.25, 100 * J(12), 0.2 * CEREMONY); break; }
-    case 'modeStart': { const H = activeHarmony(o); [-3, 0, 2, 4].forEach((d, k) => tone(H.deg(d, 72) * J(12), t + k * 0.12, 0.3, 'sawtooth', 0.07 * G(0.4), 0, sfxBus, 1, { a: 0.012, d: 0.06, s: 0.7, r: 0.12, lp: 3000 })); thunk(t, 60 * J(12), 0.3 * G(0.4)); break; }
+    // a Vapors mode starts (W6-S5-02): the key-locked brass run (degrees -3, 0, 2, 4) in WF-4 section 4.2's Tier 2 (0.28-0.34 at vol 0.8; it was
+    // 0.18, under a flip), the thunk under its first note and a short sub thunk on the tonic under its last (t + 0.36): a thunk's sine body
+    // without its 1.2 kHz click, which blurred into the brass and spread the cue's peak twice as wide from one render to the next
+    case 'modeStart': { const H = activeHarmony(o); [-3, 0, 2, 4].forEach((d, k) => tone(H.deg(d, 72) * J(12), t + k * 0.12, 0.3, 'sawtooth', 0.12 * G(0.4), 0, sfxBus, 1, { a: 0.012, d: 0.06, s: 0.7, r: 0.12, lp: 3000 })); thunk(t, 60 * J(12), 0.3 * G(0.4)); tone(H.deg(0, 36) * J(12), t + 0.36, 0.14, 'sine', 0.3 * G(0.4), -20, sfxBus, 0, { a: 0.0015 }); break; }
     case 'modeHit': {
       // each mode keeps its own waveform while locking its pentatonic ladder to the active score's key/mode (W4-S5-03)
       const H = activeHarmony(o), mv = MODE_VOICE[o.m] || MODE_VOICE[0], st = Math.max(0, Math.min(7, (o.n || 1) - 1));

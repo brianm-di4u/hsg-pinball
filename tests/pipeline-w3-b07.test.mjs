@@ -221,7 +221,7 @@ export const tests = [
         return ps[Math.floor(ps.length / 2)];
       };
       const tier1 = ['wizard', 'superJackpot', 'jackpot', 'multiball', 'extraBall', 'boil', 'complete'];
-      const tier2 = ['tilt', 'warning', 'outlane', 'hurry', 'save', 'nudge'];
+      const tier2 = ['tilt', 'warning', 'outlane', 'hurry', 'save', 'nudge', 'modeStart'];   // modeStart: W6-S5-02, the mode start is a Tier-2 milestone
       const tier3 = ['flip', 'bumper', 'sling', 'target', 'combo', 'rampMade', 'orbit', 'towerUp', 'spa'];
       const res = {};
       for (const n of [...tier1, ...tier2, ...tier3, 'wall', 'saveEnd', 'achieve', 'noBonus']) res[n] = await med(n);
