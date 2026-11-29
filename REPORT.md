@@ -49,6 +49,10 @@ mechanics test campaign, the visual review campaign, performance, known gaps and
   - `tools/check-facts.mjs` fails the build if any shown fact has no source.
 
 ## Acceptance criteria (PRD §11)
+Measured on `pipeline/wave-6` (W6-B01). The size, fact and test-count lines come from `node tools/report-stats.mjs`, which
+reads them from the files, `src/js/sim/facts.js` and the last suite's `report.json`; paste its output here rather than
+editing the numbers by hand.
+
 | AC | Status | Evidence |
 |---|---|---|
 | AC1 containment | met | 4,000 seeded drops: all drain, 0 stuck, 0 escaped, 0 inside walls (m1) |
@@ -69,26 +73,32 @@ mechanics test campaign, the visual review campaign, performance, known gaps and
 | AC28 input | met | m2 |
 | AC29 reduced motion, strobe ≤ 3 Hz | met | m4 (fastest lamp cycle 3.00 Hz) |
 | AC30 contrast | met | m4 |
-| AC31 performance and tiers | met | 60 fps on a real GPU; throttled phone 36–53 fps; SwiftShader 33–60 fps (review gates) |
+| AC31 performance and tiers | met | 60 fps on a real GPU; throttled phone 36–53 fps; SwiftShader 33–60 fps (review gates). The governor test measures Low at the CPU throttle that forced the step down (W6-S6-03); a real-phone frame rate is the owner's check (`?debug=physics` shows fps and tier) |
 | AC32 no errors, no network, file:// | met | every test; `--file-url` final run |
-| AC33 size and load | met | `index.html` 228 KB; asset packs 5.1 MB + vendor 0.7 MB (budget 6 MB); warm boot to interactive about 0.2 s |
+| AC33 size and load | met | `index.html` 601,177 B (587.1 KB); the flat table downloads `index.html` + `assets/art.js` = 1,428.6 KB of 1,536 KB (107.4 KB free); lazy packs 1,549.2 KB (art 841.5, models 707.6) + three.js 667.9 KB = 2,217.1 KB of 2,560 KB; warm boot to interactive about 0.2 s |
 | AC34 storage blocked | met | m2 |
-| AC35 facts sourced | met | m4 (`check-facts`: 37 facts) |
+| AC35 facts sourced | met | m4 (`check-facts`: 51 facts) |
 
-**Partial:** the PRD's balance target is an average ball of 45–90 s. The headless autoplay bot (`tools/balance.mjs`,
-skill 0.85) averages about 28 s per ball, up from 20 s before the flippers were lengthened from 82 to 87 mm. Most
-of its drains are outlane drains plus centre drains with no flip. The bot is a crude player, and no human play time
-was measured. See Known gaps.
+**Balance (measured, not met in full):** the gates are `npm run balance:check` (in `npm run verify`) and
+`npm run balance:targets` (with the owner-tracked lines; `TEST-CAMPAIGN.md`). Since W6-S3-09 the autoplay bot aims the way the
+shot windows are measured (a slow ball on the bat, from a roll or a settled cradle) and no longer raises one flipper for the
+other's ball, so it keeps the ball far longer than the bot these numbers were set against. Seed 1: ball average 45.0 / 78.5 /
+107.4 / 160.3 s at skill 0.4 / 0.6 / 0.8 / 0.95 (it was 27.5 / 36.7 / 51.0 / 78.0); the Valley is played in 16% of games at
+skill 0.95 (was 0%). Two strict gates are red on that reading and wait for the owner (STANDARDS ruling 86): the skill-0.8
+ball (107.4 s against 35–90 s) and side drains on raw Expert at skill 0.8 (42% against 35%). See Known gaps.
 
 ## Tests
-- Playwright harness, 79 test runs across m1–m5, the campaign and input suites, visual captures and the DMD art test:
-  - v1.0.1: 79/79 pass on a real GPU (`--slow --gpu`), and 77/77 load from `file://` (`--file-url`).
-  - The final run on a real GPU (`--milestone final --gpu`) and the offline run (`--file-url`) are recorded in
-    `screenshots/final*/report.json`.
+- Playwright harness: 963/963 test runs passed (335 node, 368 desktop, 260 mobile) on a real GPU in the last full suite of
+  wave 5 (`571c225`, 2026-11-29); `node tools/report-stats.mjs --report <report.json>` prints the count of any later suite.
+  - v1.0.1 (for the record): 79/79 on a real GPU (`--slow --gpu`), and 77/77 from `file://` (`--file-url`).
+  - `npm run test:engines` runs the boot-and-play smoke (`tests/engines.test.mjs`) in Playwright's Firefox and WebKit
+    (W6-S6-06); it does not replace the owner's real-iPhone check.
 - Node tools:
   - `tools/flow.mjs`: containment fuzz.
   - `tools/shot-map.mjs`: shot coverage map.
-  - `tools/balance.mjs`: bot games.
+  - `tools/balance.mjs`: bot games, the gates, each shot's in-play made rate beside its static window, and the make
+    rule checked on headless traces (`--makes`).
+  - `tools/report-stats.mjs`: the size, fact and test-count lines this report quotes.
   - `tools/check-facts.mjs`: every shown fact has a source.
   - `tools/check-layout.mjs`: labels clear of inserts, walls, posts and holes.
 
@@ -174,8 +184,17 @@ median) at full speed, and within two frames (19 ms median, 33 ms max) at 4× CP
 - **Two Shift keys on Windows:** while one Shift is held, Windows reports nothing when the other is released, so that
   flipper stays up until both are up. No browser can see that release. Z and / (or the arrows) have no such limit,
   and the help screen says so.
-- **Balance:** the bot's ball time (about 28 s) is below the 45–90 s target. Human play testing is needed before
-  tuning further. The levers are outlane geometry, ball-save length and flipper strength.
+- **Balance (W6-B01, seed 1, `pipeline/wave-6`):**
+  - The honest bot keeps the ball 107.4 s at skill 0.8 (target 35–90 s) and 159.4 s at skill 0.95 (100 games); raw Expert
+    loses 42% of its balls down the sides at skill 0.8 and 37% at 0.95 (target under 35%; the Expert 0.95 line is
+    owner-tracked, OQ-WF6-R3-03). The skill-0.8 ball and Expert 0.8 side drains are red strict gates waiting for the owner.
+  - Owner-tracked (`npm run balance:targets`): Soak and Raid are won in under 25% of their starts at skills 0.8 and 0.95;
+    a Super Jackpot comes in 2 of 108 Grand Soaks; the lock and four house windows are under their floors. The Valley
+    (16% of games) and Reserve Street from the left cradle (29%) now meet theirs.
+  - Shots made in play under half what their static windows predict (reported by every balance run): the ramp and Vapors
+    from the cradle, Reserve from the left cradle, and the narrow house windows (Hale, Maurice, Buckstaff, Fordyce,
+    Lamar). The ball bobs on the bat as it rolls, and a window measured at one bob does not hold at every bob.
+  - Human play is still needed: the owner's checks are listed in `TEST-CAMPAIGN.md`.
 - **Visual gates:** six categories at 6.5 against gates of 7 (see above). The next real levers would be a typeface
   pass, glare control on chrome, and a playfield label system built into the painting.
 - **Asset size:** done in wave 2 (W3-S4-01, W3-S4-02): the models are quantized and the Row is low-poly (744 KB, was
