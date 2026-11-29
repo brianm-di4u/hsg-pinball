@@ -1325,7 +1325,10 @@ function render(alpha, still = false) {
   // the callout banner on the table (P-N01 / W5-P-N05 / W5-S4-04): priority-tiered enter/exit transitions (subtle fade for routine, warm gilded highlight for prio >= 3 climaxes)
   const co = calloutBanner(dmd.cur, G);
   const canCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden;
-  const showCo = canCo && !!(co || modeText);
+  // W6-S4-02 (CD-WF6-17): the banner is for the display's callouts only. The running mode and multiball stay on #modeline and the display and
+  // ride the banner's third line while a callout is up; they no longer hold a chip over the arch's apex for the whole mode. Every viewport that
+  // can show the banner shows #modeline (a phone in portrait hides the banner; a first-game tip, which hides the line, also stops canCo).
+  const showCo = canCo && !!co;
   const climax = !!(showCo && co && (co.prio || 0) >= 3);
   const coKey = showCo ? `${co ? co.text || '' : ''}|${climax ? 1 : 0}` : '';
   if (showCo) {

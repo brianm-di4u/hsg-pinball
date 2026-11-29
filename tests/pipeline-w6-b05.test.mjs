@@ -104,3 +104,45 @@ tests.push(
     },
   },
 );
+
+// ------------------------------------------------------------------------------------------------------ W6-S4-02 (in the page)
+// The banner, the display and the status line in one read, once any 120 ms exit fade of the banner is over (a state, not a time)
+const bannerNow = async (t) => {
+  await t.page.waitForFunction(() => !document.querySelector('#callout').classList.contains('exiting'), null, { timeout: 5000 });
+  return t.page.evaluate(() => {
+    const e = document.querySelector('#callout'), s = window.__game.getState();
+    return { hidden: e.hidden || getComputedStyle(e).display === 'none', title: document.querySelector('#co-t').textContent, mode: document.querySelector('#co-m').textContent, dmd: s.dmd.text, line: document.querySelector('#modeline').textContent, mb: s.mb && s.mb.kind, mode0: s.mode && s.mode.id };
+  });
+};
+const routine = (txt) => !txt || txt === 'SPA CITY' || /^BALL \d+(?: · LANE [SPA])?$/.test(txt);   // main.js calloutBanner: kept off the banner
+tests.push(
+  {
+    name: 'W6-S4-02 (CD-WF6-17) over a scripted 30 s Tower Climb and Arlington Multiball the banner over the arch shows only while the display has a callout, and the mode stays on #modeline throughout; desktop and a phone in landscape',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true, callouts: true });
+      if (t.viewport === 'mobile') { await t.page.setViewportSize({ width: 844, height: 390 }); await t.waitFrames(20); }
+      t.expect((await t.state()).settings.callouts === true, 'the "Callouts on the table" setting is on');
+      await fresh(t, 22);
+      let clock = 10000;
+      await t.game('act', 'clock', clock);
+      await t.game('act', 'mode', 3); await t.game('step', 2);
+      await t.game('act', 'multiball', 'arlington'); await t.game('step', 2);
+      let quiet = 0, shown = 0, wrong = [];
+      for (let k = 0; k < 120; k++) {   // 30 s in quarter seconds, the sim and the display's clock together
+        if (k % 24 === 12) await t.game('act', 'switch', k % 48 === 12 ? 'rampMade' : 'orbitTop');   // a jackpot or an orbit every 6 s: callouts come and go
+        clock += 250; await t.game('act', 'clock', clock); await t.game('step', 30);
+        const b = await bannerNow(t);
+        if (!b.mode0 && !b.mb) break;
+        t.expect(/Tower/.test(b.line), `${(k / 4).toFixed(2)} s: the mode is on #modeline: ${b.line}`);
+        if (routine(b.dmd)) { quiet++; if (!b.hidden) wrong.push(`${(k / 4).toFixed(2)} s: banner "${b.title}" / "${b.mode}" with no callout on the display`); }
+        else if (!b.hidden) { shown++; if (b.title !== b.dmd) wrong.push(`${(k / 4).toFixed(2)} s: banner "${b.title}" while the display says "${b.dmd}"`); }
+      }
+      t.log(`${t.viewport}: ${quiet} quarter seconds with no callout on the display, ${shown} with one on the banner`);
+      t.expect(quiet >= 40, 'most of the 30 s has no callout up: ' + quiet);
+      t.expect(shown >= 4, 'callouts still reach the banner: ' + shown);
+      t.equal(wrong, [], 'the banner never stands over the arch without a callout (it held the mode string there for the whole mode before W6-S4-02)');
+      await t.game('act', 'clock', null);
+    },
+  },
+);
