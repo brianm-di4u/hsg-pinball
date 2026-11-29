@@ -70,7 +70,7 @@ export const tests = [
     },
   },
   {
-    name: 'W2-S3-05 node: Mountain Tower ramp floor linearly tapers half-width from 26 mm to 19 mm over first 70 mm and locks inside rampBlockL/rampMouthR with zero step jump',
+    name: 'W2-S3-05 node: Mountain Tower ramp floor linearly tapers half-width from RAMP.hw to RAMP.hw1 (29 mm to 21 mm since W6-S3-02) over first 70 mm and locks inside rampBlockL/rampMouthR with zero step jump',
     node: true,
     async run(t) {
       const mo = rampMouth(T);
@@ -105,7 +105,7 @@ export const tests = [
     },
   },
   {
-    name: 'W2-S3-05 browser: 3D split apron frames recessed dark drain trough (x=196..290) in one draw call, draining ball visibly drops below 4 mm lip before drainY=30, and 3D ramp floor smoothly tapers 26->19 mm',
+    name: 'W2-S3-05 browser: 3D split apron frames recessed dark drain trough (x=196..290) in one draw call, draining ball visibly drops below 4 mm lip before drainY=30, and 3D ramp floor smoothly tapers RAMP.hw->RAMP.hw1 (29->21 mm)',
     viewports: ['desktop', 'mobile'],
     async run(t) {
       await t.waitIdle(30000);
@@ -126,7 +126,7 @@ export const tests = [
       t.expect(await t.game('solidPoints', [195.5, 22, 0], [196.5, 64, 4.5]) > 0, 'left apron wing inner wall present at x=196');
       t.expect(await t.game('solidPoints', [289.5, 22, 0], [290.5, 64, 4.5]) > 0, 'right apron wing inner wall present at x=290');
 
-      // 2. Live 3D Mountain Tower ramp floor taper: 26 mm -> 19 mm smoothly with zero abrupt jump
+      // 2. Live 3D Mountain Tower ramp floor taper: RAMP.hw -> RAMP.hw1 (29 mm -> 21 mm) smoothly with zero abrupt jump
       const rf = hw.rampFloor;
       t.expect(!!rf && rf.quads >= 40, 'hardwareInfo() reports live rampFloor mesh geometry: ' + JSON.stringify(rf));
       t.expect(Math.abs(rf.hwStart - HW0) < 0.1, `ramp floor starts at hw=${rf.hwStart} mm (want ${HW0})`);
