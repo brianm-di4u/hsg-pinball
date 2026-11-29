@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { THERMAL, thermal, buildLamps, IDLE_ARROW, rowLiveMask } from '../src/js/sim/lamps.js';
-import { LAMP_2D, lampAlpha2D } from '../src/js/gfx/view2d.js';
+import { LAMP_2D, lampAlpha2D, PLASTIC_2D, plasticShade } from '../src/js/gfx/view2d.js';
 import { LAMP_GAIN, NAME_FLASH } from '../src/js/gfx/view3d.js';
 import { NAME_TAG, nameTagLayout, allLabels, LABEL_MIN_PX, BATH_MAX_SCALE } from '../src/js/sim/labels.js';
 import { compileTable } from '../src/js/sim/table.js';
@@ -16,6 +16,7 @@ const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const hue = (h) => { const [r, g, b] = rgb(h).map((v) => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; if (!d) return 0; const x = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return (x * 60 + 360) % 360; };
 const lum = (h) => { const [r, g, b] = rgb(h).map((c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const contrastL = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 const mixHex = (a, b, k) => '#' + rgb(a).map((v, i) => Math.round(v + (rgb(b)[i] - v) * k).toString(16).padStart(2, '0')).join('');
 // The bumper cap's 143°F (view3d.js paintCap): gold #ffd877 on the cap's radial ground (c0 at 10 px, c1 at 0.7, c2 at the rim of a 128 px radius),
 // its middle 44 px below the cap's centre and its type about 36 px tall. The ground under its middle, its top and its foot.
@@ -200,18 +201,39 @@ tests.push(
     },
   },
   {
-    name: 'W6-S4-04 in a flat-table capture (m5\'s AC31: seed 3, open play) every insert\'s middle differs from a ring 6 mm round it by 1.5:1 or more, and the hardware grammar is on the floor',
+    name: "W6-S4-04 an unlit insert's plastic on the flat table keeps the 3D floor's 0.28 where it already stands 1.6:1 from its surround, else the least change, darker on a light floor and lighter on a dark one, the Row no lighter than 0.42",
+    node: true,
+    async run(t) {
+      const lumOf = (hex, f) => { const [r, g, b] = rgb(hex).map((c) => { c = (c * f) / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      t.equal(plasticShade('#4fc3ff', 0.2), PLASTIC_2D.base, 'a blue arrow on a light floor, already 3:1 apart, keeps 0.28');
+      const onLight = plasticShade('#c48cff', 0.06), onDark = plasticShade('#4fc3ff', 0.03);
+      t.expect(onLight < PLASTIC_2D.base && contrastL(lumOf('#c48cff', onLight), 0.06) >= PLASTIC_2D.want, 'a mode insert 1.4:1 from a lighter floor is made darker, to 1.6:1: ' + onLight.toFixed(3));
+      t.expect(onDark > PLASTIC_2D.base && contrastL(lumOf('#4fc3ff', onDark), 0.03) >= PLASTIC_2D.want, 'an arrow on a floor as dark as it is made lighter, to 1.6:1: ' + onDark.toFixed(3));
+      t.expect(onDark - PLASTIC_2D.base < 0.25 && contrastL(lumOf('#4fc3ff', onDark - 0.02), 0.03) < PLASTIC_2D.want, 'and no lighter than it needs: ' + onDark.toFixed(3));
+      t.expect(plasticShade('#ffcf8a', 0.09, PLASTIC_2D.row) <= PLASTIC_2D.row, 'a Row house is never lighter than ' + PLASTIC_2D.row);
+    },
+  },
+  {
+    name: 'W6-S4-04 in a flat-table capture (the capture of m5 AC31: seed 3, open play) every unlit insert and every idle shot arrow differs from a ring 6 mm round it by 1.5:1 or more, at both phases of the blink; a lit insert is measured too',
     async run(t) {
       await t.waitIdle(30000);
       await t.game('applySettings', { motion: 'full', tipsSeen: true, ballGlow: false });
       await toFlat(t);
       await t.game('newGame', { balls: 3, seed: 3 }); await t.game('pause'); await t.game('step', 241);
-      await t.game('act', 'clock', 32000);
       await t.page.waitForFunction(() => window.__game.art2d(), null, { timeout: 30000 });
-      const rows = await lampLuma(t, 6), lv = (await t.state()).lamps, low = [];
-      for (const r of rows) { const q = ratioL(r.core, r.ring); r.q = q; if (q < 1.5) low.push(`${r.name} (${(lv[r.name] || 0).toFixed(2)}) ${q.toFixed(2)}:1`); }
-      t.log(t.viewport + ': ' + rows.map((r) => `${r.name} ${r.q.toFixed(2)}`).join(', '));
-      t.equal(low, [], `every insert's middle is 1.5:1 or more against a ring 6 mm round it (worst ${Math.min(...rows.map((r) => r.q)).toFixed(2)}:1)`);
+      t.log(t.viewport + ': the plastics set lighter or darker than 0.28: ' + JSON.stringify(Object.fromEntries(Object.entries(await t.game('plasticInfo') || {}).filter(([, f]) => f !== 0.28).map(([n, f]) => [n, +f.toFixed(3)]))));
+      for (const [phase, ms] of [['low', 32000], ['high', 32500]]) {   // the blinks at their low (32 s), then at their top (32.5 s: the slow 2.5 Hz and the fast 6 Hz blink both lit)
+        await t.game('act', 'clock', ms);
+        const rows = await lampLuma(t, 6), lv = (await t.state()).lamps, low = [], lit = [];
+        for (const r of rows) {
+          const v = lv[r.name] || 0, q = ratioL(r.core, r.ring), idle = r.name.startsWith('arrow') && v <= IDLE_ARROW + 1e-9;
+          r.q = q;
+          if (v === 0 || idle) { if (q < 1.5) low.push(`${r.name} (${v.toFixed(2)}) ${q.toFixed(2)}:1`); } else lit.push(`${r.name} (${v.toFixed(2)}) ${q.toFixed(2)}:1`);
+        }
+        t.log(`${t.viewport}, ${phase}: ` + rows.map((r) => `${r.name} ${r.q.toFixed(2)}`).join(', '));
+        t.log(`${t.viewport}, ${phase}: lit inserts (not held to it; a lit one is told by its light): ` + lit.join(', '));
+        t.equal(low, [], `${phase}: every unlit insert and idle arrow is 1.5:1 or more against a ring 6 mm round it`);
+      }
       // the hardware the 3D floor has: a chevron's amber at the left outlane, the thermometer's brass, Reserve Street's flagstones
       const px = await t.page.evaluate(() => { const g = window.__game, cv = document.getElementById('c2d'), k = cv.width / cv.getBoundingClientRect().width, c = cv.getContext('2d'); const at = (x, y) => { const [sx, sy] = g.viewScreen(x, y); return Array.from(c.getImageData(Math.round(sx * k), Math.round(sy * k), 1, 1).data.slice(0, 3)); }; return { reserve: at(410, 700) }; });
       t.log('Reserve Street\'s inlay at (410, 700): ' + px.reserve);

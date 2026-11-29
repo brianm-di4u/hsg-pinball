@@ -1433,7 +1433,8 @@ window.__game = {
   hardwareInfo() { return view && view.hardwareInfo ? view.hardwareInfo() : null; },
   bumperInfo() { return view && view.bumperInfo ? view.bumperInfo() : null; },
   nameInfo() { return view && view.nameInfo ? view.nameInfo() : null; },
-  tagInfo() { return view && view.tagInfo ? view.tagInfo() : null; },   // tests: the live Row houses' name tags (W6-S4-03)
+  tagInfo() { return view && view.tagInfo ? view.tagInfo() : null; },
+  plasticInfo() { return view2d && view2d.plasticInfo ? view2d.plasticInfo() : null; },   // tests: the flat table's unlit insert plastics (W6-S4-04)   // tests: the live Row houses' name tags (W6-S4-03)
   labelInfo() { return view && view.labelInfo ? view.labelInfo() : null; },
   labelLayer() { return !!(view && view.labelInfo && view.labelInfo().length); },
   art2d() { return !!(view2d && view2d.hasArt()); },

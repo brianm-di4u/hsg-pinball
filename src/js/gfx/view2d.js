@@ -1,7 +1,7 @@
 // 2D canvas renderer: the fallback when WebGL is missing or too slow (tier '2d'), and the `?debug=physics` overlay.
 // Draws the same sim and lamp states as the 3D view, top-down.
 import { K, BALL_R } from '../sim/physics.js';
-import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask } from '../sim/lamps.js';
+import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, IDLE_ARROW } from '../sim/lamps.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
 import { shape, paintLabels, paintPlayfield, DISPLAY_FONT } from './playfield.js';
 import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt } from './hardware.js';
@@ -93,6 +93,32 @@ const RIM_LIT = 0.55;   // S2-10: a lamp at this brightness or more counts as li
 // (view3d.js LIGHTING_SPEC.lamp.ldr, `ldr`: floor + v x (top - floor)), so an idle shot arrow (lamps.js IDLE_ARROW, 0.12) is drawn at 0.18 as the Low
 // tier draws it; an unlit insert (v = 0) is its plastic alone. view3d.js is not imported here (it brings three.js); a test holds the two equal.
 export const LAMP_2D = { ldr: [0.08, 0.95] };
+// W6-S4-04: an unlit insert's plastic on the flat table. paintPlayfield gives every insert its colour at 0.28 (`base`), which the 3D table lights and
+// a flat, unlit picture does not: against the night-graded painting an unlit insert was 1.0 to 1.4:1 against the floor 6 mm round it, so a player
+// could not see what the table can light. Once, when the floor is painted, each insert's plastic is set from what lies `ring` mm round it (the floor
+// and the lettering over it): kept at `base` where it already stands `want`:1 or more apart, else made darker (down to `dark`) on a light floor or
+// lighter (up to `light`; `row` for the Row, so a wanted house keeps its 3:1 over the others, W6-S4-01) on a dark one, the least change that gets
+// there; `want` is above the 1.5:1 asked for, for what each frame draws over the floor (walls, rails, the toys' marks). A shot arrow, never
+// unlit, is set for its idle floor and for 0.2 (a slow blink's low); every other insert for unlit. Its light rim stays. Nothing of this is drawn per frame.
+export const PLASTIC_2D = { base: 0.28, dark: 0.06, light: 0.62, row: 0.42, ring: 6, want: 1.75, rim: 'rgba(255,240,210,0.55)' };
+const shadeHex = (hex, f) => { const n = parseInt(hex.slice(1), 16); return `rgb(${Math.round(((n >> 16) & 255) * f)},${Math.round(((n >> 8) & 255) * f)},${Math.round((n & 255) * f)})`; };
+const lin8 = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const lumHex = (hex, f) => { const n = parseInt(hex.slice(1), 16); return 0.2126 * lin8(((n >> 16) & 255) * f) + 0.7152 * lin8(((n >> 8) & 255) * f) + 0.0722 * lin8((n & 255) * f); };
+const ratio2D = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+/** The plastic shade for an insert of colour `hex` whose surround is `ring` (relative luminance), PLASTIC_2D's rule; `top` its lightest. `alphas`:
+ * the strengths its colour is laid over the plastic at in its dimmest states (0, unlit; a shot arrow is never under IDLE_ARROW, so it has no 0):
+ * the plastic is set so each of them stands `want`:1 apart, or, where no shade can, as far apart as it can. */
+export function plasticShade(hex, ring, top = PLASTIC_2D.light, alphas = [0]) {
+  const P = PLASTIC_2D, worst = (f) => Math.min(...alphas.map((a) => ratio2D(lumHex(hex, f * (1 - a) + a), ring)));
+  if (worst(P.base) >= P.want) return P.base;
+  let best = P.base, bestR = worst(P.base);
+  for (let i = 1; i <= 40; i++) for (const f of [P.base - ((P.base - P.dark) * i) / 40, P.base + ((top - P.base) * i) / 40]) {
+    const r = worst(f);
+    if (r >= P.want) return f;   // the nearest to the 3D floor's 0.28 that gets there
+    if (r > bestR) { best = f; bestR = r; }
+  }
+  return best;
+}
 export const lampAlpha2D = (v) => (v > 0 ? Math.min(1, Math.max(v, LAMP_2D.ldr[0] + v * (LAMP_2D.ldr[1] - LAMP_2D.ldr[0]))) : 0);
 // W2-S1-05: lower-field darkening under Ball highlight (matching view3d HIGHLIGHT.floorDark / floorTo)
 export const FLOOR_DARK = 0.40;
@@ -173,7 +199,7 @@ export function createView2D(canvas, T, lamps) {
   let W = 0, H = 0, s = 1, ox = 0, oy = 0, dpr = 1;
   // The playfield painting the 3D table wears, drawn under the flat parts so the light tier is the same place (S4-09). It is
   // painted once into a canvas at the current size, with the 3D table's night grade, and that canvas is what each frame draws.
-  let paint = null, paintImg = null, paintFor = '';
+  let paint = null, paintImg = null, paintFor = '', plastic = {};
   const labelList = allLabels(lamps);
   const rowLamp = BATHHOUSES.map((h) => lamps.find((l) => l.name === 'bh' + h));   // W6-S4-01: the Row's inserts, in Row order
   const padRgba = (a) => { const c = [1, 3, 5].map((i) => parseInt(ROW_PAD.dark.slice(i, i + 2), 16)); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
@@ -355,6 +381,27 @@ export function createView2D(canvas, T, lamps) {
     g.globalCompositeOperation = 'destination-in';   // only the playfield: the arch's corners stay the cabinet's dark, as before
     g.beginPath(); g.moveTo(10 * k, h); g.lineTo(10 * k, h - 830 * k); g.arc(264 * k, h - 830 * k, 254 * k, Math.PI, 0); g.lineTo(518 * k, h); g.closePath(); g.fill();
     g.globalCompositeOperation = 'source-over';
+    // each insert's plastic, set against its surround (PLASTIC_2D): the floor and the lettering over it, `ring` mm round the insert
+    const P = PLASTIC_2D, X = (x) => x * k, Y = (y) => h - y * k, lab = ensureLabels(), lg = lab ? lab.getContext('2d') : null;
+    plastic = {};
+    for (const l of lamps) {
+      const R = (l.size + P.ring) * k, x0 = Math.max(0, Math.floor(X(l.x) - R - 1)), y0 = Math.max(0, Math.floor(Y(l.y) - R - 1)), bw = Math.min(w - x0, Math.ceil(2 * R + 3)), bh = Math.min(h - y0, Math.ceil(2 * R + 3));
+      if (bw < 1 || bh < 1) continue;
+      const fl = g.getImageData(x0, y0, bw, bh).data, lb = lg ? lg.getImageData(x0, y0, bw, bh).data : null;
+      let sum = 0, n = 0;
+      for (let i = 0; i < 16; i++) {
+        const a = (i * Math.PI) / 8, px = Math.round(X(l.x) + R * Math.cos(a)) - x0, py = Math.round(Y(l.y) - R * Math.sin(a)) - y0;
+        if (px < 0 || py < 0 || px >= bw || py >= bh) continue;
+        const j = (py * bw + px) * 4, la = lb ? lb[j + 3] / 255 : 0, c = [0, 1, 2].map((q) => fl[j + q] * (1 - la) + (lb ? lb[j + q] * la : 0));
+        sum += 0.2126 * lin8(c[0]) + 0.7152 * lin8(c[1]) + 0.0722 * lin8(c[2]); n++;
+      }
+      const f = plastic[l.name] = n ? plasticShade(l.color, sum / n, l.group === 'row' ? P.row : P.light, l.shape === 'arrow' ? [lampAlpha2D(IDLE_ARROW), lampAlpha2D(0.2)] : [0]) : P.base;
+      if (f === P.base) continue;
+      g.save(); g.translate(X(l.x), Y(l.y)); g.rotate(-l.angle);
+      g.fillStyle = shadeHex(l.color, f); shape(g, l.shape, l.size * k);
+      g.lineWidth = 0.9 * k; g.strokeStyle = P.rim; g.stroke();
+      g.restore();
+    }
     return paint;
   };
   const view = {
@@ -367,6 +414,8 @@ export function createView2D(canvas, T, lamps) {
       floorGrad = buildFloorGrad();
     },
     hasArt() { return !!ensurePaint(); },
+    /** For tests (W6-S4-04): each insert's unlit plastic on the flat table, its shade of its colour (PLASTIC_2D). */
+    plasticInfo() { ensurePaint(); return { ...plastic }; },
     /** For tests (W2-S3-13): the flat table's painting at (x, y) table mm, the mean colour of 3x3 pixels, or null before it is painted. */
     floorAt(x, y) { const p = ensurePaint(); if (!p) return null; const k = s, d = p.getContext('2d').getImageData(Math.round(x * k) - 1, Math.round((T.height - y) * k) - 1, 3, 3).data, m = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) m[j] += d[i + j] / 9; return m.map(Math.round); },
     labelInfo() { const cssPerMm = s / dpr; return labelList.map((l) => { const sc = labelScale(cssPerMm, l.size, l.cap); return { text: l.text, size: l.size, scale: sc, px: l.size * sc * cssPerMm }; }); },
