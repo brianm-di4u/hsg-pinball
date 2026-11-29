@@ -9,17 +9,66 @@ import { SCORES, MODE_SCORES, MB_SCORES, scoreFor, SCENES, AMBIENCE_FOR, MUSIC_L
 export const audio = { ctx: null, on: true, music: true, ambience: true, vol: 0.8, sfxVol: 1, musicVol: 1, ambienceVol: 1, muted: false, played: [], audible: [], demoPlayed: [], last: {}, scene: null, mode: null, hold: false, paused: false, kit: null, intensity: 0, params: {}, pans: {}, depths: {}, roll: { n: 0, fs: 0, ts: 0, layer: 0, pan: 0 }, charge: { n: 0, p: 0, hz: 0, inBand: false }, lastDuck: null, dips: 0 };
 
 let master, sfxBus, verb, noiseBuf;
-// W6-S1-01 / ruling 76: the climax rides the table down, 4 dB (RIDE) a layer. While the Valley of the Vapors plays (its piece, 'wizard') the contact
-// cues (CONTACT) sit RIDE lower; while a Tier-1 ceremony (TIER1) is sounding, a contact cue or another ceremony struck under it sits RIDE lower,
-// and RIDE x RIDE in the Valley. Each cue's level is set as it starts (no ramp, no click). The Valley's mixes then stay under the limiter's knee
-// (WF-4 section 4.1: default-volume wizard-valley mixes under 0.75; tests/pipeline-w5-b01). A cue alone, and the table outside a ceremony, are unchanged.
+// W6-S1-01 / rulings 76 and 80: the climax rides the table down, 4 dB (RIDE) a layer, whatever order the cues are struck in.
+// The contact cues (CONTACT) play through their own bus, contactBus -> contactRide -> sfxBus:
+//  - while the Valley of the Vapors plays (its piece, 'wizard') contactBus sits RIDE lower (eased in and out as the scene changes, never stepped);
+//  - while a Tier-1 ceremony (TIER1) sounds (its DUCK length, else 0.6 s) contactRide sits RIDE lower, RIDE x RIDE in the Valley, and lets go
+//    over RIDE_RELEASE after it. Contacts already sounding (struck in the last CONTACT_TAIL) are ridden down with a RIDE_ATTACK linear ramp, not a
+//    step; when none is, the ride is set at the ceremony's own instant, before anything sounds through it, so a contact struck in the same instant
+//    sits at the ridden level from its first sample whether it was struck before the ceremony or after it.
+// In the Valley a ceremony struck while one from an earlier instant sounds sits RIDE x RIDE lower, and of the ceremonies struck in one instant all
+// but the longest do, whichever was struck first (gains set for that instant, before anything sounds through them). Outside the Valley ceremonies
+// are not ridden. The Valley's mixes then stay under the limiter's knee in every strike order (WF-4 section 4.1: default-volume wizard-valley mixes under
+// 0.75; tests/pipeline-w5-b01). A cue alone, and the table outside a ceremony and the Valley, are unchanged (the two bus gains sit at 1).
 const CONTACT = new Set(['flipHit', 'bumper', 'sling', 'wall', 'clack']), TIER1 = new Set(['wizard', 'jackpot', 'superJackpot', 'valleyHit', 'valleyReady', 'multiball', 'boil', 'extraBall', 'complete']), RIDE = 0.63;
-let ceremonyUntil = -1;   // the context time the last Tier-1 ceremony sounds until (its DUCK length, or 0.6 s)
-function rideGain(name, t, valley, bus) {   // where a cue starting at t goes: the bus, or a gain in front of it that rides it down
-  const c = CONTACT.has(name), on = t < ceremonyUntil, k = c || TIER1.has(name) ? (c && valley ? RIDE : 1) * (on ? (valley ? RIDE * RIDE : RIDE) : 1) : 1;
-  if (TIER1.has(name)) ceremonyUntil = Math.max(ceremonyUntil, t + ((DUCK[name] || [0, 600])[1]) / 1000);
-  if (k === 1) return bus;
-  const g = cx.createGain(); g.gain.value = k; g.connect(bus); return g;
+const RIDE_ATTACK = 0.01, RIDE_RELEASE = 0.4, CONTACT_TAIL = 0.4;   // s; CONTACT_TAIL: the longest a contact cue's dry sound lasts (the bumper's ring, 0.37 s)
+let ride = null;   // the contact ride of the context cues are built on (the live one, or a render's own)
+function makeRide(c, bus, valley = false) {
+  const base = c.createGain(), gain = c.createGain(); base.gain.value = valley ? RIDE : 1; base.connect(gain).connect(bus);
+  return { input: base, base, gain, valley, until: -1, seg: null, lastAt: -Infinity, prevAt: -Infinity, cerAt: null, cerUnder: false, cers: [] };
+}
+// the ride's level at time x, from the last envelope scheduled on it (seg: from v0 at t0, to low at t1, held to u, back to 1 at t2)
+function rideLevel(R, x) {
+  const s = R.seg;
+  if (!s || x >= s.t2) return 1;
+  if (x < s.t1) return x <= s.t0 ? s.v0 : s.v0 + ((s.low - s.v0) * (x - s.t0)) / (s.t1 - s.t0);
+  return x < s.u ? s.low : s.low + ((1 - s.low) * (x - s.u)) / (s.t2 - s.u);
+}
+function rideScene(R, valley, t) {   // the Valley's layer: eased over about 0.1 s, so a contact sounding as the scene changes is not stepped
+  if (!R || R.valley === valley) return;
+  R.valley = valley; R.base.gain.setTargetAtTime(valley ? RIDE : 1, t, 0.03);
+}
+function rideCeremony(R, t, secs) {
+  const s = R.seg, held = s && t < s.u, low = Math.min(R.valley ? RIDE * RIDE : RIDE, held ? s.low : 1), u = Math.max(t + secs, held ? s.u : -1);
+  const v0 = rideLevel(R, t), g = R.gain.gain;
+  const last = R.lastAt < t ? R.lastAt : R.prevAt, sounding = last > t - CONTACT_TAIL;   // a contact struck before this instant may still be sounding
+  if (g.cancelAndHoldAtTime) g.cancelAndHoldAtTime(t); else g.cancelScheduledValues(t);
+  let t1 = t;
+  if (v0 > low && sounding) { g.setValueAtTime(v0, t); t1 = t + RIDE_ATTACK; g.linearRampToValueAtTime(low, t1); }
+  else g.setValueAtTime(low, t);   // nothing sounds through the ride yet (or it is already this low): set at the instant itself
+  g.setValueAtTime(low, u); g.linearRampToValueAtTime(1, u + RIDE_RELEASE);
+  R.seg = { t0: t, v0, t1, low, u, t2: u + RIDE_RELEASE };
+}
+// where a cue struck at t goes, and what it does to the ride: a contact into the contact bus; a ceremony rides the contacts (and, in the Valley,
+// sits RIDE x RIDE lower itself if another ceremony still sounds); anything else straight to the bus
+function rideRoute(name, t, bus) {
+  const R = ride;
+  if (!R) return bus;
+  if (CONTACT.has(name)) { if (t > R.lastAt) { R.prevAt = R.lastAt; R.lastAt = t; } return R.input; }
+  if (!TIER1.has(name)) return bus;
+  const secs = ((DUCK[name] || [0, 600])[1]) / 1000;
+  if (t !== R.cerAt) { R.cerAt = t; R.cerUnder = t < R.until; R.cers = []; }   // the first ceremony of a new instant: is one from an earlier instant still sounding?
+  R.until = Math.max(R.until, t + secs);
+  rideCeremony(R, t, R.until - t);
+  if (!R.valley) return bus;
+  // In the Valley each ceremony has its own gain, set for its instant before anything sounds through it. Struck under a ceremony of an earlier
+  // instant it sits RIDE x RIDE lower; of the ceremonies struck in one instant the longest (by its DUCK length, then its name) keeps its level and
+  // the others sit RIDE x RIDE lower, in whichever order they were struck.
+  const g = cx.createGain(); g.connect(bus);
+  R.cers.push({ g, name, secs });
+  const lead = R.cers.reduce((a, b) => (b.secs > a.secs || (b.secs === a.secs && b.name < a.name) ? b : a));
+  for (const c of R.cers) { const k = R.cerUnder || c !== lead ? RIDE * RIDE : 1; c.g.gain.cancelScheduledValues(t); c.g.gain.setValueAtTime(k, t); }
+  return g;
 }
 // cx is the context the cue synthesis builds on (the live one, or an offline one while a cue is rendered for a test);
 // dst is where the current cue's dry sound goes: the sfx bus, or a stereo panner / depth stage in front of it
@@ -118,6 +167,7 @@ export function unlock() {
     };
     master = masterChain(c, c.destination, masterLevel(), true);
     sfxBus = c.createGain(); sfxBus.gain.value = sfxLevel(); sfxBus.connect(master);
+    ride = makeRide(c, sfxBus);
     verb = makeVerb(c, sfxBus);
     const n = c.sampleRate; noiseBuf = c.createBuffer(1, n, n);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
@@ -344,7 +394,7 @@ export function sfx(name, v = 1, pan = 0, o = {}) {
   const dk = DUCK[name];
   if (dk && !demo && audio.kit) { audio.kit.music.duck(dk[0], dk[1]); audio.lastDuck = { name, db: dk[0], ms: dk[1] }; }
   try {
-    dst = route(demo ? sfxBus : rideGain(name, t, audio.scene === 'wizard', sfxBus), demo, pan, yNorm);
+    dst = route(demo ? sfxBus : rideRoute(name, t, sfxBus), demo, pan, yNorm);
     synth(name, v, t, o);
     if (!demo) { audio.audible.push(name); if (audio.audible.length > 40) audio.audible.shift(); }   // only what was really sounded: past the missing context, the switches, the pause and the rate limit (played is every cue the game asked for)
   } catch { /* audio is optional */ }
@@ -596,6 +646,7 @@ function flushPendingMusic() {
 }
 export function startMusic(name, mode = null, opt = false) {
   audio.scene = name; audio.mode = mode;
+  if (audio.ctx) rideScene(ride, name === 'wizard', audio.ctx.currentTime);
   const k = audio.kit;
   if (!k || !audio.ctx) return;
   const o = opt && typeof opt === 'object' ? { now: !!opt.now, fade: opt.fade ?? 1.6, quantize: opt.quantize || 'bar' } : { now: !!opt, fade: 1.6, quantize: 'bar' };
@@ -615,7 +666,7 @@ export function startMusic(name, mode = null, opt = false) {
   if (ambOn() && SCENES[amb]) k.amb.play(SCENES[amb], { fade: o.now ? Math.min(1.2, Math.max(0.6, o.fade * 1.5)) : 2.5 }); else k.amb.stop(1.5);
   if (k.music.score || k.amb.scene) { k.scheduleUntil(audio.ctx.currentTime + 0.25); k.start(); } else k.stop();   // first bar scheduled now; k.stop() keeps sweep alive until dead[] drains (W6-P-N04)
 }
-export function stopMusic() { pendingMusic = null; audio.scene = null; audio.mode = null; if (audio.kit) { audio.kit.music.stop(1); audio.kit.amb.stop(1.5); audio.kit.stop(); } }
+export function stopMusic() { pendingMusic = null; audio.scene = null; audio.mode = null; if (audio.ctx) rideScene(ride, false, audio.ctx.currentTime); if (audio.kit) { audio.kit.music.stop(1); audio.kit.amb.stop(1.5); audio.kit.stop(); } }
 export function resetMusic() { if (audio.kit && audio.kit.music.clearMem) audio.kit.music.clearMem(); }
 // state the music follows: 0 (a quiet table) to 1 (hurry-up, last seconds, the wizard): the rhythm section and lead lift
 export function musicIntensity(x) { audio.intensity = x; if (audio.kit) audio.kit.music.intensity(x); }
@@ -807,12 +858,33 @@ export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, second
         kit.scheduleUntil(seconds); at = 2;
         renderScore = underScore;
       }
-      // as in play (sfx): each cue's level rides the climax (rideGain), on this render's own clock
-      const keepC = ceremonyUntil; ceremonyUntil = -1;
-      try { for (const cue of [name, ...also]) { dst = route(demo ? bus : rideGain(cue, at, under === 'wizard', bus), demo, pan, y); synth(cue, Math.max(0.15, Math.min(1, v)), at, { n, m, kind }); } } finally { ceremonyUntil = keepC; }
+      // as in play (sfx): the cues go through this render's own contact ride (rideRoute), in the order given; a `with` entry [name, dt] is struck dt s later
+      const keepR = ride; ride = makeRide(oc, bus, under === 'wizard');
+      try {
+        const strikes = [[name, 0], ...also.map((c) => (Array.isArray(c) ? [c[0], +c[1] || 0] : [c, 0]))].map(([c, dt], i) => [c, at + Math.max(0, dt), i]).sort((p, q) => p[1] - q[1] || p[2] - q[2]);
+        for (const [cue, t] of strikes) { dst = route(demo ? bus : rideRoute(cue, t, bus), demo, pan, y); synth(cue, Math.max(0.15, Math.min(1, v)), t, { n, m, kind }); }
+      } finally { ride = keepR; }
     } finally { [cx, sfxBus, verb, noiseBuf, dst] = keep; quiet = false; verbSend = 1; renderScore = null; }
     return null;
   }, seconds, { wav });
+}
+// the contact ride's own gain over a scripted set of strikes ([name, t] in seconds; '@valley' and '@open' change the scene), measured on a steady
+// signal through the contact bus at `rate`: the level every millisecond, and the largest change from one sample to the next in each window
+// [from, to) of `windows` (a step would show there as a jump; a 10 ms ramp from 1 to 0.63 moves about 0.0008 a sample at 48 kHz). For tests.
+export async function rideRender(events = [], { seconds = 2, valley = false, rate = 48000, windows = [] } = {}) {
+  const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext, oc = new OC(1, Math.ceil(rate * seconds), rate);
+  const keep = [cx, ride];
+  try {
+    cx = oc; ride = makeRide(oc, oc.destination, valley);
+    const src = oc.createConstantSource(); src.offset.value = 1; src.connect(ride.input); src.start(0);
+    for (const [name, t] of events.map((e, i) => [e[0], e[1], i]).sort((p, q) => p[1] - q[1] || p[2] - q[2])) {
+      if (name === '@valley' || name === '@open') rideScene(ride, name === '@valley', t); else rideRoute(name, t, oc.destination);
+    }
+  } finally { [cx, ride] = keep; }
+  const d = (await oc.startRendering()).getChannelData(0), ms = [];
+  for (let i = 0; i < seconds * 1000; i++) ms.push(+d[Math.min(d.length - 1, Math.round((i * rate) / 1000))].toFixed(5));
+  const steps = windows.map(([a, b]) => { let s = 0; for (let i = Math.max(1, Math.floor(a * rate)); i < Math.min(d.length, Math.ceil(b * rate)); i++) s = Math.max(s, Math.abs(d[i] - d[i - 1])); return +s.toFixed(5); });
+  return { rate, ms, steps };
 }
 // the roll voice over a scripted run: a field ball speeding up and slowing down, then a ramp climb, then the wire rail
 export function rollRender(seconds = 12, wav = false) {

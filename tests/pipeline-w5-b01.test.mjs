@@ -179,20 +179,65 @@ export const tests = [
   },
   // ---------------------------------------------------------------------------------------------- W6-S6-04 (4) the full-volume gate
   {
-    name: 'W6-S6-04 at the shipped volume every Valley of the Vapors mix stays under 0.75 (WF-4 section 4.1), each mix rendered three times and the loudest judged; full volume is held to 0.90 elsewhere',
+    name: 'W6-S6-04 at the shipped volume every Valley of the Vapors mix stays under 0.75 (WF-4 section 4.1) in every order its cues can be struck in the same instant (ceremony first, contacts first, interleaved: every permutation, rulings 80 and 81), each order rendered three times and the loudest judged; full volume is held to 0.90 elsewhere',
     viewports: ['desktop'],
     async run(t) {
       await t.page.waitForFunction(() => window.__game && window.__game.cueRender, null, { timeout: 60000 });
       // what lands at once while the wizard piece and the valley bed play (seat 5's and the standing evidence's mixes): the start, a jackpot on it,
       // a Valley shot in the bumpers and slings, the evidence pile-up, and the Valley's collect (it plays superJackpot)
       const MIXES = [['wizard', []], ['wizard', ['jackpot']], ['valleyHit', ['bumper', 'sling']], ['wizard', ['bumper', 'sling', 'jackpot']], ['superJackpot', ['bumper', 'sling']]];
+      // in play the physics' contact cues and the rules' ceremonies of one frame are struck at one audio time in either order (a bumper hit by
+      // another multiball ball sounds before the shot's ceremony): every distinct order of each mix is rendered
+      const perms = (a) => (a.length < 2 ? [a] : [...new Map(a.flatMap((x, i) => perms([...a.slice(0, i), ...a.slice(i + 1)]).map((r) => [x, ...r])).map((o) => [o.join('+'), o])).values()]);
+      const CONTACT = new Set(['bumper', 'sling', 'flipHit', 'wall', 'clack']);
+      let orders = 0;
       for (const [name, also] of MIXES) {
-        const peaks = [];
-        for (let k = 0; k < 3; k++) peaks.push((await t.page.evaluate(([n, w]) => window.__game.cueRender(n, { v: 1, seconds: 5, under: 'wizard', with: w }), [name, also])).peak);
-        const p = Math.max(...peaks), label = [name, ...also].join('+') + ' over the wizard piece and valley bed';
-        t.log(`${label}: ${peaks.join(', ')}`);
-        t.expect(p < 0.75, `${label} peaks at ${p} at the shipped volume, not under 0.75`);
+        let worst = 0, worstOrder = '';
+        const all = perms([name, ...also]);
+        t.expect(all.length === [1, 1, 2, 6, 24, 120][also.length + 1], `${[name, ...also].join('+')}: every order (${all.length})`);
+        for (const order of all) {
+          const peaks = [];
+          for (let k = 0; k < 3; k++) peaks.push((await t.page.evaluate(([n, w]) => window.__game.cueRender(n, { v: 1, seconds: 5, under: 'wizard', with: w }), [order[0], order.slice(1)])).peak);
+          const nc = order.filter((c) => CONTACT.has(c)).length, firstC = order.slice(0, nc).every((c) => CONTACT.has(c)), firstT = order.slice(order.length - nc).every((c) => CONTACT.has(c));
+          const p = Math.max(...peaks), kind = !nc || nc === order.length ? '' : firstC ? ' (contacts first)' : firstT ? ' (ceremonies first)' : ' (interleaved)';
+          const label = order.join('+') + kind + ' over the wizard piece and valley bed';
+          t.log(`${label}: ${peaks.join(', ')}`);
+          t.expect(p < 0.75, `${label} peaks at ${p} at the shipped volume, not under 0.75`);
+          if (p > worst) { worst = p; worstOrder = order.join('+'); }
+          orders++;
+        }
+        t.log(`${[name, ...also].join('+')}: loudest order ${worstOrder} at ${worst}`);
       }
+      t.equal(orders, 1 + 2 + 6 + 24 + 6, 'every order of every mix was rendered');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W6-S1-01 the contact ride (W5-B04, ruling 80)
+  {
+    name: 'W6-S1-01 the contact ride does not depend on strike order and never clicks: contacts already sounding are ridden down 4 dB over a 10 ms ramp while a Tier-1 ceremony sounds and let go over 0.4 s after it; contacts struck in the ceremony\'s instant sit ridden from their first sample whichever came first; contacts alone are untouched; the Valley sits 4 dB lower and rides 8 dB more',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.page.waitForFunction(() => window.__game && window.__game.rideRender, null, { timeout: 60000 });
+      const R = (ev, o = {}) => t.page.evaluate(([e, opts]) => window.__game.rideRender(e, opts), [ev, o]);
+      const RIDE = 0.63, near = (a, b, tol = 0.003) => Math.abs(a - b) <= tol;
+      // contacts alone: the ride stays at 1, exactly (a cue alone and the table outside a ceremony are unchanged)
+      const alone = await R([['bumper', 0.2], ['sling', 0.25], ['flipHit', 0.6], ['wall', 0.9], ['clack', 1.2]], { seconds: 1.5 });
+      t.expect(alone.ms.every((x) => x === 1), 'contacts alone: the ride sits at 1: ' + [...new Set(alone.ms)].join(','));
+      // a jackpot (DUCK 0.85 s) over a bumper struck 0.2 s before it: a 10 ms ramp, no step, held, then a 0.4 s release
+      const a = await R([['bumper', 0.3], ['jackpot', 0.5]], { seconds: 2.5, windows: [[0.49, 0.52], [1.3, 1.8], [0, 2.5]] });
+      t.expect(near(a.ms[499], 1) && a.ms[505] < 0.9 && a.ms[505] > 0.7 && near(a.ms[511], RIDE), `ridden down over 10 ms, not stepped: ${a.ms[499]} -> ${a.ms[505]} -> ${a.ms[511]}`);
+      t.expect(a.steps[0] < 0.002 && a.steps[2] < 0.002, 'no sample-to-sample jump anywhere (largest ' + a.steps[2] + ', a step to 0.63 would be 0.37)');
+      t.expect(near(a.ms[1300], RIDE) && a.ms[1500] > RIDE + 0.3 * (1 - RIDE) && a.ms[1500] < 1 && near(a.ms[1760], 1), `held for the jackpot's 0.85 s, then let go over 0.4 s: ${a.ms[1300]}, ${a.ms[1500]}, ${a.ms[1760]}`);
+      // the same instant, every order: contacts first, ceremony first, interleaved all ride the same, from the first sample
+      const same = [];
+      for (const ev of [[['bumper', 0.5], ['sling', 0.5], ['jackpot', 0.5]], [['jackpot', 0.5], ['bumper', 0.5], ['sling', 0.5]], [['sling', 0.5], ['jackpot', 0.5], ['bumper', 0.5]]]) same.push(await R(ev, { seconds: 1.8 }));
+      t.expect(same.every((r) => JSON.stringify(r.ms) === JSON.stringify(same[0].ms)), 'the same envelope in every strike order');
+      t.expect(near(same[0].ms[500], RIDE) && near(same[0].ms[499], 1), 'struck in the ceremony\'s instant, the contacts sit ridden from their first sample: ' + same[0].ms[500]);
+      // a ceremony landing while the ride lets go, with a contact sounding: it rides down again from where it is, with no jump
+      const b = await R([['bumper', 0.2], ['jackpot', 0.25], ['bumper', 1.3], ['multiball', 1.35]], { seconds: 3, windows: [[0, 3]] });
+      t.expect(b.steps[0] < 0.002 && near(b.ms[1360], RIDE) && near(b.ms[2450], RIDE) && near(b.ms[2900], 1, 0.01), `a ride over a ride: no jump (${b.steps[0]}), down at 1.36 s, held to 2.45 s (the multiball's 1.1 s), back at 2.9 s: ${b.ms[1360]}, ${b.ms[2450]}, ${b.ms[2900]}`);
+      // the Valley: the contacts sit RIDE lower, eased in and out as the scene changes; under a ceremony RIDE x RIDE more
+      const v = await R([['@valley', 0.2], ['bumper', 0.6], ['jackpot', 0.8], ['@open', 2.4]], { seconds: 3, windows: [[0, 3]] });
+      t.expect(near(v.ms[100], 1) && near(v.ms[600], RIDE) && near(v.ms[900], RIDE * RIDE * RIDE) && near(v.ms[2900], 1, 0.01) && v.steps[0] < 0.004, `Valley: ${v.ms[100]} -> ${v.ms[600]} -> ${v.ms[900]} -> ${v.ms[2900]}, largest jump ${v.steps[0]}`);
     },
   },
 ];

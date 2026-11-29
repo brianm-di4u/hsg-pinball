@@ -12,7 +12,7 @@ import { DMD, paintDMD, makeSilhouettes } from './ui/dmd.js';
 import { createInput, applyKeys, customKeys, keyName, KEYS } from './ui/input.js';
 import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
-import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
+import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rideRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
 import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, addScore, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, pruneDays, setToday } from './progress.js';
 import { createView2D, PLUNGER_ANIM, plungerCancelPull } from './gfx/view2d.js';
@@ -1402,6 +1402,7 @@ window.__game = {
   audioList() { return audioList(); },
   audioRender(name, seconds, wantWav, intensity, vol) { return audioRender(name, seconds, wantWav, intensity, vol); },
   cueRender(name, opts) { return cueRender(name, opts); },
+  rideRender(events, opts) { return rideRender(events, opts); },   // tests: the contact ride's gain over scripted strikes (W6-S1-01, ruling 80)
   rollRender(seconds, wantWav) { return rollRender(seconds, wantWav); },
   chargeRender(seconds, wantWav) { return chargeRender(seconds, wantWav); },
   rimLevel(name) { return view && view.rimLevel ? view.rimLevel(name) : null; },   // tests: how bright the white rim of a lamp is drawn (3D view)
