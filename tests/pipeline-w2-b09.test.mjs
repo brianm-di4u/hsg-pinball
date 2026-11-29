@@ -324,7 +324,7 @@ export const tests = [
       let l = await line();
       t.expect(/^VALLEY \d+s · 1X · 0\/6$/.test(l), 'Valley: ' + l);
       if (t.viewport === 'desktop') t.expect(/^Valley of the Vapors · \d+s · 1x · 0\/6( · SAVE \d+s)?$/.test(await side()), 'side line: ' + await side());
-      else t.expect(/Valley \d+s · 1x · 0\/6$/.test(await side()), 'the pill: ' + await side());
+      else t.expect(/^Valley \d+s · 1x · 0\/6( · SAVE \d+s)?$/.test(await side()), 'the pill: ' + await side());   // W6-S1-04: in the Valley the phone's ball save comes after the climax (it led)
       for (let k = 0; k < 6; k++) { await t.game('act', 'switch', 'rampMade'); await t.game('step', 2); }
       l = await line();
       t.expect(/^VALLEY \d+s · VAPORS!$/.test(l), 'six shots: ' + l);
