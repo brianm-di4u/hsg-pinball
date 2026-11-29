@@ -13,12 +13,20 @@ export async function loadUntilSlow(t) {
   }
   return null;
 }
+// W6-S6-03: the frame rate after the step down is measured at the load that forced it (fcLoad, at load.rate), not only at 4x (fc), where a desktop GPU
+// drew 60 fps before the governor did anything. If Low is still slow there, the governor is given time to fall on to the flat 2D table (GOV.tooSlowMs).
 export async function governorUnderLoad(t) {
   const load = await loadUntilSlow(t);
   let s = await t.state();
   for (let i = 0; load && i < 60 && s.tier !== 'low' && s.tier !== null; i++) { await t.page.waitForTimeout(500); s = await t.state(); }   // it steps down every ~2 slow windows
+  let fcLoad = null;
+  if (load) {   // still at load.rate: what the step down bought
+    fcLoad = await t.frameCost(3000);
+    for (let i = 0; i < 40 && fcLoad.fps < 45 && s.view !== '2d'; i++) { await t.page.waitForTimeout(500); s = await t.state(); }
+    if (s.view === '2d') fcLoad = await t.frameCost(3000);
+  }
   await t.cpuThrottle(4);
   const fc = await t.frameCost(3000);   // what a player gets at 4x once the governor has acted
   await t.cpuThrottle(1);
-  return { load, s: await t.state(), fc };
+  return { load, s: await t.state(), fc, fcLoad };
 }

@@ -106,6 +106,10 @@ within 1.6 s of the flip) hears it; `tests/pipeline-w6-b01` holds all of this.
 The suite cannot judge these; the owner does them by hand (wf-6 CONTRACT section 9):
 - Shoot the orbit and a ramp from a fast cradle (a ball caught at speed and let go at once): the bot's in-play rates for
   these differ most from their static windows (W6-S3-09).
+- On a real phone (CD-WF6-11): open the game with `?debug=physics`, play a few balls, and note the frame rate and the
+  quality tier the corner shows (a real GPU number; the suite's phones are a desktop GPU with phone emulation). The
+  throttled-phone test (council-w1-a1 S6-07) holds the Low tier to 45 fps at the CPU load that forced it, or the flat
+  table (W6-S6-03).
 - Play Expert games and watch the left outlane: side drains on raw Expert at skill 0.95 are an owner-tracked line
   (OQ-WF6-R3-03); a run of left-sling hits is the commonest way in.
 

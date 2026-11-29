@@ -240,6 +240,22 @@ function sizeDMD() {
 }
 
 // ------------------------------------------------------------------------------------------------- game control
+// W6-S6-03 (CD-WF6-11): with ?debug=physics the corner also shows the frame rate and the quality tier, so the owner's check on a real phone
+// gives a real GPU number. A player never sees it.
+function debugReadout() {
+  const el = document.createElement('div');
+  el.id = 'debug-fps';
+  el.style.cssText = 'position:fixed;left:4px;bottom:4px;z-index:99;padding:2px 6px;font:12px/1.4 monospace;color:#fff;background:#000c;pointer-events:none';
+  document.body.append(el);
+  let n = 0, t0 = performance.now();
+  const count = (t) => {
+    n++;
+    if (t - t0 >= 1000) { el.textContent = `${Math.round((n * 1000) / (t - t0))} fps · ${!view ? '-' : view.kind === '3d' ? view.tier : view.kind}`; n = 0; t0 = t; }
+    requestAnimationFrame(count);
+  };
+  requestAnimationFrame(count);
+}
+
 function startDemo() {
   resetVisualState();
   lastScore = 0;
@@ -1464,6 +1480,7 @@ window.__game = {
     initView2D();
     startDemo();
     screens.title();
+    if (qs.get('debug') === 'physics') debugReadout();
     lastNow = performance.now();
     requestAnimationFrame((ts) => {
       frame(ts);   // the first frame is drawn under the loading card, then the card goes: the title is usable from here

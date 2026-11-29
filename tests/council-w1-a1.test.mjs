@@ -211,7 +211,7 @@ export const tests = [
   },
   // ---------------------------------------------------------------------------------------------- S6-07
   {
-    name: 'S6-07 throttled phone with the quality governor on: the tier falls to low and the frame rate is playable',
+    name: 'S6-07 throttled phone with the quality governor on: the tier falls to low and the frame rate is playable (W6-S6-03: at the throttle that forced the step, 45 fps or the 2D table)',
     viewports: ['mobile'],
     initScript: () => { window.__GOVERNOR__ = true; },
     async run(t) {
@@ -219,11 +219,15 @@ export const tests = [
       await t.game('newGame', { balls: 3, seed: 3 });
       await t.game('act', 'plunge', 0.9);
       const first = (await t.state()).tier;
-      const { load, s, fc } = await governorUnderLoad(t);
-      t.log('tier', first, '->', s.tier, load ? `(frames slow at ${load.rate}x: ${load.fps} fps)` : '(frames never slow, even at 32x)', '; at 4x: fps', fc.fps, 'taskMs', fc.taskMs);
+      const { load, s, fc, fcLoad } = await governorUnderLoad(t);
+      t.log('tier', first, '->', s.view === '2d' ? '2d' : s.tier, load ? `(frames slow at ${load.rate}x: ${load.fps} fps; after the step down at ${load.rate}x: ${fcLoad.fps} fps, taskMs ${fcLoad.taskMs})` : '(frames never slow, even at 32x)', '; at 4x: fps', fc.fps, 'taskMs', fc.taskMs);
       t.expect(first !== 'low', 'starts above the low tier: ' + first);
-      if (load) t.expect(s.tier === 'low' || s.view === '2d', 'the governor dropped the quality once the frames were slow: ' + s.tier);
-      else t.log('skipped the step-down check: this machine stays fast even at 32x, so there is nothing for the governor to do');
+      if (load) {
+        t.expect(s.tier === 'low' || s.view === '2d', 'the governor dropped the quality once the frames were slow: ' + s.tier);
+        // W6-S6-03: measured at the throttle that forced the step down (it was measured at 4x, where the tier above already drew 60 fps): Low, or the
+        // flat table it falls to, beats the figure that forced the step by a clear margin (a fifth) and reaches 45 fps, or the governor fell to 2D
+        if (t.gpu) t.expect(s.view === '2d' || (fcLoad.fps >= 45 && fcLoad.fps >= load.fps * 1.2), `at ${load.rate}x the step down rescues the frame rate: ${s.view === '2d' ? '2d' : s.tier} draws ${fcLoad.fps} fps against ${load.fps} fps at ${first} (needs 45 fps and a fifth more, or the 2D table)`);
+      } else t.log('skipped the step-down check: this machine stays fast even at 32x, so there is nothing for the governor to do');
       t.expect(fc.fps > 20 || !t.gpu, 'playable frame rate at 4x throttle once the governor has acted: ' + fc.fps);
     },
   },

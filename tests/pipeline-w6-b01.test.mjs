@@ -138,4 +138,25 @@ export const tests = [
       t.expect(r && r.peak > 0, 'a listed cue renders: ' + JSON.stringify(r && { peak: r.peak }));
     },
   },
+  // ---------------------------------------------------------------------------------------------- W6-S6-03 the real-phone readout
+  {
+    name: 'W6-S6-03 with ?debug=physics a corner shows the frame rate and the quality tier, for the owner\'s real-phone check (CD-WF6-11); without it there is none, and it takes no input',
+    url: 'index.html?debug=physics',
+    async run(t) {
+      await t.waitIdle(30000);
+      const read = () => t.page.evaluate(() => { const e = document.getElementById('debug-fps'); return e ? e.textContent : null; });
+      const RE = /^\d+ fps · (high|medium|low|2d)$/;
+      // it reads once a second, so it may still name the flat table the title is drawn on while the 3D one is built: wait for it to catch up
+      const shown = (s) => (s.view === '3d' ? s.tier : s.view);
+      let text = await read(), s = await t.state();
+      for (let i = 0; i < 80 && !(RE.test(text || '') && text.endsWith(shown(s))); i++) { await t.page.waitForTimeout(100); text = await read(); s = await t.state(); }
+      t.expect(RE.test(text || ''), 'the corner reads the frame rate and the tier: ' + JSON.stringify(text));
+      t.expect(!!text && text.endsWith(shown(s)), `it names the table's tier (${s.view} ${s.tier}): ${text}`);
+      t.expect(await t.page.evaluate(() => getComputedStyle(document.getElementById('debug-fps')).pointerEvents === 'none'), 'it takes no input');
+      await t.page.goto(t.page.url().replace('?debug=physics', ''), { waitUntil: 'load' });
+      await t.page.waitForFunction(() => !!window.__game);
+      await t.waitFrames(30);
+      t.expect((await read()) === null, 'without ?debug=physics there is no readout');
+    },
+  },
 ];
