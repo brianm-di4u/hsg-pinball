@@ -1,6 +1,16 @@
 // Pipeline wave 6, batch W6-B06 (W6-A): the mode-start cue (W6-S5-02), the climax cue peaks (W6-S6-10) and the Title's difficulty label
 // (W6-S5-03). Locked specifics: wf-6/CONTRACT.md section 6 ("Audio tiers", "Title difficulty pill").
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { audio, unlock, sfx, stopMusic } from '../src/js/ui/audio.js';
+
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const shot = async (t, name) => {
+  const d = path.resolve(GAME, 'screenshots', 'w6-b06', t.viewport);
+  fs.mkdirSync(d, { recursive: true });
+  await t.page.screenshot({ path: path.join(d, name + '.png') });
+};
 
 // a WebAudio context that only records what is built (as tests/pipeline-w4-b14's spy)
 function makeAudioSpy() {
@@ -149,6 +159,63 @@ export const tests = [
       t.expect(w[2] >= 0.34, `and its median is still Tier 1 (0.34 or over): ${w[2]}`);
       t.expect(a[4] <= 0.26, `achieve's loudest of five renders is 0.26 or under: ${a[4]}`);
       t.expect(a[2] >= 0.22, `and its median is still Tier 4 (0.22 or over): ${a[2]}`);
+    },
+  },
+  // ------------------------------------------------------------------------------------------------------ W6-S5-03
+  {
+    name: 'W6-S5-03 the Title\'s difficulty pill is a setting of Play: it sits in the menu right under Play and Daily, one row (CD-WF5-01), with a visible "Table:" caption in the hint style on its left and its name still "Table difficulty"; the pill, Credits and the rank line stay above the fold and every button stays 44 px, desktop and phones, 100% and 130% text on phones',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.page.evaluate(() => ['settings', 'resume', 'daily'].forEach((k) => localStorage.removeItem('hsg-pinball:' + k)));
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.game('scene', 'title');
+      // the sizes the older Title tests hold (pipeline-w2-b15 W2-S4-03, pipeline-w3-b10 W5-S3-03); 390 x 844 at 130% scrolled before this change too (848 > 808)
+      const sizes = t.viewport === 'desktop' ? [[1280, 800, 1], [1024, 600, 1]] : [[390, 844, 1], ...[[320, 568], [360, 640], [844, 390], [568, 320]].flatMap(([w, h]) => [[w, h, 1], [w, h, 1.3]])];
+      for (const [w, h, scale] of sizes) {
+        await t.page.setViewportSize({ width: w, height: h });
+        await t.game('applySettings', { textScale: scale });
+        await t.waitFrames(4);
+        const at = `${w}x${h} ${Math.round(scale * 100)}%: `;
+        const m = await t.page.evaluate(() => {
+          const q = (s) => document.querySelector(s);
+          const rb = (n) => { if (!n) return null; const r = n.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+          const row = q('#t-diff-row'), cap = q('#t-diff-cap'), diff = q('#t-diff'), card = q('.screen.title'), hint = q('.screen.title p.hint');
+          const cs = (n) => (n ? getComputedStyle(n) : null);
+          return {
+            inMenu: !!row && row.parentElement === q('.screen.title .menu'),
+            after: row && row.previousElementSibling ? row.previousElementSibling.id : null,
+            capText: cap && cap.textContent, capHidden: cap && cap.getAttribute('aria-hidden'), capVisible: !!cap && cs(cap).visibility === 'visible' && cs(cap).display !== 'none',
+            capColor: cap && cs(cap).color, hintColor: hint && cs(hint).color, capPx: cap && parseFloat(cs(cap).fontSize), hintPx: hint && parseFloat(cs(hint).fontSize),
+            capClipped: !!cap && cap.scrollWidth > cap.clientWidth + 1,
+            label: diff && diff.getAttribute('aria-label'),
+            cap: rb(cap), diff: rb(diff), play: rb(q('#b-play')), daily: rb(q('#b-daily')), scores: rb(q('#b-scores')), credits: rb(q('#b-credits')), rank: rb(q('#t-rank')),
+            pill: diff ? [...diff.querySelectorAll('[data-tdiff]')].map((b) => ({ ...rb(b), over: b.scrollWidth > b.clientWidth + 1 })) : [],
+            small: [...card.querySelectorAll('button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width < 43.9 || r.height < 43.9; }).map((b) => b.id || b.dataset.tdiff),
+            scrollH: card.scrollHeight, clientH: card.clientHeight, over: document.documentElement.scrollWidth - innerWidth,
+          };
+        });
+        t.expect(m.inMenu && m.after === 'b-daily', at + `the pill's row is in the menu, right after Daily (after: ${m.after})`);
+        t.equal([m.capText, m.capHidden, m.capVisible, m.capClipped], ['Table:', 'true', true, false], at + 'a visible, unclipped "Table:" caption (aria-hidden: the group keeps its own name)');
+        t.equal(m.label, 'Table difficulty', at + 'the group is still named "Table difficulty"');
+        t.expect(m.capColor === m.hintColor && m.capPx <= m.hintPx + 0.5, at + `the caption is in the muted hint style (${m.capColor} ${m.capPx}px; hint ${m.hintColor} ${m.hintPx}px)`);
+        t.equal(m.pill.length, 3, at + 'Easy, Standard and Expert');
+        t.expect(m.pill.every((b) => Math.abs(b.t - m.pill[0].t) <= 1), at + 'the pill is one row: ' + JSON.stringify(m.pill.map((b) => Math.round(b.t))));
+        t.expect(m.pill.every((b) => !b.over), at + 'no difficulty name overflows its button');
+        t.expect(m.cap.r <= m.diff.l + 0.5 && m.cap.t + m.cap.h / 2 > m.diff.t && m.cap.t + m.cap.h / 2 < m.diff.b, at + 'the caption is inline-left of the pill, on its row: ' + JSON.stringify([m.cap, m.diff]));
+        const above = Math.max(m.play.b, m.daily.b);
+        t.expect(m.diff.t >= above - 0.5 && m.diff.t - above <= 12, at + `the pill sits directly under Play and Daily (gap ${(m.diff.t - above).toFixed(1)} px)`);
+        t.expect(m.diff.b <= m.scores.t + 0.5 && m.diff.b <= m.credits.t + 0.5, at + 'and above the rest of the menu, so it no longer sits flush under Credits');
+        t.expect(m.over <= 0, at + 'no horizontal overflow');
+        t.expect(m.scrollH <= m.clientH + 1, at + `the Title fits without scrolling (${m.scrollH} <= ${m.clientH})`);
+        t.expect(m.diff.b <= h + 0.5 && m.credits.b <= h + 0.5 && m.rank.b <= h + 0.5, at + `the pill, Credits and the rank line are above the fold (${m.diff.b.toFixed(0)}, ${m.credits.b.toFixed(0)}, ${m.rank.b.toFixed(0)} <= ${h})`);
+        t.equal(m.small, [], at + 'every Title button is 44 x 44 px or more');
+        if (scale === 1 && (w === 1280 || w === 390 || w === 844 || w === 320)) await shot(t, `w6-s5-03-title-${w}x${h}`);
+      }
+      await t.game('applySettings', { textScale: 1 });
+      await t.page.setViewportSize({ width: t.vp.width, height: t.vp.height });
+      const contrast = await t.contrastReport({ selector: '#screens' });
+      t.equal(contrast.fails.length, 0, 'the Title with its caption passes WCAG contrast: ' + JSON.stringify(contrast.fails.slice(0, 3)));
     },
   },
 ];

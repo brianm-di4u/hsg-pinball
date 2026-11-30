@@ -217,9 +217,13 @@ body:not(.reduced) .screen { animation: screen-in var(--dur-modal) var(--ease-se
 .screen.title h1 { display: flex; flex-direction: column; align-items: center; margin: 2px 0 4px; }
 .screen.title .tag { color: var(--cream); margin: 0 0 6px; letter-spacing: 0.08em; text-transform: uppercase; font-size: 0.82em; }
 .screen.title .goal-line { margin: 0 0 10px; font-size: 0.86em; line-height: 1.35; }
-.screen.title .menu { gap: 8px; margin-top: 8px; }
+.screen.title .menu { gap: 7px; margin-top: 8px; }   /* 7 px (was 8): the pill's row moved into the menu (W6-S5-03) and the card keeps its height at 1024 x 600 */
 .screen.title .hint { margin: 8px 0 0; }
-.t-diff { margin: 10px auto 0; max-width: none; }
+/* W6-S5-03: the difficulty pill is a setting of Play, so it sits in the menu right under Play and Daily, still one row (CD-WF5-01), after a
+   small visible 'Table:' caption in the muted hint style */
+.t-diff-row { display: flex; align-items: center; gap: 8px; }
+.t-diff-cap { flex: none; color: var(--muted); font-size: 0.86em; white-space: nowrap; }
+.t-diff-row .seg.t-diff { flex: 1; min-width: 0; max-width: none; margin: 0; grid-template-columns: repeat(3, minmax(min-content, 1fr)); }   /* a long name widens its own button rather than overflow */
 .t-rules { margin-top: 8px; display: flex; justify-content: center; }
 .t-rules-chip { width: 100%; font-size: 0.84em; letter-spacing: 0.05em; color: var(--gold-2); background: linear-gradient(#26203c, #1a162b); border-color: rgba(212, 175, 55, 0.7); }
 .hint { color: var(--muted); font-size: 0.86em; margin-top: 14px; }
@@ -390,9 +394,11 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .screen.title .goal-line { font-size: min(0.76em, 13px); line-height: 1.2; margin-bottom: 4px; }
   .screen.title .menu { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 4px; }
   .screen.title .menu .pair { display: contents; }
-  .screen.title .menu .btn.primary { grid-column: 1 / -1; }
+  .screen.title .menu #b-continue, .screen.title .menu .t-diff-row, .screen.title .menu #b-credits { grid-column: 1 / -1; }   /* Play | Daily, then the pill under them (W6-S5-03) */
   .screen.title .menu .btn { padding: 4px 6px; font-size: min(0.86em, 14px); white-space: nowrap; }
-  .screen.title .t-diff { margin-top: 5px; gap: 5px; }
+  .screen.title .t-diff { gap: 5px; }
+  .screen.title .t-diff-row { gap: 6px; }
+  .screen.title .t-diff-cap { font-size: min(0.74em, 12.5px); }
   .screen.title .t-diff .btn.sm { font-size: min(0.82em, 13.5px); }
   .screen.title .hint { font-size: min(0.74em, 12.5px); margin-top: 4px; line-height: 1.2; }
 }
@@ -432,9 +438,10 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .screen.title .goal-line { font-size: min(0.74em, 13.5px); line-height: 1.18; margin: 0 0 4px; }
   .screen.title .menu { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 3px; }
   .screen.title .menu .pair { display: contents; }
-  .screen.title .menu .btn.primary { grid-column: 1 / -1; }
+  .screen.title .menu #b-continue, .screen.title .menu .t-diff-row, .screen.title .menu #b-credits { grid-column: 1 / -1; }   /* Play | Daily, then the pill under them (W6-S5-03) */
   .screen.title .menu .btn { padding: 4px 8px; font-size: min(0.86em, 14.5px); white-space: nowrap; }
-  .screen.title .t-diff { margin: 4px auto 0; gap: 4px; }
+  .screen.title .t-diff { gap: 4px; }
+  .screen.title .t-diff-cap { font-size: min(0.72em, 13px); }
   .screen.title .t-diff .btn.sm { font-size: min(0.82em, 14px); }
   .screen.title .hint { font-size: min(0.72em, 13px); margin-top: 3px; line-height: 1.18; }
 }
@@ -443,9 +450,12 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .screen.title { padding: 5px 10px; }
   .screen.title .tag { display: none; }
   .screen.title .goal-line { margin-bottom: 3px; }
-  .screen.title .menu { grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  /* six tracks: Play | Daily (three each), the pill across, then three buttons a row and Settings | Credits (W6-S5-03: as many rows as before) */
+  .screen.title .menu { grid-template-columns: repeat(6, 1fr); gap: 4px; }
+  .screen.title .menu > .btn, .screen.title .menu .pair > .btn { grid-column: span 2; }
+  .screen.title .menu #b-play, .screen.title .menu #b-daily, .screen.title .menu #b-settings, .screen.title .menu #b-credits { grid-column: span 3; }
+  .screen.title .menu #b-continue, .screen.title .menu .t-diff-row { grid-column: 1 / -1; }
   .screen.title .menu .btn { padding: 4px 6px; font-size: min(0.82em, 13.5px); }
-  .screen.title .t-diff { margin-top: 3px; }
   .screen.title .hint { margin-top: 2px; }
 }
 @media (max-height: 340px) and (min-aspect-ratio: 4 / 5) { .side { gap: 2px; } .buttons { gap: 3px; } }

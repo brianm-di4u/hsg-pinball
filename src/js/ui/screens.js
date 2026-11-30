@@ -247,6 +247,8 @@ export function createScreens(root, app) {
       const ruleChips = [];
       if (app.settings.balls === 5) ruleChips.push('5-BALL');
       if (app.settings.practice) ruleChips.push('PRACTICE · UNRANKED');
+      // W6-S5-03: the difficulty pill is the setting Play uses (the Daily deals its own fixed rules), so it sits right under Play and Daily, one
+      // row (CD-WF5-01), with a visible 'Table:' caption; its accessible name stays 'Table difficulty' (the caption is aria-hidden)
       el(`<section class="screen title" role="dialog" aria-modal="true" aria-labelledby="t-h">
         ${modalMuteHtml()}
         <div class="title-art" aria-hidden="true"></div>
@@ -257,11 +259,11 @@ export function createScreens(root, app) {
           ${hasRes ? `<button type="button" id="b-continue" class="btn primary" autofocus>Continue game<span class="btn-meta"> · Ball ${res.player.ball} · ${fmt(res.player.score)} · ${esc(resTag)}</span></button>` : ''}
           <button type="button" id="b-play" class="btn${hasRes ? '' : ' primary'}"${hasRes ? '' : ' autofocus'}>Play</button>
           <button type="button" id="b-daily" class="btn">Daily table</button>
+          <div class="t-diff-row" id="t-diff-row"><span class="t-diff-cap" id="t-diff-cap" aria-hidden="true">Table:</span><div class="seg seg3 t-diff" id="t-diff" role="group" aria-label="Table difficulty"><span class="sr-only" id="t-diff-live">${DIFF_NAME[diff]} table · ${app.settings.balls}-ball${app.settings.practice ? ' · Practice (unranked)' : ''}</span>${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm${k === diff ? ' is-on' : ''}" data-tdiff="${k}" aria-pressed="${k === diff}">${name}</button>`).join('')}</div></div>
           <div class="pair"><button type="button" id="b-scores" class="btn">High scores</button><button type="button" id="b-records" class="btn">Records</button></div>
           <div class="pair"><button type="button" id="b-help" class="btn">How to play</button><button type="button" id="b-settings" class="btn">Settings</button></div>
           <button type="button" id="b-credits" class="btn">Credits</button>
         </div>
-        <div class="seg seg3 t-diff" id="t-diff" role="group" aria-label="Table difficulty"><span class="sr-only" id="t-diff-live">${DIFF_NAME[diff]} table · ${app.settings.balls}-ball${app.settings.practice ? ' · Practice (unranked)' : ''}</span>${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm${k === diff ? ' is-on' : ''}" data-tdiff="${k}" aria-pressed="${k === diff}">${name}</button>`).join('')}</div>
         ${ruleChips.length ? `<div class="t-rules" id="t-rules"><button type="button" id="b-rules-chip" class="btn sm t-rules-chip" aria-label="Change active table rules in Settings">${ruleChips.join(' · ')}</button></div>` : ''}
         <p class="hint">${app.touch ? 'Tap the left or right side to flip · hold Launch to plunge' : customKeys() ? `${keyName(KEYS.flipL[0])} and ${keyName(KEYS.flipR[0])} to flip · hold ${keyName(KEYS.plunge[0])} to plunge` : 'Z and / (or Shift) to flip · hold Space to plunge'}</p>
         ${noSave('t-nosave', true)}
