@@ -219,8 +219,8 @@ export const tests = [
       await t.game('newGame', { balls: 3, seed: 3 });
       await t.game('act', 'plunge', 0.9);
       const first = (await t.state()).tier;
-      const { load, s, fc, fcLoad } = await governorUnderLoad(t);
-      t.log('tier', first, '->', s.view === '2d' ? '2d' : s.tier, load ? `(frames slow at ${load.rate}x: ${load.fps} fps; after the step down at ${load.rate}x: ${fcLoad.fps} fps, taskMs ${fcLoad.taskMs})` : '(frames never slow, even at 32x)', '; at 4x: fps', fc.fps, 'taskMs', fc.taskMs);
+      const { load, s, fc, fcLoad, windows } = await governorUnderLoad(t);
+      t.log('tier', first, '->', s.view === '2d' ? '2d' : s.tier, load ? `(frames slow at ${load.rate}x: ${load.fps} fps; after the step down at ${load.rate}x: ${fcLoad.fps} fps, taskMs ${fcLoad.taskMs}${windows.length ? `, the median of 3 s windows ${windows.join(' / ')}` : ''})` : '(frames never slow, even at 32x)', '; at 4x: fps', fc.fps, 'taskMs', fc.taskMs);
       t.expect(first !== 'low', 'starts above the low tier: ' + first);
       if (load) {
         t.expect(s.tier === 'low' || s.view === '2d', 'the governor dropped the quality once the frames were slow: ' + s.tier);
