@@ -87,6 +87,7 @@ wave-6 tip (`7aba2fb`, `npm run balance:targets`: the honest bot of W6-S3-09 and
 | 12 | Side drains, raw Expert skill 0.95 (100 games; W6-S3-06) | under 35% of drains (left:right reported, not gated) | 35% (60 games, `7109ed1`, outL 38 : outR 42) | 39% (outL 114 : outR 42) | 37% (outL 130 : outR 45) | OQ-WF6-R3-03 |
 | 13 | Ball time, Standard skill 0.8 (30 games) | an average ball of 35 to 90 s | 56.3 s (`7109ed1`) | 51.0 s | 110.3 s: **worse** (met -> missed) | OQ-WF6-R3-04 (ruling 88) |
 | 14 | Side drains, raw Expert skill 0.8 (100 games) | under 35% of drains | 29% (`7109ed1`, outL 41 : outR 54) | 31% (outL 71 : outR 34) | 42% (outL 120 : outR 41): **worse** (met -> missed) | OQ-WF6-R3-04 (ruling 88) |
+| 15 | Throttled phone, the quality governor (`tests/council-w1-a1` S6-07): Low at the throttle that forced its step down (8x here), the median of three settled 3 s windows | 45 fps (and a fifth over the frame rate that forced the step, or the 2D table) | not measured (the test read 4x, where every tier draws 60 fps) | 43.8 fps (verifier 1's nine settled windows, 35.6-48.1; `wf-7/wave-6-suites/verify1-r89-s607-5trees`) | 48.9 fps (three runs alone after the post-wave step, medians 48.9 / 52.1 / 48.8): met on this machine | OQ-WF6-R3-06 (ruling 93) |
 
 Against W6-B01's reading (`9eea8d1`) the interim Raid and Soak rule moved line 5 from 29% (met) to 18%, line 3 from 2 of 108 to
 1 of 130 (still not under the base's 0 of 27), line 4 from 16% to 21% and line 13 from 107.4 s to 110.3 s; the window lines did not move.
@@ -96,6 +97,12 @@ table; the table and rules did not change. Each is owner-tracked on its own gate
 run, and side drains stay strict on both Standard runs. The older node tests that read them (council-w2-c S3-03,
 council-w3-c CL-02, council-w3-d S1-19, pipeline-w2-b09 W1-S3-03, pipeline-w5-b01 W6-S6-04) log a miss of either line with
 its decision id while the line is on `OWNER_TRACKED`, and keep every other assertion as it was.
+Line 15 (OQ-WF6-R3-06, STANDARDS ruling 93) is a frame-rate line, not a balance gate, so it is not on `OWNER_TRACKED` (which `tests/pipeline-w5-b01`
+pins) and `npm run balance:targets` does not print it. S6-07 measures it on every run and logs it as `owner-tracked (OQ-WF6-R3-06)` against the
+45 fps floor, which is not lowered; a reading under 45 fps does not fail the test. The test still fails when the governor does not step
+down, does not settle at Low (or fall to the 2D table), takes no measurement, or Low draws less than a fifth over the frame rate that forced
+the step. On this machine the reading sits near the floor (5 to 6 runs in 10 under it during wave 6); the owner judges it on a real iPhone
+and iPad (CD-WF6-11, `?debug=physics`).
 The window lines (6 to 11) are static shot-map windows; the bot does not read them. Each shot's in-play made rate beside
 its window is in every balance report (W6-S3-09).
 

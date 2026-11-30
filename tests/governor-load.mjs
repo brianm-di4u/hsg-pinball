@@ -24,10 +24,11 @@ export async function governorUnderLoad(t) {
   const load = await loadUntilSlow(t);
   let s = await t.state();
   for (let i = 0; load && i < 60 && s.tier !== 'low' && s.tier !== null; i++) { await t.page.waitForTimeout(500); s = await t.state(); }   // it steps down every ~2 slow windows
-  let fcLoad = null, windows = [];
+  let fcLoad = null, windows = [], settled = false;
   if (load) {   // still at load.rate: what the step down bought
     const stepAt = s.frame;   // the step down is at or before this frame
     for (let i = 0; i < 60 && s.view !== '2d' && s.frame < stepAt + GOV.frames; i++) { await t.page.waitForTimeout(250); s = await t.state(); }   // settled: a full governor window at Low
+    settled = s.view === '2d' || (s.tier === 'low' && s.frame >= stepAt + GOV.frames);   // post-wave-6 H2 (ruling 93): S6-07 fails unless the governor settled
     for (let i = 0; i < 40 && s.view !== '2d'; i++) {   // three windows, then (if Low is still under 45) the old wait for the 2D table
       if (windows.length < 3) windows.push(await t.frameCost(3000));
       else if (median3(windows).fps >= 45) break;
@@ -40,5 +41,5 @@ export async function governorUnderLoad(t) {
   await t.cpuThrottle(4);
   const fc = await t.frameCost(3000);   // what a player gets at 4x once the governor has acted
   await t.cpuThrottle(1);
-  return { load, s: await t.state(), fc, fcLoad, windows: windows.map((w) => w.fps) };
+  return { load, s: await t.state(), fc, fcLoad, windows: windows.map((w) => w.fps), settled };
 }

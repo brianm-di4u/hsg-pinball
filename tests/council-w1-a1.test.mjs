@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { loadSettings, loadScores, qualifies, DEFAULT_SETTINGS } from '../src/js/save.js';
 import { autoPlunge, TICK } from '../src/js/sim/physics.js';
 import { governorUnderLoad } from './governor-load.mjs';
+import { GOV } from '../src/js/gfx/view3d.js';
+// S6-07's floor at the throttle that forced the governor's step down (W6-S6-03). Owner-tracked, not lowered (OQ-WF6-R3-06, ruling 93).
+const S607_FLOOR_FPS = 45;
 
 const T = compileTable(spec);
 const run = (G, seconds) => { for (let i = 0; i < Math.round(seconds / TICK); i++) tick(G); };
@@ -219,14 +222,23 @@ export const tests = [
       await t.game('newGame', { balls: 3, seed: 3 });
       await t.game('act', 'plunge', 0.9);
       const first = (await t.state()).tier;
-      const { load, s, fc, fcLoad, windows } = await governorUnderLoad(t);
-      t.log('tier', first, '->', s.view === '2d' ? '2d' : s.tier, load ? `(frames slow at ${load.rate}x: ${load.fps} fps; after the step down at ${load.rate}x: ${fcLoad.fps} fps, taskMs ${fcLoad.taskMs}${windows.length ? `, the median of 3 s windows ${windows.join(' / ')}` : ''})` : '(frames never slow, even at 32x)', '; at 4x: fps', fc.fps, 'taskMs', fc.taskMs);
+      const { load, s, fc, fcLoad, windows, settled } = await governorUnderLoad(t);
+      t.log('tier', first, '->', s.view === '2d' ? '2d' : s.tier, load ? `(frames slow at ${load.rate}x: ${load.fps} fps; after the step down at ${load.rate}x: ${fcLoad ? fcLoad.fps : 'not measured'} fps, taskMs ${fcLoad ? fcLoad.taskMs : '-'}${windows.length ? `, the median of 3 s windows ${windows.join(' / ')}` : ''})` : '(frames never slow, even at 32x)', '; at 4x: fps', fc.fps, 'taskMs', fc.taskMs);
       t.expect(first !== 'low', 'starts above the low tier: ' + first);
       if (load) {
         t.expect(s.tier === 'low' || s.view === '2d', 'the governor dropped the quality once the frames were slow: ' + s.tier);
-        // W6-S6-03: measured at the throttle that forced the step down (it was measured at 4x, where the tier above already drew 60 fps): Low, or the
-        // flat table it falls to, beats the figure that forced the step by a clear margin (a fifth) and reaches 45 fps, or the governor fell to 2D
-        if (t.gpu) t.expect(s.view === '2d' || (fcLoad.fps >= 45 && fcLoad.fps >= load.fps * 1.2), `at ${load.rate}x the step down rescues the frame rate: ${s.view === '2d' ? '2d' : s.tier} draws ${fcLoad.fps} fps against ${load.fps} fps at ${first} (needs 45 fps and a fifth more, or the 2D table)`);
+        // post-wave-6 H2 (ruling 93): the governor must settle (a full governor window drawn at Low, or the 2D table) and the frame rate there must be measured
+        t.expect(settled, `the governor settled at ${s.view === '2d' ? 'the 2D table' : 'Low'} (a full window of ${GOV.frames} frames drawn there)`);
+        t.expect(!!fcLoad && fcLoad.fps > 0, `the frame rate after the step down was measured at ${load.rate}x: ${fcLoad ? fcLoad.fps + ' fps' : 'no measurement'}`);
+        if (fcLoad) {
+          // W6-S6-03: measured at the throttle that forced the step down (it was measured at 4x, where the tier above already drew 60 fps): Low, or the
+          // flat table it falls to, beats the figure that forced the step by a clear margin (a fifth)
+          if (t.gpu) t.expect(s.view === '2d' || fcLoad.fps >= load.fps * 1.2, `at ${load.rate}x the step down rescues the frame rate: ${s.view === '2d' ? '2d' : s.tier} draws ${fcLoad.fps} fps against ${load.fps} fps at ${first} (needs a fifth more, or the 2D table)`);
+          // OQ-WF6-R3-06 (ruling 93): the 45 fps floor at the forcing throttle is an owner-tracked measured line. It is not lowered: every run logs the median
+          // against it, and a reading under it does not fail this test; the owner judges it on a real iPhone/iPad (CD-WF6-11, ?debug=physics). TEST-CAMPAIGN.md
+          // lists it in the owner-tracked table.
+          t.log(`owner-tracked (OQ-WF6-R3-06): ${s.view === '2d' ? 'the 2D table' : 'Low'} at ${load.rate}x draws a median ${fcLoad.fps} fps against the ${S607_FLOOR_FPS} fps floor: ${s.view === '2d' ? 'fell to the 2D table' : fcLoad.fps >= S607_FLOOR_FPS ? 'met' : 'missed'}${t.gpu ? '' : ' (no GPU: indicative only)'}`);
+        }
       } else t.log('skipped the step-down check: this machine stays fast even at 32x, so there is nothing for the governor to do');
       t.expect(fc.fps > 20 || !t.gpu, 'playable frame rate at 4x throttle once the governor has acted: ' + fc.fps);
     },
