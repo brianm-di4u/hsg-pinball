@@ -13,7 +13,7 @@ export const SANS_FONT = '"Avenir Next", "Segoe UI", "Helvetica Neue", system-ui
 const FONT = SANS_FONT;
 const SERIF = DISPLAY_FONT;
 
-export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
+export function paintPlayfield(T, lamps, art, pxPerMm = 2, { rowTints = true } = {}) {
   const W = Math.round(T.width * pxPerMm), H = Math.round(T.height * pxPerMm);
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const g = cv.getContext('2d');
@@ -92,15 +92,49 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2) {
 
   // 5. (the lettering is its own layer: paintLabels, below, so it can be sized for the screen and sit over the mode art)
 
-  // 6. inserts: unlit plastic look (dark tinted with a light rim). The lit glow is drawn over them (view3d's lamps).
-  for (const l of lamps) {
-    g.save(); g.translate(X(l.x), Y(l.y)); g.rotate(-l.angle);
-    g.fillStyle = shade(l.color, 0.28); shape(g, l.shape, l.size * k);
-    g.lineWidth = 0.9 * k; g.strokeStyle = 'rgba(255,240,210,0.55)'; g.stroke();
-    g.restore();
-  }
-  return { canvas: cv, W, H, k };
+  // 6. inserts: the unlit plastics (INSERT_ART). The lit glow is drawn over them (view3d's lamps). Post-wave-6 H3: each Row house's own tint
+  // (`rowTints`; the 3D table's Low tier keeps 0.28 under its LDR glow)
+  const tints = {};
+  for (const l of lamps) tints[l.name] = (rowTints && l.group === 'row' && INSERT_ART.rowTint[l.name.slice(2)]) || INSERT_ART.base;
+  for (const l of lamps) paintInsert(g, l, X(l.x), Y(l.y), k, tints[l.name]);
+  return { canvas: cv, W, H, k, tints };
 }
+
+// Post-wave-6 H3 (owner decision OQ-WF6-R3-05, STANDARDS ruling 90): the unlit inserts are period jewel lenses, not a flat dark tint. Each sits
+// in a thin dark-brass bezel of its own (`bezel`: mm outside its edge; the insert's setting, so the painting round it is not touched, CD-WF6-13),
+// its tinted body falls from its middle to a deeper edge (`lens`: its tint times lens[0] in the middle, as tinted lens[1] of the way out, times
+// lens[2] at the edge), a small soft facet glint lies near its edge toward the table's upper left (`glint`), and the light rim stays. An unhit
+// insert stays unlit (CD-WF2-07): its lamp is 0, and the plastic itself carries the contrast.
+// Each Row house has its own tint (`rowTint`, its colour times the tint), chosen against the painting round it as the 3D table shows it with
+// bloom (W6-B04's insert probe, the band 2.5 to 4 mm outside its edge, High and Medium on a desktop and a phone): a deep amber where the painting
+// round it is light (Fordyce, Ozark, Buckstaff; under a near-black plastic the room light still reads about 0.01), a pale one where it is dark
+// or where a deep one would not reach 1.5:1 (Superior, Hale, Maurice, Lamar), and Quapaw's between. A pale tint stays near 0.1 on screen, so a
+// house a mode wants still stands 4:1 over it (W6-S4-01). Every other insert keeps `base` (0.28, the 3D floor's tint before); the flat table
+// measures its own (view2d.js), and the 3D table's Low keeps `base` under its LDR glow (view3d.js).
+export const INSERT_ART = {
+  base: 0.28, rowTint: { Superior: 0.5, Hale: 0.41, Maurice: 0.48, Fordyce: 0.05, Quapaw: 0.16, Ozark: 0.1, Buckstaff: 0.06, Lamar: 0.49 },
+  lens: [1.08, 0.55, 0.72], glint: { at: [-0.72, 0.3], r: 0.2, alpha: 0.16 },
+  bezel: { color: '#2b200e', mm: 0.8 }, rim: { color: 'rgba(255,240,210,0.55)', mm: 0.9 },
+};
+/** Paint insert `l`'s plastic (INSERT_ART) on `g` at (cx, cy) px, `k` px a mm, at tint `f` of its colour. */
+export function paintInsert(g, l, cx, cy, k, f) {
+  const A = INSERT_ART, r = l.size * k;
+  g.save(); g.translate(cx, cy); g.rotate(-l.angle); g.lineJoin = 'round';
+  shapePath(g, l.shape, r); g.lineWidth = 2 * A.bezel.mm * k; g.strokeStyle = A.bezel.color; g.stroke();   // the bezel: its inner half is under the body
+  const lens = g.createRadialGradient(0, 0, 0, 0, 0, r);
+  lens.addColorStop(0, shade(l.color, f * A.lens[0])); lens.addColorStop(A.lens[1], shade(l.color, f)); lens.addColorStop(1, shade(l.color, f * A.lens[2]));
+  g.fillStyle = lens; g.fill();
+  // the glint: toward the table's upper left whatever the insert's angle
+  const ca = Math.cos(l.angle), sa = Math.sin(l.angle), [wx, wy] = A.glint.at, gx = (wx * ca + wy * sa) * r, gy = (wx * sa - wy * ca) * r, gr = A.glint.r * r;
+  g.save(); g.clip();
+  const gl = g.createRadialGradient(gx, gy, 0, gx, gy, gr);
+  gl.addColorStop(0, `rgba(255,250,236,${A.glint.alpha})`); gl.addColorStop(1, 'rgba(255,250,236,0)');
+  g.fillStyle = gl; g.fillRect(gx - gr, gy - gr, 2 * gr, 2 * gr);
+  g.restore();
+  g.lineWidth = A.rim.mm * k; g.strokeStyle = A.rim.color; g.stroke();   // the light rim
+  g.restore();
+}
+
 
 // W3-S3-03: shooter lane walnut planking, subtle dark ball-roll groove along the plunge line, resting-ball dimple, and brass plunger strike-plate floor trim.
 export const SHOOTER_WEAR = { x0: 479, x1: 518, y0: 0, y1: 840, grooveY0: 96, grooveY1: 836, grooveW: 11, dimpleY: 104, plate: { x0: 483, x1: 514, y0: 0.5, y1: 10 } };
@@ -312,15 +346,17 @@ export function paintLabels(T, lamps, pxPerMm = 2, scaleOf = () => 1, list = all
 
 function shade(hex, f) {
   const n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, gg = (n >> 8) & 255, b = n & 255;
-  return `rgb(${Math.round(r * f)},${Math.round(gg * f)},${Math.round(b * f)})`;
+  return `rgb(${Math.min(255, Math.round(r * f))},${Math.min(255, Math.round(gg * f))},${Math.min(255, Math.round(b * f))})`;
 }
 
-export function shape(ctx, kind, r) {
+export function shape(ctx, kind, r) { shapePath(ctx, kind, r); ctx.fill(); }
+/** An insert's outline as the current path (shape fills it). */
+export function shapePath(ctx, kind, r) {
   ctx.beginPath();
   if (kind === 'arrow') { ctx.moveTo(r, 0); ctx.lineTo(-r * 0.6, r * 0.65); ctx.lineTo(-r * 0.25, 0); ctx.lineTo(-r * 0.6, -r * 0.65); }
   else if (kind === 'rect') ctx.rect(-r, -r * 0.45, r * 2, r * 0.9);
   else if (kind === 'triangle') { ctx.moveTo(0, -r); ctx.lineTo(r * 0.9, r * 0.7); ctx.lineTo(-r * 0.9, r * 0.7); }
   else if (kind === 'star') { for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? r * 0.45 : r; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } }
   else ctx.arc(0, 0, r, 0, Math.PI * 2);
-  ctx.closePath(); ctx.fill();
+  ctx.closePath();
 }

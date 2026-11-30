@@ -413,7 +413,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const decals = makeDecals(THREE), soft = softTexture(THREE);   // one soft disc for every glow, halo and shadow
 
   // ------------------------------------------------------------------------------------------- playfield
-  let pf = paintPlayfield(T, lamps, packs.art, Q.pf), pfFor = Q.pf;
+  // post-wave-6 H3: the Row's own plastic tints with bloom (High, Medium); Low keeps the plastics and the LDR glow it had (see the lamps' gain)
+  const pfKey = () => Q.pf + (tierName === 'low' ? ':low' : '');
+  let pf = paintPlayfield(T, lamps, packs.art, Q.pf, { rowTints: tierName !== 'low' }), pfFor = pfKey();
   const pfTex = new THREE.CanvasTexture(pf.canvas);
   pfTex.colorSpace = THREE.SRGBColorSpace; pfTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const pfMat = new THREE.MeshPhysicalMaterial({ map: pfTex, roughness: 0.5, metalness: 0, clearcoat: 0.35, clearcoatRoughness: 0.3, envMapIntensity: 0.55 });
@@ -440,7 +442,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // The old canvas gives its memory back at once rather than when it is collected.
   function setPicture(tex, canvas) { const old = tex.image; if (old.width !== canvas.width || old.height !== canvas.height) tex.dispose(); tex.image = canvas; tex.needsUpdate = true; if (old !== canvas) old.width = old.height = 0; }
   // the painting at this tier's sharpness. It takes a moment, so in play it waits for a table with no ball loose on it (view.quiet); the old one shows until then
-  function repaintPf() { pf = paintPlayfield(T, lamps, packs.art, pfFor = Q.pf); setPicture(pfTex, pf.canvas); }
+  function repaintPf() { pf = paintPlayfield(T, lamps, packs.art, Q.pf, { rowTints: tierName !== 'low' }); pfFor = pfKey(); setPicture(pfTex, pf.canvas); }
   // the lettering is a transparent layer laid over the painting (and over the mode art), repainted when the screen's scale changes (S4-11)
   const lblTex = new THREE.CanvasTexture(document.createElement('canvas'));
   lblTex.colorSpace = THREE.SRGBColorSpace; lblTex.anisotropy = 4;
@@ -1897,7 +1899,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         if (act === 'down' || act === 'up') { view.setTier(TIER_ORDER[TIER_ORDER.indexOf(tierName) + (act === 'up' ? 1 : -1)]); if (view.onTier) view.onTier(tierName); }
         else if (act === 'toolow' && view.onTooSlow) view.onTooSlow();
       }
-      if (pfFor !== Q.pf && (!view.quiet || view.quiet())) repaintPf();
+      if (pfFor !== pfKey() && (!view.quiet || view.quiet())) repaintPf();
       // flippers
       interp.flippers.forEach((f, i) => { flipperObjs[i].rotation.y = f.angle; flipperShadow(i, f.angle); });
       // balls (W4-S3-03: 6-sample ring-buffer trails + threat rim; W6-S5-07: saucer capture ease-in with -5.5 mm Z drop, kickPrep rattle, 70 ms launch pop, 220 mm spin guard)
@@ -2020,7 +2022,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const LG = LAMP_GAIN, ldr = !Q.bloom;
       for (let i = 0; i < lamps.length; i++) {
         const l = lamps[i], v = lampOn[l.name] || 0, li = lampInst[i];
-        const gain = ldr ? LG.ldr[0] + v * (LG.ldr[1] - LG.ldr[0]) : LG.floor + v * (l.group === 'row' ? LG.row : l.name === 'wizard' ? LG.wizard : LG.shot);   // target inserts sit under their name plates: kept below bloom clip
+        // post-wave-6 H3 (OQ-WF6-R3-05, CD-WF2-07): with bloom (High, Medium) an unhit Row insert is its plastic alone, as on the flat table: the
+        // floor's glow (`floor`) is a lamp's from its first light, so the Row's plastics (playfield.js INSERT_ART.rowTint) carry its unlit contrast
+        // against the room-lit painting round it. Low has no room light and its painting is dark: there the Row keeps the 0.28 plastic and the LDR
+        // floor (`ldr[0]`) it had, which already stood 1.6:1 apart (a pale plastic over that glow crowded the houses a mode wants, W6-S4-01)
+        const gain = v <= 0 && l.group === 'row' && !ldr ? 0 : ldr ? LG.ldr[0] + v * (LG.ldr[1] - LG.ldr[0]) : LG.floor + v * (l.group === 'row' ? LG.row : l.name === 'wizard' ? LG.wizard : LG.shot);   // target inserts sit under their name plates: kept below bloom clip
         if (Math.abs(gain - lampGainCache[i]) > 1e-5) {
           lampGainCache[i] = gain;
           li.mesh.setColorAt(li.k, tmpC.copy(lampBase[i]).multiplyScalar(gain));
