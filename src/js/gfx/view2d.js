@@ -494,10 +494,10 @@ export function createView2D(canvas, T, lamps) {
   // and read; the floor is the floor's canvas as the frame draws it, at its offset (resampled between its pixels where the offset is not whole).
   // Without them a lamp measured at 1.75:1 read 1.48:1 in the capture. Each strength's composite is worked out from those reads (compositeRGB),
   // not drawn and read back 50 times an insert (which froze a phone's repaint for 100-130 ms, 617-767 ms at 4x CPU), and the work is spread over
-  // the frames after a repaint, at most BUILD.ms of each (bands of the reads, or a few inserts), so no frame carries it all; until it is done
+  // the frames after a repaint, at most BUILD.ms of each (a band of the reads, or an insert or two), so no frame carries it all; until it is done
   // an insert is drawn as before its range was known. A test hook that reads the result finishes it at once. Made again when the size or the
   // lettering changes, never per frame once done.
-  const BUILD = { ms: 6, bands: 4 };
+  const BUILD = { ms: 3, bands: 8 };
   let bld = null, built = '', lastG = null;
   const buildKey = () => canvas.width + 'x' + canvas.height + ':' + paintGen;
   // the frame's hardware at rest over the floor's canvas, drawn into this canvas (cleared first); `lab` the lettering
@@ -530,8 +530,14 @@ export function createView2D(canvas, T, lamps) {
     if (!bld || bld.key !== buildKey()) { bld = startBuild(); if (!sync) return; }   // the repaint's own frame carries nothing more
     if (!bld || bld.overBand >= BUILD.bands) return;
     const keep = sync ? ctx.getImageData(0, 0, canvas.width, canvas.height) : null;
-    drawOver(lastG, bld.lab);
-    do readBand(ctx, bld.ow, bld.oh, bld.over, bld.overBand++); while (sync && bld.overBand < BUILD.bands);   // a band a frame
+    if (sync) { drawOver(lastG, bld.lab); while (bld.overBand < BUILD.bands) readBand(ctx, bld.ow, bld.oh, bld.over, bld.overBand++); }
+    else {   // a band a frame, drawn only inside that band
+      const r0 = Math.floor((bld.overBand * bld.oh) / BUILD.bands), r1 = Math.floor(((bld.overBand + 1) * bld.oh) / BUILD.bands);
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.beginPath(); ctx.rect(0, r0, bld.ow, r1 - r0); ctx.clip();
+      drawOver(lastG, bld.lab);
+      ctx.restore();
+      readBand(ctx, bld.ow, bld.oh, bld.over, bld.overBand++);
+    }
     if (keep) ctx.putImageData(keep, 0, 0);
   };
   // the floor's read, then each insert's plastic, then each insert's lit range, for at most BUILD.ms (`sync`: to the end)
@@ -620,20 +626,22 @@ export function createView2D(canvas, T, lamps) {
         const top = row ? P.row : P.light, guess = plasticShade(l.color, ringL, top, alphas), from = row ? P.base : f0;
         const first = row ? -1 : guess !== P.base ? Math.sign(guess - P.base) : mid.reduce((acc, pt) => acc + compositeRGB(base(pt), mov, pt.qo, col, 0), 0) / mid.length < ringL ? -1 : 1;
         const pcx = l.x * k, pcy = h - l.y * k, px0 = Math.max(0, Math.floor(pcx - R - 3)), py0 = Math.max(0, Math.floor(pcy - R - 3)), pw = Math.min(w - px0, Math.ceil(2 * R + 7)), ph = Math.min(h - py0, Math.ceil(2 * R + 7));
-        const img = pg.getImageData(px0, py0, pw, ph);
+        // each tint is tried on a copy of the floor's box in the scratch canvas (no read back from the floor's canvas), the chosen one painted once
+        const box = new ImageData(pw, ph);
+        for (let y = 0; y < ph; y++) box.data.set(fl.subarray(((py0 + y) * w + px0) * 4, ((py0 + y) * w + px0 + pw) * 4), y * pw * 4);
+        if (zc.width < pw || zc.height < ph) { zc.width = Math.max(zc.width, pw); zc.height = Math.max(zc.height, ph); }
         let best = row ? { f: null, r: -1, d: null } : { f, r: r0, d: null };
         search: for (const [dir, g0] of row ? [[-1, from], [1, from + 0.04]] : [[first, f0 + first * 0.04], [-first, f0 - first * 0.04]]) {
           for (let i = 1, g = g0; i <= 12 && g >= P.dark - 1e-9 && g <= top + 1e-9; i++, g += dir * 0.04) {
-            pg.putImageData(img, px0, py0); paintPlastic(pg, l, pcx, pcy, k, g);
-            const d = pg.getImageData(px0, py0, pw, ph).data, rg = worst((pt) => floorAt(d, px0, py0, pw, ph, pt.fx, pt.fy));
+            zg.setTransform(1, 0, 0, 1, 0, 0); zg.globalAlpha = 1; zg.putImageData(box, 0, 0); paintPlastic(zg, l, pcx - px0, pcy - py0, k, g);
+            const d = zg.getImageData(0, 0, pw, ph).data, rg = worst((pt) => floorAt(d, px0, py0, pw, ph, pt.fx, pt.fy));
             if (rg > best.r) best = { f: g, r: rg, d };
             if (rg >= P.want) break search;
           }
         }
         f = best.f ?? f0;
-        pg.putImageData(img, px0, py0);
         if (best.d) {   // painted: the floor's copy takes the box as it now is
-          paintPlastic(pg, l, pcx, pcy, k, f);
+          if (f !== f0) { pg.putImageData(box, px0, py0); paintPlastic(pg, l, pcx, pcy, k, f); }
           for (let y = 0; y < ph; y++) fl.set(best.d.subarray(y * pw * 4, (y + 1) * pw * 4), ((py0 + y) * w + px0) * 4);
         }
       }
