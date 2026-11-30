@@ -45,7 +45,13 @@ export const LOW_METAL = { at: 0.5, metalness: 0.3, lift: 0.14, max: 0.9 };
 //       and anything over 1 clips, so an idle and a lit arrow looked alike there. Without bloom the gain is `ldr`: idle to lit, all under 1.
 //       W2-S1-01: a lit Row insert is 1.8 (1.5 before), so a house that is done reads beside its own windows; an idle arrow (lamps.js IDLE_ARROW) is 0.45.
 //   sling (W3-S2-02): a slingshot's plastic is calm at rest, a quiet area of the table (it glowed at 0.25), and flares by `kick` when it kicks
-//   mood: each multiball (`mb`) and mode (`mode`) tints the sky light [colour, share of the lights' strength], over `fadeS` s, never strobing
+//   mood: each multiball (`mb`) and mode (`mode`) tints the sky light [colour, share of the lights' strength, key colour], over `fadeS` s, never strobing;
+//       a mood without a key colour keeps the key's own
+//   W6-S4-02 (CD-WF6-09, CD-WF6-18): the Valley of the Vapors is the climax, so it is no longer the darkest light of the game (it was 0.35, under
+//       every mode and multiball): a gold key (between the key's steam white and WF-2's #FFD877 gold) under its violet sky, at 0.8, the lowest
+//       share of 0.05 steps whose field is at least open play's on desktop High and phone Medium; and its lit shot arrows at `valleyArrow` times
+//       their gain (lamp.valleyArrow), so each stands as far over that brighter field as in open play. The 0.22 medallion floor (MODE_ART.multi),
+//       the 1.25 bloom threshold and the wizard's music are unchanged
 // Upstream, not ours (CD-WF3-06): on phones whose browser draws through ANGLE's Direct3D 11 back end, the shader compiler may log warning X4122
 // ("sum of 0.996094 and -2.98545e-017 cannot be represented accurately in double precision") for a constant three.js r186 folds into its shaders.
 // It changes no pixel, UnrealBloomPass already rounds its sizes, and no probe or test fails on it; nothing here works round it.
@@ -58,11 +64,11 @@ export const LIGHTING_SPEC = {
   gi: { color: '#ffcf88', intensity: 2200, distance: 560, decay: 2, h: 110, at: [[60, 300], [420, 300], [150, 900], [330, 900]], share: 0.6, pulse: 1.25, pulseS: 0.06 },
   flasher: { color: '#ffb070', distance: 260, decay: 2, h: 70, glowH: 60, hit: { s: 0.2, light: 9000, glow: 0.85 }, big: { s: 0.26, light: 12000, glow: 0.95 }, search: { s: 0.16, light: 6500, glow: 0.65 } },
   bloom: { strength: 0.48, radius: 0.3, threshold: 1.25 },
-  lamp: { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0.08, 0.95] },
+  lamp: { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0.08, 0.95], valleyArrow: 1.6 },
   sling: { rest: 0.12, kick: 2.2 },
   mood: {
     fadeS: 0.6,
-    mb: { valley: ['#b48cff', 0.35], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] },
+    mb: { valley: ['#b48cff', 0.8, '#ffdc94'], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] },
     mode: { soak: ['#8fe6d6', 0.75], derby: ['#ffc070', 0.75], raid: ['#ff8a8a', 0.65], tower: ['#9cc8ff', 0.75], tub: ['#7fe0e8', 0.75], coaster: ['#ff9ad6', 0.75] },
   },
 };
@@ -1298,7 +1304,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     cubeRT = new THREE.WebGLCubeRenderTarget(cubeSize(), { type: THREE.HalfFloatType });
     cubeCam.renderTarget = cubeRT; M.ball.envMap = cubeRT.texture; cubeAge = 1e9;
   }
-  const moodState = { key: 'none', t0: 0, fromC: new THREE.Color(LIGHTING_SPEC.hemi.sky), fromK: LIGHTING_SPEC.key.intensity, fromH: LIGHTING_SPEC.hemi.intensity, settled: true };
+  const moodState = { key: 'none', t0: 0, fromC: new THREE.Color(LIGHTING_SPEC.hemi.sky), fromKC: new THREE.Color(LIGHTING_SPEC.key.color), fromK: LIGHTING_SPEC.key.intensity, fromH: LIGHTING_SPEC.hemi.intensity, settled: true };
   let lastMoodScale = 1;
   const lastFx = (fx, fn) => { for (let i = fx.length - 1; i >= 0; i--) if (fn(fx[i])) return fx[i]; return null; };
   const SIDES = ['L', 'R'];
@@ -1853,9 +1859,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       for (const s of SIDES) { slings[s].userData.tilt = 0; slings[s].quaternion.identity(); }
       for (const h of holeGlowList) { h.mesh.material.opacity = h.base; h.mesh.visible = h.base > 0.004; h.mesh.scale.setScalar(1); }
       moodState.key = 'none'; moodState.t0 = 0;
-      moodState.fromC.set(LS.hemi.sky); moodState.fromK = LS.key.intensity; moodState.fromH = hemiBase(); moodState.settled = true;
+      moodState.fromC.set(LS.hemi.sky); moodState.fromKC.set(LS.key.color); moodState.fromK = LS.key.intensity; moodState.fromH = hemiBase(); moodState.settled = true;
       lastMoodScale = 1;
-      hemi.color.set(LS.hemi.sky); key.intensity = LS.key.intensity; hemi.intensity = hemiBase(); scene.environmentIntensity = LS.env;
+      hemi.color.set(LS.hemi.sky); key.color.set(LS.key.color); key.intensity = LS.key.intensity; hemi.intensity = hemiBase(); scene.environmentIntensity = LS.env;
       artState.id = ''; artState.t0 = 0; artState.level = MODE_ART.steady;
       for (const e of Object.values(artPlanes)) { e.a = 0; e.plane.visible = false; e.plane.material.opacity = 0; }
       artRing.visible = false; artRing.material.opacity = 0;
@@ -2020,13 +2026,16 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       lampMeshDirty.fill(0);
       let halosDirty = false;
       const LG = LAMP_GAIN, ldr = !Q.bloom;
+      // W6-S4-02 (CD-WF6-18): in the Valley of the Vapors a lit shot arrow is `valleyArrow` times its gain, so under the Valley's brighter light the
+      // arrows of "all shots lit" stay the brightest things on the table (with bloom; Low's LDR frame already shows a lit arrow at its brightest)
+      const arrowK = G.mb && G.mb.kind === 'valley' && !G.mb.cooldown ? LG.valleyArrow : 1;
       for (let i = 0; i < lamps.length; i++) {
         const l = lamps[i], v = lampOn[l.name] || 0, li = lampInst[i];
         // post-wave-6 H3 (OQ-WF6-R3-05, CD-WF2-07): with bloom (High, Medium) an unhit Row insert is its plastic alone, as on the flat table: the
         // floor's glow (`floor`) is a lamp's from its first light, so the Row's plastics (playfield.js INSERT_ART.rowTint) carry its unlit contrast
         // against the room-lit painting round it. Low has no room light and its painting is dark: there the Row keeps the 0.28 plastic and the LDR
         // floor (`ldr[0]`) it had, which already stood 1.6:1 apart (a pale plastic over that glow crowded the houses a mode wants, W6-S4-01)
-        const gain = v <= 0 && l.group === 'row' && !ldr ? 0 : ldr ? LG.ldr[0] + v * (LG.ldr[1] - LG.ldr[0]) : LG.floor + v * (l.group === 'row' ? LG.row : l.name === 'wizard' ? LG.wizard : LG.shot);   // target inserts sit under their name plates: kept below bloom clip
+        const gain = v <= 0 && l.group === 'row' && !ldr ? 0 : ldr ? LG.ldr[0] + v * (LG.ldr[1] - LG.ldr[0]) : LG.floor + v * (l.group === 'row' ? LG.row : l.name === 'wizard' ? LG.wizard : l.shape === 'arrow' ? LG.shot * arrowK : LG.shot);   // target inserts sit under their name plates: kept below bloom clip
         if (Math.abs(gain - lampGainCache[i]) > 1e-5) {
           lampGainCache[i] = gain;
           li.mesh.setColorAt(li.k, tmpC.copy(lampBase[i]).multiplyScalar(gain));
@@ -2253,11 +2262,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       // mood lighting per mode and multiball (lerped, never strobing; W4-S2-02: anchor moodState.t0 = G.t on every moodKey change)
       const mood = G.mb && !G.mb.cooldown ? MOOD_MB[G.mb.kind] : G.mode ? MOOD_MODE[G.mode.id] : null;
       const moodKey = mood ? (G.mb && !G.mb.cooldown ? 'mb:' + G.mb.kind : 'mode:' + G.mode.id) : 'none';
-      if (moodKey !== moodState.key) { moodState.key = moodKey; moodState.t0 = G.t; moodState.fromC.copy(hemi.color); moodState.fromK = key.intensity; moodState.fromH = hemi.intensity; moodState.settled = false; if (Q.cube) cubeAge = 1e9; }
+      if (moodKey !== moodState.key) { moodState.key = moodKey; moodState.t0 = G.t; moodState.fromC.copy(hemi.color); moodState.fromKC.copy(key.color); moodState.fromK = key.intensity; moodState.fromH = hemi.intensity; moodState.settled = false; if (Q.cube) cubeAge = 1e9; }
       if (G.t < moodState.t0) moodState.t0 = G.t;
       const mk = Math.min(1, Math.max(0, (G.t - moodState.t0) / LS.mood.fadeS));
       if (mk === 1 && !moodState.settled) { moodState.settled = true; if (Q.cube) cubeAge = 1e9; }   // the reflection follows the lights: as they begin to change, and as they have
       hemi.color.copy(moodState.fromC).lerp(tmpC.set(mood ? mood[0] : LS.hemi.sky), mk);
+      key.color.copy(moodState.fromKC).lerp(tmpC.set(mood && mood[2] ? mood[2] : LS.key.color), mk);   // W6-S4-02: a mood with a key colour of its own (the Valley's gold) warms the key; the others keep it
       key.intensity = moodState.fromK + (LS.key.intensity * (mood ? mood[1] : 1) - moodState.fromK) * mk;
       hemi.intensity = moodState.fromH + (hemiBase() * (mood ? mood[1] : 1) - moodState.fromH) * mk;
       const moodScale = moodState.fromK / LS.key.intensity + ((mood ? mood[1] : 1) - moodState.fromK / LS.key.intensity) * mk;
