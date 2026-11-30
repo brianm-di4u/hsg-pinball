@@ -120,6 +120,17 @@ export function plasticShade(hex, ring, top = PLASTIC_2D.light, alphas = [0]) {
   return best;
 }
 export const lampAlpha2D = (v) => (v > 0 ? Math.min(1, Math.max(v, LAMP_2D.ldr[0] + v * (LAMP_2D.ldr[1] - LAMP_2D.ldr[0]))) : 0);
+// W6-S4-04 (wave-6 follow-up): a lit insert's colour laid at strength `a` over a plastic set apart from its surround passes, as `a` rises, through
+// a range where its middle reads as light as the floor round it (a slow blink's 0.2 low, a lamp held at 0.5 or 0.6 on a light floor: 1.2 to
+// 1.4:1). `zone` is [lo, hi] for one insert: the strengths either side of that range that stand PLASTIC_2D.want:1 apart (lo 0 when only unlit
+// does, hi over 1 when even full strength does not), measured when the floor or its lettering is painted, or null. A strength between them is
+// drawn at hi, brighter than the floor round it, so a lit lamp is never drawn dimmer than its level; only where no strength up to full reaches
+// want:1 is it drawn at lo, dimmer than its surround. Every lit level of every insert then stands want:1 from its surround. A slow blink whose low
+// falls in the range blinks between hi and its top (on a light floor, 0.8 and 1 rather than 0.25 and 1): narrower, and told by its light.
+export function litAlpha2D(a, zone) {
+  if (!zone || !(a > 0) || a <= zone[0] || a >= zone[1]) return a;
+  return zone[1] <= 1 ? zone[1] : zone[0] > 0.02 ? zone[0] : a;
+}
 // W2-S1-05: lower-field darkening under Ball highlight (matching view3d HIGHLIGHT.floorDark / floorTo)
 export const FLOOR_DARK = 0.40;
 export const FLOOR_TO = 0.6;
@@ -199,7 +210,7 @@ export function createView2D(canvas, T, lamps) {
   let W = 0, H = 0, s = 1, ox = 0, oy = 0, dpr = 1;
   // The playfield painting the 3D table wears, drawn under the flat parts so the light tier is the same place (S4-09). It is
   // painted once into a canvas at the current size, with the 3D table's night grade, and that canvas is what each frame draws.
-  let paint = null, paintImg = null, paintFor = '', plastic = {};
+  let paint = null, paintImg = null, paintFor = '', plastic = {}, litZone = {}, zc = null, zg = null, paintGen = 0;   // paintGen: counts each painting of the floor or the lettering
   const labelList = allLabels(lamps);
   const rowLamp = BATHHOUSES.map((h) => lamps.find((l) => l.name === 'bh' + h));   // W6-S4-01: the Row's inserts, in Row order
   const padRgba = (a) => { const c = [1, 3, 5].map((i) => parseInt(ROW_PAD.dark.slice(i, i + 2), 16)); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
@@ -361,7 +372,7 @@ export function createView2D(canvas, T, lamps) {
     if (labels && labelsFor === key) return labels;
     const cssPerMm = s / dpr;
     labels = paintLabels(T, lamps, s, (l) => labelScale(cssPerMm, l.size, l.cap), labelList, labels);   // repainted in its own canvas (CD-WF3-03)
-    labelsFor = key;
+    labelsFor = key; paintGen++;
     return labels;
   };
   // W6-S4-04: the flat table's floor is the 3D table's own: gfx/playfield.js paintPlayfield at this scale, so the unlit insert plastics (their tinted
@@ -376,7 +387,7 @@ export function createView2D(canvas, T, lamps) {
     const w = Math.round(T.width * s), h = Math.round(T.height * s), key = w + 'x' + h;
     if (w < 2 || h < 2) return null;
     if (paint && paintFor === key) return paint;
-    paint = paintPlayfield(T, lamps, { 'pf-full': paintImg }, s).canvas; paintFor = key;
+    paint = paintPlayfield(T, lamps, { 'pf-full': paintImg }, s).canvas; paintFor = key; paintGen++;
     const g = paint.getContext('2d'), k = s;
     g.globalCompositeOperation = 'destination-in';   // only the playfield: the arch's corners stay the cabinet's dark, as before
     g.beginPath(); g.moveTo(10 * k, h); g.lineTo(10 * k, h - 830 * k); g.arc(264 * k, h - 830 * k, 254 * k, Math.PI, 0); g.lineTo(518 * k, h); g.closePath(); g.fill();
@@ -396,13 +407,54 @@ export function createView2D(canvas, T, lamps) {
         sum += 0.2126 * lin8(c[0]) + 0.7152 * lin8(c[1]) + 0.0722 * lin8(c[2]); n++;
       }
       const f = plastic[l.name] = n ? plasticShade(l.color, sum / n, l.group === 'row' ? P.row : P.light, l.shape === 'arrow' ? [lampAlpha2D(IDLE_ARROW), lampAlpha2D(0.2)] : [0]) : P.base;
-      if (f === P.base) continue;
-      g.save(); g.translate(X(l.x), Y(l.y)); g.rotate(-l.angle);
-      g.fillStyle = shadeHex(l.color, f); shape(g, l.shape, l.size * k);
-      g.lineWidth = 0.9 * k; g.strokeStyle = P.rim; g.stroke();
-      g.restore();
+      if (f !== P.base) {
+        g.save(); g.translate(X(l.x), Y(l.y)); g.rotate(-l.angle);
+        g.fillStyle = shadeHex(l.color, f); shape(g, l.shape, l.size * k);
+        g.lineWidth = 0.9 * k; g.strokeStyle = P.rim; g.stroke();
+        g.restore();
+      }
     }
     return paint;
+  };
+  // W6-S4-04 follow-up: each insert's middle as a frame draws it (the floor, the lamp's colour at strength `a` over it, the lettering over that),
+  // read where the capture reads it, at each strength, against the floor and lettering `ring` mm round it: the range under want:1, kept as the
+  // passing strengths either side of it ([lo, hi]; litAlpha2D). Made again when the floor or the lettering is (the lettering is painted again once
+  // the fonts are in), not per frame.
+  let zonesFor = -1;
+  const ensureZones = () => {
+    const p = ensurePaint(), lab = ensureLabels(), key = paintGen;
+    if (!p || zonesFor === key) return;
+    zonesFor = key; litZone = {};
+    const P = PLASTIC_2D, k = s, w = p.width, h = p.height, X = (x) => x * k, Y = (y) => h - y * k;
+    if (!zc) { zc = document.createElement('canvas'); zg = zc.getContext('2d', { willReadFrequently: true }); }
+    for (const l of lamps) {
+      const R = (l.size + P.ring) * k, x0 = Math.max(0, Math.floor(X(l.x) - R - 1)), y0 = Math.max(0, Math.floor(Y(l.y) - R - 1)), bw = Math.min(w - x0, Math.ceil(2 * R + 3)), bh = Math.min(h - y0, Math.ceil(2 * R + 3));
+      if (bw < 1 || bh < 1) continue;
+      if (zc.width < bw || zc.height < bh) { zc.width = Math.max(zc.width, bw); zc.height = Math.max(zc.height, bh); }
+      const at = (px, py) => (py * zc.width + px) * 4, ins = (px, py) => px >= 0 && py >= 0 && px < bw && py < bh;
+      const ring = [], mid = [], ca = Math.cos(l.angle), sa = Math.sin(l.angle), u0 = l.shape === 'arrow' ? 0.25 * l.size : 0, rr = (l.shape === 'rect' ? 0.3 : 0.25) * l.size;
+      for (let i = 0; i < 16; i++) { const a = (i * Math.PI) / 8, px = Math.round(X(l.x) + R * Math.cos(a)) - x0, py = Math.round(Y(l.y) - R * Math.sin(a)) - y0; if (ins(px, py)) ring.push(at(px, py)); }
+      for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+        const u = u0 + (i / 2) * rr, v = (j / 2) * rr * (l.shape === 'rect' ? 0.5 : 1), px = Math.round(X(l.x + ca * u - sa * v)) - x0, py = Math.round(Y(l.y + sa * u + ca * v)) - y0;
+        if (ins(px, py)) mid.push(at(px, py));
+      }
+      if (!ring.length || !mid.length) continue;
+      const lumAt = (d, pts) => pts.reduce((acc, q) => acc + 0.2126 * lin8(d[q]) + 0.7152 * lin8(d[q + 1]) + 0.0722 * lin8(d[q + 2]), 0) / pts.length;
+      const draw = (a) => {
+        zg.setTransform(1, 0, 0, 1, 0, 0); zg.globalAlpha = 1; zg.clearRect(0, 0, zc.width, zc.height); zg.drawImage(p, x0, y0, bw, bh, 0, 0, bw, bh);
+        if (a > 0) { zg.save(); zg.translate(X(l.x) - x0, Y(l.y) - y0); zg.rotate(-l.angle); zg.globalAlpha = a; zg.fillStyle = l.color; shape(zg, l.shape, l.size * k); zg.restore(); zg.globalAlpha = 1; }
+        if (lab) zg.drawImage(lab, x0, y0, bw, bh, 0, 0, bw, bh);
+        return zg.getImageData(0, 0, zc.width, bh).data;
+      };
+      const ringL = lumAt(draw(0), ring), STEP = 0.02;
+      let lo = null, hi = null, prev = 0;
+      for (let i = 1; i * STEP <= 1 + 1e-9; i++) {
+        const a = +(i * STEP).toFixed(2);
+        if (ratio2D(lumAt(draw(a), mid), ringL) < P.want) { if (lo === null) lo = prev; hi = null; } else if (lo !== null && hi === null) hi = a;
+        prev = a;
+      }
+      if (lo !== null) litZone[l.name] = [lo, hi === null ? 2 : hi];
+    }
   };
   const view = {
     kind: '2d',
@@ -416,6 +468,8 @@ export function createView2D(canvas, T, lamps) {
     hasArt() { return !!ensurePaint(); },
     /** For tests (W6-S4-04): each insert's unlit plastic on the flat table, its shade of its colour (PLASTIC_2D). */
     plasticInfo() { ensurePaint(); return { ...plastic }; },
+    /** For tests (W6-S4-04 follow-up): each insert's [lo, hi], the passing strengths either side of the lit range litAlpha2D steps over, where it has one. */
+    litZones() { ensureZones(); return JSON.parse(JSON.stringify(litZone)); },
     /** For tests (W2-S3-13): the flat table's painting at (x, y) table mm, the mean colour of 3x3 pixels, or null before it is painted. */
     floorAt(x, y) { const p = ensurePaint(); if (!p) return null; const k = s, d = p.getContext('2d').getImageData(Math.round(x * k) - 1, Math.round((T.height - y) * k) - 1, 3, 3).data, m = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) m[j] += d[i + j] / 9; return m.map(Math.round); },
     labelInfo() { const cssPerMm = s / dpr; return labelList.map((l) => { const sc = labelScale(cssPerMm, l.size, l.cap); return { text: l.text, size: l.size, scale: sc, px: l.size * sc * cssPerMm }; }); },
@@ -493,15 +547,20 @@ export function createView2D(canvas, T, lamps) {
         ctx.restore();
       }
       // lamps
+      ensureZones();
       const wantedRow = new Set(padsDrawn.map((i) => rowLamp[i].name));
-      for (const l of lamps) {
+      // over: the insert is drawn over hardware that covers it on the floor (a kickback's insert under its kicker plate), so its plastic is laid too
+      const drawLamp = (l, over = false) => {
         const v = lampOn[l.name] || 0;
         ctx.save(); ctx.translate(X(l.x), Y(l.y)); ctx.rotate(-l.angle);
+        if (over) { ctx.globalAlpha = 1; ctx.fillStyle = shadeHex(l.color, plastic[l.name] ?? PLASTIC_2D.base); shape(ctx, l.shape, l.size * s); ctx.lineWidth = 0.9 * s; ctx.strokeStyle = PLASTIC_2D.rim; ctx.stroke(); }
         // W6-S4-01: a wanted Row house is lit plastic over its dark pad: at the bottom of its blink it is still 0.84 opaque (it was 0.66 at 0.55, and the pad
         // under it showed through), so it stays 3:1 over every house not wanted at every phase, as in 3D
         // W6-S4-04: an unlit insert is its plastic on the floor (paintPlayfield), nothing over it; a lit one is its colour at `v` over the plastic, and
         // a dim one never under the 3D table's LDR floor (an idle shot arrow at 0.12 is 0.18). It was a dark violet (#3a3442) at 0.25 + 0.75 v over the painting.
-        const a = wantedRow.has(l.name) ? ROW_PAD.lit[0] + ROW_PAD.lit[1] * v : lampAlpha2D(v);
+        // W6-S4-04 follow-up: a lit level that would read as light as the floor round it is drawn at the passing strength over that range (litAlpha2D); an
+        // idle shot arrow keeps its LDR floor (its plastic is set for it) and a wanted Row house its pad
+        const a = wantedRow.has(l.name) ? ROW_PAD.lit[0] + ROW_PAD.lit[1] * v : v > 0 && !(l.shape === 'arrow' && v <= IDLE_ARROW + 1e-9) ? litAlpha2D(lampAlpha2D(v), litZone[l.name]) : lampAlpha2D(v);
         const rv = opts.rimOn ? (opts.rimOn[l.name] || 0) : v;
         if (a > 0 || (opts.rim && rv > RIM_LIT)) {   // the rim strokes the insert's outline, so its path is made even when nothing is filled
           ctx.globalAlpha = a; ctx.fillStyle = l.color;
@@ -510,8 +569,9 @@ export function createView2D(canvas, T, lamps) {
         }
         if (opts.rim && rv > RIM_LIT) { const w = Math.max(1.5, 2 * s); ctx.shadowBlur = 0; ctx.globalAlpha = 0.92; ctx.lineWidth = w + Math.max(2, 2.2 * s); ctx.strokeStyle = '#0b0a12'; ctx.stroke(); ctx.globalAlpha = 1; ctx.lineWidth = w; ctx.strokeStyle = '#ffffff'; ctx.stroke(); }
         ctx.restore();
-      }
-      ctx.shadowBlur = 0;
+        ctx.shadowBlur = 0;
+      };
+      for (const l of lamps) if (l.group !== 'kick') drawLamp(l);
       const run = chaseStates(G, opts.reduced);   // the light from the tower to the lock a ramp lit
       if (run) chasePath(lamps).forEach(([x, y], i) => { if (!run[i]) return; ctx.globalAlpha = run[i]; ctx.fillStyle = '#ffc94a'; ctx.beginPath(); ctx.arc(X(x), Y(y), 5 * s, 0, Math.PI * 2); ctx.fill(); });
       ctx.globalAlpha = 1;
@@ -555,6 +615,9 @@ export function createView2D(canvas, T, lamps) {
           ctx.strokeRect(X(k.x - KICKER.w / 2), Y(k.y + KICKER.len / 2), KICKER.w * s, KICKER.len * s);
         }
       }
+      // W6-S4-04 follow-up: a kickback's insert sits on its kicker plate, which covered it (the plate's brass read as the insert, 1.4:1 to the floor)
+      for (const l of lamps) if (l.group === 'kick') drawLamp(l, true);
+      ctx.globalAlpha = 1;
       drawMarks(X, Y);   // W3-S1-03: over the walls, as the 3D toys stand over their rails; under the bumpers, holes, spinner, flippers and balls
       const th = thermal(springHeat(G));   // W3-S2-02: the springs' colour, teal at 100 F to white-gold at 143 F, as on the 3D table
       let bumperIdx = 0;

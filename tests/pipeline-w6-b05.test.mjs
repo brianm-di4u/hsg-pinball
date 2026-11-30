@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { THERMAL, thermal, buildLamps, IDLE_ARROW, rowLiveMask } from '../src/js/sim/lamps.js';
-import { LAMP_2D, lampAlpha2D, PLASTIC_2D, plasticShade } from '../src/js/gfx/view2d.js';
+import { LAMP_2D, lampAlpha2D, PLASTIC_2D, plasticShade, litAlpha2D } from '../src/js/gfx/view2d.js';
 import { LAMP_GAIN, NAME_FLASH } from '../src/js/gfx/view3d.js';
 import { NAME_TAG, nameTagLayout, allLabels, LABEL_MIN_PX, BATH_MAX_SCALE } from '../src/js/sim/labels.js';
 import { compileTable } from '../src/js/sim/table.js';
@@ -214,7 +214,23 @@ tests.push(
     },
   },
   {
-    name: 'W6-S4-04 in a flat-table capture (the capture of m5 AC31: seed 3, open play) every unlit insert and every idle shot arrow differs from a ring 6 mm round it by 1.5:1 or more, at both phases of the blink; a lit insert is measured too',
+    name: 'W6-S4-04 (wave-6 follow-up) the strength of a lit insert inside its own range of too little contrast is drawn at the passing strength over it, or under it only where full strength does not pass; outside the range, or with none, it is unchanged',
+    node: true,
+    async run(t) {
+      t.equal(litAlpha2D(0.254, null), 0.254, 'no range: unchanged');
+      t.equal(litAlpha2D(0.9, [0.24, 0.84]), 0.9, 'above the range: unchanged');
+      t.equal(litAlpha2D(0.2, [0.24, 0.84]), 0.2, 'under it: unchanged');
+      t.equal(litAlpha2D(0.24, [0.24, 0.84]), 0.24, 'at its passing edge: unchanged');
+      t.equal(litAlpha2D(0.3, [0.24, 0.84]), 0.84, 'the low of a slow blink inside it goes up to the passing strength over it, never under its level');
+      t.equal(litAlpha2D(0.6, [0.1, 0.76]), 0.76, 'a level held inside it goes up to the passing strength over it');
+      t.equal(litAlpha2D(0.3, [0, 0.62]), 0.62, 'with only unlit under it, it goes up');
+      t.equal(litAlpha2D(0.9, [0.28, 2]), 0.28, 'with no passing strength over it, it goes down');
+      t.equal(litAlpha2D(0.5, [0, 2]), 0.5, 'with neither, unchanged');
+      t.equal(litAlpha2D(0, [0, 0.62]), 0, 'unlit stays unlit');
+    },
+  },
+  {
+    name: 'W6-S4-04 in a flat-table capture (the capture of m5 AC31: seed 3, open play) every insert, lit or unlit, differs from a ring 6 mm round it by 1.5:1 or more, at both phases of the blink',
     async run(t) {
       await t.waitIdle(30000);
       await t.game('applySettings', { motion: 'full', tipsSeen: true, ballGlow: false });
@@ -224,15 +240,18 @@ tests.push(
       t.log(t.viewport + ': the plastics set lighter or darker than 0.28: ' + JSON.stringify(Object.fromEntries(Object.entries(await t.game('plasticInfo') || {}).filter(([, f]) => f !== 0.28).map(([n, f]) => [n, +f.toFixed(3)]))));
       for (const [phase, ms] of [['low', 32000], ['high', 32500]]) {   // the blinks at their low (32 s), then at their top (32.5 s: the slow 2.5 Hz and the fast 6 Hz blink both lit)
         await t.game('act', 'clock', ms);
+        // wave-6 follow-up (verifier 2, item 4): f2aab92 held only the unlit inserts and idle arrows here and logged the lit ones; every lamp is held
+        // again, as this test did before it (CONTRACT section 6: "Every lamp reaches at least 1.5:1"), now at both phases of the blink
         const rows = await lampLuma(t, 6), lv = (await t.state()).lamps, low = [], lit = [];
         for (const r of rows) {
-          const v = lv[r.name] || 0, q = ratioL(r.core, r.ring), idle = r.name.startsWith('arrow') && v <= IDLE_ARROW + 1e-9;
+          const v = lv[r.name] || 0, q = ratioL(r.core, r.ring);
           r.q = q;
-          if (v === 0 || idle) { if (q < 1.5) low.push(`${r.name} (${v.toFixed(2)}) ${q.toFixed(2)}:1`); } else lit.push(`${r.name} (${v.toFixed(2)}) ${q.toFixed(2)}:1`);
+          if (q < 1.5) low.push(`${r.name} (${v.toFixed(2)}) ${q.toFixed(2)}:1`);
+          if (v > 0) lit.push(`${r.name} (${v.toFixed(2)}) ${q.toFixed(2)}:1`);
         }
         t.log(`${t.viewport}, ${phase}: ` + rows.map((r) => `${r.name} ${r.q.toFixed(2)}`).join(', '));
-        t.log(`${t.viewport}, ${phase}: lit inserts (not held to it; a lit one is told by its light): ` + lit.join(', '));
-        t.equal(low, [], `${phase}: every unlit insert and idle arrow is 1.5:1 or more against a ring 6 mm round it`);
+        t.log(`${t.viewport}, ${phase}: lit inserts: ` + lit.join(', '));
+        t.equal(low, [], `${phase}: every insert's middle is 1.5:1 or more against a ring 6 mm round it (worst ${Math.min(...rows.map((r) => r.q)).toFixed(2)}:1)`);
       }
       // the hardware the 3D floor has: a chevron's amber at the left outlane, the thermometer's brass, Reserve Street's flagstones
       const px = await t.page.evaluate(() => { const g = window.__game, cv = document.getElementById('c2d'), k = cv.width / cv.getBoundingClientRect().width, c = cv.getContext('2d'); const at = (x, y) => { const [sx, sy] = g.viewScreen(x, y); return Array.from(c.getImageData(Math.round(sx * k), Math.round(sy * k), 1, 1).data.slice(0, 3)); }; return { reserve: at(410, 700) }; });

@@ -1435,6 +1435,7 @@ window.__game = {
   nameInfo() { return view && view.nameInfo ? view.nameInfo() : null; },
   tagInfo() { return view && view.tagInfo ? view.tagInfo() : null; },
   plasticInfo() { return view2d && view2d.plasticInfo ? view2d.plasticInfo() : null; },   // tests: the flat table's unlit insert plastics (W6-S4-04)   // tests: the live Row houses' name tags (W6-S4-03)
+  litZones() { return view2d && view2d.litZones ? view2d.litZones() : null; },   // tests: the lit ranges the flat table steps over (W6-S4-04 follow-up)
   labelInfo() { return view && view.labelInfo ? view.labelInfo() : null; },
   labelLayer() { return !!(view && view.labelInfo && view.labelInfo().length); },
   art2d() { return !!(view2d && view2d.hasArt()); },
