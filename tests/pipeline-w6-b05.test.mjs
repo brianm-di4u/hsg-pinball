@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { THERMAL, thermal, buildLamps, IDLE_ARROW, rowLiveMask } from '../src/js/sim/lamps.js';
-import { LAMP_2D, lampAlpha2D, PLASTIC_2D, plasticShade, litAlpha2D } from '../src/js/gfx/view2d.js';
+import { LAMP_2D, lampAlpha2D, PLASTIC_2D, plasticShade, litAlpha2D, compositeLum } from '../src/js/gfx/view2d.js';
 import { LAMP_GAIN, NAME_FLASH } from '../src/js/gfx/view3d.js';
 import { NAME_TAG, nameTagLayout, allLabels, LABEL_MIN_PX, BATH_MAX_SCALE } from '../src/js/sim/labels.js';
 import { compileTable } from '../src/js/sim/table.js';
@@ -230,33 +230,55 @@ tests.push(
     },
   },
   {
-    name: 'W6-S4-04 in a flat-table capture (the capture of m5 AC31: seed 3, open play) every insert, lit or unlit, differs from a ring 6 mm round it by 1.5:1 or more, at both phases of the blink',
+    name: 'post-wave-6 H1 (ruling 94) a lit range is worked out, not drawn and read back: compositeLum lays a colour over the floor at its strength, then the layer over it at its alpha, each rounded to 8 bits as the canvas stores it',
+    node: true,
+    async run(t) {
+      const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+      const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      const fl = new Uint8ClampedArray([100, 120, 140, 255, 30, 30, 30, 255]), ov = new Uint8ClampedArray([255, 255, 255, 0, 250, 240, 200, 128]);
+      t.expect(Math.abs(compositeLum(fl, null, 0, [255, 0, 0], 0) - lum([100, 120, 140])) < 1e-12, 'nothing laid over: the floor');
+      t.expect(Math.abs(compositeLum(fl, null, 0, [255, 0, 0], 0.5) - lum([178, 60, 70])) < 1e-12, 'red at 0.5 over (100, 120, 140): (178, 60, 70)');
+      t.expect(Math.abs(compositeLum(fl, ov, 0, [255, 0, 0], 0.5) - lum([178, 60, 70])) < 1e-12, 'a clear layer changes nothing');
+      const k = 128 / 255, mixed = [250, 240, 200].map((o, i) => Math.round(o * k + [Math.round(255 * 0.25 + 30 * 0.75), Math.round(30 * 0.75), Math.round(30 * 0.75)][i] * (1 - k)));
+      t.expect(Math.abs(compositeLum(fl, ov, 4, [255, 0, 0], 0.25) - lum(mixed)) < 1e-12, 'the layer goes over the lamp at its own alpha: ' + mixed);
+      t.expect(Math.abs(compositeLum(fl, ov, 0, [255, 0, 0], 0, 4) - lum([250, 240, 200].map((o, i) => Math.round(o * k + [100, 120, 140][i] * (1 - k))))) < 1e-12, 'the layer may be read at its own pixel');
+    },
+  },
+  {
+    name: 'W6-S4-04 in a flat-table capture (the capture of m5 AC31: seed 3) every insert, lit or unlit, differs from a ring 6 mm round it by 1.5:1 or more, at every 50 ms of a second of the blinks, in open play and in Raid, Tower and Derby',
     async run(t) {
       await t.waitIdle(30000);
       await t.game('applySettings', { motion: 'full', tipsSeen: true, ballGlow: false });
       await toFlat(t);
-      await t.game('newGame', { balls: 3, seed: 3 }); await t.game('pause'); await t.game('step', 241);
-      await t.page.waitForFunction(() => window.__game.art2d(), null, { timeout: 30000 });
-      t.log(t.viewport + ': the plastics set lighter or darker than 0.28: ' + JSON.stringify(Object.fromEntries(Object.entries(await t.game('plasticInfo') || {}).filter(([, f]) => f !== 0.28).map(([n, f]) => [n, +f.toFixed(3)]))));
-      for (const [phase, ms] of [['low', 32000], ['high', 32500]]) {   // the blinks at their low (32 s), then at their top (32.5 s: the slow 2.5 Hz and the fast 6 Hz blink both lit)
-        await t.game('act', 'clock', ms);
-        // wave-6 follow-up (verifier 2, item 4): f2aab92 held only the unlit inserts and idle arrows here and logged the lit ones; every lamp is held
-        // again, as this test did before it (CONTRACT section 6: "Every lamp reaches at least 1.5:1"), now at both phases of the blink
-        const rows = await lampLuma(t, 6), lv = (await t.state()).lamps, low = [], lit = [];
-        for (const r of rows) {
-          const v = lv[r.name] || 0, q = ratioL(r.core, r.ring);
-          r.q = q;
-          if (q < 1.5) low.push(`${r.name} (${v.toFixed(2)}) ${q.toFixed(2)}:1`);
-          if (v > 0) lit.push(`${r.name} (${v.toFixed(2)}) ${q.toFixed(2)}:1`);
+      // post-wave-6 H1 (ruling 94): every 50 ms from 32 s to 33 s (it read 32 s and 32.5 s only, and mode0 read 1.48:1 at 32.1 s on a phone), in open play
+      // and in three modes (tower0 read 1.49:1 in a mode, the idle Vapors arrow 1.43:1 on a phone). The 1.5:1 bar and the 6 mm reading are unchanged.
+      // The multiballs' darkened lower field is the owner's question (ruling 94) and is not held here.
+      for (const [label, mode] of [['open', null], ['raid', 2], ['tower', 3], ['derby', 1]]) {
+        await t.game('newGame', { balls: 3, seed: 3 }); await t.game('pause'); await t.game('step', 241);
+        await t.page.waitForFunction(() => window.__game.art2d(), null, { timeout: 30000 });
+        if (mode !== null) { await t.game('act', 'mode', mode); await t.game('step', 30); }
+        else t.log(t.viewport + ': the plastics set lighter or darker than 0.28: ' + JSON.stringify(Object.fromEntries(Object.entries(await t.game('plasticInfo') || {}).filter(([, f]) => f !== 0.28).map(([n, f]) => [n, +f.toFixed(3)]))));
+        const low = new Map(), lit = new Map();
+        let worst = 9;
+        for (let ms = 32000; ms < 33000; ms += 50) {
+          await t.game('act', 'clock', ms);
+          // wave-6 follow-up (verifier 2, item 4): every lamp is held, lit or not, as before f2aab92 (CONTRACT section 6: "Every lamp reaches at least 1.5:1")
+          const rows = await lampLuma(t, 6), lv = (await t.state()).lamps;
+          for (const r of rows) {
+            const v = lv[r.name] || 0, q = ratioL(r.core, r.ring);
+            worst = Math.min(worst, q);
+            if (q < 1.5 && !(low.get(r.name)?.q <= q)) low.set(r.name, { q, v, ms });
+            if (v > 0 && !(lit.get(r.name)?.q <= q)) lit.set(r.name, { q, v, ms });
+          }
         }
-        t.log(`${t.viewport}, ${phase}: ` + rows.map((r) => `${r.name} ${r.q.toFixed(2)}`).join(', '));
-        t.log(`${t.viewport}, ${phase}: lit inserts: ` + lit.join(', '));
-        t.equal(low, [], `${phase}: every insert's middle is 1.5:1 or more against a ring 6 mm round it (worst ${Math.min(...rows.map((r) => r.q)).toFixed(2)}:1)`);
+        const fmt = (m) => [...m].map(([n, r]) => `${n} (${r.v.toFixed(2)} at ${r.ms} ms) ${r.q.toFixed(2)}:1`);
+        t.log(`${t.viewport}, ${label}: each lit insert at its worst phase: ` + fmt(lit).join(', '));
+        t.equal(fmt(low), [], `${label}: every insert's middle is 1.5:1 or more against a ring 6 mm round it at every phase (worst ${worst.toFixed(2)}:1)`);
+        if (label === 'open') { await t.game('act', 'clock', 32000); await t.shot('w6-s4-04-flat-open'); }
       }
       // the hardware the 3D floor has: a chevron's amber at the left outlane, the thermometer's brass, Reserve Street's flagstones
       const px = await t.page.evaluate(() => { const g = window.__game, cv = document.getElementById('c2d'), k = cv.width / cv.getBoundingClientRect().width, c = cv.getContext('2d'); const at = (x, y) => { const [sx, sy] = g.viewScreen(x, y); return Array.from(c.getImageData(Math.round(sx * k), Math.round(sy * k), 1, 1).data.slice(0, 3)); }; return { reserve: at(410, 700) }; });
       t.log('Reserve Street\'s inlay at (410, 700): ' + px.reserve);
-      await t.shot('w6-s4-04-flat-open');
       await t.game('act', 'clock', null);
     },
   },

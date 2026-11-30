@@ -105,6 +105,21 @@ const shadeHex = (hex, f) => { const n = parseInt(hex.slice(1), 16); return `rgb
 const lin8 = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 const lumHex = (hex, f) => { const n = parseInt(hex.slice(1), 16); return 0.2126 * lin8(((n >> 16) & 255) * f) + 0.7152 * lin8(((n >> 8) & 255) * f) + 0.0722 * lin8((n & 255) * f); };
 const ratio2D = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+const LIN8 = Float64Array.from({ length: 256 }, (_, i) => lin8(i));
+/** Post-wave-6 H1: the relative luminance of pixel `q` (a byte offset) of the floor `fl` with colour `col` ([r, g, b], 0-255) laid over it at
+ * strength `a` (its alpha times its shape's coverage there) and the layer `ov` (RGBA, or null: what the frame draws over the lamps, the
+ * lettering and the hardware at rest; its pixel `qo`) over that, both source-over and rounded to 8 bits as the canvas stores them: what a frame draws there,
+ * worked out instead of drawn and read back. */
+export function compositeLum(fl, ov, q, col, a, qo = q) {
+  const oa = ov ? ov[qo + 3] / 255 : 0;
+  let sum = 0;
+  for (let c = 0; c < 3; c++) {
+    let v = a > 0 ? Math.round(col[c] * a + fl[q + c] * (1 - a)) : fl[q + c];
+    if (oa) v = Math.round(ov[qo + c] * oa + v * (1 - oa));
+    sum += (c === 0 ? 0.2126 : c === 1 ? 0.7152 : 0.0722) * LIN8[v];
+  }
+  return sum;
+}
 /** The plastic shade for an insert of colour `hex` whose surround is `ring` (relative luminance), PLASTIC_2D's rule; `top` its lightest. `alphas`:
  * the strengths its colour is laid over the plastic at in its dimmest states (0, unlit; a shot arrow is never under IDLE_ARROW, so it has no 0):
  * the plastic is set so each of them stands `want`:1 apart, or, where no shade can, as far apart as it can. */
@@ -210,7 +225,7 @@ export function createView2D(canvas, T, lamps) {
   let W = 0, H = 0, s = 1, ox = 0, oy = 0, dpr = 1;
   // The playfield painting the 3D table wears, drawn under the flat parts so the light tier is the same place (S4-09). It is
   // painted once into a canvas at the current size, with the 3D table's night grade, and that canvas is what each frame draws.
-  let paint = null, paintImg = null, paintFor = '', plastic = {}, litZone = {}, zc = null, zg = null, paintGen = 0;   // paintGen: counts each painting of the floor or the lettering
+  let paint = null, paintImg = null, paintFor = '', plastic = {}, litZone = {}, zc = null, zg = null, paintGen = 0, labelsGen = 0;   // paintGen: counts each painting of the floor or the lettering
   const labelList = allLabels(lamps);
   const rowLamp = BATHHOUSES.map((h) => lamps.find((l) => l.name === 'bh' + h));   // W6-S4-01: the Row's inserts, in Row order
   const padRgba = (a) => { const c = [1, 3, 5].map((i) => parseInt(ROW_PAD.dark.slice(i, i + 2), 16)); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
@@ -348,6 +363,78 @@ export function createView2D(canvas, T, lamps) {
     ctx.restore();
     marksDrawn = marks.length;
   };
+  // The frame's hardware over the floor, the lamps and the lettering (the ramps' beds, the walls, the kicker plates), and the toys over that (the
+  // marks, bumpers, posts, holes). `d`: the frame's motion (sling bows, target recoil, kickback glow, bumper pulses, reduced), the drop targets
+  // down and the springs' colour; post-wave-6 H1 draws them at rest too (drawOver).
+  const dyn2d = {};
+  const drawRails = (X, Y, d) => {
+    // ramps (translucent, muted brass/slate — W2-S1-05)
+    for (const r of T.ramps) {
+      ctx.strokeStyle = r.layer === 2 ? PALETTE_2D.rampBed : PALETTE_2D.wireBed;
+      ctx.lineWidth = (r.layer === 2 ? 36 : 30) * s; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); r.pts.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1])))); ctx.stroke();
+    }
+    // walls (W2-S1-05: muted brass/slate strokes so only the ball and lit inserts claim peak luminance; W4-S2-05: slingshot rubber flex & standup recoil)
+    ctx.lineCap = 'round';
+    for (let i = 0; i < T.segs.length; i++) {
+      const sg = T.segs[i];
+      if (sg.vis === 'none' || d.drops[i]) continue;   // W1-S5-03 / W2-S1-05: skip invisible collision walls (arlingtonBlock)
+      const col = sg.mask === 1 ? ({ [K.RUBBER]: PALETTE_2D.rubber, [K.SLING]: PALETTE_2D.sling, [K.TARGET]: PALETTE_2D.target, [K.GATE]: PALETTE_2D.gate }[sg.kind] || PALETTE_2D.wall)
+        : sg.mask === 2 ? PALETTE_2D.rampRailUpper
+        : (sg.mask & 2) ? PALETTE_2D.rampRail
+        : sg.mask === 4 ? PALETTE_2D.wireRail
+        : PALETTE_2D.wall;
+      ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, sg.r * 2 * s);
+      const slSide = segSlingSide.get(i), bow = slSide ? d.slingBow[slSide] : 0;
+      if (bow > 0.05) {
+        const mx = (sg.ax + sg.bx) / 2 + sg.nx * bow * 2, my = (sg.ay + sg.by) / 2 + sg.ny * bow * 2;
+        ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.quadraticCurveTo(X(mx), Y(my), X(sg.bx), Y(sg.by)); ctx.stroke();
+      } else if (sg.kind === K.TARGET && sg.name && d.targetHitK[sg.name] && !d.reduced) {
+        const rec = 2.2 * d.targetHitK[sg.name], nx = sg.ny < 0 ? -sg.nx : sg.nx, ny = sg.ny < 0 ? -sg.ny : sg.ny;
+        ctx.beginPath(); ctx.moveTo(X(sg.ax + nx * rec), Y(sg.ay + ny * rec)); ctx.lineTo(X(sg.bx + nx * rec), Y(sg.by + ny * rec)); ctx.stroke();
+      } else {
+        ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.lineTo(X(sg.bx), Y(sg.by)); ctx.stroke();
+      }
+    }
+    // W4-S2-05: outlane brass kicker plates (matching 3D hardware.js KICKER), glowing on kickback or ball search
+    for (const k of kickers2d) {
+      const g = d.kbGlow[k.side] || 0;
+      ctx.fillStyle = g > 0.05 ? '#7dde7a' : PALETTE_2D.post;
+      ctx.fillRect(X(k.x - KICKER.w / 2), Y(k.y + KICKER.len / 2), KICKER.w * s, KICKER.len * s);
+      if (g > 0.05) {
+        ctx.strokeStyle = '#ffd877'; ctx.lineWidth = Math.max(1.2, 2 * s);
+        ctx.strokeRect(X(k.x - KICKER.w / 2), Y(k.y + KICKER.len / 2), KICKER.w * s, KICKER.len * s);
+      }
+    }
+  };
+  const drawToys = (X, Y, d) => {
+    drawMarks(X, Y);   // W3-S1-03: over the walls, as the 3D toys stand over their rails; under the bumpers, holes, spinner, flippers and balls
+    const th = d.th;   // W3-S2-02: the springs' colour, teal at 100 F to white-gold at 143 F, as on the 3D table
+    let bumperIdx = 0;
+    for (const c of T.circles) {
+      const cx = X(c.x), cy = Y(c.y);
+      if (c.kind === K.BUMPER) {
+        const bp = d.bumperPulse[bumperIdx++] || 0;
+        const cr = c.r * s * (d.reduced ? 1 : 1 + 0.16 * bp);
+        // W1-S5-03 / W2-S1-05: thermal spring teal (#3fe0c5 -> #2a9d8f) & brass (#ffd877) bumper caps; W3-S2-02: warming with the springs; W4-S2-05: expand/flash recoil
+        const bg = ctx.createRadialGradient(cx, cy, cr * 0.35, cx, cy, cr);
+        bg.addColorStop(0, th.glow);
+        bg.addColorStop(0.68, th.glow);
+        bg.addColorStop(1, th.edge);
+        ctx.fillStyle = bg;
+        ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = bp > 0.1 ? '#fff4d2' : PALETTE_2D.bumperBrass; ctx.lineWidth = Math.max(1.5, (2.5 + 1.5 * bp) * s); ctx.stroke();
+        ctx.fillStyle = bp > 0.2 ? '#fff4d2' : PALETTE_2D.bumperBrass; ctx.beginPath(); ctx.arc(cx, cy, cr * 0.45, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = PALETTE_2D.post;
+        ctx.beginPath(); ctx.arc(cx, cy, c.r * s, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    for (const h of T.holes) {
+      ctx.fillStyle = '#05040a'; ctx.beginPath(); ctx.arc(X(h.x), Y(h.y), h.r * s, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = h.vis === 'scoop' ? PALETTE_2D.scoopRim : PALETTE_2D.saucerRim; ctx.lineWidth = Math.max(1, 1.5 * s); ctx.stroke();
+    }
+  };
   const outlinePath = () => {
     const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
     ctx.beginPath(); ctx.moveTo(X(10), Y(0)); ctx.lineTo(X(10), Y(830));
@@ -372,7 +459,7 @@ export function createView2D(canvas, T, lamps) {
     if (labels && labelsFor === key) return labels;
     const cssPerMm = s / dpr;
     labels = paintLabels(T, lamps, s, (l) => labelScale(cssPerMm, l.size, l.cap), labelList, labels);   // repainted in its own canvas (CD-WF3-03)
-    labelsFor = key; paintGen++;
+    labelsFor = key; paintGen++; labelsGen++;
     return labels;
   };
   // W6-S4-04: the flat table's floor is the 3D table's own: gfx/playfield.js paintPlayfield at this scale, so the unlit insert plastics (their tinted
@@ -392,84 +479,161 @@ export function createView2D(canvas, T, lamps) {
     g.globalCompositeOperation = 'destination-in';   // only the playfield: the arch's corners stay the cabinet's dark, as before
     g.beginPath(); g.moveTo(10 * k, h); g.lineTo(10 * k, h - 830 * k); g.arc(264 * k, h - 830 * k, 254 * k, Math.PI, 0); g.lineTo(518 * k, h); g.closePath(); g.fill();
     g.globalCompositeOperation = 'source-over';
-    // each insert's plastic, set against its surround (PLASTIC_2D): the floor and the lettering over it, `ring` mm round the insert
-    const P = PLASTIC_2D, X = (x) => x * k, Y = (y) => h - y * k, lab = ensureLabels(), lg = lab ? lab.getContext('2d') : null;
-    plastic = {};
-    for (const l of lamps) {
-      const R = (l.size + P.ring) * k, x0 = Math.max(0, Math.floor(X(l.x) - R - 1)), y0 = Math.max(0, Math.floor(Y(l.y) - R - 1)), bw = Math.min(w - x0, Math.ceil(2 * R + 3)), bh = Math.min(h - y0, Math.ceil(2 * R + 3));
-      if (bw < 1 || bh < 1) continue;
-      const fl = g.getImageData(x0, y0, bw, bh).data, lb = lg ? lg.getImageData(x0, y0, bw, bh).data : null;
-      let sum = 0, n = 0;
-      for (let i = 0; i < 16; i++) {
-        const a = (i * Math.PI) / 8, px = Math.round(X(l.x) + R * Math.cos(a)) - x0, py = Math.round(Y(l.y) - R * Math.sin(a)) - y0;
-        if (px < 0 || py < 0 || px >= bw || py >= bh) continue;
-        const j = (py * bw + px) * 4, la = lb ? lb[j + 3] / 255 : 0, c = [0, 1, 2].map((q) => fl[j + q] * (1 - la) + (lb ? lb[j + q] * la : 0));
-        sum += 0.2126 * lin8(c[0]) + 0.7152 * lin8(c[1]) + 0.0722 * lin8(c[2]); n++;
-      }
-      const f = plastic[l.name] = n ? plasticShade(l.color, sum / n, l.group === 'row' ? P.row : P.light, l.shape === 'arrow' ? [lampAlpha2D(IDLE_ARROW), lampAlpha2D(0.2)] : [0]) : P.base;
-      if (f !== P.base) {
-        g.save(); g.translate(X(l.x), Y(l.y)); g.rotate(-l.angle);
-        g.fillStyle = shadeHex(l.color, f); shape(g, l.shape, l.size * k);
-        g.lineWidth = 0.9 * k; g.strokeStyle = P.rim; g.stroke();
-        g.restore();
-      }
-    }
     return paint;
   };
-  // W6-S4-04 follow-up: each insert's middle as a frame draws it (the floor, the lamp's colour at strength `a` over it, the lettering over that),
-  // read where the capture reads it, at each strength, against the floor and lettering `ring` mm round it: the range under want:1, kept as the
-  // passing strengths either side of it ([lo, hi]; litAlpha2D). Made again when the floor or the lettering is (the lettering is painted again once
-  // the fonts are in), not per frame.
-  let zonesFor = -1;
-  const ensureZones = () => {
-    const p = ensurePaint(), lab = ensureLabels(), key = paintGen;
-    if (!p || zonesFor === key) return;
-    zonesFor = key; litZone = {};
-    const P = PLASTIC_2D, k = s, w = p.width, h = p.height, X = (x) => x * k, Y = (y) => h - y * k;
+  // an insert's plastic painted on the floor `g` at shade `f` of its colour, its light rim round it (the flat table's own, W6-S4-04)
+  const paintPlastic = (g, l, cx, cy, k, f) => {
+    g.save(); g.translate(cx, cy); g.rotate(-l.angle);
+    g.fillStyle = shadeHex(l.color, f); shape(g, l.shape, l.size * k);
+    g.lineWidth = 0.9 * k; g.strokeStyle = PLASTIC_2D.rim; g.stroke();
+    g.restore();
+  };
+  // Each insert's plastic (PLASTIC_2D) and lit range, set against the surround a frame really draws, its middle read where the capture reads it.
+  // W6-S4-04: an unlit insert's plastic stands want:1 apart from its surround (a shot arrow at its idle floor and at 0.2): plasticShade's guess is
+  // painted and measured, and moved further the same way while it reads short (an arrow's middle reaches past its shape, which the guess cannot
+  // see). W6-S4-04 follow-up: the strengths whose middle reads under want:1 are kept as the passing strengths either side of them ([lo, hi]; litAlpha2D).
+  // Post-wave-6 H1 (ruling 94): the surround is what a frame lays over the floor and the lamps, at rest (the lettering, the ramps' beds, the walls,
+  // the kicker plates and the toys: marks, bumpers, posts, holes), drawn into this canvas at the start of a frame (the frame then paints over it)
+  // and read; without it the ramps' beds over an insert's ring made a lamp measured at 1.75:1 read 1.49:1. Each strength's composite is worked
+  // out from that read and one of the floor (compositeLum), not drawn and read back 50 times an insert (which froze a phone's repaint for 100-130
+  // ms, 617-767 ms at 4x CPU), and the work is spread over the frames after a repaint, at most BUILD.ms of each (a band of the reads, or a few
+  // inserts), so no frame carries it all; until it is done an insert is drawn as before its range was known. A test hook that reads the result
+  // finishes it at once. Made again when the size or the lettering changes, never per frame once done.
+  const BUILD = { ms: 4, bands: 6 };
+  let bld = null, built = '', lastG = null;
+  const buildKey = () => canvas.width + 'x' + canvas.height + ':' + paintGen;
+  // the frame's hardware at rest over the floor's canvas, drawn into this canvas (cleared first); `lab` the lettering
+  const drawOver = (G, lab) => {
+    const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(lab, ox, oy);
+    const rest = { slingBow: { L: 0, R: 0 }, targetHitK: {}, kbGlow: { L: 0, R: 0 }, bumperPulse: [0, 0, 0], reduced: true, drops: G.w.drops, th: thermal(springHeat(G)) };
+    drawRails(X, Y, rest); drawToys(X, Y, rest);
+    ctx.globalAlpha = 1;
+  };
+  // one band of rows of a layer read into `into` (a whole layer's array), `w` wide
+  const readBand = (g, gx, gy, w, h, into, band) => {
+    const r0 = Math.floor((band * h) / BUILD.bands), r1 = Math.floor(((band + 1) * h) / BUILD.bands);
+    if (r1 > r0) into.set(g.getImageData(gx, gy + r0, w, r1 - r0).data, r0 * w * 4);
+  };
+  const startBuild = () => {
+    let p = ensurePaint();
+    if (p && p.plastics) { paintFor = ''; p = ensurePaint(); }   // plastics of a build before (the lettering was painted again since): a clean floor
+    const lab = ensureLabels();
+    if (!p || !lab || lab.width !== p.width || lab.height !== p.height) return null;
+    plastic = {}; litZone = {}; p.plastics = true;
+    const n = p.width * p.height * 4;
+    return { key: buildKey(), p, lab, w: p.width, h: p.height, over: new Uint8ClampedArray(n), fl: new Uint8ClampedArray(n), overBand: 0, flBand: 0, i: 0, z: 0, list: [] };
+  };
+  // the over layer, a band each frame, at the frame's start (`sync`: all of it now, keeping the frame on screen)
+  const overStep = (G, sync = false) => {
+    lastG = G || lastG;
+    if (built === buildKey() || !lastG) return;
+    if (!bld || bld.key !== buildKey()) { bld = startBuild(); if (!sync) return; }   // the repaint's own frame carries nothing more
+    if (!bld || bld.overBand >= BUILD.bands) return;
+    const keep = sync ? ctx.getImageData(0, 0, canvas.width, canvas.height) : null;
+    drawOver(lastG, bld.lab);
+    do readBand(ctx, ox, oy, bld.w, bld.h, bld.over, bld.overBand++); while (sync && bld.overBand < BUILD.bands);
+    if (keep) ctx.putImageData(keep, 0, 0);
+  };
+  // the floor's read, then each insert's plastic, then each insert's lit range, for at most BUILD.ms (`sync`: to the end)
+  const buildStep = (sync = false) => {
+    if (built === buildKey()) return;
+    if (!bld || bld.key !== buildKey() || bld.overBand < BUILD.bands) return;
+    const t0 = performance.now(), more = () => sync || performance.now() - t0 < BUILD.ms;
+    const P = PLASTIC_2D, k = s, { p, w, h, fl, over: ov } = bld, pg = p.getContext('2d');
+    while (bld.flBand < BUILD.bands && more()) readBand(pg, 0, 0, w, h, fl, bld.flBand++);
+    if (bld.flBand < BUILD.bands) return;
     if (!zc) { zc = document.createElement('canvas'); zg = zc.getContext('2d', { willReadFrequently: true }); }
-    for (const l of lamps) {
-      const R = (l.size + P.ring) * k, x0 = Math.max(0, Math.floor(X(l.x) - R - 1)), y0 = Math.max(0, Math.floor(Y(l.y) - R - 1)), bw = Math.min(w - x0, Math.ceil(2 * R + 3)), bh = Math.min(h - y0, Math.ceil(2 * R + 3));
+    // points of equal pixels are worked out once: [floor byte, coverage byte, how many]
+    const groups = (pts, cov, o) => {
+      const m = new Map();
+      for (const [q, c] of pts) { const key = fl[q] + ',' + fl[q + 1] + ',' + fl[q + 2] + ',' + (cov ? cov[c + 3] : 0) + (o ? ',' + o[q] + ',' + o[q + 1] + ',' + o[q + 2] + ',' + o[q + 3] : ''); const g = m.get(key); if (g) g[2]++; else m.set(key, [q, c, 1]); }
+      return [...m.values()];
+    };
+    const meanOf = (gs, fn) => { let acc = 0, n = 0; for (const g of gs) { acc += fn(g) * g[2]; n += g[2]; } return acc / n; };
+    while (bld.i < lamps.length && more()) {
+      const l = lamps[bld.i++];
+      const R = (l.size + P.ring) * k, cx = l.x * k, cy = h - l.y * k, x0 = Math.max(0, Math.floor(cx - R - 1)), y0 = Math.max(0, Math.floor(cy - R - 1));
+      const bw = Math.min(w - x0, Math.ceil(2 * R + 3)), bh = Math.min(h - y0, Math.ceil(2 * R + 3));
       if (bw < 1 || bh < 1) continue;
-      if (zc.width < bw || zc.height < bh) { zc.width = Math.max(zc.width, bw); zc.height = Math.max(zc.height, bh); }
-      const at = (px, py) => (py * zc.width + px) * 4, ins = (px, py) => px >= 0 && py >= 0 && px < bw && py < bh;
+      // a point: [its byte on the floor's canvas (and the over layer), its byte in the coverage box]
+      const pt = (x, y) => { const px = Math.round(x), py = Math.round(y); return px >= x0 && py >= y0 && px < x0 + bw && py < y0 + bh ? [(py * w + px) * 4, ((py - y0) * bw + (px - x0)) * 4] : null; };
       const ring = [], mid = [], ca = Math.cos(l.angle), sa = Math.sin(l.angle), u0 = l.shape === 'arrow' ? 0.25 * l.size : 0, rr = (l.shape === 'rect' ? 0.3 : 0.25) * l.size;
-      for (let i = 0; i < 16; i++) { const a = (i * Math.PI) / 8, px = Math.round(X(l.x) + R * Math.cos(a)) - x0, py = Math.round(Y(l.y) - R * Math.sin(a)) - y0; if (ins(px, py)) ring.push(at(px, py)); }
+      for (let i = 0; i < 16; i++) { const a = (i * Math.PI) / 8, q = pt(cx + R * Math.cos(a), cy - R * Math.sin(a)); if (q) ring.push(q); }
       for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
-        const u = u0 + (i / 2) * rr, v = (j / 2) * rr * (l.shape === 'rect' ? 0.5 : 1), px = Math.round(X(l.x + ca * u - sa * v)) - x0, py = Math.round(Y(l.y + sa * u + ca * v)) - y0;
-        if (ins(px, py)) mid.push(at(px, py));
+        const u = u0 + (i / 2) * rr, v = (j / 2) * rr * (l.shape === 'rect' ? 0.5 : 1), q = pt(cx + (ca * u - sa * v) * k, cy - (sa * u + ca * v) * k);
+        if (q) mid.push(q);
       }
       if (!ring.length || !mid.length) continue;
-      const lumAt = (d, pts) => pts.reduce((acc, q) => acc + 0.2126 * lin8(d[q]) + 0.7152 * lin8(d[q + 1]) + 0.0722 * lin8(d[q + 2]), 0) / pts.length;
-      const draw = (a) => {
-        zg.setTransform(1, 0, 0, 1, 0, 0); zg.globalAlpha = 1; zg.clearRect(0, 0, zc.width, zc.height); zg.drawImage(p, x0, y0, bw, bh, 0, 0, bw, bh);
-        if (a > 0) { zg.save(); zg.translate(X(l.x) - x0, Y(l.y) - y0); zg.rotate(-l.angle); zg.globalAlpha = a; zg.fillStyle = l.color; shape(zg, l.shape, l.size * k); zg.restore(); zg.globalAlpha = 1; }
-        if (lab) zg.drawImage(lab, x0, y0, bw, bh, 0, 0, bw, bh);
-        return zg.getImageData(0, 0, zc.width, bh).data;
-      };
-      const ringL = lumAt(draw(0), ring), STEP = 0.02;
+      if (zc.width < bw || zc.height < bh) { zc.width = Math.max(zc.width, bw); zc.height = Math.max(zc.height, bh); }
+      zg.setTransform(1, 0, 0, 1, 0, 0); zg.globalAlpha = 1; zg.clearRect(0, 0, zc.width, zc.height);
+      zg.save(); zg.translate(cx - x0, cy - y0); zg.rotate(-l.angle); zg.fillStyle = '#ffffff'; shape(zg, l.shape, l.size * k); zg.restore();
+      const cov = zg.getImageData(0, 0, bw, bh).data, col = [1, 3, 5].map((i) => parseInt(l.color.slice(i, i + 2), 16));
+      const mov = l.group === 'kick' ? null : ov;   // a kickback's insert is drawn over its kicker plate
+      bld.list.push({ l, ring, mid, cov, col, mov });
+      // its plastic: plasticShade's guess, painted and measured, moved on the same way while it reads short; the floor's copy follows what is painted
+      const ringL = meanOf(groups(ring, null, ov), ([q]) => compositeLum(fl, ov, q, col, 0));
+      const alphas = l.shape === 'arrow' ? [lampAlpha2D(IDLE_ARROW), lampAlpha2D(0.2)] : [0];
+      const worst = (d, at) => Math.min(...alphas.map((a) => ratio2D(mid.reduce((acc, [q, c]) => acc + compositeLum(d, mov, at(q), col, a * (cov[c + 3] / 255), q), 0) / mid.length, ringL)));
+      let f = P.base;
+      const r0 = worst(fl, (q) => q);
+      if (r0 < P.want) {
+        const top = l.group === 'row' ? P.row : P.light, guess = plasticShade(l.color, ringL, top, alphas);
+        const dir = guess !== P.base ? Math.sign(guess - P.base) : mid.reduce((acc, [q]) => acc + compositeLum(fl, mov, q, col, 0), 0) / mid.length < ringL ? -1 : 1;
+        const img = pg.getImageData(x0, y0, bw, bh), boxAt = (q) => { const i = q / 4; return ((Math.floor(i / w) - y0) * bw + (i % w) - x0) * 4; };
+        let best = { f, r: r0, d: null };
+        for (let i = 0, g = guess !== P.base ? guess : P.base + dir * 0.04; i < 12 && g >= P.dark - 1e-9 && g <= top + 1e-9; i++, g += dir * 0.04) {
+          pg.putImageData(img, x0, y0); paintPlastic(pg, l, cx, cy, k, g);
+          const d = pg.getImageData(x0, y0, bw, bh).data, rg = worst(d, boxAt);
+          if (rg > best.r) best = { f: g, r: rg, d };
+          if (rg >= P.want) break;
+        }
+        f = best.f;
+        pg.putImageData(img, x0, y0);
+        if (best.d) {   // painted: the floor's copy takes the box as it now is
+          paintPlastic(pg, l, cx, cy, k, f);
+          for (let y = 0; y < bh; y++) fl.set(best.d.subarray(y * bw * 4, (y + 1) * bw * 4), ((y0 + y) * w + x0) * 4);
+        }
+      }
+      plastic[l.name] = f;
+    }
+    if (bld.i < lamps.length) return;
+    // its lit range, over the floor as it now is
+    while (bld.z < bld.list.length && more()) {
+      const { l, ring, mid, cov, col, mov } = bld.list[bld.z++];
+      const gr = groups(ring, null, ov), gm = groups(mid, cov, mov), STEP = 0.02;
+      const ringL = meanOf(gr, ([q]) => compositeLum(fl, ov, q, col, 0));
       let lo = null, hi = null, prev = 0;
       for (let i = 1; i * STEP <= 1 + 1e-9; i++) {
-        const a = +(i * STEP).toFixed(2);
-        if (ratio2D(lumAt(draw(a), mid), ringL) < P.want) { if (lo === null) lo = prev; hi = null; } else if (lo !== null && hi === null) hi = a;
+        const a = Math.round(i * STEP * 100) / 100;
+        if (ratio2D(meanOf(gm, ([q, c]) => compositeLum(fl, mov, q, col, a * (cov[c + 3] / 255))), ringL) < P.want) { if (lo === null) lo = prev; hi = null; } else if (lo !== null && hi === null) hi = a;
         prev = a;
       }
       if (lo !== null) litZone[l.name] = [lo, hi === null ? 2 : hi];
     }
+    if (bld.z < bld.list.length) return;
+    built = bld.key; bld = null;
   };
+  // a test hook's read: the work done now, whole
+  const finishInserts = () => { if (!ensurePaint()) return; overStep(null, true); buildStep(true); };
   const view = {
     kind: '2d',
     resize(w, h, ratio = 1) {
       dpr = ratio; W = w; H = h;
       canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio);
-      s = Math.min(w / T.width, h / T.height) * ratio;
-      ox = (canvas.width - T.width * s) / 2; oy = (canvas.height - T.height * s) / 2;
+      // post-wave-6 H1 (ruling 94): the table's height a whole number of pixels, so a point's row on the floor's canvas and in the frame is the same pixel
+      s = Math.floor(Math.min(w / T.width, h / T.height) * ratio * T.height) / T.height;
+      // post-wave-6 H1 (ruling 94): on whole pixels, so the painting and its lettering are drawn 1:1 at the pixels buildStep measured
+      // (at a fractional offset each was resampled, and a lamp's middle or its ring read off the frame differed from what was measured by up to 15%)
+      ox = Math.round((canvas.width - T.width * s) / 2); oy = Math.round((canvas.height - T.height * s) / 2);
       floorGrad = buildFloorGrad();
     },
-    hasArt() { return !!ensurePaint(); },
+    hasArt() { if (!ensurePaint()) return false; finishInserts(); return built === buildKey(); },   // post-wave-6 H1: with its inserts' plastics and lit ranges made
     /** For tests (W6-S4-04): each insert's unlit plastic on the flat table, its shade of its colour (PLASTIC_2D). */
-    plasticInfo() { ensurePaint(); return { ...plastic }; },
+    plasticInfo() { finishInserts(); return { ...plastic }; },
     /** For tests (W6-S4-04 follow-up): each insert's [lo, hi], the passing strengths either side of the lit range litAlpha2D steps over, where it has one. */
-    litZones() { ensureZones(); return JSON.parse(JSON.stringify(litZone)); },
+    litZones() { finishInserts(); return JSON.parse(JSON.stringify(litZone)); },
     /** For tests (W2-S3-13): the flat table's painting at (x, y) table mm, the mean colour of 3x3 pixels, or null before it is painted. */
     floorAt(x, y) { const p = ensurePaint(); if (!p) return null; const k = s, d = p.getContext('2d').getImageData(Math.round(x * k) - 1, Math.round((T.height - y) * k) - 1, 3, 3).data, m = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) m[j] += d[i + j] / 9; return m.map(Math.round); },
     labelInfo() { const cssPerMm = s / dpr; return labelList.map((l) => { const sc = labelScale(cssPerMm, l.size, l.cap); return { text: l.text, size: l.size, scale: sc, px: l.size * sc * cssPerMm }; }); },
@@ -492,6 +656,7 @@ export function createView2D(canvas, T, lamps) {
       const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
       const fx = opts.effects || [], tNow = opts.t || 0, reduced = !!opts.reduced;
       const [shx, shy] = shakeOffset2D(fx, tNow, reduced);
+      overStep(G);   // post-wave-6 H1: a band of the over layer after a repaint, before the frame paints over it
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = '#0b0a12'; ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.save();
@@ -547,7 +712,7 @@ export function createView2D(canvas, T, lamps) {
         ctx.restore();
       }
       // lamps
-      ensureZones();
+      buildStep();
       const wantedRow = new Set(padsDrawn.map((i) => rowLamp[i].name));
       // over: the insert is drawn over hardware that covers it on the floor (a kickback's insert under its kicker plate), so its plastic is laid too
       const drawLamp = (l, over = false) => {
@@ -577,73 +742,12 @@ export function createView2D(canvas, T, lamps) {
       ctx.globalAlpha = 1;
       const lbl = ensureLabels();
       if (lbl) ctx.drawImage(lbl, ox, oy);
-      // ramps (translucent, muted brass/slate — W2-S1-05)
-      for (const r of T.ramps) {
-        ctx.strokeStyle = r.layer === 2 ? PALETTE_2D.rampBed : PALETTE_2D.wireBed;
-        ctx.lineWidth = (r.layer === 2 ? 36 : 30) * s; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-        ctx.beginPath(); r.pts.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1])))); ctx.stroke();
-      }
-      // walls (W2-S1-05: muted brass/slate strokes so only the ball and lit inserts claim peak luminance; W4-S2-05: slingshot rubber flex & standup recoil)
-      ctx.lineCap = 'round';
-      for (let i = 0; i < T.segs.length; i++) {
-        const sg = T.segs[i];
-        if (sg.vis === 'none' || G.w.drops[i]) continue;   // W1-S5-03 / W2-S1-05: skip invisible collision walls (arlingtonBlock)
-        const col = sg.mask === 1 ? ({ [K.RUBBER]: PALETTE_2D.rubber, [K.SLING]: PALETTE_2D.sling, [K.TARGET]: PALETTE_2D.target, [K.GATE]: PALETTE_2D.gate }[sg.kind] || PALETTE_2D.wall)
-          : sg.mask === 2 ? PALETTE_2D.rampRailUpper
-          : (sg.mask & 2) ? PALETTE_2D.rampRail
-          : sg.mask === 4 ? PALETTE_2D.wireRail
-          : PALETTE_2D.wall;
-        ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, sg.r * 2 * s);
-        const slSide = segSlingSide.get(i), bow = slSide ? slingBow[slSide] : 0;
-        if (bow > 0.05) {
-          const mx = (sg.ax + sg.bx) / 2 + sg.nx * bow * 2, my = (sg.ay + sg.by) / 2 + sg.ny * bow * 2;
-          ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.quadraticCurveTo(X(mx), Y(my), X(sg.bx), Y(sg.by)); ctx.stroke();
-        } else if (sg.kind === K.TARGET && sg.name && targetHitK[sg.name] && !reduced) {
-          const rec = 2.2 * targetHitK[sg.name], nx = sg.ny < 0 ? -sg.nx : sg.nx, ny = sg.ny < 0 ? -sg.ny : sg.ny;
-          ctx.beginPath(); ctx.moveTo(X(sg.ax + nx * rec), Y(sg.ay + ny * rec)); ctx.lineTo(X(sg.bx + nx * rec), Y(sg.by + ny * rec)); ctx.stroke();
-        } else {
-          ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.lineTo(X(sg.bx), Y(sg.by)); ctx.stroke();
-        }
-      }
-      // W4-S2-05: outlane brass kicker plates (matching 3D hardware.js KICKER), glowing on kickback or ball search
-      for (const k of kickers2d) {
-        const g = kbGlow[k.side] || 0;
-        ctx.fillStyle = g > 0.05 ? '#7dde7a' : PALETTE_2D.post;
-        ctx.fillRect(X(k.x - KICKER.w / 2), Y(k.y + KICKER.len / 2), KICKER.w * s, KICKER.len * s);
-        if (g > 0.05) {
-          ctx.strokeStyle = '#ffd877'; ctx.lineWidth = Math.max(1.2, 2 * s);
-          ctx.strokeRect(X(k.x - KICKER.w / 2), Y(k.y + KICKER.len / 2), KICKER.w * s, KICKER.len * s);
-        }
-      }
+      Object.assign(dyn2d, { slingBow, targetHitK, kbGlow, bumperPulse, reduced, drops: G.w.drops, th: thermal(springHeat(G)) });
+      drawRails(X, Y, dyn2d);
       // W6-S4-04 follow-up: a kickback's insert sits on its kicker plate, which covered it (the plate's brass read as the insert, 1.4:1 to the floor)
       for (const l of lamps) if (l.group === 'kick') drawLamp(l, true);
       ctx.globalAlpha = 1;
-      drawMarks(X, Y);   // W3-S1-03: over the walls, as the 3D toys stand over their rails; under the bumpers, holes, spinner, flippers and balls
-      const th = thermal(springHeat(G));   // W3-S2-02: the springs' colour, teal at 100 F to white-gold at 143 F, as on the 3D table
-      let bumperIdx = 0;
-      for (const c of T.circles) {
-        const cx = X(c.x), cy = Y(c.y);
-        if (c.kind === K.BUMPER) {
-          const bp = bumperPulse[bumperIdx++] || 0;
-          const cr = c.r * s * (reduced ? 1 : 1 + 0.16 * bp);
-          // W1-S5-03 / W2-S1-05: thermal spring teal (#3fe0c5 -> #2a9d8f) & brass (#ffd877) bumper caps; W3-S2-02: warming with the springs; W4-S2-05: expand/flash recoil
-          const bg = ctx.createRadialGradient(cx, cy, cr * 0.35, cx, cy, cr);
-          bg.addColorStop(0, th.glow);
-          bg.addColorStop(0.68, th.glow);
-          bg.addColorStop(1, th.edge);
-          ctx.fillStyle = bg;
-          ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = bp > 0.1 ? '#fff4d2' : PALETTE_2D.bumperBrass; ctx.lineWidth = Math.max(1.5, (2.5 + 1.5 * bp) * s); ctx.stroke();
-          ctx.fillStyle = bp > 0.2 ? '#fff4d2' : PALETTE_2D.bumperBrass; ctx.beginPath(); ctx.arc(cx, cy, cr * 0.45, 0, Math.PI * 2); ctx.fill();
-        } else {
-          ctx.fillStyle = PALETTE_2D.post;
-          ctx.beginPath(); ctx.arc(cx, cy, c.r * s, 0, Math.PI * 2); ctx.fill();
-        }
-      }
-      for (const h of T.holes) {
-        ctx.fillStyle = '#05040a'; ctx.beginPath(); ctx.arc(X(h.x), Y(h.y), h.r * s, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = h.vis === 'scoop' ? PALETTE_2D.scoopRim : PALETTE_2D.saucerRim; ctx.lineWidth = Math.max(1, 1.5 * s); ctx.stroke();
-      }
+      drawToys(X, Y, dyn2d);
       // W4-S1-03: the Central Ave spinner turns when it is hit and settles hanging straight (still under reduced motion), as in 3D
       {
         const fx2 = opts.effects || [], tn = opts.t || 0, vdt2 = lastT2d == null ? 0 : Math.min(0.1, Math.max(0, tn - lastT2d)) * (opts.timeScale ?? 1);
