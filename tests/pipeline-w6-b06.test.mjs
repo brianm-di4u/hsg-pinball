@@ -148,17 +148,35 @@ export const tests = [
     },
   },
   {
-    name: 'W6-S6-10 at the shipped volume (0.8) five renders of the wizard cue each peak at 0.44 or under (WF-4 Tier 1) and five of the goal cue (achieve) at 0.26 or under (Tier 4), with their medians still in their tiers',
+    name: 'W6-S6-10 at the shipped volume (0.8) twenty seeded renders of the wizard cue each peak at 0.44 or under (WF-4 Tier 1) and twenty of the goal cue (achieve) at 0.26 or under (Tier 4), with their medians still in their tiers; the renders are the same on every run (ruling 91a)',
     viewports: ['desktop'],
     async run(t) {
       await t.page.waitForFunction(() => window.__game && window.__game.cueRender, null, { timeout: 60000 });
-      const five = async (n) => { const ps = []; for (let i = 0; i < 5; i++) ps.push((await t.page.evaluate((x) => window.__game.cueRender(x, { seconds: 2.5 }), n)).peak); return ps.sort((a, b) => a - b); };
-      const w = await five('wizard'), a = await five('achieve');
-      t.log(`W6-S6-10 peaks at vol 0.8: wizard ${w.join(', ')}; achieve ${a.join(', ')}`);
-      t.expect(w[4] <= 0.44, `the wizard's loudest of five renders is 0.44 or under: ${w[4]}`);
-      t.expect(w[2] >= 0.34, `and its median is still Tier 1 (0.34 or over): ${w[2]}`);
-      t.expect(a[4] <= 0.26, `achieve's loudest of five renders is 0.26 or under: ${a[4]}`);
-      t.expect(a[2] >= 0.22, `and its median is still Tier 4 (0.22 or over): ${a[2]}`);
+      // ruling 91a (wave 6): five renders drew fresh Math.random each run (the noise buffer, J() and G() jitter on each layer), so one wizard render in
+      // about 800 went over 0.44 and the test failed about once in 160 runs, at random. Each render now builds its graph with Math.random replaced by
+      // mulberry32(seed), seeds 1 to 20: the same renders every run, judged on the same ceilings with 0 renders over. (cueRender builds its whole
+      // graph before its first await, so the seeded generator is in place for every draw; `draws` proves it was used.)
+      const SEEDS = Array.from({ length: 20 }, (_, i) => i + 1);
+      const seeded = (n, seeds) => t.page.evaluate(async ([x, list]) => {
+        const rng = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let q = Math.imul(a ^ (a >>> 15), 1 | a); q = (q + Math.imul(q ^ (q >>> 7), 61 | q)) ^ q; return ((q ^ (q >>> 14)) >>> 0) / 4294967296; };
+        const out = [];
+        for (const seed of list) {
+          const keep = Math.random, r = rng(seed); let draws = 0;
+          Math.random = () => { draws++; return r(); };
+          let p; try { p = window.__game.cueRender(x, { seconds: 2.5 }); } finally { Math.random = keep; }
+          out.push({ seed, peak: (await p).peak, draws });
+        }
+        return out;
+      }, [n, seeds]);
+      for (const [cue, ceil, floor, tier] of [['wizard', 0.44, 0.34, 'Tier 1'], ['achieve', 0.26, 0.22, 'Tier 4']]) {
+        const r = await seeded(cue, SEEDS), again = await seeded(cue, [1, 2]), ps = r.map((x) => x.peak), sorted = [...ps].sort((a, b) => a - b);
+        t.log(`W6-S6-10 ${cue} at vol 0.8, seeds 1-20: ${ps.join(', ')}`);
+        t.expect(r.every((x) => x.draws > 0), `${cue}: every render drew its randomness from the seeded generator (draws ${r.map((x) => x.draws).join(',')})`);
+        t.equal(again.map((x) => x.peak), ps.slice(0, 2), `${cue}: seeds 1 and 2 render the same peak again`);
+        const over = r.filter((x) => x.peak > ceil).map((x) => `seed ${x.seed} ${x.peak}`);
+        t.equal(over, [], `${cue}: no render over ${ceil} (loudest ${sorted[sorted.length - 1]})`);
+        t.expect(sorted[9] >= floor, `${cue}: its median (the lower of the middle two) is still ${tier} (${floor} or over): ${sorted[9]}`);
+      }
     },
   },
   // ------------------------------------------------------------------------------------------------------ W6-S5-03
