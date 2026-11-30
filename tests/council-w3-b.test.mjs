@@ -122,8 +122,9 @@ export const tests = [
       t.equal(await active(), 'b-daily', 'down on the D-pad moves to the next button');
       await press(12);
       t.equal(await active(), 'b-play', 'up moves back');
-      for (let i = 0; i < 5; i++) await press(13);
-      t.equal(await active(), 'b-settings', 'five downs reach Settings');
+      // W6-S5-03 moved the difficulty pill (Easy, Standard, Expert) up under Play and Daily, so the focus order meets it before High scores
+      for (let i = 0; i < 8; i++) await press(13);
+      t.equal(await active(), 'b-settings', 'eight downs reach Settings (Daily, the three difficulty buttons, High scores, Records, How to play, Settings)');
       await press(0);
       t.equal((await t.state()).screen, 'settings', 'A presses the focused button');
       await press(13);
@@ -135,8 +136,8 @@ export const tests = [
       await press(1);
       t.equal((await t.state()).screen, 'title', 'B goes back to the title');
       t.equal(await active(), 'b-settings', 'and restores focus to the Settings trigger button');
-      for (let i = 0; i < 5; i++) await press(12);
-      t.equal(await active(), 'b-play', 'five ups return to Play');
+      for (let i = 0; i < 8; i++) await press(12);
+      t.equal(await active(), 'b-play', 'eight ups return to Play');
       await press(0);
       const s = await t.state();
       t.expect(!s.demo && s.scene === 'game', 'A on Play starts a game');
