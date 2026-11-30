@@ -65,27 +65,31 @@ Every other target (ball time and side drains off the gate runs their lines name
 Boil, the ramp and Reserve window floors, the other four houses, the orbit and Vapors keep list) stays in verify.
 
 Each line's value before wave 5 (ruling 83; the wave-5 base `7ca503e`, or `7109ed1` where the old tool did not print the
-count, from `wf-7/wave-5-SUMMARY.md`), at the wave-6 base (`571c225`, read with the bot before W6-S3-09) and today (the
-honest bot of W6-S3-09; the table and rules are the wave-6 base's, so a change in that column is the instrument's, not the
-game's). Seed 1; **worse** marks a line today's reading puts further from its target than the wave-6 base did.
+count, from `wf-7/wave-5-SUMMARY.md`), at the wave-6 base (`571c225`, read with the bot before W6-S3-09) and today, at the
+wave-6 tip (`7aba2fb`, `npm run balance:targets`: the honest bot of W6-S3-09 and the interim Raid and Soak rule of W6-S3-02,
+`916a177`; the geometry is the wave-6 base's, so a change in that column is the instrument's or that rule's). Seed 1;
+**worse** marks a line the wave made worse: today's reading is further from its target than the wave-6 base's
+(STANDARDS ruling 83). W6-B01's reading (`9eea8d1`, before the interim rule) is in `wf-7/batch-W6-B01-report.md`.
 
-| # | Line | Target | Before wave 5 | Wave-6 base (571c225) | Today (W6-B01) | Decision |
+| # | Line | Target | Before wave 5 | Wave-6 base (571c225) | Today (wave-6 tip, 7aba2fb) | Decision |
 |---|---|---|---|---|---|---|
-| 1 | Mode wins, Standard skill 0.8 (30 games) | each mode won in 25% of its starts | soak 2/7, derby 5/10, raid 0/11, tower 2/10, tub 1/8, coaster 4/8: 3 missed | derby 1/7, tower 1/5, tub 0/6, coaster 1/6 missed (soak 2/6, raid 1/4): 4 missed | soak 2/15, raid 2/13 missed (derby 8/13, tower 4/16, tub 6/19, coaster 12/15): 2 missed; soak and raid **worse** | OQ-WF6-R2-04 |
-| 2 | Mode wins, Standard skill 0.95 (100 games) | each mode won in 25% of its starts | all met (soak 17/52 ... coaster 29/44) | soak 5/25, raid 3/20 missed (derby 15/26, tower 10/29, tub 17/27, coaster 10/25) | soak 12/86, raid 13/84 missed (derby 49/69, tower 39/95, tub 27/77, coaster 51/56); soak **worse** (14%, was 20%) | OQ-WF6-R2-04 |
-| 3 | The 8-of-8 Super, skill 0.95 | a Super Jackpot in 20% of Grand Soaks | 1 of 62 (2%) | 0 of 27 | 2 of 108 (2%) | OQ-WF6-R2-05 |
-| 4 | Valley of the Vapors, skill 0.95 | played in 10% of games | 4% | 0% | 16%: **met** | OQ-WF6-R2-01 (ruling 71) |
-| 5 | Reserve Street in play, skill 0.95 | an aimed left-cradle shot made 25% of the time (W6-P-N02) | 2 of 46 (4%) | 11 of 48 (23%) | 20 of 70 (29%): **met** | OQ-WF6-R2-05 |
+| 1 | Mode wins, Standard skill 0.8 (30 games) | each mode won in 25% of its starts | soak 2/7, derby 5/10, raid 0/11, tower 2/10, tub 1/8, coaster 4/8: 3 missed | derby 1/7, tower 1/5, tub 0/6, coaster 1/6 missed (soak 2/6, raid 1/4): 4 missed | soak 1/12, raid 3/18 missed (derby 10/15, tower 4/16, tub 6/17, coaster 11/14): 2 missed; soak and raid **worse** (met at the base) | OQ-WF6-R2-04 |
+| 2 | Mode wins, Standard skill 0.95 (100 games) | each mode won in 25% of its starts | all met (soak 17/52 ... coaster 29/44) | soak 5/25, raid 3/20 missed (derby 15/26, tower 10/29, tub 17/27, coaster 10/25) | soak 14/85, raid 15/93 missed (derby 57/89, tower 44/107, tub 33/85, coaster 55/62); soak **worse** (16%, was 20%) | OQ-WF6-R2-04 |
+| 3 | The 8-of-8 Super, skill 0.95 | a Super Jackpot in 20% of Grand Soaks | 1 of 62 (2%) | 0 of 27 | 1 of 130 (1%) | OQ-WF6-R2-05 |
+| 4 | Valley of the Vapors, skill 0.95 | played in 10% of games | 4% | 0% | 21%: **met** | OQ-WF6-R2-01 (ruling 71) |
+| 5 | Reserve Street in play, skill 0.95 | an aimed left-cradle shot made 25% of the time (W6-P-N02) | 2 of 46 (4%) | 11 of 48 (23%) | 13 of 72 (18%): **worse** (it was 29%, met, before the interim rule) | OQ-WF6-R2-05 |
 | 6 | Lock window, roll | 0.06 on either flipper | 0.02 | 0.02 | 0.02 | OQ-WF6-R2-05 (ruling 79) |
 | 7 | Lock window, cradle | 0.06 on either flipper | 0.03 | 0.03 | 0.03 | OQ-WF6-R2-05 (ruling 79) |
 | 8 | Superior window | 0.03 on a roll or cradle feed | none | none | none | OQ-WF6-R2-05 |
 | 9 | Hale window | 0.03 | 0.01 | 0.01 | 0.01 | OQ-WF6-R2-05 |
 | 10 | Ozark window | 0.03 | 0.01 (cradle L) | none | none | OQ-WF6-R2-05 |
 | 11 | Lamar window | 0.03 | 0.06 (met) | 0.02 | 0.02 | OQ-WF6-R2-05 |
-| 12 | Side drains, raw Expert skill 0.95 (100 games; W6-S3-06) | under 35% of drains (left:right reported, not gated) | 35% (60 games, `7109ed1`, outL 38 : outR 42) | 39% (outL 114 : outR 42) | 37% (outL 125 : outR 44) | OQ-WF6-R3-03 |
-| 13 | Ball time, Standard skill 0.8 (30 games) | an average ball of 35 to 90 s | 56.3 s (`7109ed1`) | 51.0 s | 107.4 s: **worse** (met -> missed) | OQ-WF6-R3-04 (ruling 88) |
-| 14 | Side drains, raw Expert skill 0.8 (100 games) | under 35% of drains | 29% (`7109ed1`, outL 41 : outR 54) | 31% (outL 71 : outR 34) | 42% (outL 122 : outR 38): **worse** (met -> missed) | OQ-WF6-R3-04 (ruling 88) |
+| 12 | Side drains, raw Expert skill 0.95 (100 games; W6-S3-06) | under 35% of drains (left:right reported, not gated) | 35% (60 games, `7109ed1`, outL 38 : outR 42) | 39% (outL 114 : outR 42) | 37% (outL 130 : outR 45) | OQ-WF6-R3-03 |
+| 13 | Ball time, Standard skill 0.8 (30 games) | an average ball of 35 to 90 s | 56.3 s (`7109ed1`) | 51.0 s | 110.3 s: **worse** (met -> missed) | OQ-WF6-R3-04 (ruling 88) |
+| 14 | Side drains, raw Expert skill 0.8 (100 games) | under 35% of drains | 29% (`7109ed1`, outL 41 : outR 54) | 31% (outL 71 : outR 34) | 42% (outL 120 : outR 41): **worse** (met -> missed) | OQ-WF6-R3-04 (ruling 88) |
 
+Against W6-B01's reading (`9eea8d1`) the interim Raid and Soak rule moved line 5 from 29% (met) to 18%, line 3 from 2 of 108 to
+1 of 130 (still not under the base's 0 of 27), line 4 from 16% to 21% and line 13 from 107.4 s to 110.3 s; the window lines did not move.
 Line 12 is owner-tracked on its own gate only: side drains stay strict on every other run.
 Lines 13 and 14 (OQ-WF6-R3-04, "Track both for later") went red when the honest bot of W6-S3-09 (`9eea8d1`) re-measured the
 table; the table and rules did not change. Each is owner-tracked on its own gate only: ball time is held on no other gate
