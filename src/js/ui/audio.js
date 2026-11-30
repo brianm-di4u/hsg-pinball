@@ -20,7 +20,9 @@ let master, sfxBus, verb, noiseBuf;
 // but the longest do, whichever was struck first (gains set for that instant, before anything sounds through them). Outside the Valley ceremonies
 // are not ridden. The Valley's mixes then stay under the limiter's knee in every strike order (WF-4 section 4.1: default-volume wizard-valley mixes under
 // 0.75; tests/pipeline-w5-b01). A cue alone, and the table outside a ceremony and the Valley, are unchanged (the two bus gains sit at 1).
-const CONTACT = new Set(['flipHit', 'bumper', 'sling', 'wall', 'clack']), TIER1 = new Set(['wizard', 'jackpot', 'superJackpot', 'valleyHit', 'valleyReady', 'multiball', 'boil', 'extraBall', 'complete']), RIDE = 0.63;
+// Ruling 91b (wave 6): the saucer's catch is a contact too. The Valley starts in the instant the ball lands in the Vapors saucer, and the catch's
+// thunk under the wizard's own, over the piece the wizard is replacing, peaked 0.78; ridden as a contact, the start stays under 0.75.
+const CONTACT = new Set(['flipHit', 'bumper', 'sling', 'wall', 'clack', 'saucer']), TIER1 = new Set(['wizard', 'jackpot', 'superJackpot', 'valleyHit', 'valleyReady', 'multiball', 'boil', 'extraBall', 'complete']), RIDE = 0.63;
 const RIDE_ATTACK = 0.01, RIDE_RELEASE = 0.4, CONTACT_TAIL = 0.4;   // s; CONTACT_TAIL: the longest a contact cue's dry sound lasts (the bumper's ring, 0.37 s)
 let ride = null;   // the contact ride of the context cues are built on (the live one, or a render's own)
 function makeRide(c, bus, valley = false) {
@@ -844,7 +846,9 @@ function offlineChain(oc, dest, vol = DEFAULT_VOLUME, sfxVol = 1) {
 }
 // vol: the master volume to render at (CL-01: 1 is the slider at its maximum). under: the name of a piece of music to play, at full
 // intensity with its ambience bed, underneath the cue (the busiest moment of the game); with: more cues struck at the same moment.
-export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, seconds = 2.5, wav = false, vol = DEFAULT_VOLUME, sfxVol = 1, under = null, with: also = [], demo = false, kind } = {}) {
+// starts: the piece the strike starts, as play does it (ruling 91b, the Valley's start: sfx ducks the music bus by each struck cue's DUCK, then
+// startMusic(starts, null, { now: true, fade }) swaps the scene's contact ride, fades `under` out and the new piece and its bed in from the strike).
+export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, seconds = 2.5, wav = false, vol = DEFAULT_VOLUME, sfxVol = 1, under = null, with: also = [], demo = false, kind, starts = null, fade = 0.6 } = {}) {
   return measureAudio((oc, dest) => {
     const { m: mg, bus } = offlineChain(oc, dest, vol, sfxVol);
     const keep = [cx, sfxBus, verb, noiseBuf, dst];
@@ -854,25 +858,32 @@ export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, second
       noiseBuf = oc.createBuffer(1, oc.sampleRate, oc.sampleRate);
       const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       dst = route(bus, demo, pan, y);
-      let at = 0.05;
+      let at = 0.05, kit = null;
       const underScore = under ? (
         SCORES[under]
         || (typeof under === 'string' && under.startsWith('mode:') ? MODE_SCORES[under.slice(5)] : null)
         || (typeof under === 'string' && under.startsWith('multiball:') ? MB_SCORES[under.slice(10)] : null)
       ) : null;
       if (under && underScore) {
-        const kit = makeAudioKit(oc, mg, { seed: 7, music: MUSIC_LEVEL, ambience: AMBIENCE_LEVEL });
+        kit = makeAudioKit(oc, mg, { seed: 7, music: MUSIC_LEVEL, ambience: AMBIENCE_LEVEL });
         kit.music.intensity(1); kit.music.play(underScore, { at: 0, fade: 0.02 });
         const bedKey = AMBIENCE_FOR[under] || (typeof under === 'string' && under.startsWith('multiball:') ? AMBIENCE_FOR.multiball : null);
         const bed = SCENES[bedKey]; if (bed) kit.amb.play(bed, { at: 0, fade: 0.02 });
-        kit.scheduleUntil(seconds); at = 2;
+        kit.scheduleUntil(starts ? 2.25 : seconds); at = 2;   // a piece that is swapped at the strike was scheduled 0.25 s ahead, as play does
         renderScore = underScore;
       }
       // as in play (sfx): the cues go through this render's own contact ride (rideRoute), in the order given; a `with` entry [name, dt] is struck dt s later
       const keepR = ride; ride = makeRide(oc, bus, under === 'wizard');
       try {
         const strikes = [[name, 0], ...also.map((c) => (Array.isArray(c) ? [c[0], +c[1] || 0] : [c, 0]))].map(([c, dt], i) => [c, at + Math.max(0, dt), i]).sort((p, q) => p[1] - q[1] || p[2] - q[2]);
-        for (const [cue, t] of strikes) { dst = route(demo ? bus : rideRoute(cue, t, bus), demo, pan, y); synth(cue, Math.max(0.15, Math.min(1, v)), t, { n, m, kind }); }
+        for (const [cue, t] of strikes) { const dk = DUCK[cue]; if (starts && kit && dk && !demo) kit.music.duck(dk[0], dk[1], t); dst = route(demo ? bus : rideRoute(cue, t, bus), demo, pan, y); synth(cue, Math.max(0.15, Math.min(1, v)), t, { n, m, kind }); }
+        const startScore = starts && kit ? SCORES[starts] : null;
+        if (startScore) {   // startMusic(starts, null, { now: true, fade }) at the strike's instant, after its cues
+          rideScene(ride, starts === 'wizard', at);
+          kit.music.play(startScore, { at: at + 0.03, fade });
+          const bed = SCENES[AMBIENCE_FOR[starts]]; if (bed) kit.amb.play(bed, { at: at + 0.03, fade: Math.min(1.2, Math.max(0.6, fade * 1.5)) });
+          kit.scheduleUntil(seconds);
+        }
       } finally { ride = keepR; }
     } finally { [cx, sfxBus, verb, noiseBuf, dst] = keep; quiet = false; verbSend = 1; renderScore = null; }
     return null;

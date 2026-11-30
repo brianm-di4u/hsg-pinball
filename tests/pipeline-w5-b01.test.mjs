@@ -193,7 +193,7 @@ export const tests = [
   },
   // ---------------------------------------------------------------------------------------------- W6-S6-04 (4) the full-volume gate
   {
-    name: 'W6-S6-04 at the shipped volume every Valley of the Vapors mix stays under 0.75 (WF-4 section 4.1) in every order its cues can be struck in the same instant (ceremony first, contacts first, interleaved: every permutation, rulings 80 and 81), each order rendered three times and the loudest judged; full volume is held to 0.90 elsewhere',
+    name: 'W6-S6-04 at the shipped volume every Valley of the Vapors mix stays under 0.75 (WF-4 section 4.1) in every order its cues can be struck in the same instant (ceremony first, contacts first, interleaved: every permutation, rulings 80 and 81), each order rendered three times and the loudest judged; full volume is held to 0.90 elsewhere; the start of the Valley (saucer + combo + wizard) is rendered as play starts it, the wizard piece coming in at the strike under the duck of the wizard cue (ruling 91b)',
     viewports: ['desktop'],
     async run(t) {
       await t.page.waitForFunction(() => window.__game && window.__game.cueRender, null, { timeout: 60000 });
@@ -223,6 +223,23 @@ export const tests = [
         t.log(`${[name, ...also].join('+')}: loudest order ${worstOrder} at ${worst}`);
       }
       t.equal(orders, 1 + 2 + 6 + 24 + 6, 'every order of every mix was rendered');
+      // ruling 91b (wave 6): the Valley's start. The Vapors shot (saucer, and the combo it makes) and startValley's wizard land in one instant, over
+      // the piece that was playing (the main piece, or the running mode's, which startValley pauses). As play does it: the wizard's DUCK lowers the
+      // music bus 8 dB for 1.6 s, and its 'mb' cue starts the wizard piece at the strike with a 0.6 s fade (startMusic(..., { now: true, fade: 0.6 })),
+      // the old piece fading out over the same 0.6 s and the valley bed coming in; every order, every piece it can start over, the loudest of 3 judged
+      const START = ['saucer', 'combo', 'wizard'], FROM = ['main', 'mode:soak', 'mode:derby', 'mode:raid', 'mode:tower', 'mode:tub', 'mode:coaster'];
+      let starts = 0, loudest = 0, loudestAt = '';
+      for (const from of FROM) for (const order of perms(START)) {
+        const peaks = [];
+        for (let k = 0; k < 3; k++) peaks.push((await t.page.evaluate(([n, w, u]) => window.__game.cueRender(n, { v: 1, seconds: 5, under: u, with: w, starts: 'wizard', fade: 0.6 }), [order[0], order.slice(1), from])).peak);
+        const p = Math.max(...peaks), label = `the Valley's start ${order.join('+')} over ${from}, the wizard piece starting at the strike under the wizard's 8 dB duck`;
+        t.log(`${label}: ${peaks.join(', ')}`);
+        t.expect(p < 0.75, `${label} peaks at ${p} at the shipped volume, not under 0.75`);
+        if (p > loudest) { loudest = p; loudestAt = `${order.join('+')} over ${from}`; }
+        starts++;
+      }
+      t.log(`the Valley's start: loudest ${loudestAt} at ${loudest}`);
+      t.equal(starts, 6 * FROM.length, "every order of the Valley's start over every piece was rendered");
     },
   },
   // ---------------------------------------------------------------------------------------------- W6-S1-01 the contact ride (W5-B04, ruling 80)

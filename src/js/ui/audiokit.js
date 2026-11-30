@@ -22,8 +22,10 @@ export function makeAudioKit(ctx, out, opt = {}) {
   let mLevel = opt.music ?? 0.5, aLevel = opt.ambience ?? 0.5, inten = 0, held = false, timer = 0;
   const musicBus = gain(mLevel, out), ambBus = gain(aLevel, out);
   const dead = [];   // { at, nodes }: sub-buses to disconnect once their fade-out has finished
-  const retire = (bus, nodes, at, fade) => {
-    bus.gain.cancelScheduledValues(at); bus.gain.setValueAtTime(Math.max(bus.gain.value, 0.0001), at);
+  // full: when the sub-bus reached 1 (its fade-in's end). Retired after that, it fades from 1, the level its schedule holds at `at`: the same as
+  // reading gain.value live, and right in an offline render too, where gain.value still reads the build-time 0.0001 (ruling 91b's Valley start)
+  const retire = (bus, nodes, at, fade, full = Infinity) => {
+    bus.gain.cancelScheduledValues(at); bus.gain.setValueAtTime(at >= full ? 1 : Math.max(bus.gain.value, 0.0001), at);
     bus.gain.linearRampToValueAtTime(0.0001, at + Math.max(fade, 0.02)); dead.push({ at: at + fade + 0.2, nodes });
   };
 
@@ -102,7 +104,7 @@ export function makeAudioKit(ctx, out, opt = {}) {
     }
     bus.gain.setValueAtTime(0.0001, at); bus.gain.linearRampToValueAtTime(1, at + Math.max(fade, 0.02));
     const barDur = (60 / (score.bpm * (1 + 0.06 * inten))) * (score.beats || 4);
-    return { score, bus, lp, inp, nodes, bars: buildBars(score), at, t: at, fade, barDur, bar: 0, mem: {}, rh: {}, prev: 4, dir: 1, sigs: new Set(), pitches: new Set(), notes: 0 };
+    return { score, bus, lp, inp, nodes, bars: buildBars(score), at, t: at, fade, full: at + Math.max(fade, 0.02), barDur, bar: 0, mem: {}, rh: {}, prev: 4, dir: 1, sigs: new Set(), pitches: new Set(), notes: 0 };
   }
   function genMotif(m, B, spbar, spb) {
     const s = m.score, L = s.lead, classes = L.classes || [0, 1, 2, 4, 5], lo = L.lo ?? -2, hi = L.hi ?? 9;
@@ -199,7 +201,7 @@ export function makeAudioKit(ctx, out, opt = {}) {
         at = cand;
       } else at = cur.t;
       const fade = o.fade ?? 1.2;
-      if (cur) { if (score) left.set(cur.score, { bar: cur.bar, mem: cur.mem }); retire(cur.bus, cur.nodes, at, fade); }
+      if (cur) { if (score) left.set(cur.score, { bar: cur.bar, mem: cur.mem }); retire(cur.bus, cur.nodes, at, fade, cur.full); }
       cur = score ? mStart(score, at, fade) : null;
       if (cur && left.has(score)) { const l = left.get(score); cur.bar = l.bar; cur.mem = l.mem; }
     },
@@ -207,7 +209,7 @@ export function makeAudioKit(ctx, out, opt = {}) {
     // W4-S5-04: clear session-cached lead motifs on newGame() so repeat games in one tab compose fresh leads
     clearMem() { left.clear(); if (cur) { cur.mem = {}; cur.rh = {}; cur.bRefreshed = 0; } memResets++; },
     level(v) { mLevel = v; if (!held) musicBus.gain.setTargetAtTime(v, ctx.currentTime, 0.05); },
-    duck(db = 6, ms = 400) { if (held) return; const t = ctx.currentTime; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setTargetAtTime(mLevel * 10 ** (-db / 20), t, 0.02); musicBus.gain.setTargetAtTime(mLevel, t + ms / 1000, 0.25); },
+    duck(db = 6, ms = 400, t = ctx.currentTime) { if (held) return; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setTargetAtTime(mLevel * 10 ** (-db / 20), t, 0.02); musicBus.gain.setTargetAtTime(mLevel, t + ms / 1000, 0.25); },
     intensity(x) { inten = Math.max(0, Math.min(1, x)); },
     get score() { return cur && cur.score; },
     // For tests: how much the lead has really varied so far.
@@ -249,7 +251,7 @@ export function makeAudioKit(ctx, out, opt = {}) {
       beds.push({ def: b, g, lg });
     }
     bus.gain.setValueAtTime(0.0001, at); bus.gain.linearRampToValueAtTime(1, at + Math.max(fade, 0.02));
-    const sc = { def, bus, nodes, beds, spots: (def.spots || []).map((d) => ({ d, next: at + rr(0.3, d.every[1]) })) };
+    const sc = { def, bus, nodes, beds, full: at + Math.max(fade, 0.02), spots: (def.spots || []).map((d) => ({ d, next: at + rr(0.3, d.every[1]) })) };
     for (const k of Object.keys(params)) applyParam(sc, k, params[k], at, 0.01);
     return sc;
   }
@@ -264,7 +266,7 @@ export function makeAudioKit(ctx, out, opt = {}) {
     play(def, o = {}) {
       const at = o.at ?? ctx.currentTime + 0.03, fade = o.fade ?? 2;
       if (scene && scene.def === def) return;
-      if (scene) { const old = scene; retire(old.bus, old.nodes, at, fade); }
+      if (scene) { const old = scene; retire(old.bus, old.nodes, at, fade, old.full); }
       scene = def ? aStart(def, at, fade) : null;
     },
     stop(fade = 1.5) { amb.play(null, { fade }); },
