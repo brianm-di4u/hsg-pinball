@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { THERMAL, thermal, buildLamps, IDLE_ARROW, rowLiveMask } from '../src/js/sim/lamps.js';
-import { LAMP_2D, lampAlpha2D, PLASTIC_2D, plasticShade, litAlpha2D, compositeLum } from '../src/js/gfx/view2d.js';
+import { LAMP_2D, lampAlpha2D, PLASTIC_2D, plasticShade, litAlpha2D, compositeRGB } from '../src/js/gfx/view2d.js';
 import { LAMP_GAIN, NAME_FLASH } from '../src/js/gfx/view3d.js';
 import { NAME_TAG, nameTagLayout, allLabels, LABEL_MIN_PX, BATH_MAX_SCALE } from '../src/js/sim/labels.js';
 import { compileTable } from '../src/js/sim/table.js';
@@ -230,18 +230,17 @@ tests.push(
     },
   },
   {
-    name: 'post-wave-6 H1 (ruling 94) a lit range is worked out, not drawn and read back: compositeLum lays a colour over the floor at its strength, then the layer over it at its alpha, each rounded to 8 bits as the canvas stores it',
+    name: 'post-wave-6 H1 (ruling 94) a lit range is worked out, not drawn and read back: compositeRGB lays a colour over the floor at its strength, then the layer over it at its alpha, each rounded to 8 bits as the canvas stores it',
     node: true,
     async run(t) {
       const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
       const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-      const fl = new Uint8ClampedArray([100, 120, 140, 255, 30, 30, 30, 255]), ov = new Uint8ClampedArray([255, 255, 255, 0, 250, 240, 200, 128]);
-      t.expect(Math.abs(compositeLum(fl, null, 0, [255, 0, 0], 0) - lum([100, 120, 140])) < 1e-12, 'nothing laid over: the floor');
-      t.expect(Math.abs(compositeLum(fl, null, 0, [255, 0, 0], 0.5) - lum([178, 60, 70])) < 1e-12, 'red at 0.5 over (100, 120, 140): (178, 60, 70)');
-      t.expect(Math.abs(compositeLum(fl, ov, 0, [255, 0, 0], 0.5) - lum([178, 60, 70])) < 1e-12, 'a clear layer changes nothing');
-      const k = 128 / 255, mixed = [250, 240, 200].map((o, i) => Math.round(o * k + [Math.round(255 * 0.25 + 30 * 0.75), Math.round(30 * 0.75), Math.round(30 * 0.75)][i] * (1 - k)));
-      t.expect(Math.abs(compositeLum(fl, ov, 4, [255, 0, 0], 0.25) - lum(mixed)) < 1e-12, 'the layer goes over the lamp at its own alpha: ' + mixed);
-      t.expect(Math.abs(compositeLum(fl, ov, 0, [255, 0, 0], 0, 4) - lum([250, 240, 200].map((o, i) => Math.round(o * k + [100, 120, 140][i] * (1 - k))))) < 1e-12, 'the layer may be read at its own pixel');
+      const ov = new Uint8ClampedArray([255, 255, 255, 0, 250, 240, 200, 128]);
+      t.expect(Math.abs(compositeRGB([100, 120, 140], null, 0, [255, 0, 0], 0) - lum([100, 120, 140])) < 1e-12, 'nothing laid over: the floor');
+      t.expect(Math.abs(compositeRGB([100, 120, 140], null, 0, [255, 0, 0], 0.5) - lum([178, 60, 70])) < 1e-12, 'red at 0.5 over (100, 120, 140): (178, 60, 70)');
+      t.expect(Math.abs(compositeRGB([100, 120, 140], ov, 0, [255, 0, 0], 0.5) - lum([178, 60, 70])) < 1e-12, 'a clear layer changes nothing');
+      const k = 128 / 255, lamp = [Math.round(255 * 0.25 + 30 * 0.75), Math.round(30 * 0.75), Math.round(30 * 0.75)], mixed = [250, 240, 200].map((o, i) => Math.round(o * k + lamp[i] * (1 - k)));
+      t.expect(Math.abs(compositeRGB([30, 30, 30], ov, 4, [255, 0, 0], 0.25) - lum(mixed)) < 1e-12, 'the layer goes over the lamp at its own alpha: ' + mixed);
     },
   },
   {

@@ -106,15 +106,15 @@ const lin8 = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) /
 const lumHex = (hex, f) => { const n = parseInt(hex.slice(1), 16); return 0.2126 * lin8(((n >> 16) & 255) * f) + 0.7152 * lin8(((n >> 8) & 255) * f) + 0.0722 * lin8((n & 255) * f); };
 const ratio2D = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 const LIN8 = Float64Array.from({ length: 256 }, (_, i) => lin8(i));
-/** Post-wave-6 H1: the relative luminance of pixel `q` (a byte offset) of the floor `fl` with colour `col` ([r, g, b], 0-255) laid over it at
- * strength `a` (its alpha times its shape's coverage there) and the layer `ov` (RGBA, or null: what the frame draws over the lamps, the
- * lettering and the hardware at rest; its pixel `qo`) over that, both source-over and rounded to 8 bits as the canvas stores them: what a frame draws there,
- * worked out instead of drawn and read back. */
-export function compositeLum(fl, ov, q, col, a, qo = q) {
+/** Post-wave-6 H1: the relative luminance of a pixel whose floor is `b` ([r, g, b], 0-255) with colour `col` laid over it at strength `a` (its
+ * alpha times its shape's coverage there) and the layer `ov` (RGBA, or null: what the frame draws over the lamps, the lettering and the
+ * hardware at rest; its pixel at byte `qo`) over that, both source-over and rounded to 8 bits as the canvas stores them: what a frame draws
+ * there, worked out instead of drawn and read back. */
+export function compositeRGB(b, ov, qo, col, a) {
   const oa = ov ? ov[qo + 3] / 255 : 0;
   let sum = 0;
   for (let c = 0; c < 3; c++) {
-    let v = a > 0 ? Math.round(col[c] * a + fl[q + c] * (1 - a)) : fl[q + c];
+    let v = a > 0 ? Math.round(col[c] * a + b[c] * (1 - a)) : b[c];
     if (oa) v = Math.round(ov[qo + c] * oa + v * (1 - oa));
     sum += (c === 0 ? 0.2126 : c === 1 ? 0.7152 : 0.0722) * LIN8[v];
   }
@@ -488,18 +488,20 @@ export function createView2D(canvas, T, lamps) {
     g.lineWidth = 0.9 * k; g.strokeStyle = PLASTIC_2D.rim; g.stroke();
     g.restore();
   };
-  // Each insert's plastic (PLASTIC_2D) and lit range, set against the surround a frame really draws, its middle read where the capture reads it.
-  // W6-S4-04: an unlit insert's plastic stands want:1 apart from its surround (a shot arrow at its idle floor and at 0.2): plasticShade's guess is
-  // painted and measured, and moved further the same way while it reads short (an arrow's middle reaches past its shape, which the guess cannot
-  // see). W6-S4-04 follow-up: the strengths whose middle reads under want:1 are kept as the passing strengths either side of them ([lo, hi]; litAlpha2D).
+  // Each insert's plastic (PLASTIC_2D) and lit range, set against the surround a frame really draws, its middle and ring read at the frame's own
+  // pixels, where the capture reads them. W6-S4-04: an unlit insert's plastic stands want:1 apart from its surround (a shot arrow at its idle
+  // floor and at 0.2): plasticShade's guess is painted and measured, and moved further the same way while it reads short (an arrow's middle
+  // reaches past its shape, which the guess cannot see). W6-S4-04 follow-up: the strengths whose middle reads under want:1 are kept as the
+  // passing strengths either side of them ([lo, hi]; litAlpha2D).
   // Post-wave-6 H1 (ruling 94): the surround is what a frame lays over the floor and the lamps, at rest (the lettering, the ramps' beds, the walls,
   // the kicker plates and the toys: marks, bumpers, posts, holes), drawn into this canvas at the start of a frame (the frame then paints over it)
-  // and read; without it the ramps' beds over an insert's ring made a lamp measured at 1.75:1 read 1.49:1. Each strength's composite is worked
-  // out from that read and one of the floor (compositeLum), not drawn and read back 50 times an insert (which froze a phone's repaint for 100-130
-  // ms, 617-767 ms at 4x CPU), and the work is spread over the frames after a repaint, at most BUILD.ms of each (a band of the reads, or a few
-  // inserts), so no frame carries it all; until it is done an insert is drawn as before its range was known. A test hook that reads the result
-  // finishes it at once. Made again when the size or the lettering changes, never per frame once done.
-  const BUILD = { ms: 4, bands: 6 };
+  // and read; the floor is the floor's canvas as the frame draws it, at its offset (resampled between its pixels where the offset is not whole).
+  // Without them a lamp measured at 1.75:1 read 1.48:1 in the capture. Each strength's composite is worked out from those reads (compositeRGB),
+  // not drawn and read back 50 times an insert (which froze a phone's repaint for 100-130 ms, 617-767 ms at 4x CPU), and the work is spread over
+  // the frames after a repaint, at most BUILD.ms of each (bands of the reads, or a few inserts), so no frame carries it all; until it is done
+  // an insert is drawn as before its range was known. A test hook that reads the result finishes it at once. Made again when the size or the
+  // lettering changes, never per frame once done.
+  const BUILD = { ms: 6, bands: 4 };
   let bld = null, built = '', lastG = null;
   const buildKey = () => canvas.width + 'x' + canvas.height + ':' + paintGen;
   // the frame's hardware at rest over the floor's canvas, drawn into this canvas (cleared first); `lab` the lettering
@@ -511,21 +513,21 @@ export function createView2D(canvas, T, lamps) {
     drawRails(X, Y, rest); drawToys(X, Y, rest);
     ctx.globalAlpha = 1;
   };
-  // one band of rows of a layer read into `into` (a whole layer's array), `w` wide
-  const readBand = (g, gx, gy, w, h, into, band) => {
+  // one band of rows of a layer read into `into` (a whole layer's array, `w` x `h`)
+  const readBand = (g, w, h, into, band) => {
     const r0 = Math.floor((band * h) / BUILD.bands), r1 = Math.floor(((band + 1) * h) / BUILD.bands);
-    if (r1 > r0) into.set(g.getImageData(gx, gy + r0, w, r1 - r0).data, r0 * w * 4);
+    if (r1 > r0) into.set(g.getImageData(0, r0, w, r1 - r0).data, r0 * w * 4);
   };
   const startBuild = () => {
     let p = ensurePaint();
     if (p && p.plastics) { paintFor = ''; p = ensurePaint(); }   // plastics of a build before (the lettering was painted again since): a clean floor
     const lab = ensureLabels();
-    if (!p || !lab || lab.width !== p.width || lab.height !== p.height) return null;
+    if (!p || !lab) return null;
     plastic = {}; litZone = {}; p.plastics = true;
-    const n = p.width * p.height * 4;
-    return { key: buildKey(), p, lab, w: p.width, h: p.height, over: new Uint8ClampedArray(n), fl: new Uint8ClampedArray(n), overBand: 0, flBand: 0, i: 0, z: 0, list: [] };
+    const ow = canvas.width, oh = canvas.height;
+    return { key: buildKey(), p, lab, w: p.width, h: p.height, ow, oh, over: new Uint8ClampedArray(ow * oh * 4), fl: new Uint8ClampedArray(p.width * p.height * 4), overBand: 0, flBand: 0, i: 0, z: 0, list: [] };
   };
-  // the over layer, a band each frame, at the frame's start (`sync`: all of it now, keeping the frame on screen)
+  // the over layer, at the start of the frames after a repaint, bands of it while the frame's share lasts (`sync`: all of it now, keeping the frame on screen)
   const overStep = (G, sync = false) => {
     lastG = G || lastG;
     if (built === buildKey() || !lastG) return;
@@ -533,7 +535,7 @@ export function createView2D(canvas, T, lamps) {
     if (!bld || bld.overBand >= BUILD.bands) return;
     const keep = sync ? ctx.getImageData(0, 0, canvas.width, canvas.height) : null;
     drawOver(lastG, bld.lab);
-    do readBand(ctx, ox, oy, bld.w, bld.h, bld.over, bld.overBand++); while (sync && bld.overBand < BUILD.bands);
+    do readBand(ctx, bld.ow, bld.oh, bld.over, bld.overBand++); while (sync && bld.overBand < BUILD.bands);   // a band a frame
     if (keep) ctx.putImageData(keep, 0, 0);
   };
   // the floor's read, then each insert's plastic, then each insert's lit range, for at most BUILD.ms (`sync`: to the end)
@@ -541,59 +543,93 @@ export function createView2D(canvas, T, lamps) {
     if (built === buildKey()) return;
     if (!bld || bld.key !== buildKey() || bld.overBand < BUILD.bands) return;
     const t0 = performance.now(), more = () => sync || performance.now() - t0 < BUILD.ms;
-    const P = PLASTIC_2D, k = s, { p, w, h, fl, over: ov } = bld, pg = p.getContext('2d');
-    while (bld.flBand < BUILD.bands && more()) readBand(pg, 0, 0, w, h, fl, bld.flBand++);
+    const P = PLASTIC_2D, k = s, { p, w, h, fl, over: ov, ow, oh } = bld, pg = p.getContext('2d');
+    while (bld.flBand < BUILD.bands && more()) readBand(pg, w, h, fl, bld.flBand++);
     if (bld.flBand < BUILD.bands) return;
     if (!zc) { zc = document.createElement('canvas'); zg = zc.getContext('2d', { willReadFrequently: true }); }
-    // points of equal pixels are worked out once: [floor byte, coverage byte, how many]
+    // the floor at frame pixel (fx, fy): the floor's canvas `d` (a box of it at (bx, by), bw x bh, or all of it) drawn at (ox, oy), between its
+    // pixels where the offset is not whole, rounded to 8 bits as the frame stores it
+    const floorAt = (d, bx, by, bw, bh, fx, fy) => {
+      const u = fx - ox, v = fy - oy, i0 = Math.floor(u), j0 = Math.floor(v), tu = u - i0, tv = v - j0, o = [0, 0, 0];
+      for (let n = 0; n < 4; n++) {
+        const di = n & 1, dj = n >> 1, wt = (di ? tu : 1 - tu) * (dj ? tv : 1 - tv);
+        if (!wt) continue;
+        const i = Math.min(bw - 1, Math.max(0, i0 + di - bx)), j = Math.min(bh - 1, Math.max(0, j0 + dj - by)), q = (j * bw + i) * 4;
+        o[0] += d[q] * wt; o[1] += d[q + 1] * wt; o[2] += d[q + 2] * wt;
+      }
+      return [Math.round(o[0]), Math.round(o[1]), Math.round(o[2])];
+    };
+    const base = (pt) => floorAt(fl, 0, 0, w, h, pt.fx, pt.fy);
+    // points of equal pixels are worked out once: [a point, its floor, how many]
     const groups = (pts, cov, o) => {
       const m = new Map();
-      for (const [q, c] of pts) { const key = fl[q] + ',' + fl[q + 1] + ',' + fl[q + 2] + ',' + (cov ? cov[c + 3] : 0) + (o ? ',' + o[q] + ',' + o[q + 1] + ',' + o[q + 2] + ',' + o[q + 3] : ''); const g = m.get(key); if (g) g[2]++; else m.set(key, [q, c, 1]); }
+      for (const pt of pts) { const b = base(pt), key = b.join(',') + ',' + (cov ? pt.cov : 0) + (o ? ',' + o[pt.qo] + ',' + o[pt.qo + 1] + ',' + o[pt.qo + 2] + ',' + o[pt.qo + 3] : ''); const g = m.get(key); if (g) g[2]++; else m.set(key, [pt, b, 1]); }
       return [...m.values()];
     };
     const meanOf = (gs, fn) => { let acc = 0, n = 0; for (const g of gs) { acc += fn(g) * g[2]; n += g[2]; } return acc / n; };
     while (bld.i < lamps.length && more()) {
       const l = lamps[bld.i++];
-      const R = (l.size + P.ring) * k, cx = l.x * k, cy = h - l.y * k, x0 = Math.max(0, Math.floor(cx - R - 1)), y0 = Math.max(0, Math.floor(cy - R - 1));
-      const bw = Math.min(w - x0, Math.ceil(2 * R + 3)), bh = Math.min(h - y0, Math.ceil(2 * R + 3));
-      if (bw < 1 || bh < 1) continue;
-      // a point: [its byte on the floor's canvas (and the over layer), its byte in the coverage box]
-      const pt = (x, y) => { const px = Math.round(x), py = Math.round(y); return px >= x0 && py >= y0 && px < x0 + bw && py < y0 + bh ? [(py * w + px) * 4, ((py - y0) * bw + (px - x0)) * 4] : null; };
-      const ring = [], mid = [], ca = Math.cos(l.angle), sa = Math.sin(l.angle), u0 = l.shape === 'arrow' ? 0.25 * l.size : 0, rr = (l.shape === 'rect' ? 0.3 : 0.25) * l.size;
-      for (let i = 0; i < 16; i++) { const a = (i * Math.PI) / 8, q = pt(cx + R * Math.cos(a), cy - R * Math.sin(a)); if (q) ring.push(q); }
-      for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
-        const u = u0 + (i / 2) * rr, v = (j / 2) * rr * (l.shape === 'rect' ? 0.5 : 1), q = pt(cx + (ca * u - sa * v) * k, cy - (sa * u + ca * v) * k);
-        if (q) mid.push(q);
-      }
+      // the insert as the frame draws it: its middle at (cx, cy) frame px; each point read at the frame pixel the capture reads (toScreen, rounded)
+      const cx = ox + l.x * k, cy = oy + (T.height - l.y) * k, R = (l.size + P.ring) * k;
+      const bx = Math.floor(cx - R - 2), by = Math.floor(cy - R - 2), bw = Math.ceil(2 * R + 5), bh = bw;
+      const at = (x, y) => {
+        const fx = Math.round(ox + x * k), fy = Math.round(oy + (T.height - y) * k);
+        if (fx < 0 || fy < 0 || fx >= ow || fy >= oh || fx - ox < 0 || fy - oy < 0 || fx - ox > w - 1 || fy - oy > h - 1) return null;
+        return { fx, fy, qo: (fy * ow + fx) * 4, c: fx >= bx && fy >= by && fx < bx + bw && fy < by + bh ? ((fy - by) * bw + (fx - bx)) * 4 : -1 };
+      };
+      const ring = [], mid = [], near = [], ca = Math.cos(l.angle), sa = Math.sin(l.angle), u0 = l.shape === 'arrow' ? 0.25 * l.size : 0, rr = (l.shape === 'rect' ? 0.3 : 0.25) * l.size;
+      const T2 = (u, v) => at(l.x + ca * u - sa * v, l.y + sa * u + ca * v);
+      for (let i = 0; i < 16; i++) { const a = (i * Math.PI) / 8, q = at(l.x + (l.size + P.ring) * Math.cos(a), l.y + (l.size + P.ring) * Math.sin(a)); if (q) ring.push(q); }
+      for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const q = T2(u0 + (i / 2) * rr, (j / 2) * rr * (l.shape === 'rect' ? 0.5 : 1)); if (q) mid.push(q); }
+      const nearPts = near.filter(Boolean);
       if (!ring.length || !mid.length) continue;
       if (zc.width < bw || zc.height < bh) { zc.width = Math.max(zc.width, bw); zc.height = Math.max(zc.height, bh); }
       zg.setTransform(1, 0, 0, 1, 0, 0); zg.globalAlpha = 1; zg.clearRect(0, 0, zc.width, zc.height);
-      zg.save(); zg.translate(cx - x0, cy - y0); zg.rotate(-l.angle); zg.fillStyle = '#ffffff'; shape(zg, l.shape, l.size * k); zg.restore();
-      const cov = zg.getImageData(0, 0, bw, bh).data, col = [1, 3, 5].map((i) => parseInt(l.color.slice(i, i + 2), 16));
+      zg.save(); zg.translate(cx - bx, cy - by); zg.rotate(-l.angle); zg.fillStyle = '#ffffff'; shape(zg, l.shape, l.size * k); zg.restore();
+      const cv = zg.getImageData(0, 0, bw, bh).data;
+      for (const pt of mid) pt.cov = pt.c < 0 ? 0 : cv[pt.c + 3] / 255;
+      // the other inserts in its box at full light: a neighbour lit in a mode lays its colour over this one's ring (the Tower's three steps, the locks)
+      zg.clearRect(0, 0, zc.width, zc.height);
+      for (const m of lamps) {
+        if (m === l) continue;
+        const mx = ox + m.x * k, my = oy + (T.height - m.y) * k, mr = m.size * k + 2;
+        if (mx + mr < bx || my + mr < by || mx - mr > bx + bw || my - mr > by + bh) continue;
+        zg.save(); zg.translate(mx - bx, my - by); zg.rotate(-m.angle); zg.fillStyle = m.color; shape(zg, m.shape, m.size * k); zg.restore();
+      }
+      const nb = zg.getImageData(0, 0, bw, bh).data;
+      for (const pt of ring) pt.nb = pt.c >= 0 && nb[pt.c + 3] ? [[nb[pt.c], nb[pt.c + 1], nb[pt.c + 2]], nb[pt.c + 3] / 255] : null;
+      const col = [1, 3, 5].map((i) => parseInt(l.color.slice(i, i + 2), 16));
       const mov = l.group === 'kick' ? null : ov;   // a kickback's insert is drawn over its kicker plate
-      bld.list.push({ l, ring, mid, cov, col, mov });
+      bld.list.push({ l, ring, mid, col, mov });
       // its plastic: plasticShade's guess, painted and measured, moved on the same way while it reads short; the floor's copy follows what is painted
-      const ringL = meanOf(groups(ring, null, ov), ([q]) => compositeLum(fl, ov, q, col, 0));
+      const ringL = meanOf(groups(ring, null, ov), ([pt, b]) => compositeRGB(b, ov, pt.qo, col, 0));
+      const ringLit = ring.reduce((acc, pt) => acc + (pt.nb ? compositeRGB(base(pt), ov, pt.qo, pt.nb[0], pt.nb[1]) : compositeRGB(base(pt), ov, pt.qo, col, 0)), 0) / ring.length;
+      const rings = [ringL, ringLit, ...(nearPts.length ? [meanOf(groups(nearPts, null, ov), ([pt, b]) => compositeRGB(b, ov, pt.qo, col, 0))] : [])];
       const alphas = l.shape === 'arrow' ? [lampAlpha2D(IDLE_ARROW), lampAlpha2D(0.2)] : [0];
-      const worst = (d, at) => Math.min(...alphas.map((a) => ratio2D(mid.reduce((acc, [q, c]) => acc + compositeLum(d, mov, at(q), col, a * (cov[c + 3] / 255), q), 0) / mid.length, ringL)));
-      let f = P.base;
-      const r0 = worst(fl, (q) => q);
+      const worst = (floor) => Math.min(...alphas.flatMap((a) => { let core = 0; for (const pt of mid) core += compositeRGB(floor(pt), mov, pt.qo, col, a * pt.cov); core /= mid.length; return rings.map((rg) => ratio2D(core, rg)); }));
+      const f0 = P.base;
+      let f = f0;
+      const r0 = worst(base);
       if (r0 < P.want) {
+        // the nearer way first (plasticShade's guess), the other after; each tint painted and measured, 0.04 apart, to `dark` or `top`
         const top = l.group === 'row' ? P.row : P.light, guess = plasticShade(l.color, ringL, top, alphas);
-        const dir = guess !== P.base ? Math.sign(guess - P.base) : mid.reduce((acc, [q]) => acc + compositeLum(fl, mov, q, col, 0), 0) / mid.length < ringL ? -1 : 1;
-        const img = pg.getImageData(x0, y0, bw, bh), boxAt = (q) => { const i = q / 4; return ((Math.floor(i / w) - y0) * bw + (i % w) - x0) * 4; };
+        const first = guess !== P.base ? Math.sign(guess - P.base) : mid.reduce((acc, pt) => acc + compositeRGB(base(pt), mov, pt.qo, col, 0), 0) / mid.length < ringL ? -1 : 1;
+        const pcx = l.x * k, pcy = h - l.y * k, px0 = Math.max(0, Math.floor(pcx - R - 3)), py0 = Math.max(0, Math.floor(pcy - R - 3)), pw = Math.min(w - px0, Math.ceil(2 * R + 7)), ph = Math.min(h - py0, Math.ceil(2 * R + 7));
+        const img = pg.getImageData(px0, py0, pw, ph);
         let best = { f, r: r0, d: null };
-        for (let i = 0, g = guess !== P.base ? guess : P.base + dir * 0.04; i < 12 && g >= P.dark - 1e-9 && g <= top + 1e-9; i++, g += dir * 0.04) {
-          pg.putImageData(img, x0, y0); paintPlastic(pg, l, cx, cy, k, g);
-          const d = pg.getImageData(x0, y0, bw, bh).data, rg = worst(d, boxAt);
-          if (rg > best.r) best = { f: g, r: rg, d };
-          if (rg >= P.want) break;
+        search: for (const dir of [first, -first]) {
+          for (let i = 1, g = f0 + dir * 0.04; i <= 12 && g >= P.dark - 1e-9 && g <= top + 1e-9; i++, g += dir * 0.04) {
+            pg.putImageData(img, px0, py0); paintPlastic(pg, l, pcx, pcy, k, g);
+            const d = pg.getImageData(px0, py0, pw, ph).data, rg = worst((pt) => floorAt(d, px0, py0, pw, ph, pt.fx, pt.fy));
+            if (rg > best.r) best = { f: g, r: rg, d };
+            if (rg >= P.want) break search;
+          }
         }
         f = best.f;
-        pg.putImageData(img, x0, y0);
+        pg.putImageData(img, px0, py0);
         if (best.d) {   // painted: the floor's copy takes the box as it now is
-          paintPlastic(pg, l, cx, cy, k, f);
-          for (let y = 0; y < bh; y++) fl.set(best.d.subarray(y * bw * 4, (y + 1) * bw * 4), ((y0 + y) * w + x0) * 4);
+          paintPlastic(pg, l, pcx, pcy, k, f);
+          for (let y = 0; y < ph; y++) fl.set(best.d.subarray(y * pw * 4, (y + 1) * pw * 4), ((py0 + y) * w + px0) * 4);
         }
       }
       plastic[l.name] = f;
@@ -601,16 +637,24 @@ export function createView2D(canvas, T, lamps) {
     if (bld.i < lamps.length) return;
     // its lit range, over the floor as it now is
     while (bld.z < bld.list.length && more()) {
-      const { l, ring, mid, cov, col, mov } = bld.list[bld.z++];
-      const gr = groups(ring, null, ov), gm = groups(mid, cov, mov), STEP = 0.02;
-      const ringL = meanOf(gr, ([q]) => compositeLum(fl, ov, q, col, 0));
-      let lo = null, hi = null, prev = 0;
-      for (let i = 1; i * STEP <= 1 + 1e-9; i++) {
-        const a = Math.round(i * STEP * 100) / 100;
-        if (ratio2D(meanOf(gm, ([q, c]) => compositeLum(fl, mov, q, col, a * (cov[c + 3] / 255))), ringL) < P.want) { if (lo === null) lo = prev; hi = null; } else if (lo !== null && hi === null) hi = a;
-        prev = a;
-      }
-      if (lo !== null) litZone[l.name] = [lo, hi === null ? 2 : hi];
+      const { l, ring, mid, col, mov } = bld.list[bld.z++];
+      const gr = groups(ring, null, ov), gm = groups(mid, true, mov), STEP = 0.02;
+      const ringL = meanOf(gr, ([pt, b]) => compositeRGB(b, ov, pt.qo, col, 0));
+      const ringLit = ring.reduce((acc, pt) => acc + (pt.nb ? compositeRGB(base(pt), ov, pt.qo, pt.nb[0], pt.nb[1]) : compositeRGB(base(pt), ov, pt.qo, col, 0)), 0) / ring.length;
+      // the range against its ring as the floor has it, and against its ring with its neighbours lit; the second widens the first only where full
+      // strength passes it (else a lamp lit at full would be drawn dimmer for a neighbour that may not be lit)
+      const scan = (rg) => {
+        let lo = null, hi = null, prev = 0;
+        for (let i = 1; i * STEP <= 1 + 1e-9; i++) {
+          const a = Math.round(i * STEP * 100) / 100;
+          if (ratio2D(meanOf(gm, ([pt, b]) => compositeRGB(b, mov, pt.qo, col, a * pt.cov)), rg) < P.want) { if (lo === null) lo = prev; hi = null; } else if (lo !== null && hi === null) hi = a;
+          prev = a;
+        }
+        return lo === null ? null : [lo, hi === null ? 2 : hi];
+      };
+      const z0 = scan(ringL), z1 = ringLit !== ringL ? scan(ringLit) : null;
+      const z = z1 && z1[1] <= 1 ? (z0 ? [Math.min(z0[0], z1[0]), Math.max(z0[1], z1[1])] : z1) : z0;
+      if (z) litZone[l.name] = z;
     }
     if (bld.z < bld.list.length) return;
     built = bld.key; bld = null;
@@ -622,11 +666,8 @@ export function createView2D(canvas, T, lamps) {
     resize(w, h, ratio = 1) {
       dpr = ratio; W = w; H = h;
       canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio);
-      // post-wave-6 H1 (ruling 94): the table's height a whole number of pixels, so a point's row on the floor's canvas and in the frame is the same pixel
-      s = Math.floor(Math.min(w / T.width, h / T.height) * ratio * T.height) / T.height;
-      // post-wave-6 H1 (ruling 94): on whole pixels, so the painting and its lettering are drawn 1:1 at the pixels buildStep measured
-      // (at a fractional offset each was resampled, and a lamp's middle or its ring read off the frame differed from what was measured by up to 15%)
-      ox = Math.round((canvas.width - T.width * s) / 2); oy = Math.round((canvas.height - T.height * s) / 2);
+      s = Math.min(w / T.width, h / T.height) * ratio;
+      ox = (canvas.width - T.width * s) / 2; oy = (canvas.height - T.height * s) / 2;
       floorGrad = buildFloorGrad();
     },
     hasArt() { if (!ensurePaint()) return false; finishInserts(); return built === buildKey(); },   // post-wave-6 H1: with its inserts' plastics and lit ranges made
@@ -742,7 +783,8 @@ export function createView2D(canvas, T, lamps) {
       ctx.globalAlpha = 1;
       const lbl = ensureLabels();
       if (lbl) ctx.drawImage(lbl, ox, oy);
-      Object.assign(dyn2d, { slingBow, targetHitK, kbGlow, bumperPulse, reduced, drops: G.w.drops, th: thermal(springHeat(G)) });
+      const th = thermal(springHeat(G));   // W3-S2-02: the springs' colour, teal at 100 F to white-gold at 143 F, as on the 3D table (the bumpers and their hit rings)
+      Object.assign(dyn2d, { slingBow, targetHitK, kbGlow, bumperPulse, reduced, drops: G.w.drops, th: th });
       drawRails(X, Y, dyn2d);
       // W6-S4-04 follow-up: a kickback's insert sits on its kicker plate, which covered it (the plate's brass read as the insert, 1.4:1 to the floor)
       for (const l of lamps) if (l.group === 'kick') drawLamp(l, true);
