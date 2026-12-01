@@ -178,7 +178,7 @@ export const tests = [
     },
   },
   {
-    name: 'W6-S5-04 (CD-WF6-10, CD-WF6-22, W6-S6-05) at the shipped volume, over twenty seeded renders each, Tier 1 is an award ladder: jackpot < complete < superJackpot < valleyCollect < valleySuperCollect in loudest render, in length and in layers; every Tier-1 cue\'s loudest render is 0.44 or under and its median 0.34 or over; the renders are the same on every run',
+    name: 'W6-S5-04 (CD-WF6-10, CD-WF6-22, W6-S6-05) at the shipped volume, over twenty seeded renders each, Tier 1 is an award ladder: jackpot < complete < superJackpot < valleyCollect < valleySuperCollect in loudest render, in median render, in length and in layers; every Tier-1 cue\'s loudest render is 0.44 or under and its median 0.34 or over; the renders are the same on every run',
     viewports: ['desktop'],
     async run(t) {
       await t.page.waitForFunction(() => window.__game && window.__game.cueRender, null, { timeout: 60000 });
@@ -196,6 +196,7 @@ export const tests = [
       for (let i = 1; i < LADDER.length; i++) {
         const a = S[LADDER[i - 1]], b = S[LADDER[i]], lab = `${LADDER[i - 1]} < ${LADDER[i]}`;
         t.expect(b.max > a.max, `${lab} in loudest render: ${a.max} < ${b.max}`);
+        t.expect(b.med > a.med, `${lab} in median render: ${a.med} < ${b.med}`);   // W7-B06-hotfix: as play renders them, not only at the loudest
         t.expect(b.len > a.len, `${lab} in length: ${a.len} < ${b.len} s`);
         t.expect(b.layers > a.layers, `${lab} in layers: ${a.layers} < ${b.layers}`);
       }

@@ -344,7 +344,11 @@ const WIZARD_TRIM = 10 ** (-1 / 20), ACHIEVE_TRIM = 10 ** (-1 / 20);
 // tests/pipeline-w7-b01: 0.409 < 0.427 < 0.430 < 0.434 < 0.437), all under the 0.44 Tier-1 ceiling. The jackpot and complete keep their levels; RANK sets each rung over them as a
 // whole, so the shape of each cue is unchanged (the Valley's collect had played the Super Jackpot, which peaked under a plain jackpot).
 // Also under the ceiling (W6-S6-05, its loudest render, not its median): MULTIBALL_TRIM brings the multiball start's from 0.4445 to 0.4355.
-const RANK = { superJackpot: 1.082, valleyCollect: 0.815, valleySuperCollect: 0.822 }, MULTIBALL_TRIM = 0.978;
+// W7-B06-hotfix: the ladder holds for the median render too, not only the loudest (it was 0.389 < 0.396 < 0.398, then the collects 0.371 and
+// 0.375, the quietest of Tier 1, in renders as play makes them). The three top rungs play at a fixed pitch and gain (no J/G jitter: their spread
+// was about 0.07, rung-wide; the noise and the room still vary every render), so their RANK can sit them over the complete within the ceiling:
+// medians over 200 renders 0.390 < 0.400 < 0.414 < 0.423 < 0.426, loudest of the seeded twenty 0.409 < 0.427 < 0.428 < 0.431 < 0.435.
+const RANK = { superJackpot: 1.1186, valleyCollect: 0.9616, valleySuperCollect: 0.9715 }, MULTIBALL_TRIM = 0.978;
 // A Valley shot (valleyHit) sounds over a standup target's, and climbs: each shot of the eight a step higher in pitch (LADDER) and VALLEY_HIT.step
 // louder, a third voice from the fourth shot and a bell from the seventh (W6-S5-04: it was 0.19-0.21, under a standup's 0.22-0.24).
 const VALLEY_HIT = { gain: 1.12, step: 0.02 };
@@ -486,25 +490,26 @@ function synth(name, v, t, o) {
     // a jackpot: two brass hits (5th -> tonic of active score) over a sub drop (W4-S5-03)
     case 'jackpot': { const H = activeHarmony(o); thunk(t, 62, 0.56 * CEREMONY); [-3, 0].forEach((d, k) => { const f = H.deg(d, 72), at = t + k * 0.16, dur = k ? 0.6 : 0.18; pair(f * J(10), at, dur, 'sawtooth', 0.17, { a: 0.012, d: 0.06, s: 0.72, r: k ? 0.22 : 0.06, lp: 2800 }); tone(f / 2, at, dur, 'square', 0.115 * CEREMONY, 0, sfxBus, 0, { a: 0.01, d: 0.05, s: 0.68, r: k ? 0.2 : 0.05, lp: 2200 }); }); sweep(t + 0.16, 0.7, 500, 3200, 0.13 * CEREMONY, 1, sfxBus, 1); break; }
     // a super jackpot (and the Valley collected): scale-locked 2-octave pentatonic run over a sub drop and swell, ending on octave tonic bell (W4-S5-03)
-    case 'superJackpot': { const H = activeHarmony(o), jr = J(12), c = CEREMONY * RANK.superJackpot; thunk(t, 52 * jr, 0.42 * c * G(0.4)); tone(55 * jr, t, 1.2, 'sine', 0.24 * c * G(0.4), -20, sfxBus, 0, { a: 0.008, d: 0.15, s: 0.72, r: 0.35 }); sweep(t + 0.1, 1.4, 700, 6000, 0.10 * c, 0.9, sfxBus, 1, { a: 0.25 }); for (let k = 0; k < 10; k++) tone(H.pen(k, 72) * J(12), t + k * 0.08, 0.22, 'square', 0.075 * c, 0, sfxBus, 1, { a: 0.004, d: 0.05, s: 0.65, r: 0.08, lp: 3800 }); bell(t + 0.8, H.deg(7, 72) * J(12), 1, 0.15 * RANK.superJackpot); break; }
+    // (W7-B06-hotfix: a fixed pitch and gain, see RANK)
+    case 'superJackpot': { const H = activeHarmony(o), c = CEREMONY * RANK.superJackpot; thunk(t, 52, 0.42 * c); tone(55, t, 1.2, 'sine', 0.24 * c, -20, sfxBus, 0, { a: 0.008, d: 0.15, s: 0.72, r: 0.35 }); sweep(t + 0.1, 1.4, 700, 6000, 0.10 * c, 0.9, sfxBus, 1, { a: 0.25 }); for (let k = 0; k < 10; k++) tone(H.pen(k, 72), t + k * 0.08, 0.22, 'square', 0.075 * c, 0, sfxBus, 1, { a: 0.004, d: 0.05, s: 0.65, r: 0.08, lp: 3800 }); bell(t + 0.8, H.deg(7, 72), 1, 0.15 * RANK.superJackpot); break; }
     // the Valley collected (W6-S5-04): its own cue, in the wizard piece's key. A sub drop and swell, a quick pentatonic pickup, a brass call (tonic,
     // fifth, octave: a doubled sawtooth over a muted one an octave down) whose last note is held, and a long bell and shimmer after it. The Super
     // Collect (the Row made in the Valley) answers the call an octave up and rings a second bell: longer again, more layers again
     case 'valleyCollect': case 'valleySuperCollect': {
-      const H = activeHarmony(o), up = name === 'valleySuperCollect', c = CEREMONY * RANK[name], jr = J(12);
-      thunk(t, 50 * jr, 0.4 * c * G(0.4));
-      tone(H.deg(0, 36) * jr, t, 1.5, 'sine', 0.22 * c * G(0.4), -12, sfxBus, 0, { a: 0.01, d: 0.2, s: 0.75, r: 0.5 });
-      for (let k = 0; k < 6; k++) tone(H.pen(k, 72) * J(12), t + k * 0.05, 0.16, 'square', 0.06 * c, 0, sfxBus, 1, { a: 0.004, d: 0.05, s: 0.6, r: 0.06, lp: 3600 });
+      const H = activeHarmony(o), up = name === 'valleySuperCollect', c = CEREMONY * RANK[name];   // a fixed pitch and gain (W7-B06-hotfix, see RANK)
+      thunk(t, 50, 0.4 * c);
+      tone(H.deg(0, 36), t, 1.5, 'sine', 0.22 * c, -12, sfxBus, 0, { a: 0.01, d: 0.2, s: 0.75, r: 0.5 });
+      for (let k = 0; k < 6; k++) tone(H.pen(k, 72), t + k * 0.05, 0.16, 'square', 0.06 * c, 0, sfxBus, 1, { a: 0.004, d: 0.05, s: 0.6, r: 0.06, lp: 3600 });
       [[0, 0.32, 0.16], [4, 0.5, 0.16], [7, 0.68, 0.95]].forEach(([d, at, dur], k) => {
-        const f = H.deg(d, 60) * J(10), last = k === 2;
+        const f = H.deg(d, 60), last = k === 2;
         pair(f, t + at, dur, 'sawtooth', 0.11 * c, { a: 0.012, d: 0.06, s: 0.75, r: last ? 0.45 : 0.05, lp: 2800 });
         tone(f / 2, t + at, dur, 'sawtooth', 0.06 * c, 0, sfxBus, 0, { a: 0.012, d: 0.06, s: 0.7, r: last ? 0.4 : 0.05, lp: 1800 });
       });
-      bell(t + 0.68, H.deg(7, 72) * J(12), 1.8, 0.14 * c);
+      bell(t + 0.68, H.deg(7, 72), 1.8, 0.14 * c);
       sweep(t + 0.6, 1.6, 900, 6000, 0.08 * c, 0.9, sfxBus, 1, { a: 0.3 });
       if (up) {
-        [[4, 1.05, 0.16], [7, 1.23, 0.9]].forEach(([d, at, dur], k) => pair(H.deg(d, 72) * J(10), t + at, dur, 'sawtooth', 0.085 * c, { a: 0.012, d: 0.06, s: 0.72, r: k ? 0.45 : 0.05, lp: 3200 }));
-        bell(t + 1.23, H.deg(11, 72) * J(12), 1.8, 0.12 * c);
+        [[4, 1.05, 0.16], [7, 1.23, 0.9]].forEach(([d, at, dur], k) => pair(H.deg(d, 72), t + at, dur, 'sawtooth', 0.085 * c, { a: 0.012, d: 0.06, s: 0.72, r: k ? 0.45 : 0.05, lp: 3200 }));
+        bell(t + 1.23, H.deg(11, 72), 1.8, 0.12 * c);
       }
       break;
     }
