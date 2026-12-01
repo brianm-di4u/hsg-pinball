@@ -176,6 +176,54 @@ export const lifeTests = [
       t.equal((await t.state()).tier, 'low', 'until a 3D tier is picked');
     },
   },
+  {
+    // W6-S6-02 (round 4): the idle slow suite timed out above with '3D view failed, using 2D' after three.js read a null shader precision. A build can
+    // start on a context that is already lost when the system's lost event has not come yet (Chrome may run a finished download's task first): the
+    // build fails, and the lost event that follows must still owe the rebuild. Here that event is held back at the window until the build has failed,
+    // so the order is the same every run. Then a restore that lands while a rebuild is still running brings the 3D table back too.
+    name: 'W6-S6-02 (W3-P-N01) a context lost or given back while the 3D table is being built brings it back: a lost event that comes after the build failed on the lost context, and a restore that lands mid-build',
+    viewports: ['desktop'],
+    allowConsoleErrors: true,   // the build on the lost context fails as it does on a phone; every console error is checked below
+    initScript: () => { window.addEventListener('webglcontextlost', (e) => { if (window.__holdLost) { e.stopImmediatePropagation(); e.preventDefault(); window.__heldLost = (window.__heldLost || 0) + 1; } }, true); },
+    async run(t) {
+      const errors = []; t.page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+      t.page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+      const lose = () => t.page.evaluate(() => { (window.__lose ||= document.getElementById('gl').getContext('webgl2').getExtension('WEBGL_lose_context')).loseContext(); });
+      const back = () => t.page.evaluate(() => window.__lose.restoreContext());
+      const seen = (v) => t.page.waitForFunction((q) => document.body.dataset.view === q, v, { timeout: 30000 });
+      const building = () => t.page.evaluate(() => !document.getElementById('boot-strip').hidden);
+      await held(t); await tier(t, 'medium');
+      // (1) lost: the flat table. The context is given back and the rebuild starts; the moment it has started, the context is lost again and its
+      // event held, so the rebuild makes its renderer on a lost context and fails
+      await lose(); await seen('2d');
+      await t.page.evaluate(() => { document.getElementById('gl').addEventListener('webglcontextrestored', () => { window.__holdLost = true; window.__lose.loseContext(); }, { once: true }); window.__lose.restoreContext(); });
+      await t.page.waitForFunction(() => window.__heldLost === 1 && document.getElementById('boot-strip').hidden, null, { timeout: 30000 });
+      t.equal((await t.state()).view, '2d', 'the rebuild on the lost context did not show a broken table');
+      t.expect(errors.some((e) => /3D view failed/.test(e)), 'and it failed, as it does on a phone: ' + JSON.stringify(errors.slice(-2)));
+      // the system's lost event comes now, after the failure; then the context is given back
+      await t.page.evaluate(() => { window.__holdLost = false; document.getElementById('gl').dispatchEvent(new Event('webglcontextlost', { cancelable: true })); });
+      await back();
+      await seen('3d');
+      t.equal((await t.state()).tier, 'medium', 'the 3D table is back when the context is, at its tier');
+      // (2) on a fresh page (the losses are counted per page): lost, given back, lost again while the rebuild runs, and given back while it is still
+      // running. A ball held still on the table (the sim paused) holds the rebuild at its gate (whenQuiet), so it is still running when the context comes back.
+      await t.reload(); await held(t);
+      await lose(); await seen('2d');
+      await t.game('act', 'placeBall', 254, 500, 0, 0);
+      await back();
+      await t.page.waitForFunction(() => !document.getElementById('boot-strip').hidden, null, { timeout: 20000 });
+      await t.waitFrames(10);
+      await lose(); await t.waitFrames(10);
+      await back(); await t.waitFrames(10);
+      t.expect(await building(), 'the context was given back while the rebuild was still running');
+      await t.game('act', 'clearBalls');
+      await seen('3d');
+      t.equal((await t.state()).tier, 'medium', 'and the 3D table is back');
+      const stray = errors.filter((e) => !/3D view failed|THREE\.WebGLRenderer|precision|context lost|CONTEXT_LOST/i.test(e));
+      t.equal(stray, [], 'no console error but the lost context\'s');
+      t.log('console errors (all from the lost context): ' + errors.length);
+    },
+  },
 ];
 
 const SIZES = { high: { pf: 1044, label: 1044, cube: 256, shadow: 2048 }, medium: { pf: 1044, label: 940, cube: 128, shadow: 1024 }, low: { pf: 835, label: 679, cube: 128, shadow: 0 } };

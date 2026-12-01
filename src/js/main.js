@@ -163,10 +163,15 @@ async function upgradeTo3D() {
   if (want === '2d') return;
   if (gl.lost) { gl.back = true; return; }   // it is built when the context comes back
   if (view3d) { show3D(); return; }
-  const losses = gl.losses;
+  gl.back = false;   // W6-S6-02: this build pays any rebuild owed; a loss while it runs owes one again (the lost handler, buildAndSwap's catch and bail-out)
   upgrading = true; bootLoaded = 0; boot3d = 0; $('#boot-strip').hidden = false;
-  try { await buildAndSwap(want, startLoads()); } finally { upgrading = false; $('#boot-strip').hidden = true; }
-  if (gl.losses !== losses && !view3d) await backTo3D();   // the context went while this was building
+  let again = null;
+  try { await buildAndSwap(want, startLoads()); } finally {
+    upgrading = false; $('#boot-strip').hidden = true;
+    // W6-S6-02: a restore that came while this was building was turned away (backTo3D waits for `upgrading`): a rebuild owed with the context back starts now
+    if (gl.back && view !== view3d) again = backTo3D();
+  }
+  if (again) await again;
 }
 // The 3D table is built once (one renderer on its canvas) and kept while the flat one shows; a change of Quality back to a 3D tier takes it again (W3-P-N01).
 function show3D() {
@@ -177,11 +182,14 @@ function show3D() {
 }
 // The system can take the WebGL context away (a phone short of memory, a driver restart). The flat table takes over at once and the game goes on. When the
 // context comes back the 3D table is built again behind it, if it was the one showing; a page that keeps losing it stays flat until the player picks a tier.
-const gl = { lost: false, losses: 0, back: false, most: 3 };
-const backTo3D = () => (gl.back && !gl.lost && gl.losses <= gl.most && !upgrading ? upgradeTo3D() : null);
+// W6-S6-02: `back` is a rebuild owed, kept until a build starts: the system's lost event can come after a build already failed on the lost context
+// (three.js reads a null shader precision), and must not then clear it. `ctx` is the canvas's context once a 3D table was built on it.
+const gl = { lost: false, losses: 0, back: false, most: 3, ctx: null };
+const ctxLost = () => { try { return !!gl.ctx && gl.ctx.isContextLost(); } catch { return false; } };
+const backTo3D = () => (gl.back && !gl.lost && !ctxLost() && gl.losses <= gl.most && !upgrading ? upgradeTo3D() : null);
 canvasGL.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();   // without this the browser never gives it back
-  gl.lost = true; gl.losses++; gl.back = upgrading || (!!view3d && view === view3d);
+  gl.lost = true; gl.losses++; gl.back = gl.back || upgrading || (!!view3d && view === view3d);
   if (!view3d) return;
   if (view === view3d) { view3d.hide(); view = view2d; document.body.dataset.view = '2d'; }
   view3d.dispose(); view3d = null;
@@ -192,13 +200,14 @@ async function buildAndSwap(want, loads) {
   if (gl.lost) { gl.back = true; return; }   // lost while the packs came (a rebuild downloads the models again, W3-S4-04): built when the context is back
   if (!probeGL()) return;
   let v3 = null; const losses = gl.losses;
-  try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, reducedMotion, gate: whenQuiet, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) { console.error('3D view failed, using 2D', e); return; }   // an error, so tests catch it
+  try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, reducedMotion, gate: whenQuiet, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) { console.error('3D view failed, using 2D', e); if (gl.losses !== losses || ctxLost()) gl.back = true; return; }   // an error, so tests catch it; one from a lost context is built again when it is back (W6-S6-02)
   finally { if (!window.__PB_MODELS) modelsP = null; }   // a built table lets go of the model pack (W3-S4-04): one built again after a lost context downloads it again
   const size = () => { const r = tableEl.getBoundingClientRect(); return [r.width, r.height, Math.min(window.devicePixelRatio || 1, v3.maxRatio())]; }, at = size();
   v3.resize(...at); await v3.warm();
   await whenQuiet();
-  if (gl.losses !== losses) { v3.dispose(); return; }
+  if (gl.losses !== losses || ctxLost()) { v3.dispose(); gl.back = true; return; }   // lost while building: built again when the context is back (W6-S6-02)
   view3d = v3;
+  if (!gl.ctx) try { gl.ctx = canvasGL.getContext('webgl2'); } catch { /* none to watch */ }   // the context three.js made on this canvas (not a new one)
   // the governor's last step: software GL still too slow at Low → the flat 2D table
   // the governor stepped a tier: with Automatic quality, remember where it landed so the next visit starts there
   v3.onTier = (name) => {
