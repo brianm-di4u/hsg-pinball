@@ -59,10 +59,10 @@ export const tests = [
       await shot(t, 'w6-s5-03-ready');
       // the first flip: the beat ends and the flip lands
       await t.page.keyboard.down('KeyZ');
-      await t.page.waitForFunction((k) => { const g = window.__game.getState(); return g.physics.tick > k + 3; }, tick0, { timeout: 5000 });
+      await t.page.waitForFunction((k) => { const g = window.__game.getState(); return g.physics.tick > k + 3 && g.physics.flippers.find((f) => f.side === 'L').held; }, tick0, { timeout: 5000 }).catch(() => {});
       s = await t.state();
       t.equal(s.ready, 0, 'the flip ended the beat');
-      t.expect(s.physics.flippers.find((f) => f.side === 'L').held, 'and was applied: the left flipper is up');
+      t.expect(s.physics.tick > tick0 + 3 && s.physics.flippers.find((f) => f.side === 'L').held, 'and was applied: the left flipper is up: ' + JSON.stringify([tick0, s.physics.tick, s.physics.flippers]));
       t.expect(JSON.stringify(ballOf(s)) !== JSON.stringify(at0), 'the ball is moving again: ' + JSON.stringify([at0, ballOf(s)]));
       await t.page.keyboard.up('KeyZ');
       t.expect((await t.game('dmdRows')).join('') !== READY_DOTS.join(''), 'READY is gone from the display');
