@@ -230,8 +230,10 @@ export const tests = [
       const names = ['Soak', 'Derby', 'Raid! 1967', 'Tower', 'Tubs', 'Coaster'];
       for (let i = 0; i < 6; i++) {
         await t.game('act', 'endMode', false); await t.game('act', 'mode', i); await t.waitFrames(3);
-        const v = await line();
-        t.expect(v.startsWith(names[i] + ' · '), 'mode ' + i + ' is called ' + names[i] + ' on the line: ' + v);
+        // on a phone in portrait the ball save leads the line while it runs (W5-S3-01), as for Grand Soak below; whether the plunged
+        // ball has started its save by now depends on how many frames the machine has drawn, so the save prefix is read off first
+        const raw = await line(), v = t.viewport === 'mobile' ? raw.replace(/^SAVE [0-9]+s · /, '') : raw;
+        t.expect(v.startsWith(names[i] + ' · '), 'mode ' + i + ' is called ' + names[i] + ' on the line: ' + raw);
         if (i === 1) t.expect(/^Derby · [0-9]+% · (1st|2nd|3rd|4th) · [0-9]+s/.test(v), 'Derby counts in percent, not out of 100 (and, W6-S2-05, says its place): ' + v);
         else t.expect(/ · [0-9]+[/][0-9]+ · [0-9]+s/.test(v), 'the others count out of a goal: ' + v);
         if (i === 1 && t.viewport === 'desktop') await shot(t, 'S2-08-derby-percent');

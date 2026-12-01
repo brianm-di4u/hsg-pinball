@@ -89,9 +89,11 @@ export const tests = [
       t.expect(s.screen === null && s.ready > 0.5, 'Resume after a pause on blur starts the beat: ' + s.ready);
       t.expect(s.physics.tick <= tick0 + 1, 'with the table still: ' + [tick0, s.physics.tick]);
       // it ends by itself (waited for as a state), never before 0.8 s of frames, and the table runs
-      await t.page.waitForFunction(() => window.__game.getState().ready === 0, null, { timeout: 10000 });
+      // the last tick seen while the beat was still on: the frame that ends the beat may step the table at once (on a slow machine
+      // by more than one tick), so the tick read after it says nothing about the beat itself
+      await t.page.waitForFunction(() => { const g = window.__game.getState(); if (g.ready > 0) window.__w7b04tick = g.physics.tick; return g.ready === 0; }, null, { timeout: 10000, polling: 'raf' });
       const held = await t.page.evaluate(() => performance.now() - window.__w7b04);
-      const end = (await t.state()).physics.tick;
+      const end = await t.page.evaluate(() => window.__w7b04tick);
       await t.page.waitForFunction((k) => window.__game.getState().physics.tick > k + 30, end, { timeout: 10000 });
       t.expect(held >= 750, 'the beat lasted its 0.8 s: ' + Math.round(held) + ' ms');
       t.expect(end <= tick0 + 1, 'and nothing ran during it: ' + [tick0, end]);

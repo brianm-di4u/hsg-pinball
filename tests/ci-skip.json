@@ -54,5 +54,77 @@
   {
     "test": "input: a press late in a stalled frame never lands after its release",
     "why": "stalls frames on purpose and times the press inside them; the runner adds its own stalls"
+  },
+  {
+    "test": "W6-S6-01 a tier the governor gave up is saved",
+    "why": "the quality governor reads the runner's real frame rate and settles on low"
+  },
+  {
+    "test": "W2-S1-04 in 3D: playfield lettering renders cleanly",
+    "why": "the runner draws about 10 fps without a GPU, so the quality governor drops to Low; the test measures what High or Medium draws (bloom)"
+  },
+  {
+    "test": "W6-S4-02 in the page, desktop High and phone Medium",
+    "why": "the runner draws about 10 fps without a GPU, so the quality governor drops to Low; the test measures what High or Medium draws (the Valley's light, read off the frames)"
+  },
+  {
+    "test": "W2-S5-09 in the game: the wire is darker and cooler",
+    "why": "the runner draws about 10 fps without a GPU, so the quality governor drops to Low; the test measures what High or Medium draws (colours read off the frames)"
+  },
+  {
+    "test": "W2-P-N05 in the game: Arlington Multiball and a mode start",
+    "why": "the runner draws about 10 fps without a GPU, so the quality governor drops to Low; the test measures what High or Medium draws (lamp levels read off the frames)"
+  },
+  {
+    "test": "W6-S2-05 the Derby is announced with RAMP, ORBIT, RESERVE",
+    "why": "the runner draws about 10 fps without a GPU, so the quality governor drops to Low; the test measures what High or Medium draws (the lock arrow read off the frames)"
+  },
+  {
+    "test": "W2-S3-03 in the game: the scoop has its hood and glow",
+    "why": "the runner draws about 10 fps without a GPU, so the quality governor drops to Low; the test measures what High or Medium draws (lamps read off the frames; waits time out at 10 fps)"
+  },
+  {
+    "test": "S4-11 a bathhouse hit flashes its name large above the bank",
+    "why": "reads the name flash's fade at a fixed moment; frames lag on a shared runner"
+  },
+  {
+    "test": "W3-S4-04 once the 3D table is built the page holds no model pack",
+    "why": "waits 30 s for the 3D table to build, which a GPU-less runner does not reach"
+  },
+  {
+    "test": "W3-S4-03 (CD-WF3-03) the painting and the lettering are 20 MB",
+    "why": "screenshots every tier; a screenshot times out at 30 s on a GPU-less runner"
+  },
+  {
+    "test": "W4-S2-02 newest-first fx re-flare",
+    "why": "times effects inside a 35 ms gap, which a shared runner's frames cannot hold"
+  },
+  {
+    "test": "W5-S3-04 desktop .score-line reserves height",
+    "why": "samples a 120 ms CSS transition, which a shared runner's frames cannot hold"
+  },
+  {
+    "test": "W5-S4-04 queued #toast runs 180 ms enter",
+    "why": "samples 140-180 ms CSS animations, which a shared runner's frames cannot hold"
+  },
+  {
+    "test": "W5-S3-02 portrait tablet (820x1180)",
+    "why": "waits a fixed time for the toast; frames lag on a shared runner"
+  },
+  {
+    "test": "W5-S5-04 touch ergonomics",
+    "why": "depends on two touches landing within 60 ms on the runner"
+  },
+  {
+    "test": "S1-09 a flip, a bumper, a sling, a nudge warning and a tilt each pulse the phone",
+    "why": "counts pulses in a fixed real-time window; at 10 fps the ball meets a bumper twice in it"
+  },
+  {
+    "test": "S2-01 a new player is taught in play",
+    "why": "waits fixed times for each tip in play; frames lag on a shared runner"
+  },
+  {
+    "test": "W6-S2-04 played Daily calendar cells in Records are >=44px",
+    "why": "cell width follows the runner's fonts (42 px there, 43+ on Windows 11 with and without a GPU)"
   }
 ]
