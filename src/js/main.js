@@ -1060,7 +1060,7 @@ function valleyScreen(d, s) {
 // Derby Day: the score and your place on top, the four horses on their track, and the mode line under them. A rival in its surge runs
 // bright with a trail behind it; nothing blinks
 function derbyScreen(d, s) {
-  const m = G.mode, h = m.data.horses, rank = ['1ST', '2ND', '3RD', '4TH'][h.slice(1).filter((x) => x > h[0]).length];
+  const m = G.mode, h = m.data.horses, rank = PLACES[derbyPlace(m)];
   d.text(s, 0, 0, 1, 3);
   d.text(rank, 128 - (rank.length * 6 - 1), 0, 1, 3);
   for (let k = 0; k < 4; k++) {
@@ -1141,11 +1141,13 @@ function hotSpringsCue() {
 // W1-S3-01: what a running mode and multiball are worth now, not only their names: the Raid's hurry-up value as it falls, the Derby
 // place, the Valley's clock, multiplier and shots, the Arlington jackpot's state and the houses left in Grand Soak (21 characters at most)
 const hurry = (m) => fmt(Math.round(m.data.value / 1000) * 1000);
+// the Derby's race place: 0 for first, by the rivals ahead of the player's horse (the display's 1ST-4TH; W6-S2-05: the side line's 1st-4th)
+const PLACES = ['1ST', '2ND', '3RD', '4TH'], derbyPlace = (m) => m.data.horses.slice(1).filter((x) => x > m.data.horses[0]).length;
 function modeStatus(m) {
   if (m.paused != null) return m.id.toUpperCase() + ' PAUSED · ' + (m.progress | 0) + '/' + m.need;
   const left = Math.ceil(modeLeft(G)) + 's';
   if (m.id === 'raid' && m.phase === 2) return 'HURRY UP ' + hurry(m);
-  if (m.id === 'derby') return 'DERBY ' + left + ' · ' + (m.progress | 0) + '% · ' + ['1ST', '2ND', '3RD', '4TH'][m.data.horses.slice(1).filter((x) => x > m.data.horses[0]).length];
+  if (m.id === 'derby') return 'DERBY ' + left + ' · ' + (m.progress | 0) + '% · ' + PLACES[derbyPlace(m)];
   return m.id.toUpperCase() + ' ' + left + ' · ' + (m.progress | 0) + '/' + m.need;
 }
 function mbStatus(mb) {
@@ -1339,7 +1341,7 @@ function render(alpha, still = false) {
   // so the live clock, multiplier and shots are never the part a narrow phone or 130% text cuts off
   const held = !!(G.mode && G.mode.paused != null), peak = held || !!(G.mb && G.mb.kind === 'valley' && !G.mb.cooldown);
   const modeName = G.mode ? (G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)) : '';   // fact: raid
-  const modeOnly = !G.mode ? '' : held ? modeName + ' held' : `${modeName} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '%' : G.mode.id === 'raid' && G.mode.phase === 2 ? 'Hurry up ' + hurry(G.mode) : (G.mode.progress | 0) + '/' + G.mode.need} · ${Math.ceil(modeLeft(G))}s`;
+  const modeOnly = !G.mode ? '' : held ? modeName + ' held' : `${modeName} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '% · ' + PLACES[derbyPlace(G.mode)].toLowerCase() : G.mode.id === 'raid' && G.mode.phase === 2 ? 'Hurry up ' + hurry(G.mode) : (G.mode.progress | 0) + '/' + G.mode.need} · ${Math.ceil(modeLeft(G))}s`;
   const mr = !G.mb && G.ball.mbRestart && G.t <= G.ball.mbRestart.until ? G.ball.mbRestart : null;
   const mbText = G.mb ? mbWords(G.mb, touchChip()) : mr ? 'Restart MB · ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's' : '';   // W1-S3-01 / W1-S4-07 / W5-S1-04: live multiball or restart hurry-up state
   const boilTag = !demo && G.scene === 'game' && !p.tilted && isBoiling(G) ? ' · 2X BOIL' : '';   // W1-S4-01: active 143 F Boil 2x playfield indicator

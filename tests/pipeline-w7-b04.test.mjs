@@ -1,6 +1,7 @@
 // Pipeline wave 7, batch W7-B04 (R4-C, round 4): feel and UI minors. W6-S5-03: a ready beat when a game resumes with a ball loose on the table.
 // W6-S5-05: the phone's mode pips grow with Text size. W6-S5-06: Settings says Vibration is off while Motion is Reduced.
 // W6-S1-05: Help states the mode ladder in three short steps. W6-S2-04: the phone's status line keeps the next mode during the ball save.
+// W6-S2-05: Derby Day's side line says the race place.
 // Locked specifics: wf-6/CONTRACT.md section 5 (R4-C), CD-WF5-05 (the menu closes at once), CD-WF4-01 (not a mid-rally hit-stop).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -245,6 +246,41 @@ export const tests = [
             if (w === 320 && scale > 1) await shot(t, 'w6-s2-04-save-next-320-130');
           }
         }
+        await t.game('applySettings', { textScale: 1 });
+        await t.page.setViewportSize({ width: 390, height: 844 });
+      }
+    },
+  },
+  {
+    name: 'W6-S2-05 Derby Day\'s side line and phone line say the race place beside the progress and the clock, the same place the display shows; whole on a 320 px phone at 130% text',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, textScale: 1 });
+      const derby = async (horses) => {
+        await still(t);
+        await t.page.evaluate((h) => { const g = window.__game; g.setState({ features: { held: { i: 1, progress: h[0], phase: 1, horses: h, want: '', spins: 0 } }, ball: { saveUntil: 0 } }); g.act('mode', 1); g.step(1); }, horses);
+        const s = await t.state();
+        return { line: await t.page.textContent('#modeline'), dmd: s.dmd.line, horses: s.mode && s.mode.data.horses, id: s.mode && s.mode.id };
+      };
+      for (const [horses, place, PLACE] of [[[40, 55, 30, 20], '2nd', '2ND'], [[40, 20, 30, 10], '1st', '1ST'], [[10, 55, 30, 20], '4th', '4TH']]) {
+        const v = await derby(horses);
+        t.equal(v.id, 'derby', 'Derby Day runs');
+        t.expect(new RegExp(`^Derby · ${horses[0]}% · ${place} · \\d+s$`).test(v.line), `the line says the place: ${v.line} (horses ${v.horses})`);
+        t.expect(v.dmd.endsWith('· ' + PLACE), 'and it is the display\'s place: ' + v.dmd);
+      }
+      await shot(t, 'w6-s2-05-derby-place');
+      if (t.viewport === 'mobile') {
+        await t.page.setViewportSize({ width: 320, height: 568 });
+        await t.game('applySettings', { textScale: 1.3 });
+        await t.waitFrames(3);
+        await derby([40, 55, 30, 20]);
+        await t.page.evaluate(() => { const g = window.__game; g.setState({ ball: { saveUntil: g.getState().t + 20 } }); g.act('multiball', 'arlington'); g.step(1); });
+        await t.waitFrames(2);
+        const v = await header(t);
+        t.expect(/^SAVE \d+s · Derby · 40% · 2nd · \d+s · Arlington$/.test(v.pill.text), '320 px, 130%: save, the Derby with its place, and the multiball: ' + v.pill.text);
+        t.expect(v.pill.shown && !v.pill.cut && v.pill.lines === 1 && v.pill.px >= 11, 'whole, on one line, at 11 px or more: ' + JSON.stringify(v.pill));
+        await shot(t, 'w6-s2-05-derby-320-130');
         await t.game('applySettings', { textScale: 1 });
         await t.page.setViewportSize({ width: 390, height: 844 });
       }

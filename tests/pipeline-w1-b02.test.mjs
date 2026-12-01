@@ -203,7 +203,7 @@ export const tests = [
       }
       await t.game('act', 'mode', 1);
       h = await read();
-      t.expect(/^Derby · [0-9]+% · [0-9]+s$/.test(h.pill.text), 'the Derby counts in percent: ' + h.pill.text);
+      t.expect(/^Derby · [0-9]+% · (1st|2nd|3rd|4th) · [0-9]+s$/.test(h.pill.text), 'the Derby counts in percent (W6-S2-05: and says its place): ' + h.pill.text);
       await t.game('scene', 'title');
       await t.waitFrames(4);
       h = await header(t);
