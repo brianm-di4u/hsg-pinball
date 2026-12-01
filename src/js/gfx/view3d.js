@@ -1310,7 +1310,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const SIDES = ['L', 'R'];
   const LS = LIGHTING_SPEC, MOOD_MB = LS.mood.mb, MOOD_MODE = LS.mood.mode;
   const CLIMAX_AT = {
-    boil: { x: 264, y: 880 }, lock: { x: CX, y: 745 }, superJackpot: { x: VAP.x, y: VAP.y },
+    boil: { x: 264, y: 880 }, lock: { x: CX, y: 745 }, superJackpot: { x: VAP.x, y: VAP.y }, valleyCollect: { x: VAP.x, y: VAP.y }, valleySuperCollect: { x: VAP.x, y: VAP.y },
     wizard: { x: VAP.x, y: VAP.y }, extraBall: { x: VAP.x, y: VAP.y }, jackpot: { x: 440, y: 720 },
     multiball: { x: CX, y: 745 }, complete: { x: CX, y: 672 }, combo: { x: CX, y: 680 },
   };

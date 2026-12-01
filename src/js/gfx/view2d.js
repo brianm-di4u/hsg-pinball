@@ -286,6 +286,7 @@ export function createView2D(canvas, T, lamps) {
   const laneAt = [{ x: 356, y: 935 }, { x: 396, y: 935 }, { x: 436, y: 935 }];
   const payoffAt = {
     boil: { x: 264, y: 880 }, lock: { x: 242.5, y: 745 }, superJackpot: holeByName.vapors || { x: 138, y: 585 },
+    valleyCollect: holeByName.vapors || { x: 138, y: 585 }, valleySuperCollect: holeByName.vapors || { x: 138, y: 585 },
     wizard: holeByName.vapors || { x: 138, y: 585 }, extraBall: holeByName.vapors || { x: 138, y: 585 },
     jackpot: { x: 440, y: 720 }, multiball: { x: 242.5, y: 745 }, complete: { x: 242.5, y: 672 }, combo: { x: 242.5, y: 680 },
   };

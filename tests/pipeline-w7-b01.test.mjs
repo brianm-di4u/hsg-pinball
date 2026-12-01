@@ -3,7 +3,9 @@
 import { LIGHTING_SPEC, MODE_ART, BLOOM } from '../src/js/gfx/view3d.js';
 import { SCORES } from '../src/js/ui/music.js';
 import { buildLamps } from '../src/js/sim/lamps.js';
-import { BATHHOUSES } from '../src/js/sim/table-spa-city.js';
+import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
+import { compileTable } from '../src/js/sim/table.js';
+import { createGame, newGame, tick, api } from '../src/js/sim/rules.js';
 
 // the shot arrows and the Row's inserts (table mm, lamps.js), for the page
 const ARROWS = buildLamps().filter((l) => l.shape === 'arrow').map(({ name, x, y, size, angle }) => ({ name, x, y, size, angle }));
@@ -39,6 +41,48 @@ async function openPlay(t) {
 }
 const ON = 20500;   // a render time where a fast (6 Hz) and a slow (2.5 Hz) blink are both up
 const DOWN = 20000;   // a render time where a slow blink is down (lamps.js: Math.floor(t * 2.5) % 2 === 0)
+
+// ---- the sim, for the rules side of the award ladder (as tests/pipeline-w2-b20 drives the Valley)
+const T = compileTable(spec);
+const run = (G, secs) => { for (let i = 0; i < Math.round(secs * 120); i++) tick(G); };
+function inPlay(seed) {
+  const G = createGame(T, { seed });
+  newGame(G, { balls: 3, seed });
+  Object.assign(G.w.balls[0], { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: 0 } });
+  Object.assign(G.ball, { inLane: false, launched: true, saveUntil: 0, skillUntil: 0 });
+  G.cues.length = 0;
+  return G;
+}
+const holdAll = (G) => { for (const b of G.w.balls) Object.assign(b, { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: G.t } }); };
+function hit(G, name, kind = 'hit') { const b = G.w.balls[0]; G.w.events.push({ t: kind, sw: T.sw[name], speed: 1200, dir: 1, ball: b && b.id, x: 240, y: 500 }); tick(G); }
+function sink(G, hole) { const h = T.holes.find((q) => q.name === hole), b = G.w.balls[0]; b.held = { sw: h.sw, since: G.t }; b.x = h.x; b.y = h.y; G.w.events.push({ t: 'hole', sw: h.sw, ball: b.id, speed: 300 }); tick(G); }
+const dmds = (G) => G.cues.filter((c) => c.k === 'dmd').map((c) => c.text);
+const sounds = (G) => G.cues.filter((c) => c.k === 'sound').map((c) => c.name);
+
+// ---- the award ladder (audio.js RANK) and the Tier-1 cues WF-4 section 4.2 bands (tests/pipeline-w3-b07 W4-S4-01's list, and the two new rungs)
+const LADDER = ['jackpot', 'complete', 'superJackpot', 'valleyCollect', 'valleySuperCollect'];
+const TIER1 = [...LADDER, 'wizard', 'multiball', 'extraBall', 'boil'];
+// Twenty renders of a cue at the shipped volume (0.8), each built with Math.random replaced by mulberry32(seed), seeds 1 to 20, as
+// tests/pipeline-w6-b06 renders the wizard (ruling 91a): the same renders on every run. For each: its peak, its length (first to last sample at
+// -20 dB of its peak or over) and its layers (the oscillators and noise sources it builds).
+const SEEDS = Array.from({ length: 20 }, (_, i) => i + 1);
+const seeded = (t, name, opts, seeds = SEEDS) => t.page.evaluate(async ([x, o, list]) => {
+  const rng = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let q = Math.imul(a ^ (a >>> 15), 1 | a); q = (q + Math.imul(q ^ (q >>> 7), 61 | q)) ^ q; return ((q ^ (q >>> 14)) >>> 0) / 4294967296; };
+  const P = (window.OfflineAudioContext || window.webkitOfflineAudioContext).prototype, out = [];
+  for (const seed of list) {
+    const keep = Math.random, r = rng(seed), kO = P.createOscillator, kB = P.createBufferSource;
+    let layers = 0, draws = 0;
+    Math.random = () => { draws++; return r(); };
+    P.createOscillator = function () { layers++; return kO.call(this); }; P.createBufferSource = function () { layers++; return kB.call(this); };
+    let p; try { p = window.__game.cueRender(x, { seconds: 4, wav: true, ...o }); } finally { Math.random = keep; P.createOscillator = kO; P.createBufferSource = kB; }
+    const res = await p, bin = atob(res.wav), n = (bin.length - 44) / 4, th = res.peak * 0.1 * 32767, s16 = (a) => ((bin.charCodeAt(a) | (bin.charCodeAt(a + 1) << 8)) << 16) >> 16;
+    let first = -1, last = 0;
+    for (let i = 0; i < n; i++) { const a = 44 + i * 4; if (Math.max(Math.abs(s16(a)), Math.abs(s16(a + 2))) >= th) { if (first < 0) first = i; last = i; } }
+    out.push({ seed, peak: res.peak, len: +((last - first) / 22050).toFixed(3), layers, draws });
+  }
+  return out;
+}, [name, opts, seeds]);
+const stats = (r) => { const ps = r.map((x) => x.peak), s = [...ps].sort((a, b) => a - b); return { peaks: ps, max: s[s.length - 1], med: s[9], min: s[0], len: Math.max(...r.map((x) => x.len)), layers: Math.max(...r.map((x) => x.layers)) }; };
 
 export const tests = [
   // ---------------------------------------------------------------------------------------------- W6-S4-02 the Valley's light
@@ -97,6 +141,106 @@ export const tests = [
       const worst = Math.min(...up.flatMap(([, a]) => down.map(([, b]) => (a.core > b.core ? ratio(a.core, b.core) : 0))));
       t.log(`${r.tier} Valley Row at a blink's bottom: ` + BATHHOUSES.map((h) => `${h} ${r.rows['bh' + h].v} ${r.rows['bh' + h].core.toFixed(3)}`).join(', ') + `; a made house over one blinking down, worst ${worst.toFixed(2)}:1`);
       await t.game('act', 'clock', null);
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W6-S5-04 the award ladder
+  {
+    name: 'W6-S5-04 (CD-WF6-22) the Valley\'s collects play their own cues, the top of the award ladder: the collect valleyCollect, the Super Collect valleySuperCollect, and neither plays the Super Jackpot; the Grand Soak\'s Super Jackpot still does',
+    node: true,
+    async run(t) {
+      const G = inPlay(501);
+      G.f.row = [1, 1, 1, 1, 1, 1, 0, 0];
+      api.startValley(G); run(G, 0.2); holdAll(G); G.lampShow = null;
+      for (const sw of ['rampMade', 'orbitTop', 'rampMade', 'orbitTop', 'rampMade', 'orbitTop']) hit(G, sw, 'trigger');
+      t.expect(G.mb.shots >= 6, 'six Valley shots arm the collect: ' + G.mb.shots);
+      G.cues.length = 0; sink(G, 'vapors');
+      t.equal(sounds(G).filter((n) => /Jackpot|Collect/.test(n)), ['valleyCollect'], 'the collect plays valleyCollect');
+      t.expect(dmds(G).includes('VALLEY COLLECTED'), 'VALLEY COLLECTED');
+      run(G, 1.2); holdAll(G);
+      for (const h of ['Buckstaff', 'Lamar']) hit(G, 'bh' + h, 'target');
+      t.expect(G.mb.superCollect, 'the Row made in the Valley lights the Super Collect');
+      G.cues.length = 0; sink(G, 'vapors');
+      t.equal(sounds(G).filter((n) => /Jackpot|Collect/.test(n)), ['valleySuperCollect'], 'the Super Collect plays valleySuperCollect');
+      t.expect(dmds(G).includes('VALLEY SUPER COLLECT'), 'VALLEY SUPER COLLECT');
+      const S = inPlay(502);
+      api.startGrandSoak(S); run(S, 0.2); holdAll(S); S.mb.superLit = true; S.cues.length = 0; sink(S, 'vapors');
+      t.equal(sounds(S).filter((n) => /Jackpot|Collect/.test(n)), ['superJackpot'], 'the Grand Soak\'s Super Jackpot still plays superJackpot');
+    },
+  },
+  {
+    name: 'W6-S5-04 (CD-WF6-10, CD-WF6-22, W6-S6-05) at the shipped volume, over twenty seeded renders each, Tier 1 is an award ladder: jackpot < complete < superJackpot < valleyCollect < valleySuperCollect in loudest render, in length and in layers; every Tier-1 cue\'s loudest render is 0.44 or under and its median 0.34 or over; the renders are the same on every run',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.page.waitForFunction(() => window.__game && window.__game.cueRender, null, { timeout: 60000 });
+      const shipped = (await t.page.evaluate(() => window.__game.audioList())).cues;
+      t.expect(['valleyCollect', 'valleySuperCollect'].every((n) => shipped.includes(n)), 'the two Valley collect cues ship (audioList)');
+      const S = {};
+      for (const n of TIER1) S[n] = stats(await seeded(t, n, {}));
+      t.log('Tier 1 at vol 0.8, seeds 1-20 (loudest / median / quietest, length to -20 dB, layers): ' + TIER1.map((n) => `${n} ${S[n].max}/${S[n].med}/${S[n].min} ${S[n].len} s ${S[n].layers}`).join('; '));
+      const again = await seeded(t, 'valleySuperCollect', {}, [1, 2]);
+      t.equal(again.map((x) => x.peak), S.valleySuperCollect.peaks.slice(0, 2), 'seeds 1 and 2 render the same peaks again');
+      for (const n of TIER1) {
+        t.expect(S[n].max <= 0.44, `${n}: its loudest render ${S[n].max} is under the 0.44 Tier-1 ceiling`);
+        t.expect(S[n].med >= 0.34, `${n}: its median ${S[n].med} is still Tier 1 (0.34 or over)`);
+      }
+      for (let i = 1; i < LADDER.length; i++) {
+        const a = S[LADDER[i - 1]], b = S[LADDER[i]], lab = `${LADDER[i - 1]} < ${LADDER[i]}`;
+        t.expect(b.max > a.max, `${lab} in loudest render: ${a.max} < ${b.max}`);
+        t.expect(b.len > a.len, `${lab} in length: ${a.len} < ${b.len} s`);
+        t.expect(b.layers > a.layers, `${lab} in layers: ${a.layers} < ${b.layers}`);
+      }
+    },
+  },
+  {
+    name: 'W6-S5-04 at the shipped volume, over twenty seeded renders: every Valley shot (steps 1 to 8) sounds over a standup target at every step of its ladder, louder and with more layers as it climbs; a lost mode\'s end sounds over every countdown tick before it, its loudest render under a won mode\'s',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.page.waitForFunction(() => window.__game && window.__game.cueRender, null, { timeout: 60000 });
+      const tg = [], vh = [], tk = [];
+      for (let n = 0; n < 8; n++) tg.push(stats(await seeded(t, 'target', { n })));
+      for (let n = 1; n <= 8; n++) vh.push(stats(await seeded(t, 'valleyHit', { n })));
+      for (let n = 1; n <= 5; n++) tk.push(stats(await seeded(t, 'countTick', { n })));
+      const end = stats(await seeded(t, 'modeEnd', {})), won = stats(await seeded(t, 'modeWon', {}));
+      const tMax = Math.max(...tg.map((s) => s.max)), tMed = Math.max(...tg.map((s) => s.med));
+      t.log(`standup (steps 0-7) loudest ${tMax}, median up to ${tMed}; valleyHit steps 1-8: ${vh.map((s, i) => `${i + 1}: ${s.max}/${s.med}/${s.min} ${s.layers} layers`).join(', ')}`);
+      vh.forEach((s, i) => {
+        t.expect(s.max > tMax, `valleyHit step ${i + 1}: its loudest render ${s.max} is over a standup's ${tMax}`);
+        t.expect(s.med > tMed, `valleyHit step ${i + 1}: its median ${s.med} is over a standup's ${tMed}`);
+        if (i) t.expect(s.layers >= vh[i - 1].layers, `valleyHit step ${i + 1} keeps the layers of step ${i}`);
+      });
+      t.expect(vh[7].layers > vh[0].layers && vh[7].med > vh[0].med, `the eighth Valley shot has more layers (${vh[0].layers} -> ${vh[7].layers}) and is louder (${vh[0].med} -> ${vh[7].med}) than the first`);
+      const kMax = Math.max(...tk.map((s) => s.max));
+      t.log(`countdown ticks 5..1 loudest ${tk.map((s) => s.max).join(', ')}; modeEnd ${end.max}/${end.med}/${end.min} ${end.len} s ${end.layers} layers; modeWon ${won.max}/${won.med}`);
+      t.expect(end.max > kMax, `a lost mode's end ${end.max} is over the loudest countdown tick ${kMax}`);
+      t.expect(end.med > Math.max(...tk.map((s) => s.med)), `and its median ${end.med} over every tick's median`);
+      t.expect(end.len > Math.max(...tk.map((s) => s.len)) * 3, `a gesture, not a tick: ${end.len} s`);
+      t.expect(end.max < won.max, `a lost mode's loudest render sounds under a won one's (${end.max} < ${won.max}; medians ${end.med}, ${won.med})`);
+    },
+  },
+  {
+    name: 'W6-S5-04 (rulings 80, 81) the Valley\'s collects and its armed shot stay under 0.75 at the shipped volume over the wizard piece and valley bed in every order their cues can be struck in the same instant (the saucer and the combo of the collect shot, other balls\' bumpers and slings, the sixth shot\'s valleyReady), the loudest of three renders judged; at full volume every order stays 0.90 or under',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.page.waitForFunction(() => window.__game && window.__game.cueRender, null, { timeout: 60000 });
+      const MIXES = [['valleyCollect', ['saucer', 'combo']], ['valleySuperCollect', ['saucer', 'combo']], ['valleyCollect', ['saucer', 'bumper', 'sling']], ['valleySuperCollect', ['saucer', 'bumper', 'sling']], ['valleyHit', ['valleyReady', 'bumper', 'sling']]];
+      const perms = (a) => (a.length < 2 ? [a] : [...new Map(a.flatMap((x, i) => perms([...a.slice(0, i), ...a.slice(i + 1)]).map((r) => [x, ...r])).map((o) => [o.join('+'), o])).values()]);
+      const render = (order, vol) => t.page.evaluate(([n, w, v]) => window.__game.cueRender(n, { v: 1, n: 6, seconds: 5, vol: v, under: 'wizard', with: w }), [order[0], order.slice(1), vol]);
+      let orders = 0, full = 0;
+      for (const [name, also] of MIXES) {
+        let worst = 0, worstAt = '', worstFull = 0;
+        for (const order of perms([name, ...also])) {
+          const peaks = [];
+          for (let k = 0; k < 3; k++) peaks.push((await render(order, 0.8)).peak);
+          const p = Math.max(...peaks), f = (await render(order, 1)).peak;
+          t.expect(p < 0.75, `${order.join('+')} over the wizard piece and valley bed peaks at ${p} at the shipped volume, not under 0.75`);
+          t.expect(f <= 0.9, `${order.join('+')} at full volume peaks at ${f}, over 0.90`);
+          if (p > worst) { worst = p; worstAt = order.join('+'); }
+          worstFull = Math.max(worstFull, f); orders++;
+        }
+        t.log(`${[name, ...also].join('+')}: loudest order ${worstAt} at ${worst} (vol 0.8); loudest at full volume ${worstFull}`);
+        full = Math.max(full, worstFull);
+      }
+      t.equal(orders, 6 + 6 + 24 + 24 + 24, 'every order of every mix was rendered');
     },
   },
 ];

@@ -501,10 +501,12 @@ const HAPTIC = {
   jackpot: { p: [20, 30, 30], s: 0.85, w: 0.65, prio: 7 },
   multiball: { p: [20, 30, 30], s: 0.85, w: 0.65, prio: 7 },
   superJackpot: { p: [22, 30, 30], s: 0.90, w: 0.70, prio: 8 },
+  valleyCollect: { p: [22, 30, 30], s: 0.90, w: 0.70, prio: 8 },   // W6-S5-04: the Valley's collects have their own cues; they buzz as the Super Jackpot they used to play
+  valleySuperCollect: { p: [22, 30, 30], s: 0.90, w: 0.70, prio: 8 },
   wizard: { p: [24, 30, 30], s: 0.95, w: 0.75, prio: 8 },
   tilt: { p: [25, 50, 25], s: 1.00, w: 0.80, prio: 9 },
 };
-const CLIMAX_CUES = new Set(['boil', 'lock', 'superJackpot', 'jackpot', 'multiball', 'wizard']);
+const CLIMAX_CUES = new Set(['boil', 'lock', 'superJackpot', 'valleyCollect', 'valleySuperCollect', 'jackpot', 'multiball', 'wizard']);
 const BURST_CUES = new Set(['skill', 'combo', 'extraBall', 'complete']);
 const NUDGE_DIR = { left: 'nudgeL', right: 'nudgeR', up: 'nudgeU' };
 const HAPTIC_GAP = 35;   // ms between pulses: a bumper frenzy is a buzz, not a queue; heavier hits preempt lighter ones

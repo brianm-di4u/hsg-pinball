@@ -1292,7 +1292,7 @@ function valleyShot(G, name) {
   if (name === 'vapors' && (mb.shots >= 6 || mb.superCollect)) {
     const superC = !!mb.superCollect;
     const v = score(G, mb.total * (superC ? 2 : 1)); G.f.jackpots++;
-    dmd(G, superC ? 'VALLEY SUPER COLLECT' : 'VALLEY COLLECTED', fmt(v), 3000, 3, 'jackpot'); sound(G, 'superJackpot'); show(G, 'wizard', 2500);
+    dmd(G, superC ? 'VALLEY SUPER COLLECT' : 'VALLEY COLLECTED', fmt(v), 3000, 3, 'jackpot'); sound(G, superC ? 'valleySuperCollect' : 'valleyCollect'); show(G, 'wizard', 2500);   // W6-S5-04: the Valley's own collect cues, the top two rungs of the award ladder (audio.js RANK)
     mb.total = 0; mb.shots = 0; mb.superCollect = false;
     return;
   }
