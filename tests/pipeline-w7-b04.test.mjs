@@ -1,4 +1,5 @@
 // Pipeline wave 7, batch W7-B04 (R4-C, round 4): feel and UI minors. W6-S5-03: a ready beat when a game resumes with a ball loose on the table.
+// W6-S5-05: the phone's mode pips grow with Text size.
 // Locked specifics: wf-6/CONTRACT.md section 5 (R4-C), CD-WF5-05 (the menu closes at once), CD-WF4-01 (not a mid-rally hit-stop).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -98,6 +99,42 @@ export const tests = [
       await t.page.keyboard.press('Escape');
       s = await t.state();
       t.expect(s.screen === null && s.ready === 0, 'a ball in the shooter lane resumes with no beat: ' + s.ready);
+    },
+  },
+  {
+    name: 'W6-S5-05 on a phone in portrait the mode pips grow with Text size (20 px or more, initials 10 px or more, marks 8 px or more, both inside the pip), stay on screen and clear of the score plate and Menu, and leave a ten-digit score at 11 px or more; 320x568 and 390x844 at 100% and 130%',
+    viewports: ['mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      const sizes = {};
+      for (const [w, h] of [[320, 568], [390, 844]]) {
+        await t.page.setViewportSize({ width: w, height: h });
+        for (const scale of [1, 1.3]) {
+          const at = `${w}x${h} ${scale * 100}%`;
+          await t.game('applySettings', { textScale: scale, tipsSeen: true, motion: 'full' });
+          await t.waitFrames(3);
+          await still(t);
+          await t.page.evaluate(() => { const g = window.__game; g.setState({ player: { score: 1234567890 }, features: { modesWon: [1, 0, 0, 0, 0, 0], modesPlayed: [1, 1, 0, 0, 0, 0], nextMode: 5 } }); g.act('mode', 3); g.step(1); });
+          await t.waitFrames(2);
+          const v = await header(t), pips = await t.page.evaluate(() => [...document.querySelectorAll('#modegrid li')].map((li) => {
+            const b = li.getBoundingClientRect(), a = getComputedStyle(li, '::after'), be = getComputedStyle(li, '::before');
+            return { cls: li.className, w: b.width, h: b.height, l: b.left, r: b.right, ini: parseFloat(a.fontSize), mark: be.content === 'none' ? null : parseFloat(be.fontSize), over: li.scrollWidth > li.clientWidth + 1 || li.scrollHeight > li.clientHeight + 1 };
+          }));
+          t.log(at + ': ' + JSON.stringify({ pip: pips[0].w, ini: pips[0].ini, marks: pips.map((p) => p.mark), score: v.score.px }));
+          t.equal(pips.map((p) => p.cls), ['won', 'played', '', 'on', '', ''], at + ': won, played, a running mode and two unplayed');
+          t.expect(pips.every((p) => p.w >= 20 && Math.abs(p.w - p.h) < 0.5 && !p.over), at + ': round pips of 20 px or more, holding mark and initial: ' + JSON.stringify(pips.map((p) => [p.w, p.over])));
+          t.expect(pips.every((p) => p.ini >= 10) && pips.every((p) => p.mark === null || p.mark >= 8), at + ': initials 10 px or more, marks 8 px or more');
+          t.expect(pips.every((p) => p.l >= 0 && p.r <= v.vw), at + ': inside the screen');
+          t.expect(!overlap(v.grid, v.rs) && !overlap(v.grid, v.menu) && !overlap(v.grid, v.mute) && !overlap(v.grid, v.rp), at + ': clear of the score plate, Menu, the speaker and the status line');
+          t.expect(v.score.shown && !v.score.cut && v.score.px >= 11, at + ': a ten-digit score keeps 11 px or more: ' + v.score.px);
+          sizes[at] = pips[0].w;
+          await shot(t, `w6-s5-05-pips-${w}-${scale * 100}`);
+        }
+      }
+      t.expect(sizes['390x844 130%'] >= 25 && sizes['390x844 130%'] > sizes['390x844 100%'] + 4, 'at 130% text the pips grow with it, where there is room: ' + JSON.stringify(sizes));
+      t.expect(sizes['320x568 130%'] >= sizes['320x568 100%'], 'and never shrink below their 100% size: ' + JSON.stringify(sizes));
+      await t.game('applySettings', { textScale: 1 });
+      await t.page.setViewportSize({ width: 390, height: 844 });
     },
   },
 ];

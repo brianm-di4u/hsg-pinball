@@ -272,10 +272,11 @@ export const tests = [
   },
   // ---------------------------------------------------------------------------------------------- W6-S2-07
   {
-    name: 'W6-S2-07 on a phone in portrait each mode pip carries its two-letter initial beside its state mark, inside the same 17 px pip, and the strip is no taller or wider; beside the table the chips keep their names',
+    name: 'W6-S2-07 on a phone in portrait each mode pip carries its two-letter initial beside its state mark, inside the pip (W6-S5-05: the pips grow with Text size, 20 px or more, initials 10 px or more); beside the table the chips keep their names',
     viewports: ['desktop', 'mobile'],
     async run(t) {
       await t.waitIdle(30000);
+      let strip100 = null;   // W6-S5-05: the strip at 100% text, to see it grow at 130%
       for (const scale of [1, 1.3]) {
         await t.game('applySettings', { tipsSeen: true, textScale: scale, motion: 'full' });
         await t.game('newGame', { balls: 3, seed: 5 });
@@ -296,9 +297,10 @@ export const tests = [
         if (t.viewport === 'mobile') {
           t.equal(v.pips.map((p) => p.ini), ['"So"', '"De"', '"Ra"', '"To"', '"Tu"', '"Co"'], scale + ': each pip shows its initial');
           t.equal(v.pips.map((p) => p.mark), ['"✓"', '"○"', 'none', 'none', 'none', '"▸"'], scale + ': won, played and next keep their marks');
-          t.expect(v.pips.every((p) => p.w === 17 && p.h === 17 && !p.over), scale + ': every pip is still 17 px and holds both: ' + JSON.stringify(v.pips.map((p) => [p.w, p.h, p.over])));
-          t.expect(v.pips.every((p) => p.iniPx >= 7), scale + ': the initials are at least 7 px: ' + v.pips.map((p) => p.iniPx));
-          t.equal([Math.round(v.grid.w), Math.round(v.grid.h)], [122, 23], scale + ': the strip is the size it was (122 x 23)');
+          t.expect(v.pips.every((p) => p.w >= 20 && p.w === p.h && !p.over), scale + ': every pip is round, 20 px or more, and holds both: ' + JSON.stringify(v.pips.map((p) => [p.w, p.h, p.over])));
+          t.expect(v.pips.every((p) => p.iniPx >= 10), scale + ': the initials are at least 10 px: ' + v.pips.map((p) => p.iniPx));
+          if (scale === 1) { t.equal([Math.round(v.grid.w), Math.round(v.grid.h)], [140, 26], '100%: the strip is six 20 px pips (140 x 26)'); strip100 = v.grid; }
+          else t.expect(strip100 && v.grid.w > strip100.w + 20 && v.pips[0].w >= 25, scale + ': at 130% text the pips grow with it: ' + JSON.stringify([strip100, v.grid, v.pips[0].w]));
           await t.game('act', 'mode', 3);
           await t.game('step', 2);
           v = await read();

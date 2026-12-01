@@ -39,7 +39,7 @@ const still = (t, seed = 5) => t.page.evaluate((n) => { const g = window.__game;
 const header = (t) => t.page.evaluate(() => {
   const r = (q) => { const b = document.querySelector(q).getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height }; };
   const line = (q) => { const e = document.querySelector(q), c = getComputedStyle(e), range = document.createRange(); range.selectNodeContents(e); const w = range.getBoundingClientRect(); return { text: e.textContent, cut: e.scrollWidth > e.clientWidth || w.width > e.getBoundingClientRect().width + 0.5, overflow: c.textOverflow, px: parseFloat(c.fontSize), shown: c.display !== 'none' && c.visibility === 'visible' && e.getBoundingClientRect().width > 0, lines: range.getClientRects().length }; };
-  return { score: line('#score'), pill: line('#modeline'), rs: r('#score'), rp: r('#modeline'), dmd: r('.dmd-frame'), menu: r('#b-menu'), mute: r('#b-mute'), grid: r('#modegrid'), table: r('#table'), side: r('#side'), vw: innerWidth, vh: innerHeight, over: document.documentElement.scrollWidth - innerWidth };
+  return { ini: Math.min(...[...document.querySelectorAll('#modegrid li')].map((li) => parseFloat(getComputedStyle(li, '::after').fontSize) || 99)), score: line('#score'), pill: line('#modeline'), rs: r('#score'), rp: r('#modeline'), dmd: r('.dmd-frame'), menu: r('#b-menu'), mute: r('#b-mute'), grid: r('#modegrid'), table: r('#table'), side: r('#side'), vw: innerWidth, vh: innerHeight, over: document.documentElement.scrollWidth - innerWidth };
 });
 // where the top of the field is on screen: a ball riding under the arch, drawn in the view that is up
 const archLine = (t) => t.page.evaluate(() => { const g = window.__game, b = document.querySelector('#table').getBoundingClientRect(), out = []; for (let x = 30; x <= 498; x += 6) { const p = g.viewScreen(x, 830 + Math.sqrt(254 * 254 - (x - 264) ** 2) - 4 - 13.5); out.push([b.left + p[0], b.top + p[1]]); } return out; });
@@ -241,6 +241,7 @@ export const tests = [
             for (const k of ['dmd', 'menu', 'mute', 'rs', 'grid', 'table']) t.expect(!overlap(h.rp, h[k]), `${say}the line is clear of ${k}: ` + JSON.stringify([h.rp, h[k]]));
             t.expect(h.rp.t >= h.dmd.b + 5, say + 'and of the display\'s gold rim: ' + (h.rp.t - h.dmd.b));
             t.expect(!overlap(h.rs, h.grid) && h.rp.r <= h.vw && h.grid.r <= h.vw && h.over <= 0, say + 'and nothing runs off or into the pips');
+            t.expect(h.grid.l >= 0 && !overlap(h.grid, h.menu) && !overlap(h.grid, h.mute) && h.ini >= 10, say + `the pips are on screen, clear of Menu and the speaker, initials ${h.ini} px (W6-S5-05)`);
             if (what === 'save, mode') { const arch = await archLine(t); t.expect(!covers(h.rs, arch) && !covers(h.grid, arch), `${say}the row over the top of the table stays off the field (${Math.round(h.rs.b)} and ${Math.round(Math.min(...arch.map((q) => q[1])))})`); }
             t.expect(Math.abs(h.table.t - demo.t) < 0.5 && Math.abs(h.table.h - demo.h) < 0.5, `${say}the table is where it was in the demo: ${h.table.t} / ${demo.t}`);
           }
