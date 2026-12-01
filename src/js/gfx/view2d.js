@@ -220,7 +220,7 @@ export function landmarks2D(T) {
 export const FLIPPER_2D = { rubber: '#c8202a', body: '#f4f1ea', gold: '#c9a050', inset: 1.7 };
 
 export function createView2D(canvas, T, lamps) {
-  const ctx = canvas.getContext('2d');
+  let ctx = canvas.getContext('2d');   // the shown canvas's (W6-S6-03: drawOver lends it to the band canvas while it draws)
   let W = 0, H = 0, s = 1, ox = 0, oy = 0, dpr = 1;
   // The playfield painting the 3D table wears, drawn under the flat parts so the light tier is the same place (S4-09). It is
   // painted once into a canvas at the current size, with the 3D table's night grade, and that canvas is what each frame draws.
@@ -493,29 +493,49 @@ export function createView2D(canvas, T, lamps) {
   // reaches past its shape, which the guess cannot see). W6-S4-04 follow-up: the strengths whose middle reads under want:1 are kept as the
   // passing strengths either side of them ([lo, hi]; litAlpha2D).
   // Post-wave-6 H1 (ruling 94): the surround is what a frame lays over the floor and the lamps, at rest (the lettering, the ramps' beds, the walls,
-  // the kicker plates and the toys: marks, bumpers, posts, holes), drawn into this canvas at the start of a frame (the frame then paints over it)
-  // and read; the floor is the floor's canvas as the frame draws it, at its offset (resampled between its pixels where the offset is not whole).
+  // the kicker plates and the toys: marks, bumpers, posts, holes), drawn as a frame draws them and read; the floor is the floor's canvas as the
+  // frame draws it, at its offset (resampled between its pixels where the offset is not whole).
   // Without them a lamp measured at 1.75:1 read 1.48:1 in the capture. Each strength's composite is worked out from those reads (compositeRGB),
   // not drawn and read back 50 times an insert (which froze a phone's repaint for 100-130 ms, 617-767 ms at 4x CPU), and the work is spread over
   // the frames after a repaint, at most BUILD.ms of each (a band of the reads, or an insert or two), so no frame carries it all; until it is done
   // an insert is drawn as before its range was known. A test hook that reads the result finishes it at once. Made again when the size or the
   // lettering changes, never per frame once done.
+  // W6-S6-03 (round 4): both reads are made in a band canvas of their own (`bc`, made willReadFrequently like zc), one band of rows at a time:
+  // the over layer is drawn into it, and the floor's canvas copied into it, and read there. Nothing is read back from the shown canvas or the
+  // floor's (both on the GPU, where Chrome warned 'Multiple readback operations using getImageData are faster with the willReadFrequently
+  // attribute' and may move them off the GPU), and the shown frame is no longer saved and put back around a read.
   const BUILD = { ms: 3, bands: 8 };
   let bld = null, built = '', lastG = null;
   const buildKey = () => canvas.width + 'x' + canvas.height + ':' + paintGen;
-  // the frame's hardware at rest over the floor's canvas, drawn into this canvas (cleared first); `lab` the lettering
-  const drawOver = (G, lab) => {
-    const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
-    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(lab, ox, oy);
-    const rest = { slingBow: { L: 0, R: 0 }, targetHitK: {}, kbGlow: { L: 0, R: 0 }, bumperPulse: [0, 0, 0], reduced: true, drops: G.w.drops, th: thermal(springHeat(G)) };
-    drawRails(X, Y, rest); drawToys(X, Y, rest);
-    ctx.globalAlpha = 1;
+  let bc = null, bg = null;
+  const bandRows = (band, h) => [Math.floor((band * h) / BUILD.bands), Math.floor(((band + 1) * h) / BUILD.bands)];
+  // the band canvas, `w` x `rows`, cleared
+  const bandCanvas = (w, rows) => {
+    if (!bc) { bc = document.createElement('canvas'); bg = bc.getContext('2d', { willReadFrequently: true }); }
+    if (bc.width !== w || bc.height !== rows) { bc.width = w; bc.height = rows; }
+    bg.setTransform(1, 0, 0, 1, 0, 0); bg.globalAlpha = 1; bg.globalCompositeOperation = 'source-over'; bg.clearRect(0, 0, w, rows);
+    return bg;
   };
-  // one band of rows of a layer read into `into` (a whole layer's array, `w` x `h`)
-  const readBand = (g, w, h, into, band) => {
-    const r0 = Math.floor((band * h) / BUILD.bands), r1 = Math.floor(((band + 1) * h) / BUILD.bands);
-    if (r1 > r0) into.set(g.getImageData(0, r0, w, r1 - r0).data, r0 * w * 4);
+  // frame rows r0 to r1 of the frame's hardware at rest over the floor's canvas, drawn into the band canvas; `lab` the lettering
+  const drawOver = (G, lab, r0, r1) => {
+    const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s, was = ctx;
+    ctx = bandCanvas(canvas.width, r1 - r0);
+    try {
+      ctx.setTransform(1, 0, 0, 1, 0, -r0);
+      ctx.drawImage(lab, ox, oy);
+      const rest = { slingBow: { L: 0, R: 0 }, targetHitK: {}, kbGlow: { L: 0, R: 0 }, bumperPulse: [0, 0, 0], reduced: true, drops: G.w.drops, th: thermal(springHeat(G)) };
+      drawRails(X, Y, rest); drawToys(X, Y, rest);
+      ctx.globalAlpha = 1;
+    } finally { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx = was; }
+  };
+  // one band of the over layer, and of the floor's canvas, read into the build's arrays
+  const readOver = (band) => {
+    const [r0, r1] = bandRows(band, bld.oh);
+    if (r1 > r0) { drawOver(lastG, bld.lab, r0, r1); bld.over.set(bg.getImageData(0, 0, bld.ow, r1 - r0).data, r0 * bld.ow * 4); }
+  };
+  const readFloor = (band) => {
+    const [r0, r1] = bandRows(band, bld.h);
+    if (r1 > r0) { bandCanvas(bld.w, r1 - r0).drawImage(bld.p, 0, -r0); bld.fl.set(bg.getImageData(0, 0, bld.w, r1 - r0).data, r0 * bld.w * 4); }
   };
   const startBuild = () => {
     let p = ensurePaint();
@@ -526,22 +546,13 @@ export function createView2D(canvas, T, lamps) {
     const ow = canvas.width, oh = canvas.height;
     return { key: buildKey(), p, lab, w: p.width, h: p.height, ow, oh, over: new Uint8ClampedArray(ow * oh * 4), fl: new Uint8ClampedArray(p.width * p.height * 4), overBand: 0, flBand: 0, i: 0, z: 0, list: [] };
   };
-  // the over layer, at the start of the frames after a repaint, bands of it while the frame's share lasts (`sync`: all of it now, keeping the frame on screen)
+  // the over layer, in the frames after a repaint, a band of it a frame (`sync`: all of it now)
   const overStep = (G, sync = false) => {
     lastG = G || lastG;
     if (built === buildKey() || !lastG) return;
     if (!bld || bld.key !== buildKey()) { bld = startBuild(); if (!sync) return; }   // the repaint's own frame carries nothing more
     if (!bld || bld.overBand >= BUILD.bands) return;
-    const keep = sync ? ctx.getImageData(0, 0, canvas.width, canvas.height) : null;
-    if (sync) { drawOver(lastG, bld.lab); while (bld.overBand < BUILD.bands) readBand(ctx, bld.ow, bld.oh, bld.over, bld.overBand++); }
-    else {   // a band a frame, drawn only inside that band
-      const r0 = Math.floor((bld.overBand * bld.oh) / BUILD.bands), r1 = Math.floor(((bld.overBand + 1) * bld.oh) / BUILD.bands);
-      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.beginPath(); ctx.rect(0, r0, bld.ow, r1 - r0); ctx.clip();
-      drawOver(lastG, bld.lab);
-      ctx.restore();
-      readBand(ctx, bld.ow, bld.oh, bld.over, bld.overBand++);
-    }
-    if (keep) ctx.putImageData(keep, 0, 0);
+    do readOver(bld.overBand++); while (sync && bld.overBand < BUILD.bands);   // a band a frame (`sync`: all of them now)
   };
   // the floor's read, then each insert's plastic, then each insert's lit range, for at most BUILD.ms (`sync`: to the end)
   const buildStep = (sync = false) => {
@@ -549,7 +560,7 @@ export function createView2D(canvas, T, lamps) {
     if (!bld || bld.key !== buildKey() || bld.overBand < BUILD.bands) return;
     const t0 = performance.now(), more = () => sync || performance.now() - t0 < BUILD.ms;
     const P = PLASTIC_2D, k = s, { p, w, h, fl, over: ov, ow, oh } = bld, pg = p.getContext('2d');
-    while (bld.flBand < BUILD.bands && more()) readBand(pg, w, h, fl, bld.flBand++);
+    while (bld.flBand < BUILD.bands && more()) readFloor(bld.flBand++);
     if (bld.flBand < BUILD.bands) return;
     if (!zc) { zc = document.createElement('canvas'); zg = zc.getContext('2d', { willReadFrequently: true }); }
     // the floor at frame pixel (fx, fy): the floor's canvas `d` (a box of it at (bx, by), bw x bh, or all of it) drawn at (ox, oy), between its

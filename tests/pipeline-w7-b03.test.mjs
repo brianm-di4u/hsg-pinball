@@ -1,6 +1,7 @@
 // Pipeline wave 7, batch W7-B03 (R4-B, round 4): release evidence and tech. W6-S6-01: the quality governor's step up cannot be fooled by the
 // vsync (a frame median pinned at 16.7 ms), it climbs back to a tier it fell from only when the frames show room for it, and a tier it gave up
-// stays given up on later visits until the player picks Automatic again.
+// stays given up on later visits until the player picks Automatic again. W6-S6-03: the flat table's plastic build reads nothing back from a canvas on
+// the GPU, so Chrome's Canvas2D readback warning cannot come back.
 import { createGovernor, GOV, TIER_ORDER } from '../src/js/gfx/view3d.js';
 
 // frames of a repeating pattern of intervals (ms) for `secs`, each with the view's own work `work` ms (or a function of the frame's index):
@@ -95,6 +96,27 @@ export const tests = [
       t.equal([saved.tierLearned, saved.tierCap], ['', ''], 'choosing Automatic again clears both');
       await t.reload(); await t.waitIdle(30000);
       t.equal((await t.state()).tier, top, 'and Automatic starts at the device\'s top again');
+    },
+  },
+  {
+    // W6-S6-03 (round 4): every round-4 probe logged Chrome's warning from the flat table's plastic build, which read bands back from the shown
+    // canvas and the floor's (both on the GPU). The probes record warnings without failing on them, so this is where it cannot come back.
+    name: 'W6-S6-03 no Canvas2D readback warning: at boot, while the flat table builds its plastics, after it repaints at new sizes, and back in 3D, the console never says getImageData readbacks want willReadFrequently',
+    async run(t) {
+      const said = [];
+      t.page.on('console', (m) => { if (/willReadFrequently|readback operations/i.test(m.text())) said.push(m.type() + ': ' + m.text().slice(0, 200)); });
+      await t.reload();   // the boot, with the console heard from its start
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true });
+      await t.game('newGame', { balls: 3, seed: 3 });
+      await t.game('act', 'tier', '2d'); await t.page.waitForFunction(() => document.body.dataset.view === '2d', null, { timeout: 30000 });
+      await t.waitFrames(120);   // the build runs in the frames after a repaint
+      const vp = t.page.viewportSize();
+      for (const dw of [-24, 0]) { await t.page.setViewportSize({ width: vp.width + dw, height: vp.height }); await t.waitFrames(120); }
+      t.expect(await t.game('art2d'), 'the flat table\'s plastics and lit ranges are built');
+      await t.game('act', 'tier', 'auto'); await t.page.waitForFunction(() => document.body.dataset.view === '3d', null, { timeout: 30000 });
+      await t.waitFrames(30);
+      t.equal(said, [], 'no readback warning');
     },
   },
 ];
