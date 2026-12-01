@@ -175,6 +175,18 @@ const KEEP_OFF = {
   'the Arlington': [213, 746, 272, 800], 'its lock': [224, 600, 262, 662], 'Reserve Street': [383, 683, 428, 762],
 };
 const meetsBox = (a, b) => a && b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+// in the page the keep-off shapes are projected point by point (a box's corners, a bumper's rim) and a tag's or flash's box is tested against the
+// convex shape they make on the canvas (separating axes), not against that shape's bounding box, which on the 3D table's perspective is far larger
+const KEEP_PTS = Object.fromEntries(Object.entries(KEEP_OFF).map(([k, b]) => {
+  const c = T.circles.find((q) => k.startsWith(q.name + "'"));
+  return [k, c ? Array.from({ length: 24 }, (_, i) => [c.x + c.r * Math.cos((i * Math.PI) / 12), c.y + c.r * Math.sin((i * Math.PI) / 12)]) : [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]];
+}));
+const hull = (pts) => { const p = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]), cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1)); };
+const meetsShape = (r, shape) => { const A = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]], B = hull(shape);
+  return ![A, B].some((P) => P.some((p, i) => { const q = P[(i + 1) % P.length], n = [p[1] - q[1], q[0] - p[0]], on = (S) => S.map((v) => v[0] * n[0] + v[1] * n[1]), a = on(A), b = on(B); return Math.max(...a) <= Math.min(...b) || Math.max(...b) <= Math.min(...a); })); };
 
 tests.push(
   {
@@ -208,12 +220,12 @@ tests.push(
         if (tier === '2d') await toFlat(t);
         else if ((await t.state()).view !== '3d') { t.log('no 3D view here'); continue; }
         // the keep-off boxes on this canvas
-        const scr = await t.page.evaluate((K) => { const g = window.__game, out = {}; for (const [k, b] of Object.entries(K)) { const p = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].map(([x, y]) => g.viewScreen(x, y, 0)); out[k] = [Math.min(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[0])), Math.max(...p.map((q) => q[1]))]; } return out; }, KEEP_OFF);
+        const scr = await t.page.evaluate((K) => { const g = window.__game, out = {}; for (const [k, pts] of Object.entries(K)) out[k] = pts.map(([x, y]) => g.viewScreen(x, y, 0)); return out; }, KEEP_PTS);
         await fresh(t, 4);
         await t.game('act', 'multiball', 'soak'); await t.game('step', 30); await t.game('act', 'dmdClear');
         const info = await t.page.evaluate(() => { const g = window.__game; g.step(0); return g.tagInfo(); });
         t.equal(info.tags.map((q) => q.i), [0, 1, 2, 3, 4, 5, 6, 7], `${tier}: Grand Soak: a tag for every house`);
-        for (const q of info.tags) for (const [what, b] of Object.entries(scr)) t.expect(!meetsBox(q.rect, b), `${tier}: the ${q.name} tag keeps off ${what} (${q.rect.map(Math.round)} / ${b.map(Math.round)})`);
+        for (const q of info.tags) for (const [what, b] of Object.entries(scr)) t.expect(!meetsShape(q.rect, b), `${tier}: the ${q.name} tag keeps off ${what} (${q.rect.map(Math.round)})`);
         t.log(`${t.viewport} ${tier}: ` + info.tags.map((q) => `${q.name} ${q.px} px ${q.rect.map(Math.round)}`).join('; '));
         await t.shot('w7-b02-tags-grand-soak-' + tier);
         // a ball under a tag: the pixels over the ball's middle, with the ball there (F1), with no ball there (the plaque), and the same ball in open
@@ -245,15 +257,17 @@ tests.push(
         for (const b of BATHHOUSES) {
           const n = await t.page.evaluate(([h, c]) => { const g = window.__game; g.act('clock', c); g.act('placeBall', 300, 400, 0, 0); g.act('switch', 'bh' + h); g.step(2); g.act('clock', c + 600); g.step(0); return g.nameInfo(); }, [b, clock]);
           t.expect(n.visible && n.name === b.toUpperCase(), `${b}: its flash is up`);
-          for (const [what, box] of Object.entries(scr)) t.expect(!meetsBox(n.rect, box), `${b}: its flash keeps off ${what} (${n.rect.map(Math.round)})`);
+          for (const [what, box] of Object.entries(scr)) t.expect(!meetsShape(n.rect, box), `${b}: its flash keeps off ${what} (${n.rect.map(Math.round)})`);
           clock += 5000;
         }
-        // a house's tag hides while its own flash is up: Superior is hit in Grand Soak, then every house is live again while its name flies
+        // a house's tag hides while its own flash is up: Superior is hit in the Valley (it leaves the Row's unhit houses), then made unhit again
+        // while its name flies (a crafted state: in play a hit house is no longer live, so its tag has gone anyway)
         await fresh(t, 4);
-        await t.game('act', 'multiball', 'soak'); await t.game('step', 30); await t.game('act', 'dmdClear');
+        await t.game('setState', { features: { row: [0, 0, 0, 0, 0, 0, 0, 0] } });
+        await t.game('act', 'multiball', 'valley'); await t.game('step', 2); await t.game('act', 'dmdClear');
         const hid = await t.page.evaluate((c) => {
           const g = window.__game; g.act('clock', c); g.act('placeBall', 300, 400, 0, 0); g.act('switch', 'bhSuperior'); g.step(2);
-          g.act('multiball', 'soak'); g.act('clock', c + 300); g.step(0);
+          g.setState({ features: { row: [0, 0, 0, 0, 0, 0, 0, 0] } }); g.act('clock', c + 300); g.step(0);
           const a = g.tagInfo(), n = g.nameInfo();
           g.act('clock', c + 1500); g.step(0); const b = g.tagInfo();
           return { flash: n.visible && n.name, during: a.tags.map((q) => [q.i, q.visible]), after: b.tags.map((q) => [q.i, q.visible]) };

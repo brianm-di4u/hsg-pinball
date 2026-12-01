@@ -132,17 +132,18 @@ for (const [screen, [cw, ch]] of Object.entries(TAG_SCREENS)) {
     for (const mask of [0xff, 0x0f, 0xf0, 0b10100101]) {
       const tags = nameTagLayout(mask, (i, y) => { const k = perMm(y), px = NAME_TAG.px; return [((BATHHOUSES[i].length * TAG_EM + (2 * Math.round(NAME_TAG.pad * 84) + 12) / 84) * px) / k, (px * NAME_TAG.k) / k]; });
       const boxes = tags.map((q) => {
-        const z = view === '3D' ? NAME_TAG.lift : 0, corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [q.x + (a * q.w) / 2, q.y + (b * q.h) / 2]);
-        const seen = view === '3D' ? corners.map(([x, y]) => seenOnFloor([x, y, z], cam)) : corners;
+        // in 3D a tag is a sprite facing the camera: its top edge stands up toward the camera and its bottom edge sinks, as cam.pitch tilts it
+        const z = view === '3D' ? NAME_TAG.lift : 0, cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+        const seen = view === '3D' ? [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => seenOnFloor([q.x + (a * q.w) / 2, q.y + (b * q.h * cp) / 2, z + (b * q.h * sp) / 2], cam)) : [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [q.x + (a * q.w) / 2, q.y + (b * q.h) / 2]);
         const px = view === '3D' ? (q.h * perMm3d(q.y, z)) / NAME_TAG.k : (q.h * perMm2d()) / NAME_TAG.k;
         tagsChecked++;
         if (!(px >= LABEL_MIN_PX)) problems.push(`${screen} ${view}: the ${BATHHOUSES[q.i]} tag's type is ${px.toFixed(2)} CSS px (${LABEL_MIN_PX} at least)`);
-        return { name: BATHHOUSES[q.i], i: q.i, b: aabb(seen) };
+        return { name: BATHHOUSES[q.i], i: q.i, b: aabb(seen), at: [q.x - q.w / 2, q.y - q.h / 2, q.x + q.w / 2, q.y + q.h / 2] };
       });
-      for (const { name, i, b } of boxes) {
-        const B = TAG_BANDS[i < 4 ? 0 : 1], lo = B.hot && b[3] > B.hot[0] ? B.hot[1] : B.x[0];
+      for (const { name, i, b, at } of boxes) {
+        const B = TAG_BANDS[i < 4 ? 0 : 1], lo = B.hot && at[3] > B.hot[0] ? B.hot[1] : B.x[0];
         if (b[0] < TAG_FIELD[0] || b[2] > TAG_FIELD[1]) problems.push(`${screen} ${view}: the ${name} tag leaves the field (${b.map((v) => v.toFixed(0))})`);
-        if (b[0] < lo - 0.5 || b[2] > B.x[1] + 0.5 || b[1] < B.y[0] - 0.5 || b[3] > B.y[1] + 0.5) problems.push(`${screen} ${view}: the ${name} tag leaves its bank's band (${b.map((v) => v.toFixed(0))})`);
+        if (at[0] < lo - 1e-6 || at[2] > B.x[1] + 1e-6 || at[1] < B.y[0] - 1e-6 || at[3] > B.y[1] + 1e-6) problems.push(`${screen} ${view}: the ${name} tag leaves its bank's band (${at.map((v) => v.toFixed(0))})`);
         keepOff(`${screen} ${view}: the ${name} tag`, b);
         for (const o of boxes) if (o.name < name && b[0] < o.b[2] && o.b[0] < b[2] && b[1] < o.b[3] && o.b[1] < b[3]) problems.push(`${screen} ${view}: the ${name} and ${o.name} tags overlap`);
       }
@@ -153,7 +154,8 @@ for (const [screen, [cw, ch]] of Object.entries(TAG_SCREENS)) {
   for (let i = 0; i < 8; i++) {
     const seg = T.segs.find((s) => s.name === 'bh' + BATHHOUSES[i]), my = (seg.ay + seg.by) / 2, N = NAME_FLASH;
     const h = Math.max(34, N.px / perMm3d(my) / 0.55), w = (h * (BATHHOUSES[i].length * TAG_EM * 84 + 2 * N.pad + 12)) / 128, at = nameFlashAt(i, w);
-    const pts = [N.lift, N.lift + N.rise].flatMap((z) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => seenOnFloor([at.x + (a * w * at.s) / 2, at.y + (b * h * at.s) / 2, z], cam)));
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);   // a sprite facing the camera, as the tags
+    const pts = [N.lift, N.lift + N.rise].flatMap((z) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => seenOnFloor([at.x + (a * w * at.s) / 2, at.y + (b * h * at.s * cp) / 2, z + (b * h * at.s * sp) / 2], cam)));
     const b = aabb(pts), what = `${screen} 3D: the ${BATHHOUSES[i]} hit flash`;
     flashesChecked++;
     if (!(N.px * at.s >= LABEL_MIN_PX)) problems.push(`${what}'s type is ${(N.px * at.s).toFixed(2)} CSS px (${LABEL_MIN_PX} at least)`);

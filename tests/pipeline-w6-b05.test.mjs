@@ -306,7 +306,7 @@ tests.push(
       // orbit lane: the tags and the flash now take one band per bank (TAG_BANDS), so the flash is held inside its tags' band for every house
       for (let i = 0; i < 8; i++) for (const w of [40, 120, 400]) {
         const B = TAG_BANDS[i < 4 ? 0 : 1], at = nameFlashAt(i, w), [x0, x1] = B.flashX || B.x;
-        t.expect(at.y === B.flash && at.x - (w * at.s) / 2 >= x0 - 1e-9 && at.x + (w * at.s) / 2 <= x1 + 1e-9 && x0 >= B.x[0] && x1 <= B.x[1], `${BATHHOUSES[i]}, ${w} mm: the flash stands inside its bank's band (${JSON.stringify(at)})`);
+        t.expect(at.y === B.flash && at.x - (w * at.s) / 2 >= x0 - 1e-9 && at.x + (w * at.s) / 2 <= x1 + 1e-9 && x0 >= B.x[0] && (i < 4 ? x1 <= CX - 30 : x1 <= B.x[1]), `${BATHHOUSES[i]}, ${w} mm: the flash stands inside its bank's band, clear of the middle (${JSON.stringify(at)})`);
       }
       t.equal(NAME_FLASH.lift >= NAME_TAG.lift, true, 'the flash floats over the tags');
       t.expect(NAME_TAG.px >= LABEL_MIN_PX, `type ${NAME_TAG.px} px, ${LABEL_MIN_PX} at least`);
@@ -346,7 +346,7 @@ tests.push(
         for (const q of L) {
           const left = q.i < 4, B = TAG_BANDS[left ? 0 : 1], x0 = q.x - q.w / 2, x1 = q.x + q.w / 2, y0 = q.y - q.h / 2, y1 = q.y + q.h / 2;
           t.expect(x0 >= (B.hot && y1 > B.hot[0] ? B.hot[1] : B.x[0]) - 1e-6 && x1 <= B.x[1] + 1e-6 && y0 >= B.y[0] - 1e-6 && y1 <= B.y[1] + 1e-6, `${k}: ${BATHHOUSES[q.i]} inside its band (${x0.toFixed(1)}-${x1.toFixed(1)}, ${y0.toFixed(1)}-${y1.toFixed(1)})`);
-          t.expect(left ? x1 <= CX - 30 : x0 >= CX + 50, `${k}: ${BATHHOUSES[q.i]} clear of the middle (the Arlington's side, x 213, and its lock lane; ${x0.toFixed(1)}-${x1.toFixed(1)})`);
+          t.expect(left ? x1 <= CX - 42.5 : x0 >= CX + 50, `${k}: ${BATHHOUSES[q.i]} clear of the middle (left of the Arlington's model, seen from x 211; ${x0.toFixed(1)}-${x1.toFixed(1)})`);
           t.expect(q.px >= LABEL_MIN_PX, `${k}: ${BATHHOUSES[q.i]} type ${q.px} px`);
         }
         for (const a of L) for (const b of L) if (a.i < b.i && (a.i < 4) === (b.i < 4)) t.expect(b.y < a.y - 1e-6 || (Math.abs(b.y - a.y) < 1e-6 && b.x > a.x), `${k}: ${BATHHOUSES[b.i]} reads after ${BATHHOUSES[a.i]}`);
@@ -417,6 +417,9 @@ tests.push(
         t.equal(info.tags.map((q) => q.i), [...s.mode.lit].sort((a, b) => a - b), tier + ': a made target loses its tag');
         await t.game('act', 'endMode', false); await t.game('step', 2);
         t.equal((await tagsNow(t)).tags, [], tier + ': none once the mode ends');
+        // W7-B02 (ruling 39): the made target's hit flash is still up while the clock is held at 32167 ms, and since W6-S4-01 a house's tag hides
+        // while its own flash is up; the held clock moves on past the flash (1.03 s) so the houses below are judged with their tags shown
+        await t.game('act', 'clock', 34000);
         // Soak's pair, then all eight at the start of Grand Soak, then one fewer
         await t.game('act', 'mode', 0); await t.game('step', 300); s = await t.state();
         checkTags(t, tier + ' Soak', await tagsNow(t), [...s.mode.lit].sort((a, b) => a - b));

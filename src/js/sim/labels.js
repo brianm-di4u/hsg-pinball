@@ -70,15 +70,16 @@ export function allLabels(lamps) {
 // Central Avenue orbit lane, x 14..58 and its wall at 62; over the CENTRAL AVENUE and THERMAL SPRINGS plates). Each bank's tags now stand in their
 // own band beside it, TAG_BANDS, in table mm as the play camera sees them on the floor (the 3D table draws them at `lift` 0, so the flat and the 3D
 // tables put them in the same place): the left bank's above it, between the THERMAL SPRINGS plate fully grown (x 84.3; the lane is never narrowed
-// or moved, CD-WF6-06) and the Arlington (x 213) and its lock lane, from over the houses' roofs as the camera sees them (Fordyce's at 710) to under
-// the Thermal Springs bumper (793); its top corner starts at x 98, past the thermometer's inserts (from y 784). The right bank's under it, as
+// or moved, CD-WF6-06) and the Arlington (its model, as the camera sees it, from x 211), from over the houses' roofs as the camera sees them
+// (Fordyce's at 710) to under the Thermal Springs bumper (793); its top corner starts at x 98, past the thermometer's inserts (from y 784). The
+// flash may reach x 212 (`flashX`), clear of the Arlington's footprint (213), so a long name stays 9 px or more. The right bank's under it, as
 // before (its first row on the flash's line, y 600), off the Arlington's side and Reserve Street. Rows run in Row order from the top of the band
 // down (top to bottom, left to right, reads Superior to Fordyce and Quapaw to Lamar), each row centred on its own houses where the band lets it.
-// Where a bank's rows would not fit their band, the type is made smaller, never under LABEL_MIN_PX. tools/check-layout.mjs holds every tag and
+// Where a bank's rows (or one long name) would not fit their band, the type is made smaller, never under LABEL_MIN_PX. tools/check-layout.mjs holds every tag and
 // flash off the orbit lane, the feature plates, the thermometer, the bumpers, the Arlington, its lock and Reserve Street on a phone and a desktop.
-export const NAME_TAG = { px: 10, pad: 0.2, k: 100 / 84, gap: 3, lift: 0 };
+export const NAME_TAG = { px: 10, pad: 0.2, k: 100 / 84, gap: 2, lift: 0 };
 export const TAG_BANDS = [
-  { x: [86, 212], y: [711, 792], hot: [784, 98], flash: 735, flashX: [90, 212] },   // the left bank (Superior..Fordyce); `hot`: above y 784 it starts at x 98
+  { x: [86, 200], y: [711, 790], hot: [784, 98], flash: 735, flashX: [90, 212] },   // the left bank (Superior..Fordyce); `hot`: above y 784 it starts at x 98
   { x: [292.5, 472], y: [470, 612], flash: 600 },                 // the right bank (Quapaw..Lamar)
 ];
 /** Where house i stands along its bank (table mm, x): the middle of its target, as table-spa-city.js lays the bank out. */
@@ -103,7 +104,8 @@ export function nameTagLayout(mask, size) {
     };
     let s = 1, rows = pack(1);
     const bottom = (r) => (r.length ? r[r.length - 1].top - r[r.length - 1].h : B.y[1]);
-    while (bottom(rows) < B.y[0] - 1e-9 && s > LABEL_MIN_PX / N.px + 1e-9) { s = Math.max(LABEL_MIN_PX / N.px, s - 0.01); rows = pack(s); }
+    const fits = (r) => bottom(r) >= B.y[0] - 1e-9 && r.every((q) => q.used <= B.x[1] - q.lo + 1e-9);   // no row below the band, none (one long name) wider than it
+    while (!fits(rows) && s > LABEL_MIN_PX / N.px + 1e-9) { s = Math.max(LABEL_MIN_PX / N.px, s - 0.01); rows = pack(s); }
     for (const { row, used, lo, top, h } of rows) {
       const mid = row.reduce((a, q) => a + houseX(q.i), 0) / row.length;
       let x = Math.max(lo, Math.min(B.x[1] - used, mid - used / 2));
