@@ -77,6 +77,10 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps firefox webkit
+      # The runner has no sound device, so Firefox's AudioContext can never run; VB-CABLE (via LABSN/sound-ci-helpers, pinned) adds a
+      # virtual one so the engines smoke checks that a first press really unlocks the sound.
+      - name: Virtual sound card
+        uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a
       - name: Firefox
         run: node shared/test-harness/run.mjs . --engine firefox --milestone engines --no-gallery
       - name: WebKit

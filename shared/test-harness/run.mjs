@@ -370,7 +370,11 @@ export async function runSuite({ gameDir, testDir, milestone = 'latest', viewpor
   const relGame = path.relative(ROOT, gameDir).replace(/\\/g, '/');
   const chrome = engine === 'chromium';
   const args = gpu && chrome ? [...GPU_ARGS, ...(uncapped ? UNCAPPED_ARGS : [])] : [];   // the GPU switches are Chromium's
-  const browser = await ENGINES[engine].launch({ headless: !headed, args });
+  // CI runners have no GPU: Firefox blocklists WebGL2 on the software (Basic Render) driver, so the engines smoke forces it on
+  // (Firefox's own pref; a real GPU is not blocklisted). It changes nothing for Chromium or WebKit.
+  const launchOpts = { headless: !headed, args };
+  if (engine === 'firefox') launchOpts.firefoxUserPrefs = { 'webgl.force-enabled': true };
+  const browser = await ENGINES[engine].launch(launchOpts);
   if (gpu && chrome) console.log('gpu: Chromium launched with ' + args.join(' '));
   if (!chrome) console.log(`engine: ${engine} ${browser.version()}`);
   const vps = viewport === 'both' ? ['desktop', 'mobile'] : [viewport];
