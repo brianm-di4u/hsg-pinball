@@ -175,12 +175,14 @@ export const tests = [
       // feed frames of ms each; the result is the action and how many frames it took, or null. W6-S6-01 (round 4): `work` is the view's own work
       // per frame (ms, or a function of the frame's index): a tier it fell from is climbed back to only when that work shows the load has lifted
       // (here from 6 ms to 2 ms a frame, after the first second), so these feeds carry it; the assertions are as before.
+      // W7-B06-hotfix (ruling 39/97): the nine seconds are fed the lifted load too (`lifting`, was a constant 6 ms that the room rule alone refused,
+      // whatever the clock said), so only the ten-second rule can hold the climb back; the next 6 s then climb.
       const feed = (g, tier, ms, secs, canUp, work) => { const n = Math.round(secs * 1000 / ms); for (let i = 0; i < n; i++) { const a = g.push(ms / 1000, tier, canUp, typeof work === 'function' ? work(i) : work); if (a) return { a, frames: i + 1 }; } return null; };
       const lifting = (i) => (i < 60 ? 6 : 2);
       const g = createGovernor();
       const down = feed(g, 'medium', 40, 5);
       t.expect(down && down.a === 'down' && down.frames === 61, 'a full window of slow frames, seen twice, steps medium down: ' + JSON.stringify(down));
-      t.equal(feed(g, 'low', 16.7, 9, undefined, 6), null, 'nine steady seconds at low is not enough to step up');
+      t.equal(feed(g, 'low', 16.7, 9, undefined, lifting), null, 'nine steady seconds at low is not enough to step up');
       const up = feed(g, 'low', 16.7, 6, undefined, 2);
       t.expect(up && up.a === 'up', 'ten steady seconds steps back up to the tier it fell from: ' + JSON.stringify(up));
       const again = feed(g, 'medium', 40, 5);
