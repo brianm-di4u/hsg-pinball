@@ -218,7 +218,11 @@ export const tests = [
       await t.waitIdle(30000);
       await t.game('applySettings', { tipsSeen: true, textScale: 1 });
       await still(t);
-      await t.page.waitForFunction(() => { window.__game.step(30); return !window.__game.getState().dmd.text; }, null, { timeout: 20000 });
+      // the display clears its text on its own clock, so a slow machine steps the table many more times before it does: the ball is put
+      // back at rest each time, so it has not drained (scene 'game', not 'bonus') when the line is read, however many steps that took
+      await t.page.waitForFunction(() => { const g = window.__game; g.act('placeBall', 250, 500, 0, 0); g.step(30); return !g.getState().dmd.text; }, null, { timeout: 20000 });
+      await t.page.evaluate(() => { const g = window.__game; g.act('placeBall', 250, 500, 0, 0); g.step(1); });
+      t.equal((await t.state()).scene, 'game', 'the ball is still in play when the line is read');
       const line = async (f, save) => {
         await t.page.evaluate(([x, sv]) => { const g = window.__game; g.setState({ features: x, ball: { saveUntil: sv ? g.getState().t + 12 : 0 } }); g.step(1); }, [f, save]);
         return t.page.textContent('#modeline');
