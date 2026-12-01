@@ -1342,7 +1342,10 @@ function endMultiball(G, lastBall = false) {
   if (mb.kind === 'arlington') lightFirstLock(G);   // OQ-WF7-W2-01: lock 1 is lit again after an Arlington
   if (mb.kind === 'valley') {
     G.f.roundModeBonus = (G.f.roundModeBonus || 0) + modeBonusOf(G.f);   // W6-P-N02: bank completed-round mode bonus before resetting Round 2 mode arrays
-    G.f.modesPlayed = [0, 0, 0, 0, 0, 0]; G.f.modesWon = [0, 0, 0, 0, 0, 0]; G.f.modeCarry = [0, 0, 0, 0, 0, 0]; G.f.nextMode = 0; G.f.wizards++; G.f.held = null;
+    G.f.modesPlayed = [0, 0, 0, 0, 0, 0]; G.f.modesWon = [0, 0, 0, 0, 0, 0]; G.f.modeCarry = [0, 0, 0, 0, 0, 0]; G.f.nextMode = 0; G.f.held = null;
+    // W6-P-N03 (CD-WF6-26): a Valley tilted out of is not a finished one. It earns no wizard credit (Records' 'Wizard rounds finished', the Round Two
+    // goal), but the ladder above is reset and the round below goes up all the same, so the game cannot stall on a ladder it has already won
+    if (!G.player.tilted) G.f.wizards++;
     if (roundOf(G) < ROUND.max) { G.f.round = roundOf(G) + 1; const rx = ROUND_REMIX[G.f.round]; after(G, 1.6, () => { dmd(G, 'ROUND ' + (G.f.round + 1), rx ? rx.label : 'GOALS AND VALUES UP', 2000, 3); sound(G, 'lit', 1, null, { n: 2 }); }, { bonus: lastBall }); }   // ended by the last ball draining, it is said during the bonus count
     resumeMode(G);   // W1-S2-02: a mode the wizard paused runs on with the time it had left
   }
