@@ -1338,6 +1338,9 @@ function endMultiball(G, lastBall = false) {
   G.mb = null;
   dropTimers(G, (q) => !q.mb);   // an ended multiball feeds no more balls (W2-B22, W1-P-N01's single-ball rule)
   cue(G, { k: 'mb', kind: mb.kind, on: false });
+  // W6-P-N02: a Valley that ends by draining to one ball (or its last) forfeits its pot as a timeout does, and says so the same way (W1-P-N01, wf-1
+  // CONTRACT section 4: the uncollected pot on the DMD); a timeout has already said it and emptied the pot (mb.total 0, the cooldown). No rule change.
+  if (mb.kind === 'valley' && !mb.cooldown && mb.total > 0) { dmd(G, 'THE VAPORS CLEAR', 'UNCOLLECTED ' + fmt(mb.total), 1800, 2); sound(G, 'vaporsClear', 1, null); }
   dmd(G, mb.kind === 'valley' ? 'WIZARD MODE OVER' : 'MULTIBALL OVER', '', 1400, 2); sound(G, 'mbEnd', 1, null);
   if (mb.kind === 'arlington') lightFirstLock(G);   // OQ-WF7-W2-01: lock 1 is lit again after an Arlington
   if (mb.kind === 'valley') {
