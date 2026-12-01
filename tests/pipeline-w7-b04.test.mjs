@@ -1,10 +1,13 @@
 // Pipeline wave 7, batch W7-B04 (R4-C, round 4): feel and UI minors. W6-S5-03: a ready beat when a game resumes with a ball loose on the table.
 // W6-S5-05: the phone's mode pips grow with Text size. W6-S5-06: Settings says Vibration is off while Motion is Reduced.
+// W6-S1-05: Help states the mode ladder in three short steps.
 // Locked specifics: wf-6/CONTRACT.md section 5 (R4-C), CD-WF5-05 (the menu closes at once), CD-WF4-01 (not a mid-rally hit-stop).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DMD } from '../src/js/ui/dmd.js';
+import { GOAL_LINE } from '../src/js/ui/coach.js';
+import { LADDER } from '../src/js/sim/rules.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shot = async (t, name) => {
@@ -173,6 +176,35 @@ export const tests = [
         await t.page.click('#b-back');
       }
       await t.game('applySettings', { motion: 'auto' });
+      await t.game('scene', 'title');
+    },
+  },
+  {
+    name: 'W6-S1-05 Help states the mode ladder as three short steps and lists what happens when a mode slips away, in the same words as before; the goal line is unchanged (CD-WF6-05)',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('scene', 'help');
+      if (t.viewport === 'mobile') await t.page.click('#ht-b');
+      await t.waitFrames(2);
+      const v = await t.page.evaluate(() => {
+        const box = (q) => { const e = document.querySelector(q); if (!e) return null; const r = e.getBoundingClientRect(); return { text: e.textContent.replace(/\s+/g, ' ').trim(), h: r.height, w: r.width }; };
+        return { ladder: box('#help-ladder'), slips: [...document.querySelectorAll('#help-slips li')].map((li) => li.textContent.trim()), head: box('.hp-b-modes .slips-head'), modes: box('.hp-b-modes'), goal: box('#screens .goal-line') };
+      });
+      t.equal(v.ladder && v.ladder.text, 'Win 2: light the Extra Ball · Win 4: light the Valley of the Vapors · Finish it: next Round', 'the ladder in three steps');
+      t.expect(v.ladder && v.ladder.h > 0, 'and it is on screen');
+      t.equal(v.head && v.head.text, 'If a mode slips away', 'the safety nets have their own heading');
+      t.equal(v.slips, ['A mode you lose pays a smaller bonus.', 'Timing out one shot shy pays a near-miss bonus.', 'A lost mode keeps part of its progress when it comes round again.', 'If the ball drains in a mode you have made a start on, it waits: the Vapors serves it next, with what you made.'], 'four short rules');
+      // the words the paragraph said before are all still there (no rule changed)
+      for (const said of ['the wizard mode: all lanes, Lock and Bathhouse Row feed the pot; cash the pot at the Vapors before the balls drain to one; finishing a Row lights a 2× Super Collect', 'pays a smaller bonus', 'one shot shy pays a near-miss bonus', 'keeps part of its progress when it comes round again', 'it waits: the Vapors serves it next, with what you made', 'Finish the Valley and the round goes up with higher goals, values and mechanical remixes (shifting Raid targets, boil boosts, reversing Soak)', 'The bar under the modes counts your wins, and its notch is the extra ball']) {
+        t.expect(v.modes.text.includes(said), 'Help still says: ' + said);
+      }
+      t.equal(v.goal && v.goal.text, 'Goal. ' + GOAL_LINE, 'the goal line above is as it was');
+      t.equal(GOAL_LINE, 'Score big: light the Row, win four modes, reach the Valley of the Vapors.', 'GOAL_LINE is unchanged (CD-WF6-05)');
+      t.equal([LADDER.ebWins, LADDER.wizardWins], [2, 4], 'the steps are the rules\' own numbers');
+      await t.checkLayout({ allowScrollY: true });
+      await t.page.evaluate(() => { const e = document.querySelector('#help-ladder'); if (e) e.scrollIntoView({ block: 'start' }); });
+      await shot(t, 'w6-s1-05-help-ladder');
       await t.game('scene', 'title');
     },
   },
