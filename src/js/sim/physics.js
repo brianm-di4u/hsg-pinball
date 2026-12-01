@@ -41,6 +41,7 @@ export function createWorld(table) {
     flippers: table.flippers.map((f) => ({ ...f, theta: 0, omega: 0, held: false })),
     plunger: { ...table.plunger, pull: 0, vel: 0, pos: 0, holding: false, auto: 0 },
     drops: new Uint8Array(table.segs.length),      // 1 = drop target is down (segment inactive)
+    cool: new Float64Array(table.circles.length),  // when each pop bumper may count its next hit; on the world, because the table outlives the game (W1-RF-01)
     events: [],
     nudgeX: 0, nudgeY: 0,
     magnets: [],                                     // {x, y, r, strength, on}
@@ -70,17 +71,19 @@ export function setFlipper(w, side, held) {
   for (const f of w.flippers) if (f.side === side) f.held = held;
 }
 
-export const TAP_PULL = 6;          // mm: a release before the plunger has drawn this far (~150 ms) is a tap
+export const TAP_PULL = 4;          // mm: a release before the plunger has drawn this far (100 ms, 8% pull) is a tap (W4-S2-04: clear gap left of lane A at 14%)
 export const TAP_STRENGTH = 0.85;   // a tap fires like a launch button, round the arch
 export const MIN_STRENGTH = 0.7;    // a real hold never fires weaker than this: below about 0.68 the ball rolls back into the lane
 
-// The skill shot (S1-04). A held plunger of strength 0.70 to 0.77 drops the ball into a top lane (the arch carries it to the lane
+// The skill shot (S1-04 / W4-S2-04). A held plunger of strength 0.70 to 0.77 drops the ball into a top lane (the arch carries it to the lane
 // where it runs out of speed): A below about 0.734, P to 0.754, S to 0.767, and above that the bumpers and then the orbit. The strength
 // was MIN_STRENGTH + (1 - MIN_STRENGTH) x pull, a straight line, so each lane took about 30 ms of holding and A, the lowest, was below
 // what the shortest hold gives. These knots (pull, strength) spread the three lanes over the first half of the pull, 0.15 s or more
-// each, and then carry on to a full launch at a full pull. SKILL_LANES is the pull each lane (S, P, A) takes, for the meter on Launch.
-export const SKILL_KNOTS = [[0, 0.70], [0.12, 0.70], [0.26, 0.727], [0.30, 0.740], [0.43, 0.7495], [0.46, 0.7545], [0.60, 0.767], [1, 1]];
-export const SKILL_LANES = [[0.46, 0.60], [0.30, 0.43], [0.12, 0.26]];
+// each (leaving an explicit 8%..14% buffer between TAP_PULL and lane A), and then carry on to a full launch at a full pull. SKILL_LANES is the pull each lane (S, P, A) takes, for the meter on Launch.
+// W6-S3-06: the knots are flat over the P and S marks (P 0.7445, S 0.7605), so a held pull anywhere in a mark gives its lane (held-pull sweep
+// 0.001 of pull apart: A 100%, P 100%, S 94%), and a ball rides the drawn tip seated (collidePlunger), so the launch depends on the strength alone.
+export const SKILL_KNOTS = [[0, 0.70], [0.14, 0.70], [0.28, 0.707], [0.30, 0.7445], [0.43, 0.7445], [0.46, 0.7605], [0.60, 0.7605], [1, 1]];
+export const SKILL_LANES = [[0.46, 0.60], [0.30, 0.43], [0.14, 0.28]];
 export function heldStrength(frac) {
   const f = Math.max(0, Math.min(1, frac));
   for (let k = 1; k < SKILL_KNOTS.length; k++) {
@@ -100,10 +103,13 @@ export function setPlunger(w, holding) {
   }
 }
 
-/** Let go of a held plunger without firing it (focus lost, pause): the pull springs back to rest. */
+/** Let go of a held plunger without firing it (focus lost, pause): the pull springs back to rest (returns pulled mm, 0 if not held). */
 export function cancelPlunger(w) {
   const p = w.plunger;
-  if (p.holding) { p.holding = false; p.pull = 0; p.vel = 0; }
+  if (!p.holding) return 0;
+  const pulled = p.pull;
+  p.holding = false; p.pull = 0; p.vel = 0;
+  return pulled;
 }
 
 /** Fire the plunger at a set strength (0..1) without a pull: ball saves, multiball launches, tests. */
@@ -143,9 +149,9 @@ export function setDrop(w, segIndex, down) { w.drops[segIndex] = down ? 1 : 0; }
  * 8 ms tick. fn(w) runs at the first substep at or after t. Inputs sharing a key (a flipper side) apply in the order
  * they were queued, whatever their times, so a release can never overtake its press.
  */
-export function queueInput(w, t, fn, key) {
+export function queueInput(w, t, fn, key, down) {
   if (key != null) for (const q of w.pending) if (q.key === key && q.t > t) t = q.t;
-  w.pending.push({ t, fn, key });
+  w.pending.push({ t, fn, key, down });
   w.pending.sort((a, b) => a.t - b.t);   // stable: equal times keep queue order
 }
 
@@ -271,7 +277,7 @@ function collideStatic(w, b) {
     } else {
       const c = circs[-id - 1];
       if (!(c.mask & b.layer)) continue;
-      collideCircle(w, b, c);
+      collideCircle(w, b, c, -id - 1);
     }
   }
 }
@@ -312,7 +318,7 @@ function collideSeg(w, b, s, id) {
   }
 }
 
-function collideCircle(w, b, c) {
+function collideCircle(w, b, c, id) {
   let dx = b.x - c.x, dy = b.y - c.y;
   const d = Math.hypot(dx, dy);
   const rr = BALL_R + c.r;
@@ -322,11 +328,11 @@ function collideCircle(w, b, c) {
   const vn = b.vx * dx + b.vy * dy;
   if (c.kind === K.BUMPER && !w.dead) {
     // a pop bumper fires on any real contact and throws the ball out at a set speed
-    if (vn < 0 || (c.cool || 0) <= w.time) {
+    if (vn < 0 || w.cool[id] <= w.time) {
       const out = Math.max(c.kick, -vn * c.e);
       b.vx += dx * (out - vn); b.vy += dy * (out - vn);
-      if ((c.cool || 0) <= w.time) {
-        c.cool = w.time + 0.06;
+      if (w.cool[id] <= w.time) {
+        w.cool[id] = w.time + 0.06;
         w.events.push({ t: 'bumper', sw: c.sw, speed: Math.abs(vn), x: c.x, y: c.y, ball: b.id });
       }
     }
@@ -386,10 +392,12 @@ function collidePlunger(w, b) {
   const dy = b.y - top;
   if (dy >= BALL_R || dy < -BALL_R) return;
   b.y = top + BALL_R;
-  const sv = p.vel; // the plunger tip moves up at p.vel
+  // the tip moves up at p.vel when fired; while it is drawn back it moves down at pullRate, and a ball resting on it rides it back seated
+  // (W6-S3-06: it bounced on the receding tip, so a held pull's launch depended on where in a bounce it was let go, not on the pull's strength)
+  const draw = p.holding && p.pull < p.maxPull, sv = draw ? -p.pullRate : p.vel;
   if (b.vy < sv) {
     const rel = b.vy - sv;
-    b.vy = sv - rel * p.e;
+    b.vy = draw ? sv : sv - rel * p.e;
   }
 }
 
@@ -499,6 +507,7 @@ export function snapshot(w) {
     flippers: w.flippers.map((f) => ({ side: f.side, theta: f.theta, omega: f.omega, held: f.held })),
     plunger: { pull: w.plunger.pull, vel: w.plunger.vel, holding: w.plunger.holding },
     drops: Array.from(w.drops.keys()).filter((i) => w.drops[i]),
+    cool: Array.from(w.cool.keys()).filter((i) => w.cool[i] > w.time).map((i) => [i, w.cool[i] - w.time]),   // the pop bumpers still resting, and for how long
     nextBallId: w.nextBallId,
   };
 }
@@ -510,6 +519,8 @@ export function restore(w, s) {
   Object.assign(w.plunger, s.plunger);
   w.drops.fill(0);
   for (const i of s.drops) w.drops[i] = 1;
+  w.cool.fill(0);   // the clock may have gone back: no bumper keeps a rest of the time before
+  for (const [i, left] of s.cool || []) w.cool[i] = w.time + left;
   w.nextBallId = s.nextBallId;
   stepFlippers(w, 0);
 }

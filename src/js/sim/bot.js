@@ -7,18 +7,29 @@
 // AIM is where along the bat (0 pivot, 1 tip) each shot is made from; `node tools/shot-map.mjs --aim` measures it
 // from the physics ("roll" is a ball rolling down a resting bat, "cradle" one let go from a held bat), so regenerate
 // the numbers if the table changes. A shot a flipper cannot make is left to the plain flip.
-import { flipper, nudge } from './rules.js';
-import { autoPlunge } from './physics.js';
+//
+// W6-S3-09 (speed-aware aim): those windows hold for a ball rolling slowly down the bat from rest, so the bot aims only at such a ball. It aims
+// when the ball rolls on the bat's face (onBat: its height over the tapered bat, not over a fixed 24 mm line, which a ball on the thick half of
+// the bat never got under, so the lock and the low bathhouses were flipped wherever the ball's bob happened to point) and moves under AIM_SPEED;
+// a 'cradle' shot is one let go from a cradle the ball had settled in. A faster ball, a ball dropping onto the bat, or a ball let go from a
+// cradle it never settled in gets the plain flip and is not reported as aimed. To aim at a fast ball the bot catches it in the cradle first.
+import { flipper, nudge, rampsForLock } from './rules.js';
+import { autoPlunge, BALL_R, TICK } from './physics.js';
 import { BATHHOUSES } from './table-spa-city.js';
 
-const AIM = {
+/** mm/s: the fastest a ball may roll at the aiming point for an aimed shot (W6-S3-09; a ball rolled from rest reaches about 340 mm/s at the tip). */
+export const AIM_SPEED = 400;
+/** mm: a ball this close to the bat's top face is on it (an aim is chosen there); one within ROLLING still rolls down it (it bobs off the face now and then). */
+const ON_BAT = 4, ROLLING = 12;
+
+export const AIM = {   // regenerated from `node tools/shot-map.mjs --aim` (each window's middle); W5-B02: the orbit guide, the re-angled bank, the ramp mouth
   roll: {
-    L: { ramp: 0.675, reserve: 0.335, bh: { Buckstaff: 0.41, Quapaw: 0.255, Fordyce: 0.305, Lamar: 0.56, Maurice: 0.96 } },
-    R: { vapors: 0.57, orbit: 0.87, bh: { Quapaw: 0.96, Maurice: 0.255, Superior: 0.285, Fordyce: 0.325 } },
+    L: { lock: 0.23, reserve: 0.545, ramp: 0.78, orbit: 0.635, bh: { Buckstaff: 0.465, Fordyce: 0.305, Lamar: 0.345, Maurice: 0.96 } },
+    R: { lock: 0.23, reserve: 0.99, vapors: 0.57, orbit: 0.885, bh: { Quapaw: 0.96, Maurice: 0.255 } },
   },
   cradle: {
-    L: { reserve: 0.645, lock: 0.43, bh: { Buckstaff: 0.485, Fordyce: 0.145, Lamar: 0.55, Quapaw: 0.395, Ozark: 0.235 } },
-    R: { vapors: 0.55, orbit: 0.84, lock: 0.43, bh: { Hale: 0.115, Quapaw: 0.14, Maurice: 0.245, Fordyce: 0.395 } },
+    L: { lock: 0.325, reserve: 0.505, ramp: 0.715, bh: { Buckstaff: 0.59, Fordyce: 0.145, Lamar: 0.36, Quapaw: 0.395, Maurice: 0.67 } },
+    R: { lock: 0.325, vapors: 0.55, orbit: 0.86, bh: { Hale: 0.115, Quapaw: 0.14, Maurice: 0.245, Fordyce: 0.395 } },
   },
 };
 
@@ -27,7 +38,7 @@ export function wantedShots(G) {
   const f = G.f, m = G.mode, mb = G.mb;
   const bh = (idx) => idx.map((i) => BATHHOUSES[i]);
   if (mb) {
-    if (mb.kind === 'valley') return mb.shots >= 6 ? ['vapors'] : ['ramp', 'orbit', 'reserve', 'vapors'];
+    if (mb.kind === 'valley') return mb.cooldown ? ['ramp', 'orbit'] : (mb.shots >= 6 || mb.superCollect) ? ['vapors'] : ['ramp', 'orbit', 'reserve', 'lock', 'vapors'];
     if (mb.kind === 'arlington') return mb.jackpotLit ? ['ramp'] : ['orbit', 'reserve'];
     if (mb.kind === 'soak') return mb.superLit ? ['vapors'] : bh(mb.hit.map((h, i) => (h ? -1 : i)).filter((i) => i >= 0));
   }
@@ -42,13 +53,16 @@ export function wantedShots(G) {
     }
   }
   if (m) return ['ramp', 'orbit'];
-  if (f.lockLit) return ['lock', 'vapors'];
+  if (f.locksLit > 0) return ['lock', 'vapors'];
   if (f.wizardLit || f.grandSoakLit || f.ebLit) return ['vapors'];
-  // between modes: the Vapors starts the next one, the ramp builds toward the lock
-  return f.ramps % 3 === 2 ? ['ramp', 'vapors'] : ['vapors', 'ramp'];
+  // between modes: the Vapors starts the next one, the ramp builds toward the lock; once a ramp toward the next lock has been made,
+  // the ramp that lights it comes first (W2-B22: a fresh game wants the Vapors, as it did before W1-S2-01's one-ramp first lock)
+  const toward = f.lockRamps || 0;
+  return (f.locks + f.locksLit < 3 && toward > 0 && rampsForLock(f) - toward <= 1) ? ['ramp', 'vapors'] : ['vapors', 'ramp'];
 }
 
-/** onFlip({ side, shot, from, speed }) is called when the bot presses a flipper with a shot in mind (tools/balance.mjs counts how often it lands). */
+/** onFlip({ side, shot, from, speed, along }) is called when the bot presses a flipper with a shot in mind (tools/balance.mjs counts how often it lands):
+ * always a ball rolling on the bat under AIM_SPEED, from a roll or a settled cradle ('from'). */
 export function createBot(G, { skill = 0.8, seed = 7, onFlip } = {}) {
   let s = seed >>> 0;
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
@@ -79,6 +93,7 @@ export function createBot(G, { skill = 0.8, seed = 7, onFlip } = {}) {
       }
     }
     let wants = null;
+    const mid = (G.w.flippers[0].x + G.w.flippers[1].x) / 2;   // the line between the two flippers' pivots
     for (const side of ['L', 'R']) {
       const f = G.w.flippers.find((q) => q.side === side);
       const S = st[side];
@@ -87,15 +102,17 @@ export function createBot(G, { skill = 0.8, seed = 7, onFlip } = {}) {
         // let go once the ball has settled in the cradle, so the shot starts from rest like the aiming table's
         const bc = Math.cos(f.rest), bs = Math.sin(f.rest);
         const onBat = G.w.balls.find((q) => !q.held && Math.hypot(q.x - f.x, q.y - f.y) < f.len + 25 && Math.hypot(q.vx, q.vy) < 90 && (-(q.x - f.x) * bs + (q.y - f.y) * bc) * f.dir < 40);
-        if (onBat) S.cradle = t;
+        if (onBat) { S.cradle = t; S.settled = true; }
       }
-      if (S.cradle && t >= S.cradle) { S.cradle = 0; flipper(G, side, false); S.cool = t + 0.05; S.aim = 0.35 + rnd() * 0.55; S.target = undefined; S.released = true; S.relUntil = t + 1.6; continue; }
+      // let go: a cradle shot only if the ball had settled in it (W6-S3-09); a cradle that timed out with no ball at rest in it is a plain flip's
+      if (S.cradle && t >= S.cradle) { S.cradle = 0; flipper(G, side, false); S.cool = t + 0.05; S.aim = 0.35 + rnd() * 0.55; S.target = undefined; S.released = !!S.settled; S.settled = false; S.relUntil = t + 1.6; continue; }
       if (S.cradle) continue;
       if (S.released && t > S.relUntil) { S.released = false; S.catch = undefined; S.target = undefined; }   // the ball went elsewhere
       if (S.until || t < S.cool) continue;
       const ca = Math.cos(f.rest), sa = Math.sin(f.rest);
       for (const b of G.w.balls) {
         if (b.held || b.layer !== 1 || b.y > 300) continue;
+        if ((b.x - mid) * f.dir > 0) continue;   // W6-S3-09: a ball on the other flipper's half is that flipper's (it caught balls rolling to the other bat's tip)
         const dx = b.x - f.x, dy = b.y - f.y;
         const along = (dx * ca + dy * sa) / f.len;
         const across = (-dx * sa + dy * ca) * f.dir;            // height above the bat's resting face
@@ -103,6 +120,10 @@ export function createBot(G, { skill = 0.8, seed = 7, onFlip } = {}) {
         const vAcross = (-b.vx * sa + b.vy * ca) * f.dir;        // negative: falling toward the face
         const speed = Math.hypot(b.vx, b.vy);
         const tHit = vAcross < -1 ? (across - 15) / -vAcross : across < 24 ? 0 : 9;
+        // the ball's height over the bat's top face, which tapers from r0 at the pivot to r1 at the tip (W6-S3-09)
+        const gap = across - (BALL_R + f.r0 + (f.r1 - f.r0) * Math.max(0, Math.min(1, along)));
+        // an aimed shot needs the ball the windows were measured on: on the bat, slowly (W6-S3-09), and still rolling down it at the aiming point
+        const slow = gap < ON_BAT && speed < AIM_SPEED, rolling = gap < ROLLING && speed < AIM_SPEED;
         // a shot this bat can make with the ball in hand: catch the ball (the bat goes up early and holds), then let it roll
         // down the bat and flip at the aiming point. Otherwise a slow ball is sometimes cradled for no reason but the pause.
         if (!S.released && !S.cradle && speed < 1800 && (tHit < 0.22 || (speed < 650 && across < 30))) {
@@ -114,17 +135,21 @@ export function createBot(G, { skill = 0.8, seed = 7, onFlip } = {}) {
           if (S.catch) { S.hold = t + 0.35; S.cradle = t + 2; }
         }
         if (S.cradle) { flipper(G, side, true); break; }
-        if (tHit > 0.035) continue;
-        // the shot to make from here, chosen once per approach
-        if (S.target === undefined) { wants ||= wantedShots(G); S.target = aimFor(S, side, wants, S.released ? 'cradle' : 'roll'); }
-        if (S.target != null) {
-          if (speed < 900 && across < 24 && along < S.target) continue;   // let it roll to the aiming point
+        if (tHit > 0.035 && !slow && !(S.target != null && rolling)) continue;
+        // the shot to make from here, chosen once per approach, when the ball is first rolling slowly on the bat
+        if (S.target === undefined && slow) { wants ||= wantedShots(G); S.target = aimFor(S, side, wants, S.released ? 'cradle' : 'roll'); }
+        const aiming = S.target != null && rolling;
+        if (aiming) {
+          if (along < S.target) continue;   // let it roll to the aiming point
         } else {
+          if (tHit > 0.035) continue;         // no aim: the plain flip waits for contact, as it always has
           if (!S.aim) S.aim = 0.3 + rnd() * 0.6;
           if (along < S.aim * 0.6 && speed < 900 && across < 24) continue;  // let it roll toward the aim point
         }
         if (rnd() > skill) { S.cool = t + 0.25; S.target = undefined; S.catch = undefined; break; }
-        if (onFlip && S.target != null) onFlip({ side, shot: S.shot, from: S.released ? 'cradle' : 'roll', speed: Math.round(speed) });
+        // an aimed flip: at the aiming point, not past it (a ball that bobbed over it is flipped, but not as an aimed shot)
+        const aimed = aiming && along <= S.target + (speed * TICK) / f.len + 0.01;
+        if (onFlip && aimed) onFlip({ side, shot: S.shot, from: S.released ? 'cradle' : 'roll', speed: Math.round(speed), along: +along.toFixed(3) });
         flipper(G, side, true);
         S.until = t + 0.12 + rnd() * 0.12;
         break;

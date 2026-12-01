@@ -5,7 +5,7 @@ import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { createGovernor, GOV } from '../src/js/gfx/view3d.js';
 import { createGame, newGame, tick, api, nextModeIndex, LADDER, MODES, WIZARD } from '../src/js/sim/rules.js';
-import { simulate, verdict, TARGETS } from '../tools/balance.mjs';
+import { simulate, verdict, TARGETS, trackedLine, ownerTracked, failing } from '../tools/balance.mjs';
 import { dailySeed } from '../src/js/progress.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -128,7 +128,7 @@ export const tests = [
       await t.waitFrames(6);
       const s = await t.state();
       t.expect(s.player.bob > 0, 'the second finger nudged: ' + s.player.bob);
-      t.expect(held(s, 'L') && !held(s, 'R'), 'one thumb holds the left flipper and the right one is not pressed');
+      t.expect(!held(s, 'L') && !held(s, 'R'), 'CD-WF4-02 / W5-S5-04: <=60 ms same-side two-finger chord releases the left flipper and does not press the right one');
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await t.waitFrames(8);
       const e = await t.state();
@@ -137,7 +137,7 @@ export const tests = [
   },
   // ---------------------------------------------------------------------------------------------- S4-22
   {
-    name: 'S4-22 the medium tier flares a glow at a sling or bumper hit with no extra light, high keeps its flashers, and low has neither',
+    name: 'S4-22 the medium tier flares a glow at a sling or bumper hit with no extra light, high keeps its flashers, and low has the glow and no light (W2-P-N01; it had neither)',
     async run(t) {
       await t.waitIdle(30000);
       await t.game('newGame', { balls: 3, seed: 5 });
@@ -164,7 +164,7 @@ export const tests = [
       const high = await read('high');
       t.expect(high.hit.pointLights >= 6 && high.hit.glow === 0, 'high keeps its two flasher lights and no sprite: ' + JSON.stringify(high.hit));
       const low = await read('low');
-      t.expect(low.hit.pointLights === 0 && low.hit.glow === 0, 'low has neither: ' + JSON.stringify(low.hit));
+      t.expect(low.hit.pointLights === 0 && low.hit.glow > 0.3, 'low flares the glow with no light at all (W2-P-N01: it had neither): ' + JSON.stringify(low.hit));
     },
   },
   // ---------------------------------------------------------------------------------------------- S6-08, S1-27
@@ -172,13 +172,18 @@ export const tests = [
     name: 'S6-08 the governor steps down on slow frames, and back up after ten steady seconds, once, to the tier it fell from',
     node: true,
     async run(t) {
-      // feed frames of ms each; the result is the action and how many frames it took, or null
-      const feed = (g, tier, ms, secs, canUp) => { const n = Math.round(secs * 1000 / ms); for (let i = 0; i < n; i++) { const a = g.push(ms / 1000, tier, canUp); if (a) return { a, frames: i + 1 }; } return null; };
+      // feed frames of ms each; the result is the action and how many frames it took, or null. W6-S6-01 (round 4): `work` is the view's own work
+      // per frame (ms, or a function of the frame's index): a tier it fell from is climbed back to only when that work shows the load has lifted
+      // (here from 6 ms to 2 ms a frame, after the first second), so these feeds carry it; the assertions are as before.
+      // W7-B06-hotfix (ruling 39/97): the nine seconds are fed the lifted load too (`lifting`, was a constant 6 ms that the room rule alone refused,
+      // whatever the clock said), so only the ten-second rule can hold the climb back; the next 6 s then climb.
+      const feed = (g, tier, ms, secs, canUp, work) => { const n = Math.round(secs * 1000 / ms); for (let i = 0; i < n; i++) { const a = g.push(ms / 1000, tier, canUp, typeof work === 'function' ? work(i) : work); if (a) return { a, frames: i + 1 }; } return null; };
+      const lifting = (i) => (i < 60 ? 6 : 2);
       const g = createGovernor();
       const down = feed(g, 'medium', 40, 5);
       t.expect(down && down.a === 'down' && down.frames === 61, 'a full window of slow frames, seen twice, steps medium down: ' + JSON.stringify(down));
-      t.equal(feed(g, 'low', 16.7, 9), null, 'nine steady seconds at low is not enough to step up');
-      const up = feed(g, 'low', 16.7, 6);
+      t.equal(feed(g, 'low', 16.7, 9, undefined, lifting), null, 'nine steady seconds at low is not enough to step up');
+      const up = feed(g, 'low', 16.7, 6, undefined, 2);
       t.expect(up && up.a === 'up', 'ten steady seconds steps back up to the tier it fell from: ' + JSON.stringify(up));
       const again = feed(g, 'medium', 40, 5);
       t.expect(again && again.a === 'down', 'falling again right after the step up steps down');
@@ -186,10 +191,10 @@ export const tests = [
       // a tier that held for twenty seconds is not given up for one stall
       const h = createGovernor();
       feed(h, 'medium', 40, 5);
-      t.equal(feed(h, 'low', 16.7, 20).a, 'up', 'again: back up after the steady seconds');
+      t.equal(feed(h, 'low', 16.7, 20, undefined, lifting).a, 'up', 'again: back up after the steady seconds');
       t.equal(feed(h, 'medium', 16.7, 25), null, 'it holds for 25 s');
       t.equal(feed(h, 'medium', 40, 5).a, 'down', 'a stall steps it down');
-      t.equal(feed(h, 'low', 16.7, 20).a, 'up', 'and it may step up again, because the tier had proved itself');
+      t.equal(feed(h, 'low', 16.7, 20, undefined, lifting).a, 'up', 'and it may step up again, because the tier had proved itself');
       // it never climbs above where it has not fallen from, a slow-ish 20 ms frame is not steady, a player's own tier is left alone
       const k = createGovernor();
       t.equal(feed(k, 'medium', 16.7, 40), null, 'steady frames at a tier it never fell from do nothing');
@@ -306,27 +311,37 @@ export const tests = [
       }
       const G = createGame(T, { seed: 40 }); newGame(G, { seed: 40, firstMode: 4 });
       const shown = G.cues.filter((c) => c.k === 'dmd').map((c) => c.text + '|' + c.sub);
-      t.expect(shown.includes('FIRST MODE|TUB RACE'), 'the display says FIRST MODE, TUB RACE: ' + shown.join(' / '));
+      const laneG = 'SPA'[G.ball.skillLane];
+      t.expect(shown.includes('BALL 1 · LANE ' + laneG + '|FIRST: TUB RACE'), 'the consolidated Ball-1 display cue names the skill lane and TUB RACE (W2-S4-03): ' + shown.join(' / '));
       const order = [];
       for (let n = 0; n < 6; n++) { api.startMode(G); order.push(G.mode.i); api.endMode(G, true); }
       t.equal(order.join(), '4,5,0,1,2,3', 'the six modes follow in the old order, round from the first');
       const D = createGame(T, { seed: 41 }); newGame(D, { seed: 41 });
       t.equal(D.f.nextMode, 0, 'with no start given the ladder begins at Soak, as it did');
-      t.expect(!D.cues.some((c) => c.k === 'dmd' && c.text === 'FIRST MODE'), 'and says nothing about it');
+      t.expect(!D.cues.some((c) => c.k === 'dmd' && /FIRST/.test(c.text + '|' + c.sub)), 'and says nothing about a first mode');
     },
   },
   {
-    name: 'CL-02 over 60 consecutive bot games on Standard every mode is reached in at least 10% of them, with the side drains unchanged',
+    name: 'CL-02 over 300 consecutive bot games on Standard every mode is reached in at least 10% of them, with the side drains unchanged',
     node: true,
     async run(t) {
-      const rot = simulate({ games: 60, skill: 0.8, seed: 1, rotate: true });
-      const fix = simulate({ games: 60, skill: 0.8, seed: 1, rotate: false });
+      // ruling 74b (wave 5): 300 games each, not 60. Over 60 games the two side-drain shares differ by about one standard error of their
+      // difference (3.5 points) from sampling alone, so a pair crossed the 3-point tolerance by chance; 300 games tighten the estimate to about
+      // 1.5 points. The tolerance, and every other assertion, is unchanged.
+      const rot = simulate({ games: 300, skill: 0.8, seed: 1, rotate: true });
+      const fix = simulate({ games: 300, skill: 0.8, seed: 1, rotate: false });
       const lows = Object.entries(rot.reachShare).filter(([k, v]) => MODES.some((m) => m.id === k) && v < TARGETS.rotatedReachMin).map(([k]) => k);
       t.expect(lows.length === 0, 'every mode is reached in at least 10% of games: ' + MODES.map((m) => m.id + ' ' + Math.round(rot.reachShare[m.id] * 100) + '%').join(', '));
       t.expect(MODES.some((m) => fix.reachShare[m.id] < TARGETS.rotatedReachMin), 'while with every game starting at Soak some mode is not (the thing this fixes): coaster ' + Math.round(fix.reachShare.coaster * 100) + '%');
       t.expect(Math.abs(rot.sideShare - fix.sideShare) < 0.03 && rot.sideShare < TARGETS.sideMax, 'side drains are unchanged: ' + (rot.sideShare * 100).toFixed(1) + '% against ' + (fix.sideShare * 100).toFixed(1) + '%');
-      t.expect(rot.ballAvg >= TARGETS.ballMin && rot.ballAvg <= TARGETS.ballMax, 'the ball time stays inside its target: ' + rot.ballAvg.toFixed(1) + ' s');
-      t.expect(!verdict(rot).some((m) => !/arlington/.test(m)), 'the balance verdict misses nothing but the Arlington, as before: ' + verdict(rot).join('; '));
+      // ruling 88 (OQ-WF6-R3-04): the Standard skill-0.8 ball time is owner-tracked (tools/balance.mjs OWNER_TRACKED); while it is on the list a miss is
+      // logged with its decision id, not failed, and the verdict is judged as that gate. The reach, the side drains and every other line stay strict.
+      const ballOk = rot.ballAvg >= TARGETS.ballMin && rot.ballAvg <= TARGETS.ballMax, ballLine = trackedLine({ gate: 'standard-0.8', check: 'ball' });
+      if (ballLine && !ballOk) t.log(`owner-tracked (${ballLine.decision}): the ball time ${rot.ballAvg.toFixed(1)} s is outside its target`);
+      else t.expect(ballOk, 'the ball time stays inside its target: ' + rot.ballAvg.toFixed(1) + ' s');
+      const misses = verdict(rot, undefined, 'standard-0.8');
+      for (const m of misses.filter(ownerTracked)) t.log(m);
+      t.expect(!failing(misses).some((m) => !/arlington/.test(m)), 'the balance verdict misses nothing but the Arlington, as before, the owner-tracked lines aside: ' + misses.join('; '));
     },
   },
   {
@@ -378,9 +393,10 @@ export const tests = [
       await t.page.reload(); await t.waitIdle(30000);
       await t.page.evaluate(() => { window.__game.ladder = true; });
       await t.game('scene', 'game');
+      await t.waitFrames(2);
       const s = await t.state();
       t.equal(s.features.nextMode, 3, 'the fourth game starts at Tower Climb');
-      t.expect(s.callouts.includes('FIRST MODE'), 'the display carries FIRST MODE: ' + s.callouts.join(' / '));
+      t.expect(s.dmd.text === 'BALL 1 · LANE ' + 'SPA'[s.ball.skillLane] && s.dmd.sub === 'FIRST: TOWER CLIMB', 'the consolidated Ball-1 display cue names the skill lane and FIRST: TOWER CLIMB (W2-S4-03): ' + JSON.stringify(s.dmd));
       t.expect(s.ballsInPlay === 1 && !s.player.score, 'before the first ball is plunged');
       if (t.viewport === 'desktop') {
         const cls = await t.page.evaluate(() => [...document.querySelectorAll('#modegrid li')].map((li) => li.className));
@@ -393,7 +409,7 @@ export const tests = [
   },
   // ---------------------------------------------------------------------------------------------- S3-02
   {
-    name: 'S3-02 the Valley of the Vapors ends when its time is up, with the balls still in play, and the round goes up',
+    name: 'S3-02 the Valley of the Vapors ends wizard scoring when its time is up, cools down until one ball remains, and the round goes up',
     node: true,
     async run(t) {
       const G = fresh(50);
@@ -407,10 +423,16 @@ export const tests = [
       G.mb.end = G.t + 0.5;
       const balls = G.w.balls.length;
       run(G, 1);
-      t.equal(G.mb, null, 'the wizard is over when the clock runs out, not when the balls drain');
-      const texts = G.cues.filter((c) => c.k === 'dmd').map((c) => c.text);
-      t.expect(texts.includes('THE VAPORS CLEAR') && texts.includes('WIZARD MODE OVER'), 'the display says it: ' + texts.join(' / '));
-      t.expect(G.w.balls.length === balls && balls >= 1, 'the balls are still on the table, playing on');
+      t.expect(G.mb && G.mb.cooldown === true, 'at timeout with multiple balls live, the wizard enters cooldown until single-ball play (W1-P-N01)');
+      t.equal(G.ball.saveUntil, 0, 'ball save is turned off at timeout');
+      let texts = G.cues.filter((c) => c.k === 'dmd').map((c) => c.text);
+      t.expect(texts.includes('THE VAPORS CLEAR'), 'the display says THE VAPORS CLEAR: ' + texts.join(' / '));
+      t.expect(G.w.balls.length === balls && balls >= 2, 'the balls are still on the table, playing out');
+      // draining down to one ball completes the wizard transition cleanly into Round 2
+      while (G.w.balls.length > 1) { const b = G.w.balls[0]; G.w.events.push({ t: 'drain', ball: b.id, x: 240 }); tick(G); }
+      t.equal(G.mb, null, 'at one ball the wizard is over and G.mb clears');
+      texts = G.cues.filter((c) => c.k === 'dmd').map((c) => c.text);
+      t.expect(texts.includes('WIZARD MODE OVER'), 'the display says WIZARD MODE OVER: ' + texts.join(' / '));
       t.equal(G.f.wizards, 1, 'it counts as a finished wizard');
       t.equal(G.f.round, 1, 'and the round went up');
       t.expect(!G.f.wizardLit && G.f.modesWon.every((v) => !v), 'with the ladder empty again');

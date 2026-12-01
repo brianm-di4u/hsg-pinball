@@ -1,4 +1,4 @@
-# Runs the game's browser test suite (npm test) on every pull request and on main.
+# Runs the headless checks (npm run verify) and the game's browser test suite (npm test) on every pull request and on main.
 # Windows runner: the games and their layout tests were tuned against Windows system fonts.
 # Tests listed in tests/ci-skip.json are skipped here because they measure the runner more than the game; local runs keep them.
 # The suite needs only this repo: lookups into the shared workspace (HSG_WORKSPACE) skip or fall back when it is absent.
@@ -19,13 +19,13 @@ concurrency:
 jobs:
   suite:
     # The suite is split across runners (HSG_SHARD) so the longest one finishes well inside the time limit.
-    name: suite ${{ matrix.shard }}/4
+    name: suite ${{ matrix.shard }}/10
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -41,7 +41,7 @@ jobs:
       - name: Test
         run: npm test -- --no-gallery --milestone ci
         env:
-          HSG_SHARD: ${{ matrix.shard }}/4
+          HSG_SHARD: ${{ matrix.shard }}/10
       - name: Upload screenshots and report
         if: failure()
         uses: actions/upload-artifact@v4
@@ -50,11 +50,46 @@ jobs:
           path: screenshots/ci
           retention-days: 7
           if-no-files-found: ignore
-  # The one required check: it passes only when every shard passed.
+  # Facts, layout, build freshness, model pack, ball containment and balance: plain Node, no browser.
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm run verify
+  # W6-S6-06: a short boot-and-play smoke in Playwright's Firefox and WebKit (the tests that list them in `engines`, tests/engines.test.mjs).
+  # Extra coverage, not part of the required check; Playwright's WebKit is not iOS Safari, so the owner's real-iPhone check stays the gate.
+  engines:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: shared/test-harness/package-lock.json
+      - name: Install the test harness, Firefox and WebKit
+        working-directory: shared/test-harness
+        run: |
+          npm ci
+          npx playwright install --with-deps firefox webkit
+      # The runner has no sound device, so Firefox's AudioContext can never run; VB-CABLE (via LABSN/sound-ci-helpers, pinned) adds a
+      # virtual one so the engines smoke checks that a first press really unlocks the sound.
+      - name: Virtual sound card
+        uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a
+      - name: Firefox
+        run: node shared/test-harness/run.mjs . --engine firefox --milestone engines --no-gallery
+      - name: WebKit
+        run: node shared/test-harness/run.mjs . --engine webkit --milestone engines --no-gallery
+  # The one required check: it passes only when verify and every shard passed.
   test:
-    needs: suite
+    needs: [suite, verify]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Every shard passed
-        run: test "${{ needs.suite.result }}" = success
+      - name: Verify and every shard passed
+        run: test "${{ needs.verify.result }}" = success && test "${{ needs.suite.result }}" = success

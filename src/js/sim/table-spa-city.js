@@ -36,6 +36,10 @@ const lowerLeft = () => {
   // slingshot: the kicker face first, then the two plain sides
   L.push({ pts: [[96, 322], [140, 196]], r: 5, e: 0.7, kind: 'SLING', kick: 1100, kickMin: 160, sw: 'sling', name: 'sling' });
   L.push({ pts: [[140, 196], [96, 229], [96, 322]], r: 4, e: 0.5, kind: 'RUBBER', name: 'slingBody' });
+  // the outlane guard (W1-S3-03): a short rubber off the outer rail above the outlane, angled in, so a ball hugging the rail is turned toward
+  // the divider's post and the inlane instead of straight down the outlane. Without it the skill-0.95 bot lost 48% of its balls down the sides
+  // on Standard and 59-71% on Expert (tools/balance.mjs, 200 games); with it 13% and 29-33%
+  L.push({ pts: [[14, 390], [22, 355]], r: 4, e: 0.5, kind: 'RUBBER', name: 'outGuard' });
   return L;
 };
 for (const l of lowerLeft()) {
@@ -56,10 +60,14 @@ const flippers = [
 ];
 
 // ---------------------------------------------------------------------------------------------------- upper playfield
-// Central Avenue: the left orbit lane (x 14..58), with a spinner, up into the arch. A rubber deflector below its
-// mouth turns a ball coming down the lane toward the left inlane instead of straight into the outlane.
-wall([[10, 500], [52, 432]], { r: 4, e: 0.5, kind: 'RUBBER', name: 'orbitDeflector' });
-post(52, 432, 5);
+// Central Avenue: the left orbit lane (x 14..58), with a spinner, up into the arch. Below its mouth the orbit guide (W6-S3-01) leaves the
+// outer rail at y 556 on a 167.5 mm arc, bends in 12 degrees and runs on 95 mm straight: a dead (e 0.2) rail that a ball coming down the lane
+// rides into the left inlane (inL). It replaced a rubber blade whose face pointed across the table and fired every full plunge and relaunch
+// at the right sling and outlane. The outlane stays open under its end (the divider post is 90 mm clear).
+{
+  const b = deg(12), g = arc(177.5, 556, 167.5, Math.PI, Math.PI + b, 8), [x, y] = g[8];
+  wall([...g, [x + Math.sin(b) * 95, y - Math.cos(b) * 95]], { r: 4, e: 0.2, name: 'orbitGuide' });
+}
 wall([[62, 560], [62, 880]], { r: 4, e: 0.35, name: 'orbitWall' });
 post(62, 560, 6, { name: 'orbitPostLow' }); post(62, 880, 5, { name: 'orbitPostTop' });
 triggers.push({ a: [14, 700], b: [58, 700], sw: 'spinner', spinner: true, name: 'spinner', vis: 'spinner' });
@@ -82,6 +90,11 @@ export const VAP = { x: 138, y: 585 };
 
 // Bathhouse Row: eight standup targets in Row order, north (left) to south (right), in two banks of four
 export const BATHHOUSES = ['Superior', 'Hale', 'Maurice', 'Fordyce', 'Quapaw', 'Ozark', 'Buckstaff', 'Lamar'];
+// Interim until the WF-1 geometry move lifts every house over 0.03 (OQ-WF6-R3-02, STANDARDS ruling 87): each house's widest aim window on this
+// table, the widest roll or cradle window of either flipper from `node tools/shot-map.mjs --aim` (as tools/balance.mjs HOUSE_FLOOR reads it).
+// rules.js ROW_WEIGHT draws the Raid's targets and steps Bathhouse Soak by it. tests/pipeline-w6-b04 holds it to shot-map's numbers, so a change
+// to the table that moves a house's window fails there until this is measured again.
+export const ROW_AIM = { Superior: 0, Hale: 0.01, Maurice: 0.03, Fordyce: 0.03, Quapaw: 0.03, Ozark: 0, Buckstaff: 0.05, Lamar: 0.02 };
 const bank = (a, b, names) => {
   const n = names.length, gap = 0.12;
   for (let i = 0; i < n; i++) {
@@ -94,24 +107,36 @@ const bank = (a, b, names) => {
   const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
   let nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
   if (ny < 0) { nx = -nx; ny = -ny; }  // the back faces up the table
-  wall([[a[0] + nx * 9, a[1] + ny * 9], [b[0] + nx * 9, b[1] + ny * 9]], { r: 3, e: 0.3, name: 'bankBack', vis: 'bankBack' });
+  const back = [[a[0] + nx * 9, a[1] + ny * 9], [b[0] + nx * 9, b[1] + ny * 9]];
+  wall(back, { r: 3, e: 0.3, name: 'bankBack', vis: 'bankBack' });
+  return back;
 };
-bank([117, 650], [203, 694], BATHHOUSES.slice(0, 4));
-bank([mx(203), 694], [mx(117), 650], BATHHOUSES.slice(4));
-post(117, 650, 5); post(mx(117), 650, 5);
-wall([[199, 703], [218, 712]], { r: 3, e: 0.3, name: 'bankJoinL', vis: 'bankBack' });
-wall([[mx(218), 712], [mx(199), 703]], { r: 3, e: 0.3, name: 'bankJoinR', vis: 'bankBack' });
+// The left bank runs from Superior's end (a) to Fordyce's (b) at the lock; the right bank is its mirror. BANKS is both, [from, to, index of
+// the first house], for the inserts (lamps.js) and the names (labels.js). Each bank's back rail is joined at its lock end to the lock lane's flare.
+// W6-S2-02: re-angled from (117,650)-(203,694) (27 degrees) to 21 degrees, its Superior end 5 mm right and 3 mm up (no nearer the Vapors: 70 mm
+// from its scoop, was 68) and its lock end 9 mm lower, 88 mm long: Fordyce and Quapaw get a shot window (0.01 and 0.02 before) and, on the
+// mirror, the Lamar end moves 5 mm toward the middle, which opens the Reserve Street entry to the left flipper (W6-P-N02). tools/shot-map.mjs --aim
+export const BANK = { a: [122, 653], b: [204, 685] };
+export const BANKS = [[BANK.a, BANK.b, 0], [[mx(BANK.b[0]), BANK.b[1]], [mx(BANK.a[0]), BANK.a[1]], 4]];
+const [backL, backR] = BANKS.map(([a, b, i]) => bank(a, b, BATHHOUSES.slice(i, i + 4)));
+post(...BANK.a, 5); post(...BANKS[1][1], 5);
+wall([backL[1], [212.8, 712]], { r: 3, e: 0.3, name: 'bankJoinL', vis: 'bankBack' });
+wall([[mx(212.8), 712], backR[0]], { r: 3, e: 0.3, name: 'bankJoinR', vis: 'bankBack' });
 
-// The Arlington: a centre lane up to the ball lock
-wall([[218, 700], [218, 760]], { r: 4, e: 0.3, name: 'lockLaneL' });
-wall([[mx(218), 700], [mx(218), 760]], { r: 4, e: 0.3, name: 'lockLaneR' });
-post(218, 700, 5); post(mx(218), 700, 5);
-holes.push({ x: CX, y: 740, r: 12, maxSpeed: 1600, sw: 'lock', name: 'lock', kickAngle: -Math.PI / 2, kickSpeed: 700, vis: 'saucer' });
+// The Arlington: a centre lane up to the ball lock. Its mouth is flared (W1-S2-03): the posts stand 14 mm out and 8 mm down from the lane's
+// walls, which bend in to the lane at y 724, so a shot a little off the middle is turned in instead of stopped on a post (the cradle
+// window was 0.42-0.44 from each flipper, see tools/shot-map.mjs --aim). The bank joins meet the flare.
+wall([[204, 692], [218, 724], [218, 760]], { r: 4, e: 0.3, name: 'lockLaneL' });
+wall([[mx(204), 692], [mx(218), 724], [mx(218), 760]], { r: 4, e: 0.3, name: 'lockLaneR' });
+post(204, 692, 5, { name: 'lockPostL' }); post(mx(204), 692, 5, { name: 'lockPostR' });
+holes.push({ x: CX, y: 740, r: 12, maxSpeed: 2400, sw: 'lock', name: 'lock', kickAngle: -Math.PI / 2 - 0.15, kickSpeed: 700, vis: 'saucer' });
 triggers.push({ a: [222, 708], b: [mx(222), 708], sw: 'lockEnter', oneWay: true, name: 'lockEnter' });
 // the lane is closed at the top (the Arlington stands behind it), so the lock is only reached from below
 wall([[218, 760], [mx(218), 760]], { r: 4, e: 0.3, name: 'lockBack' });
-// the Arlington toy's footprint is solid, so the ball never rolls through it
-wall([[219, 762], [219, 784], [CX, 797], [mx(219), 784], [mx(219), 762]], { r: 3, e: 0.3, name: 'arlingtonBlock', vis: 'none' });  // peaked: no ledge
+// the Arlington toy's footprint is solid, so the ball never rolls through it: its back is the hotel's own (y 786 at the corners), pitched 4 mm to the
+// middle so that no ball can rest on it (W2-S3-02). The sides stay 2 mm inside the hotel's: a ball that rolls off the back comes down a side and is
+// thrown clear by the end of the lane wall, flush with the hotel (x 217) a bot starts a sixth fewer modes, part of the way there its ball is 5% shorter
+wall([[219, 762], [219, 783], [CX, 787], [mx(219), 783], [mx(219), 762]], { r: 3, e: 0.3, name: 'arlingtonBlock', vis: 'none' });
 
 // Reserve Street: the channel between the south bank and the ramp block, up into the top of the table
 triggers.push({ a: [372, 760], b: [437, 760], sw: 'reserve', oneWay: true, name: 'reserve' });
@@ -130,12 +155,14 @@ for (const x of [336, 376, 416, 456]) { const top = ARCH_Y + Math.sqrt(216.5 ** 
 
 // Mountain Tower ramp: an angled mouth aimed along left-flipper shots, up the right side, a tight turnaround inside
 // the arch, then a wire down over the shooter lane into the right inlane. Layer 1 cannot reach the block under it.
-export const RAMP = { E0: [392, 470], d: [0.45, 0.893], hw: 26 };
+// W6-S3-02: the mouth is 58 mm (hw 29, was 52) and narrows to 42 mm (hw1 21, was 38) over its first 70 mm; it moved 11 mm left and 4 mm down
+// and turned from 63.3 to 61.5 degrees, so a ball let go from the left cradle goes in (tools/shot-map.mjs --aim: no cradle window before), with
+// its right rail still clear of the Mountain Tower (35 mm from it, was 30) and its left post clear of the Reserve Street shots (W6-P-N02).
+export const RAMP = { E0: [381, 466], d: [0.4772, 0.8788], hw: 29, hw1: 21 };
 {
-  const [ex, ey] = RAMP.E0, [dx, dy] = RAMP.d, px = dy, py = -dx, hw = RAMP.hw;
+  const [ex, ey] = RAMP.E0, [dx, dy] = RAMP.d, px = dy, py = -dx, { hw, hw1 } = RAMP;
   const at = (s, t) => [ex + dx * s + px * t, ey + dy * s + py * t];
-  // a 52 mm mouth that narrows to 38 mm as it climbs
-  const L0 = at(0, -hw), R0 = at(0, hw), L1 = at(70, -19), R1 = at(70, 19);
+  const L0 = at(0, -hw), R0 = at(0, hw), L1 = at(70, -hw1), R1 = at(70, hw1);
   // playfield side: the block boundary (also the ramp's left rail)
   wall([L0, L1, [441, 610], [441, 832]], { r: 4, e: 0.3, mask: LAYER.FIELD | LAYER.RAMP, name: 'rampBlockL', vis: 'rampRail' });
   wall([R0, [479, R0[1]]], { r: 4, e: 0.3, name: 'rampBlockLow' });
@@ -148,7 +175,7 @@ export const RAMP = { E0: [392, 470], d: [0.45, 0.893], hw: 26 };
   triggers.push({ a: at(10, -hw + 2), b: at(10, hw - 2), sw: 'rampEnter', layer: [LAYER.FIELD, LAYER.RAMP], mask: LAYER.FIELD | LAYER.RAMP, name: 'rampEnter' });
   // crossing downward in the descent moves the ball from the ramp to the wire
   triggers.push({ a: [513, 800], b: [482, 800], sw: 'rampMade', layer: [LAYER.RAMP, LAYER.WIRE], mask: LAYER.RAMP | LAYER.WIRE, name: 'rampMade' });
-  ramps.push({ name: 'towerRamp', layer: LAYER.RAMP, pts: [[ex, ey, 0], [423, 532, 20], [459.5, 620, 40], [459.5, 800, 66], [478.5, 852, 70], [498, 800, 72], [498, 780, 72]] });
+  ramps.push({ name: 'towerRamp', layer: LAYER.RAMP, pts: [[ex, ey, 0], [...at(70, 0), 20], [459.5, 620, 40], [459.5, 800, 66], [478.5, 852, 70], [498, 800, 72], [498, 780, 72]] });
 }
 // wire return (layer 4)
 wall([[481, 805], [481, 440], [425, 392], [400, 362]], { r: 2.5, e: 0.2, mask: LAYER.WIRE, name: 'wireL', vis: 'wire' });

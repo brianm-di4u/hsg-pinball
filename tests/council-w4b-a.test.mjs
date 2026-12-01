@@ -41,7 +41,7 @@ export const tests = [
         t.equal(heard(G), x === 1 ? ticks(parts) : [...ticks(parts), ['bonusX', x]], 'at ' + x + 'x the count has its ' + parts + ' ticks' + (x === 1 ? ' and no multiplier hit' : ' and the hit with its value'));
       }
       const K = fresh(3); K.player.tilted = true; drain(K);
-      t.expect(K.cues.some((c) => c.k === 'sound' && c.name === 'bonus') && !K.cues.some((c) => c.name === 'bonusTick'), 'a tilted ball keeps its one old sound');
+      t.expect(K.cues.some((c) => c.k === 'sound' && c.name === 'noBonus') && !K.cues.some((c) => c.name === 'bonus' || c.name === 'bonusTick'), 'a tilted ball plays the descending noBonus cue instead of bonus/bonusTick (W4-S4-01)');
       const S = fresh(3); drain(S); run(S, 0.9); S.cues.length = 0; flipper(S, 'L', true); flipper(S, 'L', false); run(S, 3);
       t.equal(heard(S).length, 0, 'a skipped count at 3x leaves no tick or hit to sound later');
     },
@@ -68,14 +68,14 @@ export const tests = [
     async run(t) {
       await toEntry(t);
       const hint = await t.page.locator('#e-hint').textContent();
-      if (t.viewport === 'mobile') t.equal(hint, 'Flippers change the letter · plunger confirms', 'a touch screen has no keys to name: ' + hint);
+      if (t.viewport === 'mobile') t.equal(hint, 'Tap ▲ and ▼ to pick each letter · tap OK to save', 'a touch screen tells the player to tap ▲/▼ and OK: ' + hint);
       else {
-        t.equal(hint, 'Type your initials, or change the letter with Shift, / or ← → · plunger confirms', 'the hint names Shift, / and the arrows: ' + hint);
+        t.equal(hint, 'Type your initials, or use ↑ ↓ and ← → (Shift or /) · Enter confirms', 'the hint names ↑ ↓, ← →, Shift, / and Enter: ' + hint);
         t.expect(!/flippers/i.test(hint), 'and does not call them flippers, since Z types a letter here');
         await t.page.keyboard.press('z');
         t.equal(await typed(t), 'ZAA', 'Z types a Z');
-        await t.page.keyboard.press('ArrowRight');
-        t.equal(await typed(t), 'ZBA', 'and a named key, the right arrow, changes the letter under the cursor');
+        await t.page.keyboard.press('ArrowUp');
+        t.equal(await typed(t), 'ZBA', 'ArrowUp changes the letter under the cursor');
       }
       await shot(t, 'K-07-initials-hint');
       await t.checkLayout();
@@ -86,9 +86,9 @@ export const tests = [
     viewports: ['desktop'],
     async run(t) {
       await toEntry(t, { v: 1, keys: { flipL: 'KeyQ', flipR: 'Comma' } });
-      t.equal(await t.page.locator('#e-hint').textContent(), 'Type your initials, or change the letter with , · plunger confirms', 'only the comma still changes the letter');
+      t.equal(await t.page.locator('#e-hint').textContent(), 'Type your initials, or use ↑ ↓ and ← → (,) · Enter confirms', 'only the comma still changes the letter');
       await toEntry(t, { v: 1, keys: { flipL: 'KeyQ', flipR: 'KeyJ' } });
-      t.equal(await t.page.locator('#e-hint').textContent(), 'Type your initials · plunger confirms', 'two letter keys leave nothing to name');
+      t.equal(await t.page.locator('#e-hint').textContent(), 'Type your initials, or use ↑ ↓ and ← → · Enter confirms', 'two letter keys leave no extra cycle key to name');
     },
   },
 ];

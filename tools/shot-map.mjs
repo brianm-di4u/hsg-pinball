@@ -76,19 +76,25 @@ export function rollShot(side, trig, mode = 'roll') {
   for (const [key, re] of SHOTS) { const h = hits.find((n) => re.test(n)); if (h) return key === 'bh' ? h : key; }
   return null;
 }
-if (process.argv.includes('--aim')) {
+/** For each way of making a shot and each flipper, the widest run of bat positions (0.02 to 1, in 0.01 steps) that makes each shot. */
+export function aimWindows(sideList = ['L', 'R']) {
   const out = {};
-  for (const mode of ['roll', 'cradle', 'drop']) for (const side of sides) {
+  for (const mode of ['roll', 'cradle', 'drop']) for (const side of sideList) {
     const by = {}; let prev = null, run = [];
     const flush = () => { if (prev && run.length >= 2) (by[prev] ||= []).push([run[0], run[run.length - 1]]); };
     for (let t = 0.02; t <= 1.001; t += 0.01) { const k = rollShot(side, t, mode); if (k !== prev) { flush(); run = []; prev = k; } run.push(+t.toFixed(2)); }
     flush();
     (out[mode] ||= {})[side] = Object.fromEntries(Object.entries(by).map(([k, runs]) => [k, runs.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))[0]]));
   }
-  console.log(JSON.stringify(out));
+  return out;
+}
+const isMain = process.argv[1] && process.argv[1].replace(/\\/g, '/').endsWith('tools/shot-map.mjs');
+if (isMain && process.argv.includes('--aim')) {
+  console.log(JSON.stringify(aimWindows(sides)));
   process.exit(0);
 }
 
+if (isMain) {
 const paths = [], rows = [];
 for (const side of sides) {
   for (let ft = +arg("t0", 0.4); ft <= +arg("t1", 0.9); ft += +arg("dt", 0.02)) {
@@ -104,3 +110,4 @@ console.log('first-hit counts', JSON.stringify(first));
 const out = arg('out', `tools/out/shots-${feed}.png`);
 await svgToPng([tableSvg(T, { paths })], [out]);
 console.log(out);
+}

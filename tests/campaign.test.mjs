@@ -74,18 +74,33 @@ export const tests = [
   {
     name: 'campaign: 150 bot games finish cleanly', node: true, slow: true,
     async run(t) {
-      let total = 0, maxSecs = 0, exceptions = 0;
+      // Post-wave 6 (STANDARDS ruling 99): the honest bot of W6-B01 (9eea8d1) plays far longer games at skill 0.9
+      // (median 189 s at 571c225, 558 s at b539ceb), and game 145 ends by itself at 1944 s, past the old 30-minute cap.
+      // A hang is now caught directly: a game whose score does not change for 2 sim minutes fails (STALL_S), and every
+      // game must still end within 60 sim minutes (CAP_S). The spread of game lengths is logged every run.
+      const STALL_S = 120, CAP_S = 60 * 60;
+      let total = 0, exceptions = 0, stalls = 0;
+      const lens = [];
       for (let g = 0; g < 150; g++) {
         const G = createGame(T, { seed: 1000 + g }); newGame(G, { balls: 3, seed: 1000 + g });
         const bot = createBot(G, { skill: 0.9, seed: g });
-        let n = 0;
+        let n = 0, lastScore = G.player.score, lastChange = 0, stalled = false;
         try {
-          while (G.scene !== 'over' && n < 30 * 60 * 120) { bot(); tick(G); G.cues.length = 0; n++; if (n % 600 === 0) invariants(G, t, 'soak game ' + g); }
+          while (G.scene !== 'over' && n < CAP_S * 120) {
+            bot(); tick(G); G.cues.length = 0; n++;
+            if (n % 600 === 0) invariants(G, t, 'soak game ' + g);
+            if (G.player.score !== lastScore) { lastScore = G.player.score; lastChange = n; }
+            else if (n - lastChange > STALL_S * 120) { stalled = true; break; }
+          }
         } catch (e) { exceptions++; t.fail('game ' + g + ' threw ' + e.message); }
-        if (G.scene !== 'over') t.fail('game ' + g + ' did not end in 30 minutes');
-        total += n; maxSecs = Math.max(maxSecs, n / 120);
+        if (stalled) { stalls++; t.fail(`game ${g} stalled: no score change for ${STALL_S} s at ${(n / 120).toFixed(0)} s`); }
+        else if (G.scene !== 'over') t.fail(`game ${g} did not end in ${CAP_S / 60} minutes`);
+        total += n; lens.push(n / 120);
       }
-      t.log(`150 games, ${(total / 120 / 60).toFixed(0)} sim minutes, longest ${maxSecs.toFixed(0)} s, ${exceptions} exceptions`);
+      lens.sort((a, b) => a - b);
+      const q = (p) => lens[Math.floor(p * (lens.length - 1))].toFixed(0);
+      t.log(`150 games, ${(total / 120 / 60).toFixed(0)} sim minutes, median ${q(0.5)} s, p90 ${q(0.9)} s, longest ${q(1)} s, ` +
+        `${lens.filter((s) => s >= 1800).length} over 30 minutes, ${stalls} stalls, ${exceptions} exceptions`);
     },
   },
   {

@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 // Packs generated art into compact WebP game assets, using the harness's own Chromium (no image libs).
 //
-//   node shared/test-harness/art-pack.mjs games/<slug> [--only name1,name2]
+//   node shared/test-harness/art-pack.mjs games/<slug> [--only name1,name2] [--out <folder in the game>]
 //
 // Reads games/<slug>/art-src/art.json:
 //   { "quality": 0.82, "items": [ { "name": "court-qh", "src": "court-qh.png", "w": 420, "h": 588,
 //       "fit": "cover"|"contain", "crop": [x, y, w, h] (0..1, optional), "keyWhite": 0..60 (optional),
 //       "quality": 0.85 (optional) } ] }
-// Writes games/<slug>/assets/<name>.webp, games/<slug>/assets/manifest.json and a review contact
-// sheet at games/<slug>/art-src/sheet.png (open it with the Read tool).
+// Writes <name>.webp and manifest.json to games/<slug>/assets (or the --out folder) and a review contact
+// sheet to games/<slug>/art-src/sheet.png (open it with the Read tool).
+// An item whose raw source is not here (they are git-ignored) is taken from art-src/packed/<name>.webp, the
+// tracked archive of the packed pictures: already cropped and keyed, so as it is, or resized if w and h differ. A picture that
+// ships smaller than its archive is archived at that size too, as <name>-<w>x<h>.webp, and that one is taken as it is.
 // keyWhite turns near-white background connected to the image edge into transparency (for motifs
 // generated on flat white); the value is the per-channel tolerance below 255.
 
@@ -20,13 +23,14 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
 const args = process.argv.slice(2);
-const target = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--only');
+const target = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--only' && args[i - 1] !== '--out');
 const only = (() => { const i = args.indexOf('--only'); return i >= 0 ? args[i + 1].split(',') : null; })();
-if (!target) { console.error('usage: node shared/test-harness/art-pack.mjs games/<slug> [--only a,b]'); process.exit(2); }
+const out = (() => { const i = args.indexOf('--out'); return i >= 0 ? args[i + 1] : 'assets'; })();
+if (!target) { console.error('usage: node shared/test-harness/art-pack.mjs games/<slug> [--only a,b] [--out folder]'); process.exit(2); }
 
 const gameDir = path.resolve(ROOT, target);
 const srcDir = path.join(gameDir, 'art-src');
-const outDir = path.join(gameDir, 'assets');
+const outDir = path.join(gameDir, out);
 const spec = JSON.parse(fs.readFileSync(path.join(srcDir, 'art.json'), 'utf8'));
 fs.mkdirSync(outDir, { recursive: true });
 const manPath = path.join(outDir, 'manifest.json');
@@ -40,11 +44,12 @@ const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
 let failed = 0;
 for (const it of spec.items) {
   if (only && !only.includes(it.name)) continue;
-  const file = path.join(srcDir, it.src);
-  if (!fs.existsSync(file)) { console.log(`  missing  ${it.name} (${it.src})`); failed++; continue; }
+  const raw = path.join(srcDir, it.src), archived = [`${it.name}-${it.w}x${it.h}`, it.name].map((n) => path.join(srcDir, 'packed', n + '.webp')).find((f, i) => i || fs.existsSync(f)), packed = !fs.existsSync(raw), file = packed ? archived : raw;
+  if (!fs.existsSync(file)) { console.log(`  missing  ${it.name} (${it.src}, and packed/${it.name}.webp)`); failed++; continue; }
   const url = `data:${MIME[path.extname(file).toLowerCase()] || 'image/png'};base64,` + fs.readFileSync(file).toString('base64');
-  const b64 = await page.evaluate(async ({ url, it, q }) => {
+  const b64 = await page.evaluate(async ({ url, it, q, packed }) => {
     const img = new Image(); img.src = url; await img.decode();
+    if (packed) { if (img.naturalWidth === it.w && img.naturalHeight === it.h) return url.split(',')[1]; it = { ...it, crop: null, keyWhite: 0, trim: false }; }   // the archive as it is: no second encoding
     const [cx, cy, cw, chh] = it.crop || [0, 0, 1, 1];
     let sx = cx * img.naturalWidth, sy = cy * img.naturalHeight, sw = cw * img.naturalWidth, sh = chh * img.naturalHeight;
     let src = document.createElement('canvas'); src.width = Math.round(sw); src.height = Math.round(sh);
@@ -94,11 +99,11 @@ for (const it of spec.items) {
     const dw = src.width * k, dh = src.height * k;
     g.drawImage(src, (W - dw) / 2, (H - dh) / 2, dw, dh);
     return out.toDataURL('image/webp', q).split(',')[1];
-  }, { url, it, q: it.quality || spec.quality || 0.82 });
+  }, { url, it, q: it.quality || spec.quality || 0.82, packed });
   const buf = Buffer.from(b64, 'base64');
   fs.writeFileSync(path.join(outDir, it.name + '.webp'), buf);
   manifest[it.name] = { file: it.name + '.webp', w: it.w, h: it.h, bytes: buf.length };
-  console.log(`  packed   ${it.name.padEnd(22)} ${it.w}x${it.h}  ${(buf.length / 1024).toFixed(1)} KB`);
+  console.log(`  packed   ${it.name.padEnd(22)} ${it.w}x${it.h}  ${(buf.length / 1024).toFixed(1)} KB${packed ? '  (from the archive)' : ''}`);
 }
 // Drop entries whose items were removed from the spec.
 for (const k of Object.keys(manifest)) if (!spec.items.some((i) => i.name === k)) delete manifest[k];

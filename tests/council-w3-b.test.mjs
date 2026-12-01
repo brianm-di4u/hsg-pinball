@@ -122,18 +122,22 @@ export const tests = [
       t.equal(await active(), 'b-daily', 'down on the D-pad moves to the next button');
       await press(12);
       t.equal(await active(), 'b-play', 'up moves back');
-      for (let i = 0; i < 5; i++) await press(13);
-      t.equal(await active(), 'b-settings', 'five downs reach Settings');
+      // W6-S5-03 moved the difficulty pill (Easy, Standard, Expert) up under Play and Daily, so the focus order meets it before High scores
+      for (let i = 0; i < 8; i++) await press(13);
+      t.equal(await active(), 'b-settings', 'eight downs reach Settings (Daily, the three difficulty buttons, High scores, Records, How to play, Settings)');
       await press(0);
       t.equal((await t.state()).screen, 'settings', 'A presses the focused button');
-      await press(12);
-      t.equal(await active(), 's-text', 'inside Settings up moves back to the last control, Text size');
+      await press(13);
+      t.equal(await active(), 's-sound', 'inside Settings down moves from the heading to the first control, Sound effects');
       await press(15);
-      t.equal((await t.state()).settings.textScale, 1.15, 'right changes a list (Large text)');
+      t.equal((await t.state()).settings.sound, false, 'right changes a list (Sound effects off)');
       await press(14);
-      t.equal((await t.state()).settings.textScale, 1, 'left changes it back');
+      t.equal((await t.state()).settings.sound, true, 'left changes it back');
       await press(1);
       t.equal((await t.state()).screen, 'title', 'B goes back to the title');
+      t.equal(await active(), 'b-settings', 'and restores focus to the Settings trigger button');
+      for (let i = 0; i < 8; i++) await press(12);
+      t.equal(await active(), 'b-play', 'eight ups return to Play');
       await press(0);
       const s = await t.state();
       t.expect(!s.demo && s.scene === 'game', 'A on Play starts a game');
@@ -158,14 +162,17 @@ export const tests = [
       await t.page.waitForFunction(() => { const a = window.__game.getState().audio; return a.state === 'running' && a.music === 'main' && a.bars >= 2; }, null, { timeout: 20000 });
       const sw = await t.page.evaluate(() => {
         const g = window.__game, out = {};
-        const a0 = g.getState().audio; out.main = { bars: a0.bars, next: a0.musicNext, clock: a0.clock };
+        const a0 = g.getState().audio; out.main = { bars: a0.bars, next: a0.musicNext, barDur: a0.musicBarDur, clock: a0.clock };
         g.act('mode', 1); g.step(1);
-        const a1 = g.getState().audio; out.mode = { music: a1.music, at: a1.musicAt, clock: a1.clock, bars: a1.bars };
+        const a1 = g.getState().audio; out.mode = { music: a1.music, at: a1.musicAt, fade: a1.musicFade, clock: a1.clock, bars: a1.bars };
         return out;
       });
       t.equal(sw.mode.music, 'mode', 'the mode piece is chosen');
-      t.equal(sw.mode.at, sw.main.next, 'and it starts exactly where the next bar of the old piece would have');
-      t.expect(sw.mode.at > sw.main.clock, 'which is after the moment of the change, so the old bar finishes: ' + sw.main.clock.toFixed(3) + ' then ' + sw.mode.at.toFixed(3));
+      // W4-S5-02: mode entry snaps to the next half-bar boundary (beat 1 or beat 3) instead of waiting a full 2 s bar
+      const halfBar = (sw.main.barDur || 2) / 2;
+      const halfSteps = (sw.main.next - sw.mode.at) / halfBar;
+      t.expect(sw.mode.at <= sw.main.next + 1e-6 && Math.abs(halfSteps - Math.round(halfSteps)) < 1e-4, `and it starts on a half-bar boundary of the old piece (at ${sw.mode.at.toFixed(3)}, next ${sw.main.next.toFixed(3)}, halfBar ${halfBar.toFixed(3)})`);
+      t.expect(sw.mode.at > sw.main.clock && sw.mode.at - sw.main.clock <= halfBar + 0.05, 'which is after the moment of the change and within one half-bar: ' + sw.main.clock.toFixed(3) + ' then ' + sw.mode.at.toFixed(3));
       const back = await t.page.evaluate(() => {
         const g = window.__game; g.act('endMode', false); g.step(1);
         const a = g.getState().audio; return { music: a.music, bars: a.bars };
@@ -369,7 +376,8 @@ export const tests = [
     async run(t) {
       const G = fresh(4); G.player.eb = 2;
       for (let i = 0; i < 20; i++) hit(G, 'spinner');
-      t.expect(!G.f.ebLit && G.f.fifth === 0, 'at the limit the meter neither fills nor lights: lit ' + G.f.ebLit + ', meter ' + G.f.fifth);
+      // W1-S4-06: past EB_CAP the Fifth Season meter never lights a 3rd extra ball, and converts each 300 spins into a 50,000 FIFTH SEASON BONUS
+      t.expect(!G.f.ebLit && G.cues.some((c) => c.k === 'dmd' && c.text === 'FIFTH SEASON BONUS'), 'at the limit the meter never lights another extra ball and pays FIFTH SEASON BONUS every 300 spins: lit ' + G.f.ebLit + ', meter ' + G.f.fifth);
       const picks = new Set();
       for (let i = 0; i < 400; i++) picks.add(mystery(G));
       t.expect(!picks.has('eb') && picks.size >= 5, 'the Vapors reel never draws the extra ball: ' + [...picks].join(','));

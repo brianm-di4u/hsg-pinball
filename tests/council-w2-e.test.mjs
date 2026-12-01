@@ -243,13 +243,15 @@ export const ballTests = [
       await t.game('act', 'placeBall', 300, 300, 0, 0); await t.game('step', 0); await t.waitFrames(3);
       let h = await info(); t.equal([h.rims, h.ghosts], [1, 0], 'a ball at rest: a rim, no trail');
       t.expect(h.floorDark > 0.1, 'the floor is darkened: ' + h.floorDark);
-      await t.game('act', 'placeBall', 300, 300, 0, 2500); await t.game('step', 0); await t.waitFrames(3);
-      h = await info(); t.equal(h.ghosts, 4, 'a fast ball trails four ghosts');
-      await t.game('act', 'placeBall', 300, 300, 0, 600); await t.game('step', 0); await t.waitFrames(3);
-      h = await info(); t.equal(h.ghosts, 4, 'a slow ball trails too, but faintly (opacity scales with speed)');
-      await t.game('act', 'placeBall', 300, 300, 0, 100); await t.game('step', 0); await t.waitFrames(3);
+      // W4-S3-03: trail reads a 6-sample world-position ring buffer (not velocity extrapolation on a stationary ball)
+      const roll = async (vy) => { await t.game('act', 'placeBall', 300, 300, 0, vy); for (let k = 0; k < 7; k++) await t.game('step', 1); await t.waitFrames(3); };
+      await roll(2500);
+      h = await info(); t.equal(h.ghosts, 6, 'a fast ball trails six ring-buffered ghosts');
+      await roll(600);
+      h = await info(); t.equal(h.ghosts, 6, 'a slow ball trails too, but faintly (opacity scales with speed)');
+      await t.game('act', 'placeBall', 300, 300, 0, 100); await t.game('step', 1); await t.waitFrames(3);
       h = await info(); t.equal(h.ghosts, 0, 'a ball nearly still has no trail');
-      await t.game('act', 'placeBall', 300, 300, 0, 2500); await t.game('step', 0);
+      await roll(2500);
       await t.game('applySettings', { motion: 'reduced' }); await t.waitFrames(3);
       h = await info(); t.equal([h.rims, h.ghosts], [1, 0], 'reduced motion keeps the rim and drops the trail');
       await t.game('applySettings', { motion: 'auto', ballGlow: false }); await t.waitFrames(3);
@@ -395,13 +397,13 @@ export const artTests = [
       await t.waitIdle(30000);   // the 3D table is built behind the title now
       const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
       let m = await t.game('modeInfo');
-      t.equal(Object.keys(m.art).sort(), ['coaster', 'derby', 'raid', 'tub', 'valley'], 'five paintings are in: derby, raid, tubs, coaster and the Vapors');
+      t.equal(Object.keys(m.art).sort(), ['coaster', 'derby', 'raid', 'soak', 'tower', 'tub', 'valley'], 'seven paintings are in: soak, derby, raid, tower, tubs, coaster and the Valley (W1-S1-11)');
       t.expect(Object.values(m.art).every((a) => a === 0), 'none shows before a mode');
       await t.game('act', 'placeBall', 254, 120, 0, 0);
       await t.waitFrames(6);
       await noShow(t);
       const before = await zonePixels(t);
-      const MODE = { derby: 1, raid: 2, tub: 4, coaster: 5 };
+      const MODE = { soak: 0, derby: 1, raid: 2, tower: 3, tub: 4, coaster: 5 };
       for (const [id, idx] of Object.entries(MODE)) {
         await t.game('act', 'mode', idx);
         await settleArt(t, id, true);
@@ -415,14 +417,15 @@ export const artTests = [
         await t.game('act', 'endMode', false);
         await settleArt(t, id, false);
       }
-      await t.game('act', 'mode', 0); await t.waitFrames(30); await noShow(t);
-      m = await t.game('modeInfo'); t.expect(Object.values(m.art).every((a) => a < 0.02), 'the Soak mode has no painting of its own (the bathhouse lamps carry it)');
-      const soak = await leastChanged(t, before);
-      t.expect(soak < 0.15, 'and with no painting the playfield is itself again between the flashes of the light show (least changed ' + (100 * soak).toFixed(0) + '%), so the check above is the painting and not the lamps');
-      await t.game('act', 'endMode', false);
+      await t.waitFrames(10); await noShow(t);
+      m = await t.game('modeInfo'); t.expect(Object.values(m.art).every((a) => a < 0.02), 'with no mode running no mode painting shows');
+      const idle = await leastChanged(t, before);
+      t.expect(idle < 0.15, 'and with no painting the playfield is itself again between the flashes of the light show (least changed ' + (100 * idle).toFixed(0) + '%), so the check above is the painting and not the lamps');
+      await t.game('act', 'multiball', 'soak'); await settleArt(t, 'soak', true);
+      m = await t.game('modeInfo'); t.expect(m.art.soak > 0.97, 'Grand Soak brings in the Bathhouse Row painting');
       await t.game('act', 'multiball', 'valley'); await settleArt(t, 'valley', true);
       await t.shot('S4-02-wizard-vapors');
-      m = await t.game('modeInfo'); t.expect(m.art.valley > 0.97, 'the wizard mode brings in the Vapors painting');
+      m = await t.game('modeInfo'); t.expect(m.art.valley > 0.97, 'the wizard mode brings in the mountain painting');
     },
   },
   {
@@ -435,10 +438,10 @@ export const artTests = [
       const s0 = await t.state(); if (s0.view !== '3d') { t.log('3D view not active here'); return; }
       const settle = (pred) => t.page.waitForFunction((p) => { const m = window.__game.modeInfo(); return new Function('m', 'return ' + p)(m); }, pred, { timeout: 8000 });
       await settle('m.tower.level < 0.02');
-      const heights = [(await t.game('modeInfo')).tower.scaleY];
-      for (const lvl of [1, 2, 3]) { await t.game('setState', { features: { towerLevel: lvl } }); await settle('Math.abs(m.tower.level - ' + lvl + ') < 0.02'); heights.push((await t.game('modeInfo')).tower.scaleY); }
+      const heights = [(await t.game('modeInfo')).tower.height];
+      for (const lvl of [1, 2, 3]) { await t.game('setState', { features: { towerLevel: lvl } }); await settle('Math.abs(m.tower.level - ' + lvl + ') < 0.02'); heights.push((await t.game('modeInfo')).tower.height); }
       t.expect(heights.every((h, i) => i === 0 || h > heights[i - 1]) && heights[3] > heights[0] * 1.5, 'the tower stands taller at each level: ' + heights.join(' < '));
-      t.expect(Math.abs(heights[3] - 2700) < 30, 'and at level 3 it is the size it always was: ' + heights[3]);
+      t.expect(Math.abs(heights[3] - 105) < 1.4, "and at level 3 it is at its cap of 105 mm, clear of the wire (W2-P-N04; it was 189, and a scale of 2700): " + heights[3]);
       await t.shot('S4-02-tower-level-3');
       await t.game('setState', { features: { towerLevel: 0 } }); await settle('m.tower.level < 0.02'); await t.shot('S4-02-tower-level-0');
       const glow = [];

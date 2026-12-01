@@ -2,7 +2,7 @@
 // then checks every ball drains (no escapes, no balls inside walls, no ball stuck longer than the limit).
 //   node tools/flow.mjs [--n 2000] [--seed 1] [--draw]
 import { compileTable } from '../src/js/sim/table.js';
-import { spec } from '../src/js/sim/table-spa-city.js';
+import { spec, RAMP } from '../src/js/sim/table-spa-city.js';
 import { createWorld, addBall, step, autoPlunge, kickOut, TICK, BALL_R, LAYER } from '../src/js/sim/physics.js';
 import { mulberry32 } from '../src/js/sim/rng.js';
 import { tableSvg, svgToPng } from './lib/draw.mjs';
@@ -23,13 +23,17 @@ export function inside(T, x, y, layer) {
   return false;
 }
 
-function inMouth(x, y) { const s = (x - 392) * 0.45 + (y - 470) * 0.893, t = (x - 392) * 0.893 - (y - 470) * 0.45; return s > -20 && s < 200 && Math.abs(t) < 40; }
+// the solid block under the ramp, right of its mouth's right rail and above its low wall: no ball on the playfield can reach it (W6-S3-02 moved
+// the mouth left, so part of it is now left of x 437)
+const mR = T.segs.find((s) => s.name === 'rampMouthR'), low = T.segs.find((s) => s.name === 'rampBlockLow');
+function underRamp(x, y) { return y > low.ay - 4 && y < 620 && x < 483 && (mR.bx - mR.ax) * (y - mR.ay) - (mR.by - mR.ay) * (x - mR.ax) < 0; }
+function inMouth(x, y) { const [ex, ey] = RAMP.E0, [dx, dy] = RAMP.d, s = (x - ex) * dx + (y - ey) * dy, t = (x - ex) * dy - (y - ey) * dx; return s > -20 && s < 200 && Math.abs(t) < RAMP.hw + 14; }   // the ramp's mouth, from RAMP (W6-S3-02 moved it)
 const res = { drained: 0, held: 0, stuck: 0, escaped: 0, timeout: 0, inside: 0 };
 const bad = [];
 for (let i = 0; i < N; i++) {
   const w = createWorld(T);
   let x, y;
-  do { x = 20 + rnd() * 450; y = 150 + rnd() * 900; } while (inside(T, x, y, 1) || (Math.hypot(x - 264, y - 830) > 240 && y > 830) || (x > 437 && x < 483 && y > 450 && y < 868) || (x > 380 && y > 440 && y < 600 && (y - 470) > (x - 400) * 1.333 - 10 && x > 380 && y < 560 && x < 483 && (y - 458) > -0.75 * (x - 415) && false) || inMouth(x, y) || (x > 214 && x < 271 && y > 757 && y < 801) || x > 476);
+  do { x = 20 + rnd() * 450; y = 150 + rnd() * 900; } while (inside(T, x, y, 1) || (Math.hypot(x - 264, y - 830) > 240 && y > 830) || (x > 437 && x < 483 && y > 450 && y < 868) || (x > 380 && y > 440 && y < 600 && (y - 470) > (x - 400) * 1.333 - 10 && x > 380 && y < 560 && x < 483 && (y - 458) > -0.75 * (x - 415) && false) || inMouth(x, y) || underRamp(x, y) || (x > 214 && x < 271 && y > 757 && y < 801) || x > 476);
   const a = rnd() * Math.PI * 2, sp = rnd() * 3500;
   const b = addBall(w, x, y, Math.cos(a) * sp, Math.sin(a) * sp);
   const path = [];

@@ -110,12 +110,14 @@ export const tests = [
       await t.game('setState', { player: { score: 9999990, ball: 3, extraBalls: 0 }, ball: { saveUntil: 0 } });
       await t.game('step', 300);
       await t.game('act', 'placeBall', 242, 60, 0, -1500); await t.game('step', 400);
-      await t.page.waitForTimeout(300);
+      // W3-S5-04: wait for the screen, not 300 ms and then 100 ms of the runner's time (the game-over card opens on a timer)
+      const screenIs = (want) => t.page.waitForFunction((w) => window.__game.getState().screen === w, want, { timeout: 8000 }).catch(() => {});
+      await screenIs('entry');
       s = await t.state(); t.equal(s.screen, 'entry', 'initials entry for a top-10 score');
       t.expect(typeof s.player.match === 'number', 'match digits drawn');
       await t.shot('m2-06-entry');
-      await t.page.keyboard.press('ArrowRight'); await t.page.keyboard.press('Space'); await t.page.keyboard.press('Space'); await t.page.keyboard.press('Space');
-      await t.page.waitForTimeout(100);
+      await t.page.keyboard.press('ShiftRight'); await t.page.keyboard.press('Enter');
+      await screenIs('scores');
       s = await t.state(); t.equal(s.screen, 'scores', 'scores shown after entry'); t.expect(s.scores[0].score >= 9999990, 'new score is first');
       await t.shot('m2-07-scores');
       await t.reload();
@@ -142,12 +144,16 @@ export const tests = [
     name: 'AC21 DMD shows score, ball and callouts',
     async run(t) {
       await fresh(t);
+      // W3-S5-04: the display runs on the test's clock (act('clock')), not the runner's: held where it is, then 1.9 s of it a frame each
+      // 50 ms (the 1,900 ms wait this replaces), drawn by step(0), which does not move the game
+      const t0 = await t.page.evaluate(() => { const g = window.__game, c = g.timingInfo().clock * 1000; g.act('clock', c); return c; });
       await t.game('act', 'switch', 'bhFordyce', 'target'); await t.game('step', 2);
       const s = await t.state();
       t.expect(/FORDYCE/.test(s.dmd.text || '') || s.dmd.queue.some((q) => /FORDYCE/.test(q)), 'bathhouse callout on the DMD (showing or queued)');
-      await t.page.waitForTimeout(1900);
+      await t.page.evaluate((t0) => { const g = window.__game; for (let ms = 50; ms <= 1900; ms += 50) { g.act('clock', t0 + ms); g.step(0); } }, t0);
       const s2 = await t.state(); t.expect(/FORDYCE/.test(s2.dmd.text || ''), 'callout reaches the screen');
       await t.shot('m2-dmd-callout', { wait: false });
+      await t.game('act', 'clock', null);
     },
   },
   {
@@ -166,12 +172,15 @@ export const tests = [
     viewports: ['desktop'],
     async run(t) {
       await t.game('scene', 'game');
-      await t.page.keyboard.down('KeyZ'); await t.page.waitForTimeout(80);
+      // W3-S5-04: each step waits for the game's state (up to 5 s), not 80, 400 and 600 ms of the runner's time; the one-frame latency is
+      // input.test.mjs's to measure
+      const until = (fn) => t.page.waitForFunction(fn, null, { timeout: 5000 }).catch(() => {});
+      await t.page.keyboard.down('KeyZ'); await until(() => window.__game.getState().physics.flippers.find((f) => f.side === 'L').held);
       let s = await t.state(); t.expect(s.physics.flippers.find((f) => f.side === 'L').held, 'Z holds the left flipper');
       await t.page.keyboard.up('KeyZ');
-      await t.page.keyboard.down('Space'); await t.page.waitForTimeout(400);
+      await t.page.keyboard.down('Space'); await until(() => window.__game.getState().physics.plunger.pull > 5);
       s = await t.state(); t.expect(s.physics.plunger.pull > 5, 'Space pulls the plunger');
-      await t.page.keyboard.up('Space'); await t.page.waitForTimeout(600);
+      await t.page.keyboard.up('Space'); await until(() => { const b = window.__game.getState().physics.balls[0]; return b.y > 140 || b.vy > 0; });
       s = await t.state(); t.expect(s.physics.balls[0].y > 140 || s.physics.balls[0].vy > 0, 'release launches the ball');
     },
   },

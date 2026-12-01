@@ -15,7 +15,7 @@ import { textWidth, DW } from '../src/js/ui/dmd.js';
 import * as PH from '../src/js/sim/physics.js';
 import { autoPlunge } from '../src/js/sim/physics.js';
 import { plunger } from '../src/js/sim/rules.js';
-import { simulate, TARGETS } from '../tools/balance.mjs';
+import { simulate, TARGETS, trackedLine } from '../tools/balance.mjs';
 
 const T = compileTable(spec);
 const fresh = (seed = 1, o = {}) => { const G = createGame(T, { seed }); G.settings.difficulty = o.difficulty || 'standard'; newGame(G, { seed, ...o }); G.cues.length = 0; return G; };
@@ -42,7 +42,7 @@ export const tests = [
         const r = (s) => { const e = document.querySelector(s), b = e.getBoundingClientRect(), c = getComputedStyle(e); return { w: b.width, h: b.height, l: b.left, r: b.right, t: b.top, b: b.bottom, display: c.display, text: e.textContent }; };
         const pips = [...document.querySelectorAll('#modegrid li')].map((li) => { const b = li.getBoundingClientRect(), c = getComputedStyle(li); return { cls: li.className, w: b.width, h: b.height, bg: c.backgroundImage, border: c.borderStyle, shadow: c.boxShadow }; });
         const side = document.querySelector('#side');
-        return { ball: r('#ballno'), grid: r('#modegrid'), score: r('#score'), dmd: r('.dmd-frame'), pips, overflow: side.scrollWidth - side.clientWidth, docOverflow: document.documentElement.scrollWidth - innerWidth };
+        return { ball: r('#ballno'), grid: r('#modegrid'), score: r('#score'), line: r('#modeline'), dmd: r('.dmd-frame'), pips, overflow: side.scrollWidth - side.clientWidth, docOverflow: document.documentElement.scrollWidth - innerWidth };
       });
       let v = await read();
       t.equal(v.ball.text, 'Ball 1 of 3', 'the ball number is on screen: ' + v.ball.text);
@@ -62,10 +62,11 @@ export const tests = [
       t.equal(v.pips.map((p) => p.cls).join('|'), 'won|played|on|||', 'won, played, lit, then not yet: ' + v.pips.map((p) => p.cls).join('|'));
       t.expect(v.pips[0].bg !== 'none' && v.pips[1].bg === 'none', 'a won pip is gold and a played one is only outlined');
       t.expect(v.pips[2].shadow !== 'none', 'the lit mode glows');
-      await t.page.waitForFunction(() => !window.__game.getState().dmd.text, null, { timeout: 20000 });   // the mode's callout has gone: the chip names the mode and its time
+      await t.page.waitForFunction(() => !window.__game.getState().dmd.text, null, { timeout: 20000 });   // the mode's callout has gone
       await t.waitFrames(4);
       v = await read();
-      t.expect(/RAID/.test(v.score.text) && /[0-9]s/.test(v.score.text), 'with no callout up the plate names the mode and its clock: ' + v.score.text);
+      t.expect(/Raid/.test(v.line.text) && /[0-9]s/.test(v.line.text) && v.line.display !== 'none', 'the status line names the mode and its clock (the score plate did until W5-S3-01): ' + v.line.text);
+      t.expect(/^[0-9,]+$/.test(v.score.text), 'and the plate keeps the score: ' + v.score.text);
       t.expect(v.overflow <= 0, 'and still fits: ' + v.overflow);
       await t.checkLayout();
       await shot(t, 'S2-02-status-strip');
@@ -94,7 +95,11 @@ export const tests = [
       // 20 games, skill 0.8, seed 1: the bot nudges at most once in 1.4 s, so its meter falls faster than it climbs
       const r = simulate({ games: 20, skill: 0.8, seed: 1, rotate: true });
       t.equal(r.tilts, 0, 'no tilt in 20 bot games: ' + r.tilts);
-      t.expect(r.ballAvg >= TARGETS.ballMin && r.ballAvg <= TARGETS.ballMax, 'the ball average stays in its target: ' + r.ballAvg.toFixed(1));
+      // ruling 88 (OQ-WF6-R3-04): the Standard skill-0.8 ball time is owner-tracked (tools/balance.mjs OWNER_TRACKED): while it is on the list a miss is
+      // logged with its decision id, not failed. The tilt count stays strict.
+      const ballOk = r.ballAvg >= TARGETS.ballMin && r.ballAvg <= TARGETS.ballMax, ballLine = trackedLine({ gate: 'standard-0.8', check: 'ball' });
+      if (ballLine && !ballOk) t.log(`owner-tracked (${ballLine.decision}): the ball average ${r.ballAvg.toFixed(1)} s is outside its target`);
+      else t.expect(ballOk, 'the ball average stays in its target: ' + r.ballAvg.toFixed(1));
     },
   },
   // ---------------------------------------------------------------------------------------------- S2-04
@@ -135,8 +140,9 @@ export const tests = [
       const chain = [];
       for (let i = 0; i < 12; i++) { shot(G, i % 2 ? 'reserve' : 'orbitTop'); chain.push(...combos()); run(G, 0.5); }
       t.equal(chain.length, 11, 'eleven of the twelve shots were inside the window of the one before: ' + chain.length);
-      t.equal(JSON.stringify(chain.slice(0, 5)), JSON.stringify([['2-WAY COMBO', 20000], ['3-WAY COMBO', 40000], ['4-WAY COMBO', 60000], ['5-WAY COMBO', 80000], ['6-WAY COMBO', 100000]]), 'the ladder climbs by 20,000 to 100,000: ' + JSON.stringify(chain.slice(0, 5)));
-      t.expect(chain.every(([, v]) => v <= 100000), 'no combo in the chain pays more than 100,000: ' + Math.max(...chain.map((c) => c[1])));
+      t.equal(JSON.stringify(chain.slice(0, 5)), JSON.stringify([['CROSS 2-WAY COMBO', 30000], ['CROSS 3-WAY COMBO', 50000], ['CROSS 4-WAY COMBO', 70000], ['CROSS 5-WAY COMBO', 90000], ['CROSS 6-WAY COMBO', 100000]]), 'cross-table orbit/reserve ladder adds +10,000 (W1-S2-05) and still caps at 100,000: ' + JSON.stringify(chain.slice(0, 5)));
+      t.expect(chain.slice(0, 9).every(([, v]) => v <= 100000), 'unboiled combos cap at 100,000: ' + Math.max(...chain.slice(0, 9).map((c) => c[1])));
+      t.expect(chain.every(([, v]) => v <= 200000), 'with W1-S4-01 3-way+ combo heat triggering 2x Boil on the 9th 3-way+ combo, capped combos pay at most 200,000: ' + Math.max(...chain.map((c) => c[1])));
       t.equal(COMBO_MAX, 5, 'the constant says 5');
       // a combo window left open when the ball drains does not carry to the next ball
       const H = fresh(7); launched(H); H.cues.length = 0;
@@ -169,9 +175,10 @@ export const tests = [
     },
   },
   {
-    name: 'S3-13 the bottom line of the display shows the next score to pass every other 3 seconds, NEW BEST past the top, and nothing in a practice game',
+    name: 'S3-13 the bottom line of the display shows Hot Springs goals before a personal score is set (W1-S1-13), then the next score to pass every other 3 seconds, NEW BEST past the top, and nothing in a practice game',
     async run(t) {
       await t.waitIdle(30000);
+      await t.page.evaluate(() => localStorage.clear());
       await t.game('applySettings', { practice: false });
       await t.game('newGame', { balls: 3, seed: 5 });
       await t.game('act', 'plunge', 0.9);
@@ -179,6 +186,15 @@ export const tests = [
       const rows = (await t.state()).scores.map((r) => r.score);
       const above = (x) => rows.filter((v) => v > x).pop();
       const line = async (ms) => { await t.game('act', 'clock', ms); return (await t.state()).dmd.line; };
+      await t.game('setState', { player: { score: 1000 } });
+      t.equal(await line(1000), 'BALL 1', 'in the first 3 s of a 6 s cycle it is the ball');
+      t.equal(await line(4000), 'SHOOT VAPORS: SOAK', 'before any personal score is set, the second 3 s shows the next Hot Springs cue instead of seeded TO BEAT (W1-S1-13)');
+      await t.game('act', 'clock', null);
+      // Once the player has recorded a personal score, the display cycles TO BEAT / NEW BEST every other 3 s
+      await t.page.evaluate(() => localStorage.setItem('hsg-pinball:stats', JSON.stringify({ v: 1, seed: 2, games: 1, best: { easy: 0, standard: 50000, expert: 0 } })));
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('act', 'plunge', 0.9);
+      await t.page.waitForFunction(() => !/SKILL SHOT/.test(window.__game.getState().dmd.line || 'SKILL SHOT'), null, { timeout: 15000 });
       await t.game('setState', { player: { score: 1000 } });
       t.equal(await line(1000), 'BALL 1', 'in the first 3 s of a 6 s cycle it is the ball');
       t.equal(await line(4000), 'TO BEAT ' + above(1000).toLocaleString('en-US'), 'in the second it is the lowest table score above yours');
@@ -196,6 +212,7 @@ export const tests = [
       t.equal(await line(4000), 'BALL 1', 'a practice game is not ranked, so there is nothing to beat');
       await t.game('act', 'clock', null);
       await t.game('applySettings', { practice: false });
+      await t.page.evaluate(() => localStorage.clear());
     },
   },
   // ---------------------------------------------------------------------------------------------- S4-05

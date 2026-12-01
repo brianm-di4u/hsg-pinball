@@ -4,7 +4,7 @@
 // Usage:
 //   node shared/test-harness/run.mjs games/<slug> [--milestone m1] [--viewport desktop|mobile|both]
 //                                               [--only <substring>] [--file <substring>] [--headed] [--no-gallery]
-//                                               [--gpu] [--uncapped] [--file-url] [--slow] [--clean]
+//                                               [--gpu] [--uncapped] [--file-url] [--slow] [--clean] [--engine chromium|firefox|webkit]
 //   node shared/test-harness/run.mjs smoke
 //
 // Discovers games/<slug>/tests/*.test.mjs. Each test file exports:
@@ -13,8 +13,10 @@
 //                           node?: false, run: async (t) => { ... } }]
 // See README.md in this folder for the `t` API. HS_GPU=1 in the environment is the same as --gpu.
 // --uncapped (with --gpu) turns off vsync and the frame-rate limit, so fps measures GPU headroom.
+// --engine firefox|webkit (W6-S6-06) runs the tests that list that engine in `engines` (most tests use Chromium-only CDP calls: frame
+// costs, CPU throttle, touch, heap) in Playwright's Firefox or WebKit; the default, chromium, runs every test as before.
 
-import { chromium } from 'playwright';
+import { chromium, firefox, webkit } from 'playwright';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeGallery } from './gallery.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const ENGINES = { chromium, firefox, webkit };
 const ROOT = path.resolve(HERE, '..', '..');
 
 export const VIEWPORTS = {
@@ -39,7 +42,7 @@ const MIME = {
 
 function parseArgs(argv) {
   const a = { target: null, milestone: 'latest', viewport: 'both', only: null, file: null, headed: false, gallery: true,
-    gpu: process.env.HS_GPU === '1', uncapped: false, fileUrl: false, slow: false, clean: false };
+    gpu: process.env.HS_GPU === '1', uncapped: false, fileUrl: false, slow: false, clean: false, engine: 'chromium' };
   for (let i = 0; i < argv.length; i++) {
     const v = argv[i];
     if (v === '--milestone') a.milestone = argv[++i];
@@ -53,8 +56,10 @@ function parseArgs(argv) {
     else if (v === '--file-url') a.fileUrl = true;
     else if (v === '--slow') a.slow = true;
     else if (v === '--clean') a.clean = true;
+    else if (v === '--engine') a.engine = argv[++i];
     else if (!a.target) a.target = v;
   }
+  if (!ENGINES[a.engine]) { console.error(`--engine ${a.engine}: one of ${Object.keys(ENGINES).join(', ')}`); process.exit(2); }
   if (!a.target) {
     console.error('usage: node shared/test-harness/run.mjs games/<slug> [--milestone m1] [--viewport desktop|mobile|both] [--only name] [--file name]');
     process.exit(2);
@@ -333,9 +338,11 @@ async function runNodeTest(test, milestone) {
 }
 
 export async function runSuite({ gameDir, testDir, milestone = 'latest', viewport = 'both', only = null, file = null, headed = false, gallery = true,
-  gpu = false, uncapped = false, fileUrl = false, slow = false, clean = false }) {
+  gpu = false, uncapped = false, fileUrl = false, slow = false, clean = false, engine = 'chromium' }) {
   let tests = await loadTests(testDir, only, file);
-  if (!tests.length) { console.error(`no tests found in ${testDir}`); return { ok: false }; }
+  // another engine runs only the tests written for it (`engines: [...]`); Chromium runs every test, as it always has
+  if (engine !== 'chromium') tests = tests.filter((x) => !x.node && Array.isArray(x.engines) && x.engines.includes(engine));
+  if (!tests.length) { console.error(`no tests found in ${testDir}` + (engine !== 'chromium' ? ` for ${engine}` : '')); return { ok: false }; }
   // Slow tests (long balance sims) run only when asked for, or at the final milestone.
   const runSlow = slow || milestone === 'final';
   const skipped = tests.filter((x) => x.slow && !runSlow);
@@ -361,9 +368,15 @@ export async function runSuite({ gameDir, testDir, milestone = 'latest', viewpor
   const server = await startServer();
   const origin = `http://127.0.0.1:${server.address().port}`;
   const relGame = path.relative(ROOT, gameDir).replace(/\\/g, '/');
-  const args = gpu ? [...GPU_ARGS, ...(uncapped ? UNCAPPED_ARGS : [])] : [];
-  const browser = await chromium.launch({ headless: !headed, args });
-  if (gpu) console.log('gpu: Chromium launched with ' + args.join(' '));
+  const chrome = engine === 'chromium';
+  const args = gpu && chrome ? [...GPU_ARGS, ...(uncapped ? UNCAPPED_ARGS : [])] : [];   // the GPU switches are Chromium's
+  // CI runners have no GPU: Firefox blocklists WebGL2 on the software (Basic Render) driver, so the engines smoke forces it on
+  // (Firefox's own pref; a real GPU is not blocklisted). It changes nothing for Chromium or WebKit.
+  const launchOpts = { headless: !headed, args };
+  if (engine === 'firefox') launchOpts.firefoxUserPrefs = { 'webgl.force-enabled': true };
+  const browser = await ENGINES[engine].launch(launchOpts);
+  if (gpu && chrome) console.log('gpu: Chromium launched with ' + args.join(' '));
+  if (!chrome) console.log(`engine: ${engine} ${browser.version()}`);
   const vps = viewport === 'both' ? ['desktop', 'mobile'] : [viewport];
   const repDir = path.join(gameDir, 'screenshots', milestone);
   if (clean && !only && !file) {
@@ -373,7 +386,7 @@ export async function runSuite({ gameDir, testDir, milestone = 'latest', viewpor
       if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir)) { try { fs.unlinkSync(path.join(dir, f)); } catch { /* locked or a folder */ } }
     }
   }
-  const report = { game: relGame, milestone, started: new Date().toISOString(), gpu, uncapped, fileUrl, tests: [] };
+  const report = { game: relGame, milestone, started: new Date().toISOString(), gpu, uncapped, fileUrl, engine, tests: [] };
   let failed = 0;
 
   for (const test of tests) {
@@ -395,6 +408,7 @@ export async function runSuite({ gameDir, testDir, milestone = 'latest', viewpor
       const asFile = fileUrl || !!test.fileUrl;
       const gameFileUrl = pathToFileURL(gameDir).href + '/';
       const { width, height, ...device } = VIEWPORTS[vpName];
+      if (engine === 'firefox') delete device.isMobile;   // Playwright's Firefox has no mobile emulation; the size, scale and touch stay
       const context = await browser.newContext({ viewport: { width, height }, ...device, reducedMotion: test.reducedMotion ? 'reduce' : 'no-preference', colorScheme: test.colorScheme || 'light' });
       await context.addInitScript(() => { window.__TEST__ = true; });
       if (test.initScript) await context.addInitScript(test.initScript);
@@ -412,7 +426,8 @@ export async function runSuite({ gameDir, testDir, milestone = 'latest', viewpor
       const shotDir = path.join(gameDir, 'screenshots', milestone, vpName);
       const t = makeT({ page, viewportName: vpName, shotDir, milestone, origin, results, test });
       t.fileUrl = asFile;
-      t.gpu = gpu;
+      t.engine = engine;
+      t.gpu = gpu && chrome;
       t.uncapped = gpu && uncapped;
       t.browser = browser;
       const rel = test.url || 'index.html';
@@ -473,6 +488,6 @@ if (isMain) {
   const a = parseArgs(process.argv.slice(2));
   const gameDir = a.target === 'smoke' ? path.join(HERE, 'smoke') : path.resolve(ROOT, a.target);
   const { ok } = await runSuite({ gameDir, testDir: path.join(gameDir, 'tests'), milestone: a.milestone, viewport: a.viewport, only: a.only, file: a.file, headed: a.headed, gallery: a.gallery,
-    gpu: a.gpu, uncapped: a.uncapped, fileUrl: a.fileUrl, slow: a.slow, clean: a.clean });
+    gpu: a.gpu, uncapped: a.uncapped, fileUrl: a.fileUrl, slow: a.slow, clean: a.clean, engine: a.engine });
   process.exit(ok ? 0 : 1);
 }

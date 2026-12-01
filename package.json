@@ -7,11 +7,15 @@
   "scripts": {
     "setup": "cd shared/test-harness && npm install && npx playwright install chromium",
     "vendor": "node tools/build-vendor.mjs",
-    "table": "node tools/table/compile.mjs && node tools/table/check.mjs",
-    "sim": "node tools/flow.mjs && node tools/balance.mjs",
+    "pack:art": "node tools/build-art.mjs",
+    "pack:models": "node tools/pack-models.mjs",
+    "sim": "node tools/flow.mjs && node tools/balance.mjs --check",
     "balance": "node tools/balance.mjs --ladder",
     "balance:check": "node tools/balance.mjs --check",
+    "balance:targets": "node tools/balance.mjs --targets",
+    "verify": "node tools/check-facts.mjs && node tools/check-layout.mjs && node tools/check-build.mjs && node tools/report-stats.mjs --check && node tools/pack-models.mjs --check && node tools/flow.mjs && node tools/balance.mjs --check",
     "build": "node tools/assets-list.mjs && node shared/tools/inline.mjs .",
-    "test": "node shared/test-harness/run.mjs ."
+    "test": "node shared/test-harness/run.mjs .",
+    "test:engines": "node shared/test-harness/run.mjs . --engine firefox --milestone engines && node shared/test-harness/run.mjs . --engine webkit --milestone engines"
   }
 }

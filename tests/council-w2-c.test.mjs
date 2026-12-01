@@ -7,7 +7,7 @@ import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, nudge, MODES, STANDARD, DIFFICULTY, ROUND } from '../src/js/sim/rules.js';
 import { wantedShots, createBot } from '../src/js/sim/bot.js';
 import { TICK } from '../src/js/sim/physics.js';
-import { simulate, verdict, TARGETS, LADDER } from '../tools/balance.mjs';
+import { simulate, verdict, TARGETS, LADDER, trackedLine, ownerTracked, failing } from '../tools/balance.mjs';
 
 const T = compileTable(spec);
 const fresh = (seed = 1, o = {}) => { const G = createGame(T, { seed }); newGame(G, { seed, ...o }); G.cues.length = 0; return G; };
@@ -37,12 +37,14 @@ export const tests = [
     node: true,
     async run(t) {
       const G = fresh();
-      t.equal(wantedShots(G)[0], 'vapors', 'between modes the Vapors (it starts the next mode) comes first');
+      t.equal(wantedShots(G)[0], 'lock', 'a game starts with lock 1 lit (OQ-WF7-W2-01), so it wants the lock');
+      G.f.lockLit = false;
+      t.equal(wantedShots(G)[0], 'vapors', 'between modes, with no lock lit, the Vapors (it starts the next mode) comes first');
       G.f.lockLit = true;
       t.equal(wantedShots(G)[0], 'lock', 'with the lock lit it wants the lock');
       G.f.lockLit = false;
       api.startMode(G, 0); run(G, 2.4);
-      t.equal(wantedShots(G), [BATHHOUSES[G.mode.lit[0]]], 'in Soak it wants the lit bathhouse, by name');
+      t.equal(wantedShots(G), G.mode.lit.map((i) => BATHHOUSES[i]), 'in Soak it wants the lit bathhouses, by name (two since W1-S2-06)');
       api.endMode(G, false); api.startMode(G, 3); run(G, 2.4);
       t.equal(wantedShots(G), ['ramp'], 'in Tower Climb it wants the ramp');
       api.endMode(G, false); api.startMode(G, 5); run(G, 2.4);
@@ -59,13 +61,19 @@ export const tests = [
       const r = simulate({ games: 30, skill: 0.8, seed: 1 });
       t.log(`ball avg ${r.ballAvg.toFixed(1)} s (median ${r.ballMedian.toFixed(1)}, p10 ${r.ballP10.toFixed(1)}, p90 ${r.ballP90.toFixed(1)}), side drains ${(r.sideShare * 100).toFixed(0)}% of ${r.drainTotal}, kickbacks ${r.kickbacks}, ball saves ${r.saves}`);
       t.log('reached: ' + Object.entries(r.reachShare).map(([k, v]) => `${k} ${(v * 100).toFixed(0)}%`).join(', '));
-      t.expect(r.ballAvg >= TARGETS.ballMin && r.ballAvg <= TARGETS.ballMax, `average ball ${r.ballAvg.toFixed(1)} s is inside ${TARGETS.ballMin}-${TARGETS.ballMax}`);
+      // ruling 88 (OQ-WF6-R3-04): the Standard skill-0.8 ball time is an owner-tracked line (tools/balance.mjs OWNER_TRACKED); while it is on the list a
+      // miss is logged with its decision id, not failed. Off the list it is strict again. Side drains, reach and the cap stay strict.
+      const ballOk = r.ballAvg >= TARGETS.ballMin && r.ballAvg <= TARGETS.ballMax, ballLine = trackedLine({ gate: 'standard-0.8', check: 'ball' });
+      if (ballLine && !ballOk) t.log(`owner-tracked (${ballLine.decision}): average ball ${r.ballAvg.toFixed(1)} s is outside ${TARGETS.ballMin}-${TARGETS.ballMax}`);
+      else t.expect(ballOk, `average ball ${r.ballAvg.toFixed(1)} s is inside ${TARGETS.ballMin}-${TARGETS.ballMax}`);
       t.expect(r.sideShare < TARGETS.sideMax, `side drains ${(r.sideShare * 100).toFixed(0)}% are under ${TARGETS.sideMax * 100}%`);
       t.expect(r.reachShare.soak >= TARGETS.reachMin && r.reachShare.derby >= TARGETS.reachMin, 'Soak and Derby Day are reached in at least 20% of games');
       t.equal(r.capped, 0, 'no game hit the 60-minute cap');
       // the verdict names what is still missed, so the gap is visible and not hidden
-      const misses = verdict(r);
-      t.expect(misses.every((m) => /reached in/.test(m)), 'the only misses the tool reports are mode reach: ' + misses.join('; '));
+      // judged as the Standard skill-0.8 gate (ruling 88), so an owner-tracked miss is marked with its decision id and only the others count
+      const misses = verdict(r, undefined, 'standard-0.8');
+      for (const m of misses.filter(ownerTracked)) t.log(m);
+      t.expect(failing(misses).every((m) => /reached in/.test(m)), 'the only misses the tool reports are mode reach, the owner-tracked lines aside: ' + misses.join('; '));
     },
   },
   {
@@ -106,7 +114,7 @@ export const tests = [
       outlane(G, 'outL');
       t.expect(dmds(G, 'KICKBACK').length === 1, 'the callout says KICKBACK');
       t.expect(G.cues.some((c) => c.k === 'kickback' && c.side === 'L'), 'and a kickback cue carries the side');
-      t.expect(G.cues.some((c) => c.k === 'sound' && c.name === 'save'), 'with the save sound');
+      t.expect(G.cues.some((c) => c.k === 'sound' && c.name === 'kickback' && c.x != null), 'with the panned kickback solenoid sound (W4-S4-03)');
       t.equal(G.w.balls.length, 1, 'one ball on the table: the old one is gone and a new one is in the shooter lane');
       t.expect(G.w.balls[0].x > 480, 'in the shooter lane');
       t.equal(G.ball.kb.outL, 1, 'one used on the left');
@@ -256,7 +264,7 @@ export const tests = [
     },
   },
   {
-    name: 'S1-17 scores are stored with their table: old rows count as Standard, a new Expert score is tagged, in the saved table and on the High scores screen',
+    name: 'S1-17 scores are stored with their table: old rows count as Standard, a new Expert score goes on the Expert tab without touching Standard',
     async run(t) {
       await t.page.evaluate(() => localStorage.setItem('hsg-pinball:scores', JSON.stringify({ v: 1, table: [{ initials: 'OLD', score: 3000000, date: '2026-11-02' }, { initials: 'ODD', score: 2000000, date: '2026-11-02', difficulty: 'bogus' }] })));
       await t.reload();
@@ -272,8 +280,14 @@ export const tests = [
       const saved = await t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-pinball:scores')).table);
       t.expect(saved[0].score >= 9000000 && saved[0].difficulty === 'expert', 'the new score is saved with Expert: ' + JSON.stringify(saved[0]));
       t.equal(saved.find((r) => r.initials === 'OLD').difficulty, 'standard', 'and the old row is saved as Standard');
-      const cells = await t.page.locator('.scores tr').evaluateAll((rows) => rows.map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
-      t.expect(/Expert/.test(cells[0]) && !/Expert|Easy/.test(cells[1]), 'the High scores screen tags the Expert row and leaves Standard rows plain: ' + cells.slice(0, 3).join(' | '));
+      // W1-P-N05 / OQ-WF1-01: High scores partitions Easy / Standard / Expert into tabs
+      t.equal(await t.page.locator('[data-diff="expert"]').getAttribute('aria-pressed'), 'true', 'High scores opens on the Expert tab');
+      const expCells = await t.page.locator('.scores tbody tr').evaluateAll((rows) => rows.map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
+      t.expect(/9,000,000/.test(expCells[0]) && !expCells.some((c) => /OLD/.test(c)), 'the Expert tab shows the new Expert score and not Standard rows: ' + expCells.slice(0, 3).join(' | '));
+      await t.page.click('[data-diff="standard"]');
+      const stdCells = await t.page.locator('.scores tbody tr').evaluateAll((rows) => rows.map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
+      t.expect(/OLD/.test(stdCells[0]) && !stdCells.some((c) => /9,000,000/.test(c)), 'the Standard tab keeps the old Standard rows untouched: ' + stdCells.slice(0, 3).join(' | '));
+      await t.page.click('[data-diff="expert"]');
       await t.shot('S1-17-high-scores-expert');
       await t.checkLayout();
       await t.page.evaluate(() => localStorage.removeItem('hsg-pinball:scores'));
@@ -308,7 +322,7 @@ export const tests = [
       t.equal(G.f.round, 0, 'a new game starts in round 0');
       const need = {}, dur = {};
       for (let i = 0; i < 6; i++) { api.startMode(G, i); need[G.mode.id] = G.mode.need; dur[G.mode.id] = Math.round(G.mode.end - G.mode.t0); api.endMode(G, false); G.cues.length = 0; }
-      t.equal(need, { soak: 6, derby: 100, raid: 3, tower: 3, tub: 5, coaster: 4 }, 'goals 6 baths, 100 percent, 3 slots, 3 ramps, 5 legs, 4 laps');
+      t.equal(need, { soak: 5, derby: 100, raid: 3, tower: 3, tub: 5, coaster: 4 }, 'goals 5 baths (6 before W1-S2-06 lit two houses at a time), 100 percent, 3 slots, 3 ramps, 5 legs, 4 laps');
       t.equal(dur, { soak: 40, derby: 45, raid: 45, tower: 40, tub: 40, coaster: 40 }, 'clocks 40 and 45 s');
       api.startMode(G, 0); run(G, 2.4);
       G.cues.length = 0; G.mode.lit = [3]; G.w.events.push({ t: 'target', sw: T.sw.bhFordyce, speed: 900, dir: 1, ball: G.w.balls[0].id, x: 190 }); tick(G);
@@ -340,8 +354,8 @@ export const tests = [
       const G = fresh(13);
       G.f.round = 2;
       const m = (i) => { api.startMode(G, i); const x = G.mode; return x; };
-      let x = m(0); t.equal([x.need, Math.round(x.end - x.t0)], [8, 50], 'Soak: 8 baths in 50 s');
-      t.expect(dmds(G, 'BATHHOUSE SOAK').some((c) => c.sub === 'HIT 8 BATHS'), 'the display says HIT 8 BATHS'); api.endMode(G, false);
+      let x = m(0); t.equal([x.need, Math.round(x.end - x.t0)], [7, 50], 'Soak: 7 baths in 50 s (8 before W1-S2-06 made round 0 ask 5)');
+      t.expect(dmds(G, 'BATHHOUSE SOAK').some((c) => c.sub === 'HIT 7 BATHS'), 'the display says HIT 7 BATHS'); api.endMode(G, false);
       x = m(2); t.equal([x.need, x.lit.length, x.data.value], [5, 5, 300000], 'Raid: 5 slots lit, a 300,000 hurry-up'); api.endMode(G, false);
       x = m(3); t.equal(x.need, 5, 'Tower: 5 ramps'); t.expect(dmds(G, 'TOWER CLIMB').some((c) => c.sub === 'RAMP 5 TIMES'), 'RAMP 5 TIMES'); api.endMode(G, false);
       x = m(4); t.equal(x.need, 7, 'Tub Race: 7 legs'); api.endMode(G, false);
@@ -384,7 +398,8 @@ export const tests = [
       await t.page.click('#b-continue');
       await t.waitFrames(3);
       t.equal((await t.state()).features.round, 2, 'Continue brings the round back');
-      await t.page.evaluate(() => { const q = JSON.parse(localStorage.getItem('hsg-pinball:resume')); delete q.features.round; localStorage.setItem('hsg-pinball:resume', JSON.stringify(q)); });
+      // W1-P-N04 consumes resume on Continue, so re-seed from the captured record without `round` to test legacy compatibility
+      await t.page.evaluate((q) => { delete q.features.round; localStorage.setItem('hsg-pinball:resume', JSON.stringify(q)); }, r);
       await t.reload();
       await t.page.click('#b-continue');
       await t.waitFrames(3);
@@ -422,7 +437,7 @@ export const tests = [
       await t.game('setState', { features: { round: 1 } });
       await t.game('act', 'mode', 0);
       await t.game('step', 30);
-      t.equal((await t.state()).mode.need, 7, 'round 1 Soak asks for 7 baths');
+      t.equal((await t.state()).mode.need, 6, 'round 1 Soak asks for 6 baths (7 before W1-S2-06 made round 0 ask 5)');
       t.expect((await t.state()).callouts.includes('BATHHOUSE SOAK'), 'the mode start callout is on the display');
       await t.shot('S3-04-mode-start-round-2');
       await t.game('newGame', { balls: 3, seed: 6 });

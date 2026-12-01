@@ -24,12 +24,20 @@ const G5 = {
 
 export function textWidth(s, scale = 1) { return s.length * 6 * scale - scale; }
 
+// Derby Day's horses (W3-S1-04: they were 5×5 squares): 7×5 dots facing the finish, head up, in two steps of a gallop (the first under reduced
+// motion); each row 7 bits, the left column the high bit
+export const HORSE = [[3, 70, 60, 34, 65], [3, 70, 60, 20, 36]];
+// W4-S1-03: in full motion a horse that has left the gate kicks up dust (dim dots behind its hooves, swapping with its step), and yours leans a
+// dot forward (head and neck) for the first `leanMs` of the race callout, which the game shows as you surge. None of it under reduced motion.
+export const DERBY_FX = { leanMs: 280, dustFrom: 5 };
+
 export class DMD {
   constructor() {
     this.buf = new Uint8Array(DW * DH);
     this.queue = [];      // pending callouts
     this.cur = null;      // the callout on screen
     this.t = 0;
+    this.still = false;   // reduced motion: callouts are static frames (set by frame)
     this.art = {};        // id → Uint8Array(40×32) of 0–3 dot levels (dithered paintings for mode intros)
   }
   clear() { this.buf.fill(0); }
@@ -59,26 +67,51 @@ export class DMD {
   }
 
   push(c) {
-    // higher priority interrupts; equal priority queues (max 3 waiting)
+    // W4-P-N02: higher priority interrupts; prio >= 3 climax/safety callouts immediately preempt equal-priority active
+    // callouts; wizard/multiball/mode/tilt/over transitions flush stale lower-priority queue items without re-queuing
+    // interrupted banners; routine backlog (prio <= 1) caps at 1 fresh latest-wins entry.
     const item = { ...c, start: null };
     item.ms = Math.max(c.ms || 1500, this.scrollMs(c));
-    if (!this.cur || (c.prio || 0) > (this.cur.prio || 0)) { if (this.cur && (this.cur.prio || 0) >= 2) this.queue.unshift(this.cur); this.cur = item; }
-    else { this.queue.push(item); if (this.queue.length > 3) this.queue.splice(0, this.queue.length - 3); }
+    const p = c.prio || 0;
+    const curP = this.cur ? (this.cur.prio || 0) : -1;
+    const a = c.anim, kind = typeof a === 'string' ? a : a && a.kind;
+    const hardFlush = p >= 4 || c.text === 'TILT' || c.text === 'GAME OVER';
+    const isScene = hardFlush || kind === 'wizard' || kind === 'multiball' || kind === 'mode';
+    if (hardFlush) this.queue.length = 0;
+    else if (isScene) this.queue = this.queue.filter((q) => (q.prio || 0) >= p);
+    if (!this.cur || p > curP || (p >= 3 && p >= curP)) {
+      if (this.cur && !isScene && p < 4 && curP >= 2 && curP < p) {
+        this.queue.unshift(this.cur);
+        if (this.queue.length > 3) this.queue.length = 3;
+      }
+      this.cur = item;
+    } else {
+      if (p <= 1) {
+        const idx = this.queue.findIndex((q) => (q.prio || 0) <= 1);
+        if (idx >= 0) this.queue.splice(idx, 1);
+      }
+      this.queue.push(item);
+      if (this.queue.length > 3) this.queue.splice(0, this.queue.length - 3);
+    }
   }
   get busy() { return !!this.cur; }
   /** How long a callout must stay up for each line that scrolls (see drawCallout and scrollLine) to make one full pass. */
   scrollMs(c) {
     const a = c.anim, kind = typeof a === 'string' ? a : a && a.kind;
-    if (!c.sub || kind === 'reels' || kind === 'derby' || ((kind === 'mode' || kind === 'multiball' || kind === 'wizard') && this.art[a.id || kind])) return 0;
+    if (!c.sub || kind === 'reels' || kind === 'derby') return 0;
+    if ((kind === 'mode' || kind === 'multiball' || kind === 'wizard') && this.art[a.id || kind]) {
+      const w = textWidth(c.sub);
+      return w > DW - 44 ? 500 + 30 * (w + 30) : 0;
+    }
     const title = c.text || '', sub = DMD.wrap(c.sub, 21).join(' ');
     let w = textWidth(sub) > DW - 2 ? textWidth(sub) : 0;
     if (textWidth(title, 2) > DW - 4 && textWidth(title) > DW - 2) w = Math.max(w, textWidth(title));
     return w ? 400 + 28 * (w + 40) : 0;
   }
 
-  /** Compose one frame. base(dmd) draws the idle screen (score, ball, mode). */
-  frame(now, base) {
-    this.t = now;
+  /** Compose one frame. base(dmd) draws the idle screen (score, ball, mode). `reduced` (reduced motion) holds every callout still. */
+  frame(now, base, reduced = false) {
+    this.t = now; this.still = reduced;
     this.clear();
     if (this.cur) {
       if (this.cur.start == null) this.cur.start = now;
@@ -95,23 +128,26 @@ export class DMD {
     if (kind === 'reels') return this.reels(c, age);
     if (kind === 'derby') return this.derby(c, age);
     const blink = ['jackpot', 'multiball', 'wizard', 'eb', 'skill', 'row'].includes(kind);
-    if (blink && Math.floor(age / 120) % 2 === 0 && age < 700) this.rect(0, 0, DW, DH, 2);
-    if (kind === 'boil') for (let i = 0; i < 18; i++) { const x = (i * 37 + 11) % DW, y = DH - 1 - ((age / 30 + i * 13) % DH); this.px(x, y, 1); this.px(x + 1, y, 1); }
-    if (kind === 'tower') { const h = Math.min(30, age / 25); for (let y = 0; y < h; y++) { this.px(4, DH - 1 - y, 1); this.px(8, DH - 1 - y, 1); if (y % 4 === 0) for (let x = 4; x <= 8; x++) this.px(x, DH - 1 - y, 1); } }
+    if (blink && (this.still || (Math.floor(age / 200) % 2 === 0 && age < 700))) this.rect(0, 0, DW, DH, 2);   // 2.5 Hz at most (the limit is 3); steady under reduced motion
+    const at = this.still ? 0 : age;
+    if (kind === 'boil') for (let i = 0; i < 18; i++) { const x = (i * 37 + 11) % DW, y = DH - 1 - ((at / 30 + i * 13) % DH); this.px(x, y, 1); this.px(x + 1, y, 1); }
+    if (kind === 'tower') { const u = Math.min(1, Math.max(0, age / 750)); const h = this.still ? 30 : Math.round(30 * (1 - Math.pow(1 - u, 3))); for (let y = 0; y < h; y++) { this.px(4, DH - 1 - y, 1); this.px(8, DH - 1 - y, 1); if (y % 4 === 0) for (let x = 4; x <= 8; x++) this.px(x, DH - 1 - y, 1); } }
     const art = (kind === 'mode' || kind === 'multiball' || kind === 'wizard') && this.art[a.id || kind];
     if (art) {
       // painting on the left (slides in), title and goal wrapped on the right
       // title (one or two lines) on the right, the objective as one scrolling line under it, the art on the left
       const lines = DMD.wrap(c.text || '', 14).slice(0, 2);
+      const w = textWidth(c.sub || ''), room = DW - 44, rows = this.still && w > room;
       let y = lines.length > 1 ? 2 : 6;
-      for (const l of lines) { this.text(l, 44, y, 1, 3); y += 9; }
-      if (c.sub) {
-        const w = textWidth(c.sub), room = DW - 44;
+      if (rows) this.rows(lines, DMD.wrap(c.sub, 14), c, age, blink, (s, yy, v) => this.text(s, 44, yy, 1, v));
+      else for (const l of lines) { this.text(l, 44, y, 1, 3); y += 9; }
+      if (c.sub && !rows) {
         const off2 = w <= room ? 0 : Math.max(0, (age - 500) / 30) % (w + 30);
         this.text(c.sub, 44 - Math.round(off2), y + 3, 1, 2);
       }
       for (let yy = 0; yy < DH; yy++) for (let x = 0; x < 43; x++) this.buf[yy * DW + x] = 0;   // keep scrolled text out of the art
-      const off = Math.max(0, 40 - Math.floor(age / 8));
+      const su = Math.min(1, Math.max(0, age / 320));
+      const off = this.still ? 0 : Math.round(40 * Math.pow(1 - su, 3));
       for (let yy = 0; yy < 32; yy++) for (let x = 0; x < 40; x++) { const v = art[yy * 40 + x]; if (v) this.px(x - off, yy, v); }
       return;
     }
@@ -119,6 +155,13 @@ export class DMD {
     const title = c.text || '';
     const big = textWidth(title, 2) <= DW - 4;
     const subLines = c.sub ? DMD.wrap(c.sub, 21) : [];
+    if (this.still && this.scrollMs(c)) {   // the text would scroll: set it out in rows
+      const framed = blink || kind === 'mode';
+      if (!big) return this.rows(DMD.wrap(title, 21).slice(0, 2), subLines, c, age, framed, (s, y, v) => this.center(s, y, 1, v));
+      this.center(title, framed ? 2 : 1, 2, 3);
+      this.page(subLines, framed ? 1 : 2, c, age).forEach((l, i) => this.center(l, (framed ? 21 : 17) + i * 8, 1, 2));
+      return;
+    }
     if (big) {
       const y = subLines.length ? 2 : 9;
       this.center(title, y, 2, 3);
@@ -131,46 +174,82 @@ export class DMD {
       if (subLines.length) this.scrollLine(subLines.join(' '), y + 2, age);
     }
   }
+  /** Reduced motion: title and sub lines in whole rows, four to the display (three inside a frame); what is left over waits for its own page. */
+  rows(title, sub, c, age, framed, put) {
+    const per = framed ? 3 : 4, y0 = framed ? 3 : 1, pitch = framed ? 9 : 8;
+    title.forEach((l, i) => put(l, y0 + i * pitch, 3));
+    this.page(sub, per - title.length, c, age).forEach((l, i) => put(l, y0 + (title.length + i) * pitch, 2));
+  }
+  /** The lines of the page that is up: the callout's time is shared evenly between its pages. */
+  page(lines, per, c, age) {
+    const n = Math.ceil(lines.length / per), p = Math.max(0, Math.min(n - 1, Math.floor((age / (c.ms || 1500)) * n)));
+    return lines.slice(p * per, (p + 1) * per);
+  }
   scrollLine(s, y, age) {
     const w = textWidth(s);
     if (w <= DW - 2) return this.center(s, y, 1, 2);
     const off = Math.max(0, (age - 400) / 28) % (w + 40);
-    this.text(s, Math.round(DW - 8 - off + 8), y, 1, 2);
+    this.text(s, Math.round(2 - off), y, 1, 2);
   }
   reels(c, age) {
-    const sym = { CHERRY: (x, y) => { this.rect(x + 2, y + 6, 4, 4, 3, true); this.rect(x + 8, y + 7, 4, 4, 3, true); this.px(x + 5, y + 3); this.px(x + 7, y + 2); this.px(x + 9, y + 4); },
-      BELL: (x, y) => { this.rect(x + 4, y + 2, 6, 7, 3, true); this.rect(x + 2, y + 9, 10, 2, 3, true); this.px(x + 7, y + 12); },
-      SHOE: (x, y) => { for (let i = 0; i < 9; i++) { this.px(x + 2, y + 3 + i); this.px(x + 11, y + 3 + i); } for (let i = 2; i < 12; i++) this.px(x + i, y + 2); },
-      STEAM: (x, y) => { for (let i = 0; i < 10; i++) { this.px(x + 3 + Math.round(Math.sin(i * 0.9) * 1.5), y + 11 - i); this.px(x + 9 + Math.round(Math.sin(i * 0.9 + 2) * 1.5), y + 11 - i); } },
-      STAR: (x, y) => { for (let i = -5; i <= 5; i++) { this.px(x + 7 + i, y + 7); this.px(x + 7, y + 7 + i); if (Math.abs(i) < 4) { this.px(x + 7 + i, y + 7 + i); this.px(x + 7 + i, y + 7 - i); } } } };
-    const names = Object.keys(sym);
+    // W5-S5-16: vertical scrolling strips clipped to [2..15], cubic ease-out into stopAt, plus 140 ms 2-dot lock bounce (static under reduced motion)
+    const put = (x, y, v = 3) => { if (y >= 2 && y <= 15) this.px(x, y, v); };
+    const fillRect = (x, y, w, h, v = 3) => { for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) put(x + i, y + j, v); };
+    const sym = {
+      CHERRY: (x, y) => { fillRect(x + 2, y + 6, 4, 4, 3); fillRect(x + 8, y + 7, 4, 4, 3); put(x + 5, y + 3); put(x + 7, y + 2); put(x + 9, y + 4); },
+      BELL: (x, y) => { fillRect(x + 4, y + 2, 6, 7, 3); fillRect(x + 2, y + 9, 10, 2, 3); put(x + 7, y + 12); },
+      SHOE: (x, y) => { for (let i = 0; i < 9; i++) { put(x + 2, y + 3 + i); put(x + 11, y + 3 + i); } for (let i = 2; i < 12; i++) put(x + i, y + 2); },
+      STEAM: (x, y) => { for (let i = 0; i < 10; i++) { put(x + 3 + Math.round(Math.sin(i * 0.9) * 1.5), y + 11 - i); put(x + 9 + Math.round(Math.sin(i * 0.9 + 2) * 1.5), y + 11 - i); } },
+      STAR: (x, y) => { for (let i = -5; i <= 5; i++) { put(x + 7 + i, y + 7); put(x + 7, y + 7 + i); if (Math.abs(i) < 4) { put(x + 7 + i, y + 7 + i); put(x + 7 + i, y + 7 - i); } } },
+    };
+    const names = Object.keys(sym), n = names.length, PITCH = 14, BOUNCE_MS = 140;
     const reels = (c.anim && c.anim.reels) || ['STAR', 'STAR', 'STAR'];
     for (let r = 0; r < 3; r++) {
       const x = 4 + r * 18, stopAt = 500 + r * 250;
       this.rect(x - 1, 1, 16, 16, 1);
-      const s = age < stopAt ? names[Math.floor(age / 60 + r * 2) % names.length] : reels[r];
-      sym[s](x, 2);
+      const target = Math.max(0, names.indexOf(reels[r]));
+      if (this.still || age >= stopAt + BOUNCE_MS) {
+        sym[reels[r]](x, 2);
+      } else if (age < stopAt) {
+        const u = Math.min(1, Math.max(0, age / stopAt));
+        const e = 1 - Math.pow(1 - u, 3);
+        const spins = 5 + r * 2;
+        const pos = target - spins * (1 - e);
+        const baseIdx = Math.floor(pos);
+        const dy = Math.round((pos - baseIdx) * PITCH);
+        sym[names[((baseIdx % n) + n) % n]](x, 2 + dy);
+        sym[names[(((baseIdx + 1) % n) + n) % n]](x, 2 + dy - PITCH);
+      } else {
+        const bu = (age - stopAt) / BOUNCE_MS;
+        const bounce = Math.round(2.1 * Math.sin(bu * Math.PI) * (1 - 0.2 * bu));
+        sym[reels[r]](x, 2 + bounce);
+      }
     }
-    if (age > 1000) { const lines = DMD.wrap(c.sub || '', 11); lines.slice(0, 2).forEach((l, i) => this.text(l, 60, 3 + i * 9, 1, 3)); }
+    if (this.still || age > 1000) { const lines = DMD.wrap(c.sub || '', 11); lines.slice(0, 2).forEach((l, i) => this.text(l, 60, 3 + i * 9, 1, 3)); }
     else this.text('THE VAPORS', 60, 7, 1, 2);
-    this.text(c.text === 'THE VAPORS' ? 'MYSTERY' : '', 60, 23, 1, 1);
+    this.text(c.text === 'THE VAPORS' ? 'MYSTERY' : '', 60, 23, 1, 2);
   }
   derby(c, age) {
     const h = (c.anim && c.anim.horses) || [0, 0, 0, 0];
     const names = ['YOU', 'POP', 'MSV', 'RED'];
     for (let i = 0; i < 4; i++) {
       const y = 1 + i * 8;
-      this.text(names[i], 0, y, 1, i === 0 ? 3 : 1);
+      this.text(names[i], 0, y, 1, i === 0 ? 3 : 2);
       const len = Math.round((h[i] / 100) * 100);
       for (let x = 0; x < 100; x += 4) this.px(22 + x, y + 6, 1);
-      this.rect(22 + len - 4, y + 1, 5, 5, i === 0 ? 3 : 2, true);
+      const step = this.still ? 0 : Math.floor(age / 120 + i) % 2, rows = HORSE[step], x0 = Math.max(18, 22 + len - 6);   // its nose at its place on the track
+      const lean = !this.still && i === 0 && age < DERBY_FX.leanMs ? 1 : 0;
+      for (let r = 0; r < 5; r++) for (let k = 0; k < 7; k++) if (rows[r] & (64 >> k)) this.px(x0 + k + (r < 2 ? lean : 0), y + 1 + r, i === 0 ? 3 : 2);
+      if (!this.still && len >= DERBY_FX.dustFrom) { this.px(x0 - 1 - step, y + 5, 1); this.px(x0 - 2 + step, y + 4, 1); }
     }
     this.px(125, 0); for (let y = 0; y < 32; y += 2) this.px(125, y, 2);
   }
 }
 
+// W5-S5-03: level-2 amber lifted from #b45a12 (4.21:1) to #d47b1e (6.35:1 solid on #0c0704) for WCAG AA compliance
+export const DMD_COLORS = ['#1b0f06', '#5a2a08', '#d47b1e', '#ffa63a'];
 /** Paint the buffer as glowing dots on a 2D canvas. */
-export function paintDMD(ctx, dmd, w, h, colors = ['#1b0f06', '#5a2a08', '#b45a12', '#ffa63a']) {
+export function paintDMD(ctx, dmd, w, h, colors = DMD_COLORS) {
   const sx = w / DW, sy = h / DH, r = Math.min(sx, sy) * 0.42;
   ctx.fillStyle = '#0c0704';
   ctx.fillRect(0, 0, w, h);
@@ -225,11 +304,12 @@ export function makeSilhouettes() {
     g.beginPath(); g.arc(21, 8, 2.2, 0, Math.PI * 2); g.fill(); poly(g, [[18, 13], [20, 9], [23, 10], [24, 13]]);
     g.lineWidth = 1; g.beginPath(); g.moveTo(2, 29); g.lineTo(38, 29); g.stroke();
   });
-  draw('raid', (g) => {    // a three-reel slot machine
-    poly(g, [[8, 6], [28, 6], [30, 9], [30, 28], [6, 28], [6, 9]], false);
-    g.fillRect(8, 24, 20, 2);
-    for (let r = 0; r < 3; r++) { g.strokeRect(9 + r * 6.5, 12, 5, 7); g.fillRect(10.5 + r * 6.5, 14.5, 2, 2); }
-    g.beginPath(); g.moveTo(31, 18); g.lineTo(35, 18); g.lineTo(35, 8); g.stroke(); g.beginPath(); g.arc(35, 6.5, 2, 0, Math.PI * 2); g.fill();
+  draw('raid', (g) => {    // a club's front on the Row at night, its arched door shut, a searchlight's beam over it (W3-S1-04: it was a slot machine)
+    g.fillRect(3, 12, 22, 17); poly(g, [[1, 12], [14, 6], [27, 12]]);
+    g.fillStyle = '#000'; g.beginPath(); g.moveTo(10, 29); g.lineTo(10, 21); g.arc(14, 21, 4, Math.PI, 0); g.lineTo(18, 29); g.closePath(); g.fill();
+    g.fillRect(5, 15, 3, 3); g.fillRect(20, 15, 3, 3);
+    g.fillStyle = '#fff'; g.globalAlpha = 0.5; poly(g, [[35, 26], [22, 0], [31, 0]]); g.globalAlpha = 1;
+    g.fillRect(33, 26, 5, 3); g.lineWidth = 1; g.beginPath(); g.moveTo(0, 30.5); g.lineTo(40, 30.5); g.stroke();
   });
   draw('tower', (g) => {   // a lattice observation tower on a ridge
     g.lineWidth = 1.2; g.beginPath(); g.moveTo(14, 29); g.lineTo(19, 9); g.moveTo(26, 29); g.lineTo(21, 9); g.stroke();

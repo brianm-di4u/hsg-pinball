@@ -1,21 +1,35 @@
 // localStorage wrapper (pattern from hsg-property-game main.js `store`): every access in try/catch so the game runs
 // with storage blocked, in private windows and in previews.
-import { DIFFICULTIES } from './sim/rules.js';
+import { DIFFICULTIES, LADDER } from './sim/rules.js';
+import { FACTS } from './sim/facts.js';
 import { REBIND, RESERVED, KEYS } from './ui/input.js';
 import { emptyTally, GOALS, pruneDays, streakOf, todayKey } from './progress.js';
+
+const FACT_SET = new Set(Object.keys(FACTS));
 
 const PREFIX = 'hsg-pinball:';
 
 // A save written by a newer version of the game (a release rolled back, a stale copy of the page) is left alone: its keys carry a version
 // number above 1. When any does, nothing is written to storage for the whole visit; the game plays from defaults and what the player does
 // in this visit lives in memory only, so the newer build finds everything as it was.
-const SAVE_KEYS = ['settings', 'scores', 'scores5', 'stats', 'daily', 'resume'];
+const SAVE_KEYS = ['settings', 'scores', 'scores5', 'stats', 'daily', 'resume', 'pending'];
 const memory = new Map();   // this visit's writes while the stored save is a newer one: key -> JSON text
-let newer = null;           // null until the first access has looked
+let newer = null;           // refreshed on storage events, newerSave() and before every store.set() write (W6-S6-02 / CD-WF0-01)
+let writeFailed = false;
+let onWriteFail = null;
 const looksNewer = () => SAVE_KEYS.some((k) => {
   try { const v = JSON.parse(localStorage.getItem(PREFIX + k)); return !!v && typeof v === 'object' && typeof v.v === 'number' && v.v > 1; } catch { return false; }
 });
-export const newerSave = () => { if (newer === null) newer = looksNewer(); return newer; };
+export const refreshNewer = () => {
+  const was = newer;
+  newer = looksNewer();
+  if (was === true && !newer) memory.clear();
+  return newer;
+};
+export const newerSave = () => refreshNewer();
+export const storageFailed = () => writeFailed;
+export function onSaveFailure(fn) { onWriteFail = typeof fn === 'function' ? fn : null; }
+export const isSaveKey = (k) => k === null || (typeof k === 'string' && k.startsWith(PREFIX));
 
 export const store = {
   get(key, fallback) {
@@ -26,9 +40,15 @@ export const store = {
   },
   set(key, value) {
     try {
-      if (newerSave()) { memory.set(key, JSON.stringify(value)); return true; }
-      localStorage.setItem(PREFIX + key, JSON.stringify(value)); return true;
-    } catch { return false; }
+      if (refreshNewer()) { memory.set(key, JSON.stringify(value)); return true; }
+      localStorage.setItem(PREFIX + key, JSON.stringify(value));
+      if (writeFailed) { writeFailed = false; if (onWriteFail) onWriteFail(null, null); }
+      return true;
+    } catch (e) {
+      writeFailed = true;
+      if (onWriteFail) onWriteFail(key, e);
+      return false;
+    }
   },
 };
 
@@ -37,7 +57,7 @@ export function storageWritable() {
   try { const k = PREFIX + 'probe'; localStorage.setItem(k, '1'); localStorage.removeItem(k); return true; } catch { return false; }
 }
 
-export const DEFAULT_SETTINGS = { v: 1, sound: true, music: true, volume: 0.8, sfxVol: 1, musicVol: 1, motion: 'auto', balls: 3, tier: 'auto', practice: false, textScale: 1, ambience: true, difficulty: 'standard', tipsSeen: false, ballGlow: true, haptics: true, callouts: true, litRim: false, tierLearned: '' };
+export const DEFAULT_SETTINGS = { v: 1, sound: true, music: true, volume: 0.8, sfxVol: 1, musicVol: 1, ambienceVol: 1, motion: 'auto', balls: 3, tier: 'auto', practice: false, textScale: 1, ambience: true, difficulty: 'standard', tipsSeen: false, ballGlow: true, haptics: true, callouts: true, litRim: false, tierLearned: '' };
 
 // saved values come from storage anyone can edit: keep only what the settings screen could have written
 const pick = (v, allowed, dflt) => (allowed.includes(v) ? v : dflt);
@@ -59,17 +79,19 @@ function cleanSettings(s) {
     ambience: bool(s.ambience, bool(s.sound, d.ambience)),   // a save from before the Ambience switch gets it where its Sound effects switch is, so effects off means no new sound
     practice: bool(s.practice, d.practice), ballGlow: bool(s.ballGlow, d.ballGlow), haptics: bool(s.haptics, d.haptics), callouts: bool(s.callouts, d.callouts), litRim: bool(s.litRim, d.litRim),
     volume: unit(s.volume, d.volume),
-    sfxVol: unit(s.sfxVol, d.sfxVol), musicVol: unit(s.musicVol, d.musicVol),   // a save from before the two sliders has neither: both at full, so nothing sounds different
+    sfxVol: unit(s.sfxVol, d.sfxVol), musicVol: unit(s.musicVol, d.musicVol), ambienceVol: unit(s.ambienceVol, d.ambienceVol),   // older saves default missing sliders to full, so nothing sounds different
     motion: pick(s.motion, ['auto', 'full', 'reduced'], d.motion),
     balls: pick(s.balls, [3, 5], d.balls),
     tier: pick(s.tier, ['auto', 'high', 'medium', 'low', '2d'], d.tier),
     textScale: pick(s.textScale, [1, 1.15, 1.3], d.textScale),
     tierLearned: pick(s.tierLearned, ['high', 'medium', 'low'], ''),   // the tier the quality governor last settled on (S6-08); none until it has stepped
+    tierCap: pick(s.tierCap, ['high', 'medium', 'low'], ''),   // the most Automatic climbs to after the governor gave a tier up (W6-S6-01); none until it has
     difficulty: pick(s.difficulty, DIFFICULTIES, d.difficulty),   // a save from before the setting has none: Standard
     tipsSeen: bool(s.tipsSeen, true),   // a settings record from before the tips is a returning player's: no first-game tips unless asked
   };
   delete out.keys;
   if (!out.tierLearned) delete out.tierLearned;   // absent until the governor has stepped, like keys
+  if (!out.tierCap) delete out.tierCap;
   if (Object.keys(keys).length) out.keys = keys;
   return out;
 }
@@ -80,57 +102,93 @@ export function loadSettings() {
   const returning = ['scores', 'stats', 'daily', 'resume'].some((k) => store.get(k, null) != null);
   return { ...DEFAULT_SETTINGS, tipsSeen: returning };
 }
-export function saveSettings(s) { store.set('settings', s); }
+export function saveSettings(s) { return store.set('settings', s); }
 
 // fictional default high scores (initials only). A profile made before S3-11 keeps the first table (its lowest was 100,000, which almost every first game beat);
 // a new profile gets the second, whose lowest is 250,000: about where the autoplay bot's games land on today's Standard table (median 216,580, average 329,502,
 // tools/balance.mjs, 30 games). Which one a profile has is its stats record's `seed`: 2 for a new one, 1 for one that already had stats.
-const seedRows = (rows) => rows.map(([initials, score]) => ({ initials, score, date: '2026-11-01', difficulty: 'standard' }));
-const DEFAULT_SCORES = seedRows([
+const seedRows = (rows, difficulty = 'standard') => rows.map(([initials, score]) => ({ initials, score, date: '2026-11-01', difficulty }));
+const DEFAULT_ROWS = [
   ['SPA', 2500000], ['ROW', 2000000], ['TUB', 1500000], ['HOT', 1200000], ['FDY', 1000000],
   ['QPW', 800000], ['OZK', 600000], ['LMR', 400000], ['HLE', 250000], ['SUP', 100000],
-]);
-const DEFAULT_SCORES_2 = seedRows([
+];
+const DEFAULT_ROWS_2 = [
   ['SPA', 2500000], ['ROW', 2000000], ['TUB', 1500000], ['HOT', 1200000], ['FDY', 1000000],
   ['QPW', 850000], ['OZK', 650000], ['LMR', 450000], ['HLE', 350000], ['SUP', 250000],
-]);
+];
 const seedKind = () => { const s = store.get('stats', null); return !s || typeof s !== 'object' || Array.isArray(s) || s.v !== 1 || s.seed === 2 ? 2 : 1; };
 
-// one table for each length of game, so a 5-ball score is never set against a 3-ball one: 'scores' stays the 3-ball table (every score saved before this
-// was kept there), 'scores5' is the 5-ball table
+// One storage key per length of game ('scores' for 3-ball, 'scores5' for 5-ball), partitioned inside by table difficulty
+// (Easy, Standard, Expert: up to 10 rows each, W1-P-N05 / OQ-WF1-01). Older v1 saves hold rows in `table` (rows without
+// a difficulty, or with an unknown one, count as Standard), so no saved score is lost and older builds still read `table`.
 const scoreKey = (balls) => (balls === 5 ? 'scores5' : 'scores');
-export function loadScores(balls = 3) {
+function cleanScoreRows(balls = 3) {
   const s = store.get(scoreKey(balls), null);
-  if (s && s.v === 1 && Array.isArray(s.table)) {
-    const rows = s.table
-      .filter((r) => r && typeof r.initials === 'string' && typeof r.score === 'number' && Number.isFinite(r.score))
-      .map((r) => ({ ...r, initials: r.initials.slice(0, 3), difficulty: pick(r.difficulty, DIFFICULTIES, 'standard') }))   // scores from before the setting count as Standard
-      .sort((a, b) => b.score - a.score).slice(0, 10);
-    if (rows.length) return rows;
-  }
-  return (seedKind() === 2 ? DEFAULT_SCORES_2 : DEFAULT_SCORES).map((r) => ({ ...r }));
+  if (!s || s.v !== 1 || !Array.isArray(s.table)) return [];
+  return s.table
+    .filter((r) => r && typeof r.initials === 'string' && typeof r.score === 'number' && Number.isFinite(r.score))
+    .map((r) => ({ ...r, initials: r.initials.slice(0, 3), difficulty: pick(r.difficulty, DIFFICULTIES, 'standard') }));
 }
+export function loadScores(balls = 3, difficulty = 'standard') {
+  const diff = pick(difficulty, DIFFICULTIES, 'standard');
+  const rows = cleanScoreRows(balls).filter((r) => r.difficulty === diff).sort((a, b) => b.score - a.score).slice(0, 10);
+  if (rows.length) return rows;
+  return seedRows(seedKind() === 2 ? DEFAULT_ROWS_2 : DEFAULT_ROWS, diff);
+}
+/** Whether the player has recorded a personal score (saved High Score row or non-zero lifetime best), rather than only seeded defaults (W1-S1-13). */
+export function hasPersonalScore(stats = null) {
+  if (cleanScoreRows(3).length > 0 || cleanScoreRows(5).length > 0) return true;
+  const st = stats || loadStats();
+  if (!st || !st.best) return false;
+  return DIFFICULTIES.some((d) => (st.best[d] || 0) > 0);
+}
+const isDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 export function qualifies(score, table = loadScores(3)) { return score > 0 && (table.length < 10 || score > table[table.length - 1].score); }
-export function addScore(initials, score, difficulty = 'standard', balls = 3) {
-  const table = loadScores(balls);
-  table.push({ initials, score, date: new Date().toISOString().slice(0, 10), difficulty: pick(difficulty, DIFFICULTIES, 'standard') });
-  table.sort((a, b) => b.score - a.score);
-  const out = table.slice(0, 10);
-  store.set(scoreKey(balls), { v: 1, table: out });
-  return out.findIndex((r) => r.initials === initials && r.score === score);
+export function addScore(initials, score, difficulty = 'standard', balls = 3, date = null) {
+  const diff = pick(difficulty, DIFFICULTIES, 'standard');
+  const existing = cleanScoreRows(balls);
+  const mine = loadScores(balls, diff);
+  const entry = { initials, score, date: isDate(date) ? date : new Date().toISOString().slice(0, 10), difficulty: diff };   // a pending entry keeps the day its game ended (W6-S6-04)
+  mine.push(entry);
+  mine.sort((a, b) => b.score - a.score);
+  const out = mine.slice(0, 10);
+  const others = DIFFICULTIES.filter((d) => d !== diff).flatMap((d) => existing.filter((r) => r.difficulty === d).sort((a, b) => b.score - a.score).slice(0, 10));
+  const combined = [...out, ...others].sort((a, b) => b.score - a.score);
+  store.set(scoreKey(balls), { v: 1, table: combined });
+  return out.indexOf(entry);
 }
+// W6-S6-04: a qualifying score whose initials are not entered yet. Written when the game ends, cleared when the row is added or the player
+// leaves the finished game in the app; a reload, a closed tab or a crash in between leaves it, and the next visit offers the entry again.
+// A new key, so an older build never reads it; through store.set, so a newer save is left alone (CD-WF0-01).
+export function loadPending() {
+  const p = store.get('pending', null);
+  if (!p || typeof p !== 'object' || Array.isArray(p) || p.v !== 1) return null;
+  if (typeof p.score !== 'number' || !Number.isFinite(p.score) || p.score <= 0 || ![3, 5].includes(p.balls)) return null;
+  return { v: 1, score: Math.floor(p.score), balls: p.balls, difficulty: pick(p.difficulty, DIFFICULTIES, 'standard'), date: isDate(p.date) ? p.date : new Date().toISOString().slice(0, 10) };
+}
+export function savePending(score, difficulty = 'standard', balls = 3) { return store.set('pending', { v: 1, score, difficulty, balls, date: new Date().toISOString().slice(0, 10) }); }
+export function clearPending() { return store.get('pending', null) == null ? true : store.set('pending', null); }
 
 // the game in progress, written at each ball start so a reload or crash can offer Continue
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
-export function loadResume() {
+export function loadResume(today = todayKey()) {
   const r = store.get('resume', null);
   if (!isObj(r) || r.v !== 1 || !isObj(r.player) || !isObj(r.features)) return null;
   const p = r.player;
   if (![3, 5].includes(p.ballsPerGame) || !Number.isInteger(p.ball) || p.ball < 1 || p.ball > p.ballsPerGame) return null;
   if (typeof p.score !== 'number' || !Number.isFinite(p.score) || p.score < 0) return null;
-  return { v: 1, practice: r.practice === true, difficulty: pick(r.difficulty, DIFFICULTIES, 'standard'), daily: typeof r.daily === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.daily) ? r.daily : null, player: p, features: r.features };
+  const daily = typeof r.daily === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.daily) ? r.daily : null;
+  if (daily && daily !== today) return null;   // CD-WF6-02: expire stale daily resume from an earlier date
+  const rng = Number.isInteger(r.rng) && r.rng >= 0 && r.rng <= 0xffffffff ? r.rng : null;
+  const skillLane = [0, 1, 2].includes(r.skillLane) ? r.skillLane : null;
+  return { v: 1, practice: r.practice === true, difficulty: pick(r.difficulty, DIFFICULTIES, 'standard'), daily, rng, skillLane, player: p, features: r.features };
 }
-export function saveResume(player, features, practice, difficulty = 'standard', daily = null) { return store.set('resume', { v: 1, practice: !!practice, difficulty, daily, player, features }); }
+export function saveResume(player, features, practice, difficulty = 'standard', daily = null, rng = null, skillLane = null) {
+  const rec = { v: 1, practice: !!practice, difficulty, daily, player, features };
+  if (Number.isInteger(rng) && rng >= 0 && rng <= 0xffffffff) rec.rng = rng;
+  if ([0, 1, 2].includes(skillLane)) rec.skillLane = skillLane;
+  return store.set('resume', rec);
+}
 export function clearResume() { return store.set('resume', null); }
 
 // ------------------------------------------------------------------------------------------------- records (S3-01)
@@ -144,12 +202,18 @@ const cntArr = (v, len) => Array.from({ length: len }, (_, i) => (Array.isArray(
 const dateKey = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 export function loadStats() {
   const s = store.get('stats', null), d = emptyTally();
-  if (!isObj(s) || s.v !== 1) return { v: 1, ...d, seed: 2, started: 0, best: { easy: 0, standard: 0, expert: 0 }, earned: {} };
+  if (!isObj(s) || s.v !== 1) return { v: 1, ...d, seed: 2, started: 0, best: { easy: 0, standard: 0, expert: 0 }, bestWins: 0, earned: {}, facts: [] };
   const earned = {};
   if (isObj(s.earned)) for (const g of GOALS) { const when = dateKey(s.earned[g.id]); if (when) earned[g.id] = when; }
+  const facts = Array.isArray(s.facts) ? [...new Set(s.facts.filter((k) => typeof k === 'string' && FACT_SET.has(k)))] : [];
   const b = isObj(s.best) ? s.best : {};
-  return { v: 1, seed: s.seed === 2 ? 2 : 1, games: cnt(s.games), matches: cnt(s.matches), score: cnt(s.score), skillShots: cnt(s.skillShots), baths: cnt(s.baths), rows: cnt(s.rows), boils: cnt(s.boils), jackpots: cnt(s.jackpots), wizards: cnt(s.wizards),
-    extraBalls: cnt(s.extraBalls), started: cnt(s.started), mbs: cntArr(s.mbs, 3), modeWins: cntArr(s.modeWins, 6), best: { easy: cnt(b.easy), standard: cnt(b.standard), expert: cnt(b.expert) }, earned };
+  const mbs = cntArr(s.mbs, 3), modeWins = cntArr(s.modeWins, 6), wizards = cnt(s.wizards);
+  // W6-S2-04: the most modes won in one game (0..LADDER.wizardWins). A record from before it has none: it starts at what the lifetime tallies prove
+  // (the Valley reached means a game won them all; any mode won means at least one), never lower than a player has shown; v stays 1 (CD-WF0-01)
+  const proven = mbs[2] > 0 || wizards > 0 ? LADDER.wizardWins : modeWins.some((v) => v > 0) ? 1 : 0;
+  const bestWins = Math.max(proven, Math.min(LADDER.wizardWins, cnt(s.bestWins)));
+  return { v: 1, seed: s.seed === 2 ? 2 : 1, games: cnt(s.games), matches: cnt(s.matches), score: cnt(s.score), skillShots: cnt(s.skillShots), baths: cnt(s.baths), rows: cnt(s.rows), boils: cnt(s.boils), jackpots: cnt(s.jackpots), wizards,
+    extraBalls: cnt(s.extraBalls), started: cnt(s.started), mbs, modeWins, best: { easy: cnt(b.easy), standard: cnt(b.standard), expert: cnt(b.expert) }, bestWins, earned, facts };
 }
 export function saveStats(s) { return store.set('stats', s); }
 

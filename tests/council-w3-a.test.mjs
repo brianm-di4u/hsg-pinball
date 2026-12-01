@@ -71,7 +71,7 @@ export const tests = [
 
   // ---------------------------------------------------------------------------------------------- S2-19
   {
-    name: 'S2-19 the mode line (and the phone score plate) count the ball save down, and drop it when it ends',
+    name: 'S2-19 the mode line (and the phone status line) count the ball save down, and drop it when it ends',
     viewports: ['desktop', 'mobile'],
     async run(t) {
       await t.game('newGame', { seed: 7 });
@@ -79,22 +79,22 @@ export const tests = [
       const s0 = await t.state();
       await t.game('setState', { ball: { saveUntil: s0.t + 300, inLane: false, launched: true } });
       await t.game('step', 2);
-      const sel = t.viewport === 'mobile' ? '#score' : '#modeline';
+      const sel = '#modeline';   // on a phone in portrait it was the score plate until W5-S3-01 gave the save and the mode a line of their own
       const text = () => t.page.locator(sel).textContent();
-      // the phone plate shows the score while a callout is up: wait for the callouts to clear and the plate to lead with the save
       const plateSaves = (re = 'SAVE') => t.page.waitForFunction(([q, r]) => new RegExp(r).test(document.querySelector(q).textContent), [sel, re], { timeout: 30000 });
       await plateSaves();
-      t.expect(/SAVE [0-9]+s$/.test(await text()), 'the line says how long the save has left: ' + (await text()));
+      t.expect((t.viewport === 'mobile' ? /^SAVE [0-9]+s · Wins / : /SAVE [0-9]+s$/).test(await text()), 'the line says how long the save has left: ' + (await text()));
       await shot(t, 'S2-19-save-countdown');
       if (t.viewport === 'mobile') {
-        // the phone plate is cut off with an ellipsis when it is too long: the save must lead it and nothing may be cut
-        const cut = () => t.page.locator('#score').evaluate((e) => e.scrollWidth > e.clientWidth);
-        t.expect(/^SAVE [0-9]+s/.test(await text()), 'the save leads the plate: ' + (await text()));
-        t.expect(!(await cut()), 'the plate shows all of its text, not an ellipsis');
+        // the phone line: the save must lead it and nothing may be cut
+        const cut = () => t.page.locator(sel).evaluate((e) => e.scrollWidth > e.clientWidth);
+        t.expect(/^SAVE [0-9]+s/.test(await text()), 'the save leads the line: ' + (await text()));
+        t.expect(!(await cut()), 'the line shows all of its text');
         await t.game('act', 'mode', 0);
         await t.game('step', 2);
         await plateSaves('^SAVE [0-9]+s · ');
         t.expect(/^SAVE [0-9]+s · /.test(await text()), 'with a mode running the save still comes first: ' + (await text()));
+        t.expect(!(await cut()), 'and all of it is shown');
         await shot(t, 'S2-19-save-countdown-mode');
       }
       await t.game('setState', { ball: { saveUntil: 0 } });
@@ -156,7 +156,7 @@ export const tests = [
       await t.page.waitForSelector('#b-ok');
       await t.page.click('#b-ok');
       await t.page.waitForSelector('[data-balls]');
-      const cell = () => t.page.locator('.scores tr').first().textContent().then((x) => x.replace(/s+/g, ' ').trim());
+      const cell = () => t.page.locator('.scores tbody tr').first().textContent().then((x) => x.replace(/s+/g, ' ').trim());
       t.expect(/7,777,777/.test(await cell()), 'the new score tops the 5-ball table, which is the one showing: ' + (await cell()));
       t.equal(await t.page.locator('[data-balls="5"]').getAttribute('aria-pressed'), 'true', 'the 5-ball toggle is the one pressed');
       await shot(t, 'S3-08-high-scores-5-ball');
@@ -166,7 +166,7 @@ export const tests = [
       await t.page.click('[data-balls="3"]');
       t.expect(/OLD/.test(await cell()) && !/7,777,777/.test(await cell()), 'the 3-ball table shows the old score and not the 5-ball one: ' + (await cell()));
       t.equal(await t.page.locator('[data-balls="3"]').getAttribute('aria-pressed'), 'true', 'and its toggle is pressed');
-      t.equal(await t.page.locator('.scores tr').count(), 1, 'the 3-ball table is the one old row, as saved');
+      t.equal(await t.page.locator('.scores tbody tr').count(), 1, 'the 3-ball table is the one old row, as saved');
       await t.checkLayout();
     },
   },
@@ -180,10 +180,10 @@ export const tests = [
       await t.page.reload(); await t.waitIdle(30000);
       t.equal((await t.state()).scores[0].initials, 'OLD', 'the scores in the state are the saved ones');
       await t.game('scene', 'scores');
-      t.expect(/OLD/.test(await t.page.locator('.scores tr').first().textContent()), 'High scores shows them, not an empty table');
+      t.expect(/OLD/.test(await t.page.locator('.scores tbody tr').first().textContent()), 'High scores shows them, not an empty table');
       t.equal(await t.page.locator('[data-balls="3"]').getAttribute('aria-pressed'), 'true', 'on the 3-ball tab');
       await t.page.click('[data-balls="5"]');
-      t.expect(!/OLD/.test(await t.page.locator('.scores tr').first().textContent()), 'the 5-ball tab is its own table');
+      t.expect(!/OLD/.test(await t.page.locator('.scores tbody tr').first().textContent()), 'the 5-ball tab is its own table');
     },
   },
 

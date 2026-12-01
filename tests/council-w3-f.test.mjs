@@ -86,7 +86,7 @@ tests.push(
       const b = await banner(t);
       t.expect(b.shown && b.title.length > 0, 'a callout of the display is on the table: ' + b.title);
       t.equal(b.sub, String(b.dmd.sub || ''), 'with its second line');
-      t.expect(/^Derby · \d+% · \d+s$/.test(b.mode) && b.mode === b.modeline.replace(/ · SAVE \d+s$/, ''), 'and the running mode and its count: ' + b.mode);
+      t.expect(/^Derby · \d+% · (1st|2nd|3rd|4th) · \d+s$/.test(b.mode) && b.mode === b.modeline.replace(/ · SAVE \d+s$/, ''), 'and the running mode and its count (W6-S2-05: and its place): ' + b.mode);
       t.expect(b.inside && b.pe === 'none' && b.top < 60, 'inside the table, over the dark band at its top, and never in the way of a touch or click: top ' + b.top);
       await shot(t, 'P-N01-callout');
       // it goes when the display has nothing and no mode runs

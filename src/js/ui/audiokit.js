@@ -22,8 +22,10 @@ export function makeAudioKit(ctx, out, opt = {}) {
   let mLevel = opt.music ?? 0.5, aLevel = opt.ambience ?? 0.5, inten = 0, held = false, timer = 0;
   const musicBus = gain(mLevel, out), ambBus = gain(aLevel, out);
   const dead = [];   // { at, nodes }: sub-buses to disconnect once their fade-out has finished
-  const retire = (bus, nodes, at, fade) => {
-    bus.gain.cancelScheduledValues(at); bus.gain.setValueAtTime(Math.max(bus.gain.value, 0.0001), at);
+  // full: when the sub-bus reached 1 (its fade-in's end). Retired after that, it fades from 1, the level its schedule holds at `at`: the same as
+  // reading gain.value live, and right in an offline render too, where gain.value still reads the build-time 0.0001 (ruling 91b's Valley start)
+  const retire = (bus, nodes, at, fade, full = Infinity) => {
+    bus.gain.cancelScheduledValues(at); bus.gain.setValueAtTime(at >= full ? 1 : Math.max(bus.gain.value, 0.0001), at);
     bus.gain.linearRampToValueAtTime(0.0001, at + Math.max(fade, 0.02)); dead.push({ at: at + fade + 0.2, nodes });
   };
 
@@ -58,10 +60,10 @@ export function makeAudioKit(ctx, out, opt = {}) {
     for (const [mult, pg] of ins.parts || []) { const o = ctx.createOscillator(); o.frequency.value = f * mult; o.connect(gain(pg, env)); o.start(t); o.stop(end + 0.05); }
   }
   const DRUM = {
-    k: (m, t, v) => { const o = ctx.createOscillator(), e = gain(0.0001, m.lp); o.frequency.setValueAtTime(115, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.11); e.gain.setValueAtTime(v, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.16); o.connect(e); o.start(t); o.stop(t + 0.2); },
-    s: (m, t, v) => { const e = gain(0.0001, lowpass(1900, m.inp, 'bandpass', 0.8)); e.gain.setValueAtTime(v * 0.9, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.13); noise(t, 0.15).connect(e); },
-    h: (m, t, v) => { const e = gain(0.0001, lowpass(6500, m.lp, 'highpass')); e.gain.setValueAtTime(v * 0.35, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.04); noise(t, 0.06).connect(e); },
-    b: (m, t, v) => { const e = gain(0.0001, lowpass(3200, m.inp, 'bandpass', 0.5)); e.gain.setValueAtTime(0.0001, t); e.gain.linearRampToValueAtTime(v * 0.4, t + 0.03); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.2); noise(t, 0.22).connect(e); },   // brush
+    k: (m, t, v, pn = 0) => { const o = ctx.createOscillator(), e = gain(0.0001, panTo(pn, m.lp)); o.frequency.setValueAtTime(115, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.11); e.gain.setValueAtTime(v, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.16); o.connect(e); o.start(t); o.stop(t + 0.2); },
+    s: (m, t, v, pn = 0) => { const e = gain(0.0001, lowpass(1900, panTo(pn, m.inp), 'bandpass', 0.8)); e.gain.setValueAtTime(v * 0.9, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.13); noise(t, 0.15).connect(e); },
+    h: (m, t, v, pn = 0) => { const e = gain(0.0001, lowpass(6500, panTo(pn, m.lp), 'highpass')); e.gain.setValueAtTime(v * 0.35, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.04); noise(t, 0.06).connect(e); },
+    b: (m, t, v, pn = 0) => { const e = gain(0.0001, lowpass(3200, panTo(pn, m.inp), 'bandpass', 0.5)); e.gain.setValueAtTime(0.0001, t); e.gain.linearRampToValueAtTime(v * 0.4, t + 0.03); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.2); noise(t, 0.22).connect(e); },   // brush
   };
 
   // ------------------------------------------------------------------------------------------------- music
@@ -101,7 +103,8 @@ export function makeAudioKit(ctx, out, opt = {}) {
       const fb = gain(0.3, d), wet = gain(score.delay ?? 0.18, lp); inp.connect(d); d.connect(fb); d.connect(wet); nodes.push(d, fb, wet);
     }
     bus.gain.setValueAtTime(0.0001, at); bus.gain.linearRampToValueAtTime(1, at + Math.max(fade, 0.02));
-    return { score, bus, lp, inp, nodes, bars: buildBars(score), at, t: at, bar: 0, mem: {}, rh: {}, prev: 4, dir: 1, sigs: new Set(), pitches: new Set(), notes: 0 };
+    const barDur = (60 / (score.bpm * (1 + 0.06 * inten))) * (score.beats || 4);
+    return { score, bus, lp, inp, nodes, bars: buildBars(score), at, t: at, fade, full: at + Math.max(fade, 0.02), barDur, bar: 0, mem: {}, rh: {}, prev: 4, dir: 1, sigs: new Set(), pitches: new Set(), notes: 0 };
   }
   function genMotif(m, B, spbar, spb) {
     const s = m.score, L = s.lead, classes = L.classes || [0, 1, 2, 4, 5], lo = L.lo ?? -2, hi = L.hi ?? 9;
@@ -162,8 +165,15 @@ export function makeAudioKit(ctx, out, opt = {}) {
       }
     }
     if (s.comp) for (const b of s.comp.at || [1, 3]) { const st = Math.round(b * spb); for (const d of chord) voice(m, at(st), fold(deg(d), s.key + 12 * (s.comp.oct || 0)), beat * (s.comp.len || 0.4), INST[s.comp.inst || 'piano'], (s.comp.gain ?? 0.04), s.comp.pan || 0, false); }
-    for (const P of [s.perc, inten > 0.5 ? s.perc2 : null]) if (P) for (const key of Object.keys(DRUM)) for (const b of P[key] || []) DRUM[key](m, at(Math.round(b * spb)), (P.gain ?? 0.5) * 0.3);
+    for (const P of [s.perc, inten > 0.5 ? s.perc2 : null]) if (P) for (const key of Object.keys(DRUM)) for (const b of P[key] || []) DRUM[key](m, at(Math.round(b * spb)), (P.gain ?? 0.5) * 0.3, P.pan && P.pan[key]);
     if (s.lead) {
+      // W4-S5-04: refresh B-section motifs every 2 AABA choruses so long sessions stay melodically fresh
+      const chorus = Math.floor(m.bar / m.bars.length);
+      if (B.label === 'B' && chorus >= 2 && chorus % 2 === 0 && m.bRefreshed !== chorus) {
+        m.bRefreshed = chorus;
+        for (const k of Object.keys(m.mem)) if (k.startsWith('B:')) delete m.mem[k];
+        for (const k of Object.keys(m.rh)) if (k.startsWith('B')) delete m.rh[k];
+      }
       const L = s.lead, key = B.label + ':' + B.i; let mot = m.mem[key];
       if (!mot) mot = m.mem[key] = genMotif(m, B, spbar, spb); else if (rnd() < (L.vary ?? 0.3)) mot = varyMotif(m, mot, B, spbar);
       for (const n of mot) { const midi = deg(n.d) + 12 * ((L.oct ?? 1) + (inten > 0.8 && L.lift ? 1 : 0)); voice(m, at(n.st), midi, n.len * step * 0.92, INST[L.inst || 'mallet'], (L.gain ?? 0.09) * (1 + 0.2 * inten) * rr(0.88, 1), L.pan ?? rr(-0.25, 0.25), false); m.pitches.add(midi); m.notes++; }
@@ -173,24 +183,37 @@ export function makeAudioKit(ctx, out, opt = {}) {
     return barDur;
   }
   const left = new Map();   // piece -> { bar, mem }: where each piece was left, so coming back to it carries on instead of starting again
+  let memResets = 0;
   const music = {
     // A change of piece waits for the end of the bar that is playing (cur.t is where the next bar starts), so the old phrase
-    // finishes and the new piece comes in on the beat, crossfading from there. o.at forces a time; o.now takes the first moment.
+    // finishes and the new piece comes in on the beat, crossfading from there. o.at forces a time; o.now takes the first moment;
+    // o.quantize === 'half' snaps to the next half-bar boundary for responsive mode entries (W4-S5-02).
     play(score, o = {}) {
       const now = ctx.currentTime;
       if (cur && cur.score === score) return;
-      const at = o.at ?? (cur && score && !o.now && cur.t > now + 0.03 ? cur.t : now + 0.03), fade = o.fade ?? 1.2;
-      if (cur) { if (score) left.set(cur.score, { bar: cur.bar, mem: cur.mem }); retire(cur.bus, cur.nodes, at, fade); }
+      let at;
+      if (o.at != null) at = o.at;
+      else if (!cur || !score || o.now || cur.t <= now + 0.03) at = now + 0.03;
+      else if (o.quantize === 'half') {
+        const half = (cur.barDur || (60 / cur.score.bpm) * (cur.score.beats || 4)) / 2;
+        let cand = cur.t;
+        while (cand - half > now + 0.03) cand -= half;
+        at = cand;
+      } else at = cur.t;
+      const fade = o.fade ?? 1.2;
+      if (cur) { if (score) left.set(cur.score, { bar: cur.bar, mem: cur.mem }); retire(cur.bus, cur.nodes, at, fade, cur.full); }
       cur = score ? mStart(score, at, fade) : null;
       if (cur && left.has(score)) { const l = left.get(score); cur.bar = l.bar; cur.mem = l.mem; }
     },
     stop(fade = 1) { music.play(null, { fade }); },
+    // W4-S5-04: clear session-cached lead motifs on newGame() so repeat games in one tab compose fresh leads
+    clearMem() { left.clear(); if (cur) { cur.mem = {}; cur.rh = {}; cur.bRefreshed = 0; } memResets++; },
     level(v) { mLevel = v; if (!held) musicBus.gain.setTargetAtTime(v, ctx.currentTime, 0.05); },
-    duck(db = 6, ms = 400) { if (held) return; const t = ctx.currentTime; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setTargetAtTime(mLevel * 10 ** (-db / 20), t, 0.02); musicBus.gain.setTargetAtTime(mLevel, t + ms / 1000, 0.25); },
+    duck(db = 6, ms = 400, t = ctx.currentTime) { if (held) return; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setTargetAtTime(mLevel * 10 ** (-db / 20), t, 0.02); musicBus.gain.setTargetAtTime(mLevel, t + ms / 1000, 0.25); },
     intensity(x) { inten = Math.max(0, Math.min(1, x)); },
     get score() { return cur && cur.score; },
     // For tests: how much the lead has really varied so far.
-    info() { return cur ? { bars: cur.bar, at: cur.at, next: cur.t, formBars: cur.bars.length, distinctBars: cur.sigs.size, notes: cur.notes, pitches: cur.pitches.size } : null; },
+    info() { return cur ? { bars: cur.bar, at: cur.at, next: cur.t, fade: cur.fade, barDur: cur.barDur, formBars: cur.bars.length, distinctBars: cur.sigs.size, notes: cur.notes, pitches: cur.pitches.size, memKeys: Object.keys(cur.mem).length, memResets } : null; },
   };
 
   // ---------------------------------------------------------------------------------------------- ambience
@@ -211,26 +234,39 @@ export function makeAudioKit(ctx, out, opt = {}) {
   };
   let scene = null;
   const params = {};
+  // W4-S5-04: scale and clamp bed LFO amplitude against the current parameterized gain so beds (e.g. WATER[2] at 100 F) never cross 0 / phase-invert
+  const bedGain = (b, v) => { const r = b.range || [0, 1]; return Math.max(0, (b.gain ?? 0.05) * (r[0] + (r[1] - r[0]) * v)); };
+  const lfoAmp = (b, base) => Math.min(base * 0.95, base * Math.max(0, b.lfo.depth) * 0.5);
   function aStart(def, at, fade) {
     const bus = gain(0.0001, ambBus), nodes = [bus], beds = [];
     for (const b of def.beds || []) {
-      const g = gain(b.gain ?? 0.05, panTo(b.pan || 0, bus)), f = lowpass(b.freq || 600, g, b.type || 'lowpass', b.q ?? 0.7), src = noise(at);
+      const base = b.param && (b.param in params) ? bedGain(b, params[b.param]) : Math.max(0, b.gain ?? 0.05);
+      const pan = b.pan ? panTo(b.pan, bus) : bus;
+      if (pan !== bus) nodes.push(pan);
+      const g = gain(base, pan), f = lowpass(b.freq || 600, g, b.type || 'lowpass', b.q ?? 0.7), src = noise(at);
       src.connect(f); nodes.push(src, g, f);
-      if (b.lfo) { const l = ctx.createOscillator(); l.frequency.value = b.lfo.rate; l.connect(gain((b.gain ?? 0.05) * b.lfo.depth * 0.5, g.gain)); l.start(at); nodes.push(l); }
-      if (b.flfo) { const l = ctx.createOscillator(); l.frequency.value = b.flfo.rate; l.connect(gain(b.flfo.depth, f.frequency)); l.start(at); nodes.push(l); }
-      beds.push({ def: b, g });
+      let lg = null;
+      if (b.lfo) { const l = ctx.createOscillator(); l.frequency.value = b.lfo.rate; lg = gain(lfoAmp(b, base), g.gain); l.connect(lg); l.start(at); nodes.push(l, lg); }
+      if (b.flfo) { const l = ctx.createOscillator(); l.frequency.value = b.flfo.rate; const flg = gain(b.flfo.depth, f.frequency); l.connect(flg); l.start(at); nodes.push(l, flg); }
+      beds.push({ def: b, g, lg });
     }
     bus.gain.setValueAtTime(0.0001, at); bus.gain.linearRampToValueAtTime(1, at + Math.max(fade, 0.02));
-    const sc = { def, bus, nodes, beds, spots: (def.spots || []).map((d) => ({ d, next: at + rr(0.3, d.every[1]) })) };
+    const sc = { def, bus, nodes, beds, full: at + Math.max(fade, 0.02), spots: (def.spots || []).map((d) => ({ d, next: at + rr(0.3, d.every[1]) })) };
     for (const k of Object.keys(params)) applyParam(sc, k, params[k], at, 0.01);
     return sc;
   }
-  function applyParam(sc, name, v, t, tc) { for (const b of sc.beds) if (b.def.param === name) { const r = b.def.range || [0, 1]; b.g.gain.setTargetAtTime((b.def.gain ?? 0.05) * (r[0] + (r[1] - r[0]) * v), t, tc); } }
+  function applyParam(sc, name, v, t, tc) {
+    for (const b of sc.beds) if (b.def.param === name) {
+      const base = bedGain(b.def, v);
+      b.g.gain.setTargetAtTime(base, t, tc);
+      if (b.lg) b.lg.gain.setTargetAtTime(lfoAmp(b.def, base), t, tc);
+    }
+  }
   const amb = {
     play(def, o = {}) {
       const at = o.at ?? ctx.currentTime + 0.03, fade = o.fade ?? 2;
       if (scene && scene.def === def) return;
-      if (scene) { const old = scene; retire(old.bus, old.nodes, at, fade); }
+      if (scene) { const old = scene; retire(old.bus, old.nodes, at, fade, old.full); }
       scene = def ? aStart(def, at, fade) : null;
     },
     stop(fade = 1.5) { amb.play(null, { fade }); },
@@ -239,11 +275,23 @@ export function makeAudioKit(ctx, out, opt = {}) {
     get scene() { return scene && scene.def; },
   };
 
+  function sweepDead(now = ctx.currentTime) {
+    for (let i = dead.length - 1; i >= 0; i--) if (dead[i].at <= now) {
+      for (const n of dead[i].nodes) { try { if (n.stop) n.stop(); } catch (e) { /* already stopped */ } try { n.disconnect(); } catch (e) { /* already gone */ } }
+      dead.splice(i, 1);
+    }
+  }
+  function flushDead() {
+    for (let i = dead.length - 1; i >= 0; i--) {
+      for (const n of dead[i].nodes) { try { if (n.stop) n.stop(); } catch (e) { /* already stopped */ } try { n.disconnect(); } catch (e) { /* already gone */ } }
+      dead.splice(i, 1);
+    }
+  }
   // --------------------------------------------------------------------------------------------- scheduler
   function scheduleUntil(T) {
     const now = ctx.currentTime;
     if (!held) {
-      if (cur) { if (cur.t < now - 0.05) cur.t = now + 0.05; let guard = 0; while (cur.t < T && guard++ < 400) { cur.t += playBar(cur, cur.t); cur.bar++; } }
+      if (cur) { if (cur.t < now - 0.05) cur.t = now + 0.05; let guard = 0; while (cur.t < T && guard++ < 400) { const d = playBar(cur, cur.t); cur.barDur = d; cur.t += d; cur.bar++; } }
       if (scene) for (const sp of scene.spots) {
         if (sp.next < now - 0.05) sp.next = now + rr(0.2, sp.d.every[1]);
         let guard = 0;
@@ -254,7 +302,27 @@ export function makeAudioKit(ctx, out, opt = {}) {
         }
       }
     }
-    for (let i = dead.length - 1; i >= 0; i--) if (dead[i].at < now) { for (const n of dead[i].nodes) { try { if (n.stop) n.stop(); } catch (e) { /* already stopped */ } try { n.disconnect(); } catch (e) { /* already gone */ } } dead.splice(i, 1); }
+    sweepDead(now);
+  }
+  // W6-P-N04: keep the cleanup sweep alive while retired nodes are still fading out, then stop the interval once dead[] is empty
+  function start() {
+    if (timer) return;
+    timer = setInterval(() => {
+      if (ctx.state === 'closed') { flushDead(); clearInterval(timer); timer = 0; return; }
+      if (ctx.state === 'running') {
+        scheduleUntil(ctx.currentTime + 0.25);
+        if (!cur && !scene && !dead.length) { clearInterval(timer); timer = 0; }
+      }
+    }, 25);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  }
+  function stop() {
+    if (dead.length) {
+      if (ctx.state === 'closed') flushDead();
+      else { start(); return; }
+    }
+    if (timer) clearInterval(timer);
+    timer = 0;
   }
 
   return {
@@ -262,12 +330,14 @@ export function makeAudioKit(ctx, out, opt = {}) {
     // Cue variation for the game's own tone() and noise(): multiply the frequency by f and the gain by g, start
     // a noise buffer at offset o (seconds), so no two repeats of a cue are sample-identical.
     jit(cents = 25, db = 1.5) { return { f: 2 ** (rr(-cents, cents) / 1200), g: 10 ** (rr(-db, 0) / 20), o: rr(0, 1.5) }; },
-    start() { if (!timer) timer = setInterval(() => { if (ctx.state === 'running') scheduleUntil(ctx.currentTime + 0.25); }, 25); },
-    stop() { if (timer) clearInterval(timer); timer = 0; },
+    start,
+    stop,
     // Pause card or hidden tab: fade both buses out and schedule nothing until release().
     hold(tc = 0.08) { held = true; const t = ctx.currentTime; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setTargetAtTime(0, t, tc); ambBus.gain.setTargetAtTime(0, t, tc); },
     release(tc = 0.3) { held = false; const t = ctx.currentTime; musicBus.gain.setTargetAtTime(mLevel, t, tc); ambBus.gain.setTargetAtTime(aLevel, t, tc); },
     get held() { return held; },
+    get deadCount() { return dead.length; },
+    get running() { return !!timer; },
   };
 }
 

@@ -30,7 +30,8 @@ export const keyList = (a) => KEYS[a].filter((c) => c !== 'NumpadEnter').map(key
 // which action a key code already belongs to, for the rebinding screen: null when it is free
 export const keyOwner = (code) => Object.keys(KEYS).find((a) => KEYS[a].includes(code)) || null;
 
-export function createInput(target, handlers) {
+// `wings`: the parts of the cabinet beside the table. A finger on one flips its side too, so a table drawn narrower is no smaller to the thumbs (W2-S3-04).
+export function createInput(target, handlers, wings = []) {
   const down = new Set();
   const which = (code) => Object.keys(KEYS).find((k) => KEYS[k].includes(code));
   // an action is held while any of its keys is down: it presses on the first key and releases on the last
@@ -56,50 +57,111 @@ export function createInput(target, handlers) {
     if (first) handlers.action(a, true, e.timeStamp, 'key');
   };
   const kd = (e) => onKey(e, true), ku = (e) => onKey(e, false);
-  // focus lost: keyups will never arrive, so let go of every held key (and the plunger, however it is held)
-  const releaseAll = () => { const ts = performance.now(); for (const c of [...down]) release(c, ts, 'blur'); handlers.action('plunge', false, ts, 'blur'); };
+  // focus lost or paused: keyups/touchends may never arrive, so let go of held keys, touches, mice and gamepad holds and resync pad.prev (W4-S2-01)
+  const releaseAll = (keepAction = null, src = 'blur') => {
+    const ts = performance.now();
+    for (const c of [...down]) if (!keepAction || which(c) !== keepAction) release(c, ts, src);
+    const heldPtr = new Set();
+    for (const o of touches.values()) if (!o.nudge) heldPtr.add(o.a);
+    touches.clear();
+    for (const a of mice.values()) if (a && !a.startsWith('nudge')) heldPtr.add(a);
+    mice.clear();
+    for (const a of PAD_HOLD) if (pad.prev[a] && a !== keepAction) heldPtr.add(a);
+    syncPad();
+    for (const a of heldPtr) handlers.action(a, false, ts, src);
+    if (!keepAction) handlers.action('plunge', false, ts, src);
+  };
+  const onBlur = () => releaseAll();
+  const onVis = () => { if (document.hidden) releaseAll(); };
   window.addEventListener('keydown', kd);
   window.addEventListener('keyup', ku);
-  window.addEventListener('blur', releaseAll);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
+  window.addEventListener('blur', onBlur);
+  document.addEventListener('visibilitychange', onVis);
 
-  // touch on the table area
-  const touches = new Map();  // id → { a: action, at: start time }
-  const NUDGE_MS = 60;        // two fingers landing together on one side nudge; a thumb landing on the other flipper does not
+  // touch on the table area (CD-WF4-02, CD-WF5-03, W5-S5-04):
+  // - upper-table strip (top 28% of #table): single-tap L / U / R spatial nudge for one-handed accessibility
+  // - lower-table & landscape wings: Frame-1 zero-delay flip; <=60 ms same-side 2-finger chord releases that
+  //   flipper and fires directional nudgeL/nudgeR; >60 ms second same-side finger holds without duplicate flip
+  const touches = new Map();  // id → { a: action, at: start time, nudge: boolean }
+  const NUDGE_MS = 60;
+  const NUDGE_STRIP_H = 0.28;
+  const stripDir = (relX) => (relX < 1 / 3 ? 'nudgeL' : relX > 2 / 3 ? 'nudgeR' : 'nudgeU');
+  // a press on a button that sits on the table (the first-game tips' Skip, inside #table since W5-S3-02) is the button's: it neither flips nor nudges
+  const onButton = (e) => e.target !== target && !!(e.target && e.target.closest && e.target.closest('button'));
   const ts = (e) => {
     if (!handlers.touchActive || !handlers.touchActive()) return;
+    if (onButton(e)) return;
+    if (e.currentTarget !== target && (!handlers.wingsActive || !handlers.wingsActive() || (e.target.closest && e.target.closest('button')))) return;
+    const r = target.getBoundingClientRect();
     for (const t of e.changedTouches) {
-      const r = target.getBoundingClientRect();
+      const relX = r.width > 0 ? (t.clientX - r.left) / r.width : 0.5;
+      const relY = r.height > 0 ? (t.clientY - r.top) / r.height : 0.5;
+      if (e.currentTarget === target && relY >= 0 && relY < NUDGE_STRIP_H) {
+        const dir = stripDir(relX);
+        touches.set(t.identifier, { a: dir, at: e.timeStamp, nudge: true });
+        handlers.action(dir, true, e.timeStamp, 'touch');
+        continue;
+      }
       const a = t.clientX < r.left + r.width / 2 ? 'flipL' : 'flipR';
-      const pair = [...touches.values()].some((o) => o.a === a && e.timeStamp - o.at <= NUDGE_MS);
-      touches.set(t.identifier, { a, at: e.timeStamp });
-      if (pair) handlers.action('nudgeU', true, e.timeStamp, 'touch');
-      else handlers.action(a, true, e.timeStamp, 'touch');
+      const same = [...touches.values()].filter((o) => o.a === a && !o.nudge);
+      if (same.length) {
+        if (same.some((o) => e.timeStamp - o.at <= NUDGE_MS)) {
+          for (const o of same) o.nudge = true;
+          touches.set(t.identifier, { a, at: e.timeStamp, nudge: true });
+          handlers.action(a, false, e.timeStamp, 'touch');
+          handlers.action(a === 'flipL' ? 'nudgeL' : 'nudgeR', true, e.timeStamp, 'touch');
+        } else {
+          touches.set(t.identifier, { a, at: e.timeStamp, nudge: false });
+        }
+      } else {
+        touches.set(t.identifier, { a, at: e.timeStamp, nudge: false });
+        handlers.action(a, true, e.timeStamp, 'touch');
+      }
     }
     e.preventDefault();
   };
   const te = (e) => {
+    if ((e.currentTarget !== target || onButton(e)) && ![...e.changedTouches].some((t) => touches.has(t.identifier))) return;   // a button's own touch
     for (const t of e.changedTouches) {
-      const a = (touches.get(t.identifier) || {}).a;
-      if (!a) continue;
+      const rec = touches.get(t.identifier);
+      if (!rec) continue;
       touches.delete(t.identifier);
-      if (![...touches.values()].some((o) => o.a === a)) handlers.action(a, false, e.timeStamp, 'touch');
+      if (!rec.nudge && ![...touches.values()].some((o) => o.a === rec.a && !o.nudge)) handlers.action(rec.a, false, e.timeStamp, 'touch');
     }
     e.preventDefault();
   };
-  target.addEventListener('touchstart', ts, { passive: false });
-  target.addEventListener('touchend', te, { passive: false });
-  target.addEventListener('touchcancel', te, { passive: false });
+  for (const el of [target, ...wings]) {
+    el.addEventListener('touchstart', ts, { passive: false });
+    el.addEventListener('touchend', te, { passive: false });
+    el.addEventListener('touchcancel', te, { passive: false });
+  }
 
-  // mouse on the table area: the left or right half flips that side, as a finger does (a trackpad has no second button to spare)
+  // mouse on the table area: lower left/right half flips; upper strip (L/U/R) and middle-click nudge (W5-S5-04)
   const mice = new Map();   // pointer id -> action
   target.addEventListener('contextmenu', (e) => e.preventDefault());
+  target.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
   target.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse' || !handlers.touchActive || !handlers.touchActive()) return;
-    const r = target.getBoundingClientRect(), a = e.clientX < r.left + r.width / 2 ? 'flipL' : 'flipR';
+    if (onButton(e)) return;
+    if (e.button === 1) {
+      handlers.action('nudgeU', true, e.timeStamp, 'mouse');
+      e.preventDefault();
+      return;
+    }
+    if (e.button !== 0 && e.button !== 2) return;
+    const r = target.getBoundingClientRect();
+    const relX = r.width > 0 ? (e.clientX - r.left) / r.width : 0.5;
+    const relY = r.height > 0 ? (e.clientY - r.top) / r.height : 0.5;
+    if (relY >= 0 && relY < NUDGE_STRIP_H) {
+      handlers.action(stripDir(relX), true, e.timeStamp, 'mouse');
+      e.preventDefault();
+      return;
+    }
+    const a = e.clientX < r.left + r.width / 2 ? 'flipL' : 'flipR';
+    const first = ![...mice.values()].includes(a);
     mice.set(e.pointerId, a);
     try { target.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
-    handlers.action(a, true, e.timeStamp, 'mouse');
+    if (first) handlers.action(a, true, e.timeStamp, 'mouse');
     e.preventDefault();
   });
   const mouseUp = (e) => {
@@ -110,24 +172,58 @@ export function createInput(target, handlers) {
   };
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) target.addEventListener(ev, mouseUp);
 
-  // gamepad, polled from the main loop. In play: bumpers and triggers flip, A or down on the pad plunges, Y or the stick up and a flick of the
-  // stick to either side nudge. In a menu (handlers.menuMode): the pad and the stick move between the controls, A presses.
-  const pad = { prev: {}, menu: {} };
-  const STICK = 0.6;
+  // gamepad, polled from the main loop. In play: bumpers and hair-triggers (>0.12) flip, A or down on the pad plunges,
+  // Y or the stick (0.60/0.35 Schmitt hysteresis) nudges. In a menu: D-pad/stick navigates, A presses, B goes back,
+  // LB/RB and right stick scroll long panes.
+  const pad = { prev: {}, menu: {}, stick: { l: false, r: false, u: false, d: false } };
+  const PAD_HOLD = ['flipL', 'flipR', 'plunge'];
+  const STICK_ON = 0.60, STICK_OFF = 0.35, TRIG = 0.12, SCROLL_DEAD = 0.25;
+  const hyst = (k, val, neg) => {
+    const mag = neg ? -val : val;
+    pad.stick[k] = pad.stick[k] ? mag >= STICK_OFF : mag >= STICK_ON;
+    return pad.stick[k];
+  };
+  const readPad = (gp) => {
+    const b = (i) => !!(gp.buttons[i] && gp.buttons[i].pressed);
+    const trig = (i) => !!(gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > TRIG));
+    const ax = (i) => (typeof gp.axes[i] === 'number' ? gp.axes[i] : 0);
+    const sL = hyst('l', ax(0), true), sR = hyst('r', ax(0), false), sU = hyst('u', ax(1), true), sD = hyst('d', ax(1), false);
+    return {
+      b, ax, sL, sR, sU, sD,
+      map: { flipL: b(4) || trig(6) || b(14), flipR: b(5) || trig(7) || b(15), plunge: b(0) || b(13), pause: b(9), nudgeU: b(3) || sU, nudgeL: sL, nudgeR: sR },
+    };
+  };
+  const syncPad = () => {
+    pad.menu = {};
+    pad.stick = { l: false, r: false, u: false, d: false };
+    const gp = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
+    pad.prev = gp ? { ...readPad(gp).map } : {};
+  };
   function pollPad(now) {
     const gp = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
-    if (!gp) return;
-    const b = (i) => !!(gp.buttons[i] && gp.buttons[i].pressed);
-    const ax = (i) => (typeof gp.axes[i] === 'number' ? gp.axes[i] : 0);
-    const map = { flipL: b(4) || b(6) || b(14), flipR: b(5) || b(7) || b(15), plunge: b(0) || b(13), pause: b(9), nudgeU: b(3) || ax(1) < -STICK, nudgeL: ax(0) < -STICK, nudgeR: ax(0) > STICK };
+    if (!gp) {
+      for (const a of PAD_HOLD) if (pad.prev[a]) handlers.action(a, false, now, 'pad');
+      pad.prev = {}; pad.menu = {}; pad.stick = { l: false, r: false, u: false, d: false };
+      return;
+    }
+    const { b, ax, sL, sR, sU, sD, map } = readPad(gp);
     for (const [a, v] of Object.entries(map)) {
       if (v !== !!pad.prev[a]) handlers.action(a, v, now, 'pad');
       pad.prev[a] = v;
     }
     if (handlers.menu && handlers.menuMode && handlers.menuMode()) {
-      const nav = { up: b(12) || ax(1) < -STICK, down: b(13) || ax(1) > STICK, left: b(14) || ax(0) < -STICK, right: b(15) || ax(0) > STICK, ok: b(0), back: b(1) };
+      const nav = { up: b(12) || sU, down: b(13) || sD, left: b(14) || sL, right: b(15) || sR, ok: b(0), back: b(1), lb: b(4), rb: b(5) };
       for (const [k, v] of Object.entries(nav)) { if (v && !pad.menu[k]) handlers.menu(k); pad.menu[k] = v; }
+      const ry = ax(3);
+      if (handlers.menuScroll && Math.abs(ry) > SCROLL_DEAD) handlers.menuScroll(ry * 14);
     } else pad.menu = {};
   }
-  return { pollPad, isDown: (code) => down.has(code), destroy() { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); } };
+  return {
+    pollPad,
+    releaseAll,
+    syncPad,
+    isDown: (code) => down.has(code),
+    state: () => ({ keys: down.size, touches: touches.size, mice: mice.size, padPrev: { ...pad.prev } }),
+    destroy() { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', onBlur); document.removeEventListener('visibilitychange', onVis); },
+  };
 }

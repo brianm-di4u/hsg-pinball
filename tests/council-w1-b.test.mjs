@@ -78,7 +78,7 @@ export const tests = [
       const wrong = G.cues.find((c) => c.k === 'dmd' && c.text === 'WRONG SIDE');
       t.expect(wrong, 'the DMD says WRONG SIDE');
       t.equal(wrong && wrong.sub, 'SHOOT LEFT', 'and what to shoot');
-      t.expect(G.cues.some((c) => c.k === 'sound' && c.name === 'switch'), 'with a sound');
+      t.expect(G.cues.some((c) => c.k === 'sound' && c.name === 'wrongSide'), 'with the wrong-side buzz (W4-S4-03)');
       G.cues.length = 0; shoot(G, 'orbitTop');   // left: correct
       t.equal(G.mode.progress, before + 1, 'the right side still counts');
       t.expect(!G.cues.some((c) => c.k === 'dmd' && c.text === 'WRONG SIDE'), 'no complaint for a correct shot');

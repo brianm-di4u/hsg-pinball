@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { loadSettings, loadScores, qualifies, DEFAULT_SETTINGS } from '../src/js/save.js';
 import { autoPlunge, TICK } from '../src/js/sim/physics.js';
 import { governorUnderLoad } from './governor-load.mjs';
+import { GOV } from '../src/js/gfx/view3d.js';
+// S6-07's floor at the throttle that forced the governor's step down (W6-S6-03). Owner-tracked, not lowered (OQ-WF6-R3-06, ruling 93).
+const S607_FLOOR_FPS = 45;
 
 const T = compileTable(spec);
 const run = (G, seconds) => { for (let i = 0; i < Math.round(seconds / TICK); i++) tick(G); };
@@ -55,7 +58,8 @@ export const tests = [
         t.equal(s.demo, false, id + ': still the live game');
         t.expect((await t.page.textContent(id)).includes('again'), id + ': the button asks for a second tap');
         await t.page.click(id);
-        await t.waitFrames(2);
+        // W3-S5-04: wait for the game to quit or restart (its state, up to 5 s), not two frames
+        await t.page.waitForFunction((quit) => { const q = window.__game.getState(); return quit ? q.demo && q.screen === 'title' : !q.demo && q.screen === null && q.player.score === 0; }, id === '#b-quit', { timeout: 5000 }).catch(() => {});
         s = await t.state();
         if (id === '#b-quit') t.expect(s.demo && s.screen === 'title', 'second tap quits to the title');
         else t.expect(!s.demo && s.screen === null && s.player.score === 0, 'second tap restarts the game');
@@ -124,14 +128,14 @@ export const tests = [
       const put = (k, v) => { mem['hsg-pinball:' + k] = JSON.stringify(v); };
       try {
         put('settings', { v: 1, sound: 'yes', music: 0, volume: 'abc', motion: 'wild', balls: 99, tier: 'bogus', practice: 'x', textScale: 'x' });
-        t.equal(loadSettings(), { v: 1, sound: true, music: true, volume: 0.8, motion: 'auto', balls: 3, tier: 'auto', practice: false, textScale: 1, ambience: true, ballGlow: true, haptics: true, callouts: true, litRim: false, sfxVol: 1, musicVol: 1, difficulty: 'standard', tipsSeen: true }, 'every wrong-typed setting falls back to its default (a settings record from before the first-game tips counts as seen)');
+        t.equal(loadSettings(), { v: 1, sound: true, music: true, volume: 0.8, motion: 'auto', balls: 3, tier: 'auto', practice: false, textScale: 1, ambience: true, ballGlow: true, haptics: true, callouts: true, litRim: false, sfxVol: 1, musicVol: 1, ambienceVol: 1, difficulty: 'standard', tipsSeen: true }, 'every wrong-typed setting falls back to its default (a settings record from before the first-game tips counts as seen)');
         put('settings', { v: 1, volume: 7, balls: 0, textScale: 5 });
         let s = loadSettings();
         t.equal(s.volume, 1, 'volume clamps to 1'); t.equal(s.balls, 3, 'balls 0 -> 3'); t.equal(s.textScale, 1, 'odd text scale -> 1');
         put('settings', { v: 1, volume: -2 });
         t.equal(loadSettings().volume, 0, 'volume clamps to 0');
         put('settings', { v: 1, sound: false, music: false, volume: 0.35, motion: 'reduced', balls: 5, tier: '2d', practice: true, textScale: 1.3 });
-        t.equal(loadSettings(), { v: 1, sound: false, music: false, volume: 0.35, motion: 'reduced', balls: 5, tier: '2d', practice: true, textScale: 1.3, ambience: false, ballGlow: true, haptics: true, callouts: true, litRim: false, sfxVol: 1, musicVol: 1, difficulty: 'standard', tipsSeen: true }, 'valid settings (from before the Ambience switch, the table difficulty, the ball highlight and the tips) load untouched, with Ambience where Sound effects was (off here), the table Standard, the highlight on and the tips seen');
+        t.equal(loadSettings(), { v: 1, sound: false, music: false, volume: 0.35, motion: 'reduced', balls: 5, tier: '2d', practice: true, textScale: 1.3, ambience: false, ballGlow: true, haptics: true, callouts: true, litRim: false, sfxVol: 1, musicVol: 1, ambienceVol: 1, difficulty: 'standard', tipsSeen: true }, 'valid settings (from before the Ambience switch, the table difficulty, the ball highlight and the tips) load untouched, with Ambience where Sound effects was (off here), the table Standard, the highlight on and the tips seen');
         put('settings', [1, 2]); t.equal(loadSettings().balls, 3, 'an array is not settings');
 
         const ok = (r) => r && typeof r.initials === 'string' && Number.isFinite(r.score);
@@ -210,7 +214,7 @@ export const tests = [
   },
   // ---------------------------------------------------------------------------------------------- S6-07
   {
-    name: 'S6-07 throttled phone with the quality governor on: the tier falls to low and the frame rate is playable',
+    name: 'S6-07 throttled phone with the quality governor on: the tier falls to low and the frame rate is playable (W6-S6-03: at the throttle that forced the step, 45 fps or the 2D table)',
     viewports: ['mobile'],
     initScript: () => { window.__GOVERNOR__ = true; },
     async run(t) {
@@ -218,11 +222,24 @@ export const tests = [
       await t.game('newGame', { balls: 3, seed: 3 });
       await t.game('act', 'plunge', 0.9);
       const first = (await t.state()).tier;
-      const { load, s, fc } = await governorUnderLoad(t);
-      t.log('tier', first, '->', s.tier, load ? `(frames slow at ${load.rate}x: ${load.fps} fps)` : '(frames never slow, even at 32x)', '; at 4x: fps', fc.fps, 'taskMs', fc.taskMs);
+      const { load, s, fc, fcLoad, windows, settled } = await governorUnderLoad(t);
+      t.log('tier', first, '->', s.view === '2d' ? '2d' : s.tier, load ? `(frames slow at ${load.rate}x: ${load.fps} fps; after the step down at ${load.rate}x: ${fcLoad ? fcLoad.fps : 'not measured'} fps, taskMs ${fcLoad ? fcLoad.taskMs : '-'}${windows.length ? `, the median of 3 s windows ${windows.join(' / ')}` : ''})` : '(frames never slow, even at 32x)', '; at 4x: fps', fc.fps, 'taskMs', fc.taskMs);
       t.expect(first !== 'low', 'starts above the low tier: ' + first);
-      if (load) t.expect(s.tier === 'low' || s.view === '2d', 'the governor dropped the quality once the frames were slow: ' + s.tier);
-      else t.log('skipped the step-down check: this machine stays fast even at 32x, so there is nothing for the governor to do');
+      if (load) {
+        t.expect(s.tier === 'low' || s.view === '2d', 'the governor dropped the quality once the frames were slow: ' + s.tier);
+        // post-wave-6 H2 (ruling 93): the governor must settle (a full governor window drawn at Low, or the 2D table) and the frame rate there must be measured
+        t.expect(settled, `the governor settled at ${s.view === '2d' ? 'the 2D table' : 'Low'} (a full window of ${GOV.frames} frames drawn there)`);
+        t.expect(!!fcLoad && fcLoad.fps > 0, `the frame rate after the step down was measured at ${load.rate}x: ${fcLoad ? fcLoad.fps + ' fps' : 'no measurement'}`);
+        if (fcLoad) {
+          // W6-S6-03: measured at the throttle that forced the step down (it was measured at 4x, where the tier above already drew 60 fps): Low, or the
+          // flat table it falls to, beats the figure that forced the step by a clear margin (a fifth)
+          if (t.gpu) t.expect(s.view === '2d' || fcLoad.fps >= load.fps * 1.2, `at ${load.rate}x the step down rescues the frame rate: ${s.view === '2d' ? '2d' : s.tier} draws ${fcLoad.fps} fps against ${load.fps} fps at ${first} (needs a fifth more, or the 2D table)`);
+          // OQ-WF6-R3-06 (ruling 93): the 45 fps floor at the forcing throttle is an owner-tracked measured line. It is not lowered: every run logs the median
+          // against it, and a reading under it does not fail this test; the owner judges it on a real iPhone/iPad (CD-WF6-11, ?debug=physics). TEST-CAMPAIGN.md
+          // lists it in the owner-tracked table.
+          t.log(`owner-tracked (OQ-WF6-R3-06): ${s.view === '2d' ? 'the 2D table' : 'Low'} at ${load.rate}x draws a median ${fcLoad.fps} fps against the ${S607_FLOOR_FPS} fps floor: ${s.view === '2d' ? 'fell to the 2D table' : fcLoad.fps >= S607_FLOOR_FPS ? 'met' : 'missed'}${t.gpu ? '' : ' (no GPU: indicative only)'}`);
+        }
+      } else t.log('skipped the step-down check: this machine stays fast even at 32x, so there is nothing for the governor to do');
       t.expect(fc.fps > 20 || !t.gpu, 'playable frame rate at 4x throttle once the governor has acted: ' + fc.fps);
     },
   },

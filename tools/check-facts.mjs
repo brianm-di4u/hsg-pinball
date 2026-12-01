@@ -5,7 +5,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FACTS } from '../src/js/sim/facts.js';
+import { FACTS, FACT_WHERE } from '../src/js/sim/facts.js';
+import { reachable } from './lib/fact-reach.mjs';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const problems = [];
@@ -25,5 +26,14 @@ for (const f of walk(path.join(GAME, 'src', 'js')).filter((p) => p.endsWith('.js
     for (const s of strs) if (/\b(18[3-9]\d|19\d\d|20[0-2]\d)\b/.test(s) && !/fact:/.test(line) && !/^['"`]\d{4}-\d\d-\d\d['"`]$/.test(s)) problems.push(`${path.relative(GAME, f)}:${i + 1}: year in a string without a fact: marker: ${s.slice(0, 60)}`);
   });
 }
+// W6-S2-03 (CD-WF6-16): the Scrapbook counts every key, so every key must be shown in play, by a fact() or factTurn() call in rules.js.
+// A call reaches the keys written in it as strings, the keys of a `const NAME = [...]` list it names, and 'bh' + a bathhouse for 'bh' + name.
+// The attract screen does not count: the Scrapbook records only what a ranked game shows. Each key also needs its Scrapbook hint.
+const reach = reachable(fs.readFileSync(path.join(GAME, 'src', 'js', 'sim', 'rules.js'), 'utf8'));
+for (const k of Object.keys(FACTS)) {
+  if (!reach.has(k)) problems.push(`facts.${k}: no fact() site in src/js/sim/rules.js shows it in play, so the Scrapbook can never find it`);
+  if (!FACT_WHERE[k]) problems.push(`facts.${k}: no Scrapbook hint in FACT_WHERE`);
+}
+for (const k of Object.keys(FACT_WHERE)) if (!FACTS[k]) problems.push(`FACT_WHERE.${k}: not a fact`);
 if (problems.length) { console.log(problems.join('\n')); process.exitCode = 1; }
-else console.log(`check-facts: ${Object.keys(FACTS).length} facts, all sourced; no unmarked years in src/js`);
+else console.log(`check-facts: ${Object.keys(FACTS).length} facts, all sourced, every one shown in play and hinted in the Scrapbook; no unmarked years in src/js`);

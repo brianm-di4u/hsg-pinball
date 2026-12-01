@@ -118,7 +118,7 @@ export const tests = [
       t.equal(await press('#b-resume'), 'uiBack', 'Resume is the back cue');
       await t.page.evaluate(() => document.querySelector('#b-menu').click());
       await t.page.waitForSelector('#b-quit');
-      t.equal(await press('#b-quit'), 'ui', 'the first tap on Quit only asks');
+      t.equal(await press('#b-quit'), 'uiWarn', 'the first tap on Quit arms with the caution cue (W4-S5-01)');
       t.equal(await press('#b-quit'), 'uiBack', 'the confirming tap leaves the game with the back cue');
       // the game-over card's Continue goes on, it does not go back
       await t.game('newGame', { balls: 3, seed: 5, practice: true });
