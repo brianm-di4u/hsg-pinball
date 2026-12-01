@@ -111,8 +111,11 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2, { rowTints = true } =
 // or where a deep one would not reach 1.5:1 (Superior, Hale, Maurice, Lamar), and Quapaw's between. A pale tint stays near 0.1 on screen, so a
 // house a mode wants still stands 4:1 over it (W6-S4-01). Every other insert keeps `base` (0.28, the 3D floor's tint before); the flat table
 // measures its own (view2d.js), and the 3D table's Low keeps `base` under its LDR glow (view3d.js).
+// W6-S4-05 (round 4): Superior is paler (0.5 -> 0.6). When Hale beside it is lit in the Raid or Soak, Hale's bloom brightens Superior's surround,
+// and at 0.5 it read 1.18-1.49:1 on a phone (High and Medium). At 0.6 it reads 1.66:1 or more on a desktop and a phone at High and Medium, and a
+// wanted house still stands 3.3:1 or more over it (0.7 fell to 2.7:1). The flat table measures its own and is not changed by this tint.
 export const INSERT_ART = {
-  base: 0.28, rowTint: { Superior: 0.5, Hale: 0.41, Maurice: 0.48, Fordyce: 0.05, Quapaw: 0.16, Ozark: 0.1, Buckstaff: 0.06, Lamar: 0.49 },
+  base: 0.28, rowTint: { Superior: 0.6, Hale: 0.41, Maurice: 0.48, Fordyce: 0.05, Quapaw: 0.16, Ozark: 0.1, Buckstaff: 0.06, Lamar: 0.49 },
   lens: [1.08, 0.55, 0.72], glint: { at: [-0.72, 0.3], r: 0.2, alpha: 0.16 },
   bezel: { color: '#2b200e', mm: 0.8 }, rim: { color: 'rgba(255,240,210,0.55)', mm: 0.9 },
 };
