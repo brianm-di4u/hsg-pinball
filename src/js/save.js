@@ -85,11 +85,13 @@ function cleanSettings(s) {
     tier: pick(s.tier, ['auto', 'high', 'medium', 'low', '2d'], d.tier),
     textScale: pick(s.textScale, [1, 1.15, 1.3], d.textScale),
     tierLearned: pick(s.tierLearned, ['high', 'medium', 'low'], ''),   // the tier the quality governor last settled on (S6-08); none until it has stepped
+    tierCap: pick(s.tierCap, ['high', 'medium', 'low'], ''),   // the most Automatic climbs to after the governor gave a tier up (W6-S6-01); none until it has
     difficulty: pick(s.difficulty, DIFFICULTIES, d.difficulty),   // a save from before the setting has none: Standard
     tipsSeen: bool(s.tipsSeen, true),   // a settings record from before the tips is a returning player's: no first-game tips unless asked
   };
   delete out.keys;
   if (!out.tierLearned) delete out.tierLearned;   // absent until the governor has stepped, like keys
+  if (!out.tierCap) delete out.tierCap;
   if (Object.keys(keys).length) out.keys = keys;
   return out;
 }

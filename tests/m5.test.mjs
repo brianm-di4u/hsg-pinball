@@ -99,7 +99,7 @@ export const tests = [
       await t.waitIdle(30000);   // the 3D table is built behind the title now: the throttle is for playing it, not for building it
       await t.game('newGame', { balls: 3, seed: 3 });
       await t.game('act', 'plunge', 0.9);
-      const { load, s, fc } = await governorUnderLoad(t);
+      const { load, s, fc } = await governorUnderLoad(t);   // W6-S6-01: s is read at the settled point, before the load is released
       t.log('tier', s.tier, load ? `(frames slow at ${load.rate}x: ${load.fps} fps)` : '(frames never slow, even at 32x)', '; at 4x: fps', fc.fps, 'taskMs', fc.taskMs);
       if (load) t.expect(!t.gpu || s.tier === 'low' || s.view === '2d', 'the governor fell to the low tier under load: ' + s.tier);
       else t.log('skipped the step-down check: this machine stays fast even at 32x');

@@ -200,7 +200,7 @@ async function buildAndSwap(want, loads) {
   if (gl.lost) { gl.back = true; return; }   // lost while the packs came (a rebuild downloads the models again, W3-S4-04): built when the context is back
   if (!probeGL()) return;
   let v3 = null; const losses = gl.losses;
-  try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, reducedMotion, gate: whenQuiet, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) { console.error('3D view failed, using 2D', e); if (gl.losses !== losses || ctxLost()) gl.back = true; return; }   // an error, so tests catch it; one from a lost context is built again when it is back (W6-S6-02)
+  try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, cap: () => app.settings.tierCap, reducedMotion, gate: whenQuiet, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) { console.error('3D view failed, using 2D', e); if (gl.losses !== losses || ctxLost()) gl.back = true; return; }   // an error, so tests catch it; one from a lost context is built again when it is back (W6-S6-02)
   finally { if (!window.__PB_MODELS) modelsP = null; }   // a built table lets go of the model pack (W3-S4-04): one built again after a lost context downloads it again
   const size = () => { const r = tableEl.getBoundingClientRect(); return [r.width, r.height, Math.min(window.devicePixelRatio || 1, v3.maxRatio())]; }, at = size();
   v3.resize(...at); await v3.warm();
@@ -210,12 +210,16 @@ async function buildAndSwap(want, loads) {
   if (!gl.ctx) try { gl.ctx = canvasGL.getContext('webgl2'); } catch { /* none to watch */ }   // the context three.js made on this canvas (not a new one)
   // the governor's last step: software GL still too slow at Low → the flat 2D table
   // the governor stepped a tier: with Automatic quality, remember where it landed so the next visit starts there
-  v3.onTier = (name) => {
-    if (app.settings.tier === 'auto' && app.settings.tierLearned !== name) {
+  // W6-S6-01: and when the step gave a tier up (it fell from it a second time), Automatic climbs no higher than where it landed on later visits
+  // (`tierCap`), until the player picks Automatic again
+  v3.onTier = (name, gaveUp) => {
+    const cap = gaveUp ? name : app.settings.tierCap;
+    if (app.settings.tier === 'auto' && (app.settings.tierLearned !== name || (cap || '') !== (app.settings.tierCap || ''))) {
       const base = storageFailed() ? { ...app.settings } : loadSettings();
       if (base.tier === 'auto') {
         base.tierLearned = name;
-        app.settings = { ...app.settings, tierLearned: name };
+        if (cap) base.tierCap = cap;
+        app.settings = { ...app.settings, tierLearned: name, ...(cap ? { tierCap: cap } : {}) };
         saveSettings(base);
       }
     }
@@ -440,7 +444,7 @@ app.applySettings = (s) => {
   const merged = { ...base, ...s };
   if ('keys' in s) { if (s.keys) merged.keys = s.keys; else delete merged.keys; }
   const tierChanged = 'tier' in s && s.tier !== prev.tier;
-  if (tierChanged && s.tier === 'auto') merged.tierLearned = '';   // choosing Automatic again starts the learning over
+  if (tierChanged && s.tier === 'auto') { merged.tierLearned = ''; merged.tierCap = ''; }   // choosing Automatic again starts the learning over, a tier given up included (W6-S6-01)
   app.settings = merged;
   saveSettings(app.settings);
   syncSettingsEffects(prev);
@@ -1445,6 +1449,7 @@ window.__game = {
   bumperInfo() { return view && view.bumperInfo ? view.bumperInfo() : null; },
   nameInfo() { return view && view.nameInfo ? view.nameInfo() : null; },
   tagInfo() { return view && view.tagInfo ? view.tagInfo() : null; },
+  governor(frames) { return view3d && view3d.governorFeed ? view3d.governorFeed(frames) : null; },   // tests: frames [interval ms, work ms] through the 3D table's governor, and what it knows (W6-S6-01)
   plasticInfo() { return view2d && view2d.plasticInfo ? view2d.plasticInfo() : null; },   // tests: the flat table's unlit insert plastics (W6-S4-04)   // tests: the live Row houses' name tags (W6-S4-03)
   litZones() { return view2d && view2d.litZones ? view2d.litZones() : null; },   // tests: the lit ranges the flat table steps over (W6-S4-04 follow-up)
   labelInfo() { return view && view.labelInfo ? view.labelInfo() : null; },

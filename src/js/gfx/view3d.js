@@ -112,38 +112,62 @@ export const BALL_SHADOW = { field: 0.72, ramp: 0.25, size: 2.2, offset: [1.5, 1
 // better (a steady 55 fps) for 10 s, one tier at a time, but only to the tier it fell from this session, and only once: a tier it
 // fell from a second time stays given up. (The council asked for 12 ms; a 60 Hz screen never shows a frame under 16.7 ms, so
 // 12 ms would never come.) Pure data and logic, no DOM: the tests drive it with frame times.
+// W6-S6-01 (round 4): a frame interval on a 60 Hz screen is 16.7 or 33.3 ms, so the median of a window is 16.7 ms whenever more than half
+// the frames make the vsync (anything over ~40 fps), and "steady" was not what it measured. Steady is now the window's mean (vsync cannot
+// round it away: 45 fps reads 22 ms). And a tier it fell from is climbed back to only when the frames show room for it: the median interval
+// that tier was left at (its measured cost, `cost`) is scaled by how much lighter the page's own work per frame (`work`, the view's draw in
+// ms, which no vsync rounds) now is than in the first full window after the fall (`ref`), and that must come in at fastMs. Under the same
+// load the answer is no; once the load lifts, yes. A call with no work time has no evidence of room, so it does not climb back to a tier it
+// fell from. givenUp() names the tier the last step gave up (fell from a second time), so the view can keep it given up on later visits.
 export const GOV = { frames: 60, slowMs: 24, tooSlowMs: 50, fastMs: 18, fastSecs: 10, provenSecs: 20 };   // provenSecs: a tier held this long after stepping up is not given up for one stall   // before S6-08 there was no fastMs or fastSecs: it only stepped down
 export const TIER_ORDER = ['low', 'medium', 'high'];
 export function createGovernor() {
-  let frames = [], slowRuns = 0, fastFor = 0, limit = -1, upTo = null, sinceUp = 0;   // limit: the highest tier (by place in TIER_ORDER) it may step up to
+  let frames = [], works = [], slowRuns = 0, fastFor = 0, limit = -1, upTo = null, sinceUp = 0, gave = null;   // limit: the highest tier (by place in TIER_ORDER) it may step up to
+  const cost = {}, ref = {};   // W6-S6-01: cost[tier] the median interval (s) it was left at; ref[tier] the median work (ms) of its first full window after a fall to it
   const rank = (n) => TIER_ORDER.indexOf(n);
+  const median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+  const room = (tier) => {   // W6-S6-01: may it climb from `tier` to the one above, as far as the measured cost of that tier says?
+    const c = cost[TIER_ORDER[rank(tier) + 1]];
+    if (c == null) return true;   // never left this session (a start below the device's top): the steady frames decide
+    if (!ref[tier] || works.length < GOV.frames) return false;   // no work times: no evidence of room
+    return c * (median(works) / ref[tier]) <= GOV.fastMs / 1000;
+  };
   return {
     /** The most it may step up to is this tier (the start tier of a device that was started low on purpose). */
     allowUpTo(name) { limit = Math.max(limit, rank(name)); },
-    /** A frame took dt seconds at this tier: 'down', 'up', 'toolow' or null. */
-    push(dt, tier, canUp = true) {
+    /** A frame took dt seconds at this tier, the view's own work in it `work` ms (optional): 'down', 'up', 'toolow' or null. */
+    push(dt, tier, canUp = true, work) {
       if (!(dt > 0 && dt < 0.2)) return null;
       if (upTo && (sinceUp += dt) > GOV.provenSecs) upTo = null;
       frames.push(dt); if (frames.length > GOV.frames) frames.shift();
+      if (work >= 0) { works.push(work); if (works.length > GOV.frames) works.shift(); }
       if (frames.length < GOV.frames) return null;
-      const med = [...frames].sort((a, b) => a - b)[GOV.frames / 2];
+      if (ref[tier] === null && works.length >= GOV.frames) ref[tier] = Math.max(median(works), 1e-3);   // the first full window after the fall
+      const med = median(frames);
       if (med > GOV.slowMs / 1000 && tier !== 'low') {
         fastFor = 0;
         if (++slowRuns <= 1) return null;
-        slowRuns = 0; frames = [];
-        if (tier === upTo) limit = rank(tier) - 1;   // it went back up and fell again: that tier is given up
+        slowRuns = 0; frames = []; works = [];
+        gave = null;
+        if (tier === upTo) { limit = rank(tier) - 1; gave = tier; }   // it went back up and fell again: that tier is given up
         else limit = Math.max(limit, rank(tier));
         upTo = null;
+        cost[tier] = med; ref[TIER_ORDER[rank(tier) - 1]] = null;
         return 'down';
       }
-      if (med > GOV.tooSlowMs / 1000 && tier === 'low') { fastFor = 0; if (++slowRuns > 2) { slowRuns = 0; frames = []; return 'toolow'; } return null; }
+      if (med > GOV.tooSlowMs / 1000 && tier === 'low') { fastFor = 0; if (++slowRuns > 2) { slowRuns = 0; frames = []; works = []; return 'toolow'; } return null; }
       slowRuns = 0;
-      fastFor = med <= GOV.fastMs / 1000 ? fastFor + dt : 0;
-      if (canUp && fastFor >= GOV.fastSecs && rank(tier) < limit) { fastFor = 0; frames = []; upTo = TIER_ORDER[rank(tier) + 1]; sinceUp = 0; return 'up'; }
+      const mean = frames.reduce((a, b) => a + b, 0) / frames.length;
+      fastFor = mean <= GOV.fastMs / 1000 ? fastFor + dt : 0;
+      if (canUp && fastFor >= GOV.fastSecs && rank(tier) < limit && room(tier)) { fastFor = 0; frames = []; works = []; gave = null; upTo = TIER_ORDER[rank(tier) + 1]; sinceUp = 0; return 'up'; }
       return null;
     },
+    /** The tier the last step gave up (it fell from it a second time), else null. */
+    givenUp() { return gave; },
+    /** For tests: the highest tier it may climb to, and what it measured. */
+    info() { return { limit: TIER_ORDER[limit] || null, cost: { ...cost }, ref: { ...ref }, upTo }; },
     /** The tier was changed from outside (Settings): start counting again. */
-    settle() { frames = []; slowRuns = 0; fastFor = 0; upTo = null; },
+    settle() { frames = []; works = []; slowRuns = 0; fastFor = 0; upTo = null; gave = null; },
   };
 }
 
@@ -343,7 +367,7 @@ function parseGLB(THREE, b64) {
 // Give the page's own work (frames, input, the title) a turn between the heavy build steps, say how far along we are, and let the
 // caller hold the build (gate) while something more important, a ball in play, is going on.
 const yieldUI = () => new Promise((res) => setTimeout(res, 0));
-export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = null, reducedMotion = () => false, progress = () => {}, gate = null } = {}) {
+export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = null, cap = null, reducedMotion = () => false, progress = () => {}, gate = null } = {}) {
   const THREE = window.THREE;
   const step = async (p) => { progress(p); await yieldUI(); if (gate) await gate(); };
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!window.__TEST__ });
@@ -357,16 +381,27 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const coarse = () => matchMedia('(pointer: coarse)').matches;
   const weak = () => coarse() && (navigator.hardwareConcurrency || 8) <= 4;
   const topTier = () => coarse() ? 'medium' : 'high';   // the most this device is expected to manage
+  // W6-S6-01: the most Automatic may climb to: the device's top, or lower where the governor gave a tier up on an earlier visit (the saved `cap`,
+  // cleared when the player picks Automatic again)
+  const ceiling = () => { const top = topTier(), c = typeof cap === 'function' ? cap() : ''; return TIER_ORDER.includes(c) && TIER_ORDER.indexOf(c) < TIER_ORDER.indexOf(top) ? c : top; };
   const autoTier = () => {
     if (softwareGL(renderer)) return 'low';
-    const top = topTier(), l = typeof learned === 'function' ? learned() : '';
+    const top = ceiling(), l = typeof learned === 'function' ? learned() : '';
     if (TIER_ORDER.includes(l) && TIER_ORDER.indexOf(l) <= TIER_ORDER.indexOf(top)) return l;
     return weak() ? 'low' : top;
   };
   const gov = createGovernor();
   let tierName = tier === 'auto' ? autoTier() : tier;
-  if (tier === 'auto' && !softwareGL(renderer) && TIER_ORDER.indexOf(tierName) < TIER_ORDER.indexOf(topTier())) gov.allowUpTo(topTier());   // a start below the device's own top (a weak phone, or a tier learned on a slow day) may climb back to it
+  if (tier === 'auto' && !softwareGL(renderer) && TIER_ORDER.indexOf(tierName) < TIER_ORDER.indexOf(ceiling())) gov.allowUpTo(ceiling());   // a start below the device's own top (a weak phone, or a tier learned on a slow day) may climb back to it, but not to a tier given up on an earlier visit
   let Q = TIERS[tierName] || TIERS.high;
+  // one frame for the governor: a step down or up changes the tier (keeping what the governor knows) and tells the page, with the tier it gave up
+  let lastWork = -1;
+  const govern = (dt, work) => {
+    const act = gov.push(dt, tierName, view.canStepUp ? view.canStepUp() : true, work);
+    if (act === 'down' || act === 'up') { const gave = gov.givenUp(); view.setTier(TIER_ORDER[TIER_ORDER.indexOf(tierName) + (act === 'up' ? 1 : -1)], true); if (view.onTier) view.onTier(tierName, gave); }
+    else if (act === 'toolow' && view.onTooSlow) view.onTooSlow();
+    return act;
+  };
 
   const packs = await loadPacks();
   await step(0.1);
@@ -1651,14 +1686,17 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       buildPost();
     },
     /** Change the quality tier; true if it changed (and the view was sized again, with its buffers). */
-    setTier(name) {
+    setTier(name, governed = false) {
       if (name === 'auto') name = autoTier();
       if (!TIERS[name] || name === tierName) return false;
-      tierName = name; Q = TIERS[name]; gov.settle();
+      tierName = name; Q = TIERS[name];
+      if (!governed) gov.settle();   // W6-S6-01: the governor's own step keeps what it knows (the tier it climbed to, so a fall from it gives it up)
       applyLights(); applyMaterials(); resizeCube();
       window.dispatchEvent(new Event('resize'));
       return true;
     },
+    /** For tests (W6-S6-01): frames [interval ms, work ms] fed to the governor as draw feeds it, with what it did; then what it knows. */
+    governorFeed(list = []) { const acts = list.map(([ms, work]) => govern(ms / 1000, work)).filter(Boolean); return { acts, tier: tierName, ...gov.info() }; },
     hide() { canvas.style.visibility = 'hidden'; },
     /** Free everything this view holds on the GPU (W3-P-N01). The canvas keeps its context, so a new view can be made on it; this one is not drawn again. */
     dispose() {
@@ -1916,10 +1954,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const t = o.t, dt = Math.min(0.1, Math.max(0, t - lastT)), vdt = dt * (o.timeScale ?? 1); lastT = t;
       // governor (ignore long frames from test stepping; a test opts in with window.__GOVERNOR__ to measure what a player gets)
       if (!window.__TEST__ || window.__GOVERNOR__) {
-        const act = gov.push(dt, tierName, view.canStepUp ? view.canStepUp() : true);
-        if (act === 'down' || act === 'up') { view.setTier(TIER_ORDER[TIER_ORDER.indexOf(tierName) + (act === 'up' ? 1 : -1)]); if (view.onTier) view.onTier(tierName); }
-        else if (act === 'toolow' && view.onTooSlow) view.onTooSlow();
+        govern(dt, lastWork);
       }
+      const w0 = performance.now();   // W6-S6-01: this draw's own work, for the governor's next frame
       if (pfFor !== pfKey() && (!view.quiet || view.quiet())) repaintPf();
       // flippers
       interp.flippers.forEach((f, i) => { flipperObjs[i].rotation.y = f.angle; flipperShadow(i, f.angle); });
@@ -2373,6 +2410,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         interp.balls.forEach((b, i) => { ballPool[i].m.visible = true; });
       }
       if (composer) composer.render(); else renderer.render(scene, camera);
+      lastWork = performance.now() - w0;
     },
   };
   return view;

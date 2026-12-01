@@ -40,6 +40,9 @@ export async function governorUnderLoad(t) {
   }
   await t.cpuThrottle(4);
   const fc = await t.frameCost(3000);   // what a player gets at 4x once the governor has acted
+  // W6-S6-01 (round 4): the tier is read here, at the settled point and still under load. Read after the load was released (as before) it could
+  // be a climb the released load rightly allows, not what the governor did under load: AC31 read 'medium' that way in the idle fast suite.
+  s = await t.state();
   await t.cpuThrottle(1);
-  return { load, s: await t.state(), fc, fcLoad, windows: windows.map((w) => w.fps), settled };
+  return { load, s, after: await t.state(), fc, fcLoad, windows: windows.map((w) => w.fps), settled };
 }

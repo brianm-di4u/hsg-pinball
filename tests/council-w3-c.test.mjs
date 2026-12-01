@@ -172,13 +172,16 @@ export const tests = [
     name: 'S6-08 the governor steps down on slow frames, and back up after ten steady seconds, once, to the tier it fell from',
     node: true,
     async run(t) {
-      // feed frames of ms each; the result is the action and how many frames it took, or null
-      const feed = (g, tier, ms, secs, canUp) => { const n = Math.round(secs * 1000 / ms); for (let i = 0; i < n; i++) { const a = g.push(ms / 1000, tier, canUp); if (a) return { a, frames: i + 1 }; } return null; };
+      // feed frames of ms each; the result is the action and how many frames it took, or null. W6-S6-01 (round 4): `work` is the view's own work
+      // per frame (ms, or a function of the frame's index): a tier it fell from is climbed back to only when that work shows the load has lifted
+      // (here from 6 ms to 2 ms a frame, after the first second), so these feeds carry it; the assertions are as before.
+      const feed = (g, tier, ms, secs, canUp, work) => { const n = Math.round(secs * 1000 / ms); for (let i = 0; i < n; i++) { const a = g.push(ms / 1000, tier, canUp, typeof work === 'function' ? work(i) : work); if (a) return { a, frames: i + 1 }; } return null; };
+      const lifting = (i) => (i < 60 ? 6 : 2);
       const g = createGovernor();
       const down = feed(g, 'medium', 40, 5);
       t.expect(down && down.a === 'down' && down.frames === 61, 'a full window of slow frames, seen twice, steps medium down: ' + JSON.stringify(down));
-      t.equal(feed(g, 'low', 16.7, 9), null, 'nine steady seconds at low is not enough to step up');
-      const up = feed(g, 'low', 16.7, 6);
+      t.equal(feed(g, 'low', 16.7, 9, undefined, 6), null, 'nine steady seconds at low is not enough to step up');
+      const up = feed(g, 'low', 16.7, 6, undefined, 2);
       t.expect(up && up.a === 'up', 'ten steady seconds steps back up to the tier it fell from: ' + JSON.stringify(up));
       const again = feed(g, 'medium', 40, 5);
       t.expect(again && again.a === 'down', 'falling again right after the step up steps down');
@@ -186,10 +189,10 @@ export const tests = [
       // a tier that held for twenty seconds is not given up for one stall
       const h = createGovernor();
       feed(h, 'medium', 40, 5);
-      t.equal(feed(h, 'low', 16.7, 20).a, 'up', 'again: back up after the steady seconds');
+      t.equal(feed(h, 'low', 16.7, 20, undefined, lifting).a, 'up', 'again: back up after the steady seconds');
       t.equal(feed(h, 'medium', 16.7, 25), null, 'it holds for 25 s');
       t.equal(feed(h, 'medium', 40, 5).a, 'down', 'a stall steps it down');
-      t.equal(feed(h, 'low', 16.7, 20).a, 'up', 'and it may step up again, because the tier had proved itself');
+      t.equal(feed(h, 'low', 16.7, 20, undefined, lifting).a, 'up', 'and it may step up again, because the tier had proved itself');
       // it never climbs above where it has not fallen from, a slow-ish 20 ms frame is not steady, a player's own tier is left alone
       const k = createGovernor();
       t.equal(feed(k, 'medium', 16.7, 40), null, 'steady frames at a tier it never fell from do nothing');
