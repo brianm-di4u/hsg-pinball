@@ -1169,11 +1169,12 @@ function mbWords(mb, short) {
   return MB_SHORT[mb.kind] || '';
 }
 // the status line on a phone in portrait (W5-S3-01): the ball save first, then the mode and its clock and the multiball; with neither, the wins and tower, and what the Vapors serves next.
+// W6-S2-04: while the save runs, the tower count makes way for what the Vapors serves next (it comes back when the save ends).
 // W6-S1-04: in the climax (the Valley, or a multiball over a paused mode) the save comes after the climax's clock, multiplier and shots.
 const MB_SHORT = { arlington: 'Arlington', soak: 'Grand Soak', valley: 'Valley' };
-function statusPill(save, running, ladder, climax = false) {
+function statusPill(save, running, ladder, climax = false, winsOnly = ladder) {
   const f = G.f, on = running ? [running] : [];   // running: the mode and the multiball (W1-S2-02: both when both run)
-  if (!on.length) on.push(ladder + (save ? '' : ' · Next ' + (f.wizardLit ? MB_SHORT.valley : f.grandSoakLit ? MB_SHORT.soak : f.ebLit ? 'Extra Ball' : modeShort(nextModeIndex(f)))));
+  if (!on.length) on.push((save ? winsOnly : ladder) + ' · Next ' + (f.wizardLit ? MB_SHORT.valley : f.grandSoakLit ? MB_SHORT.soak : f.ebLit ? 'Extra Ball' : modeShort(nextModeIndex(f))));
   return (climax && running ? [...on, save] : [save, ...on]).filter(Boolean).join(' · ');
 }
 // the next score on the table above this one, or NEW BEST once the top is passed (S3-13)
@@ -1290,7 +1291,7 @@ function render(alpha, still = false) {
   // side panel: touch the DOM only when a value changes
   const p = G.player;
   const saveLeft = !demo && G.scene === 'game' && !p.tilted && G.ball.saveUntil > G.t ? ' · SAVE ' + Math.ceil(G.ball.saveUntil - G.t) + 's' : '';   // the ball save running: how long is left
-  const wins = G.f.modesWon.reduce((x, y) => x + y, 0), ladder = `Wins ${wins}/${LADDER.wizardWins} · Mountain Tower ${G.f.towerLevel}/3`;   // W6-S2-06: the ramp's tower, not the Tower Climb mode
+  const wins = G.f.modesWon.reduce((x, y) => x + y, 0), winsText = `Wins ${wins}/${LADDER.wizardWins}`, ladder = `${winsText} · Mountain Tower ${G.f.towerLevel}/3`;   // W6-S2-06: the ramp's tower, not the Tower Climb mode
   // W5-S3-04 / W5-S4-03: keep #score populated during active play so .score-line height stays fixed, crossfade over 120 ms on desktop, and pulse 1.06x on >=25k score jumps
   const scoreOn = !demo && (!!dmd.cur || touchChip());
   setLine('#score', demo ? '' : fmt(p.score));
@@ -1347,7 +1348,7 @@ function render(alpha, still = false) {
   const live = !demo && G.scene === 'game' && !p.tilted, mbOn = live && G.mb && !G.mb.cooldown;
   const gs = (live && isBoiling(G) ? 'b' : '') + (mbOn ? (G.mb.kind === 'valley' ? 'v' : 'm') : '');
   if (gs !== uiCache.glassState) { uiCache.glassState = gs; const gl = $('#glass').classList; gl.toggle('st-boil', gs.includes('b')); gl.toggle('st-mb', gs.includes('m')); gl.toggle('st-valley', gs.includes('v')); }
-  const pill = demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder, peak) : (modeText || ladder) + boilTag + saveLeft;
+  const pill = demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder, peak, winsText) : (modeText || ladder) + boilTag + saveLeft;
   setLine('#modeline', pill, pill.includes(' · Mountain Tower ') ? pill.replace(' · Mountain Tower ', ' · Mt. Tower ') : null);
   // the callout banner on the table (P-N01 / W5-P-N05 / W5-S4-04): priority-tiered enter/exit transitions (subtle fade for routine, warm gilded highlight for prio >= 3 climaxes)
   const co = readyOn ? READY_CALLOUT : calloutBanner(dmd.cur, G);

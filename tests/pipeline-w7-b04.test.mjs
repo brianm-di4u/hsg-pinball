@@ -1,6 +1,6 @@
 // Pipeline wave 7, batch W7-B04 (R4-C, round 4): feel and UI minors. W6-S5-03: a ready beat when a game resumes with a ball loose on the table.
 // W6-S5-05: the phone's mode pips grow with Text size. W6-S5-06: Settings says Vibration is off while Motion is Reduced.
-// W6-S1-05: Help states the mode ladder in three short steps.
+// W6-S1-05: Help states the mode ladder in three short steps. W6-S2-04: the phone's status line keeps the next mode during the ball save.
 // Locked specifics: wf-6/CONTRACT.md section 5 (R4-C), CD-WF5-05 (the menu closes at once), CD-WF4-01 (not a mid-rally hit-stop).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -206,6 +206,48 @@ export const tests = [
       await t.page.evaluate(() => { const e = document.querySelector('#help-ladder'); if (e) e.scrollIntoView({ block: 'start' }); });
       await shot(t, 'w6-s1-05-help-ladder');
       await t.game('scene', 'title');
+    },
+  },
+  {
+    name: 'W6-S2-04 on a phone the status line keeps what the Vapors serves next while the ball save runs (the tower count makes way and comes back after it); beside the table the line is as it was',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, textScale: 1 });
+      await still(t);
+      await t.page.waitForFunction(() => { window.__game.step(30); return !window.__game.getState().dmd.text; }, null, { timeout: 20000 });
+      const line = async (f, save) => {
+        await t.page.evaluate(([x, sv]) => { const g = window.__game; g.setState({ features: x, ball: { saveUntil: sv ? g.getState().t + 12 : 0 } }); g.step(1); }, [f, save]);
+        return t.page.textContent('#modeline');
+      };
+      const base = { modesWon: [1, 0, 0, 0, 0, 0], modesPlayed: [1, 0, 0, 0, 0, 0], nextMode: 1, towerLevel: 2, ebLit: false, grandSoakLit: false, wizardLit: false };
+      if (t.viewport === 'mobile') {
+        t.equal(await line(base, true), 'SAVE 12s · Wins 1/4 · Next Derby', 'during the save: the save, the wins and the next mode');
+        t.equal(await line(base, false), 'Wins 1/4 · Mountain Tower 2/3 · Next Derby', 'after it the tower count is back');
+        for (const [f, want] of [[{ ebLit: true }, 'Extra Ball'], [{ grandSoakLit: true }, 'Grand Soak'], [{ wizardLit: true }, 'Valley']]) t.equal(await line({ ...base, ...f }, true), 'SAVE 12s · Wins 1/4 · Next ' + want, 'during the save, what the Vapors serves: ' + want);
+      } else {
+        t.equal(await line(base, true), 'Wins 1/4 · Mountain Tower 2/3 · SAVE 12s', 'beside the table the line has room for all of it, as before');
+        t.equal(await line(base, false), 'Wins 1/4 · Mountain Tower 2/3', 'and without the save');
+      }
+      // the longest save line on the narrowest phone at 130% text: whole, one line, 11 px or more, clear of the display, the pips and the buttons
+      if (t.viewport === 'mobile') {
+        for (const [w, h] of [[320, 568], [390, 844]]) {
+          await t.page.setViewportSize({ width: w, height: h });
+          for (const scale of [1, 1.3]) {
+            await t.game('applySettings', { textScale: scale });
+            await t.waitFrames(3);
+            await line({ ...base, modesWon: [1, 1, 1, 0, 0, 0], ebLit: true }, true);
+            await t.waitFrames(2);
+            const v = await header(t), at = `${w}x${h} ${scale * 100}%`;
+            t.equal(v.pill.text, 'SAVE 12s · Wins 3/4 · Next Extra Ball', at + ': the line');
+            t.expect(v.pill.shown && !v.pill.cut && v.pill.lines === 1 && v.pill.px >= 11, at + ': whole, on one line, at 11 px or more: ' + JSON.stringify(v.pill));
+            for (const k of ['dmd', 'menu', 'mute', 'rs', 'grid']) t.expect(!overlap(v.rp, v[k]), `${at}: clear of ${k}`);
+            if (w === 320 && scale > 1) await shot(t, 'w6-s2-04-save-next-320-130');
+          }
+        }
+        await t.game('applySettings', { textScale: 1 });
+        await t.page.setViewportSize({ width: 390, height: 844 });
+      }
     },
   },
 ];

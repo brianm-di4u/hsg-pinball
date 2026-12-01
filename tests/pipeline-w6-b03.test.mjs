@@ -246,7 +246,8 @@ export const tests = [
           lines.push(await read());
         }
         t.log(scale + ': ' + JSON.stringify(lines));
-        t.expect(/Wins 1\/4 · Mountain Tower 2\/3/.test(lines[0].text) && /Mountain Tower 3\/3/.test(lines[1].text), `${scale}: the line names the Mountain Tower: ${lines.map((l) => l.text).join(' | ')}`);
+        // W6-S2-04: on a phone the save line keeps the next mode and the tower count makes way for it (it is back once the save ends: lines[0])
+        t.expect(/Wins 1\/4 · Mountain Tower 2\/3/.test(lines[0].text) && (t.viewport === 'mobile' ? /^SAVE 12s · Wins 2\/4 · Next Coaster$/ : /Mountain Tower 3\/3/).test(lines[1].text), `${scale}: the line names the Mountain Tower: ${lines.map((l) => l.text).join(' | ')}`);
         t.expect(lines.every((l) => !/(^|· )Tower \d\/3/.test(l.text)), 'and never the bare Tower n/3');
         t.expect(lines.every((l) => l.over <= 0), `${scale}: nothing is cut off: ${lines.map((l) => l.over)}`);
         t.expect(lines.every((l) => l.h <= l.lh * 1.5), `${scale}: one line high: ${lines.map((l) => l.h + '/' + l.lh)}`);

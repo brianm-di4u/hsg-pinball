@@ -181,7 +181,7 @@ export const tests = [
       await t.game('step', 1200);
       await g(() => { const s = window.__game.getState(); window.__game.setState({ ball: { saveUntil: s.t + 12 }, features: { modesWon: [1, 0, 0, 0, 0, 0], modesPlayed: [1, 0, 0, 0, 0, 0], towerLevel: 2 } }); });
       h = await read();
-      t.equal(h.pill.text, 'SAVE 12s · Wins 1/4 · Mountain Tower 2/3', 'the save does not take the wins off the line');
+      t.equal(h.pill.text, 'SAVE 12s · Wins 1/4 · Next Derby', 'the save does not take the wins off the line, nor the next mode (W6-S2-04: the tower count makes way while the save runs)');
       t.expect(/^[0-9,]+$/.test(h.score.text), 'nor the score off the plate: ' + h.score.text);
       await t.game('act', 'mode', 2);
       h = await read();
@@ -228,6 +228,7 @@ export const tests = [
           for (const [what, set] of [
             ['plain', () => window.__game.setState({ player: { score: 0 } })],
             ['long', () => window.__game.setState({ player: { score: 123456789 }, features: { wizardLit: false, grandSoakLit: true, towerLevel: 3 } })],
+            ['save, next', () => { const g = window.__game; g.setState({ player: { score: 1234567890 }, ball: { saveUntil: g.getState().t + 20 }, features: { ebLit: true, grandSoakLit: false } }); }],   // W6-S2-04: the save keeps the next mode
             ['save, mode', () => { const g = window.__game; g.setState({ player: { score: 1234567890 }, ball: { saveUntil: g.getState().t + 20 } }); g.act('mode', 2); }],
             ['save, mode, multiball', () => window.__game.act('multiball', 'soak')],
           ]) {
