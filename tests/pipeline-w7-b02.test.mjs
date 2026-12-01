@@ -2,10 +2,15 @@
 // (W6-S4-01, absorbing W6-S4-08 and W6-S1-04), and the Valley's two rule bugs: a Valley that drains to one ball says what it forfeits (W6-P-N02),
 // and a tilted Valley earns no wizard credit (W6-P-N03, CD-WF6-26). Locked specifics: wf-6/CONTRACT.md sections 3.8 and 5 (R4-A), CD-WF6-06, CD-WF6-26.
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { compileTable } from '../src/js/sim/table.js';
-import { spec } from '../src/js/sim/table-spa-city.js';
+import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api } from '../src/js/sim/rules.js';
 import { gameTally, addTally, emptyTally, goalById } from '../src/js/progress.js';
+import { buildLamps } from '../src/js/sim/lamps.js';
+import * as LBL from '../src/js/sim/labels.js';
+
+const { allLabels, labelBox, labelScale } = LBL;
 
 const T = compileTable(spec);
 const read = (p) => fs.readFileSync(new URL('../' + p, import.meta.url), 'utf8');
@@ -146,3 +151,118 @@ export const tests = [
     },
   },
 ];
+
+// the page: a fresh game, paused, its ball served and its save over (as pipeline-w6-b05); the flat table
+const fresh = async (t, seed) => {
+  await t.game('newGame', { balls: 3, seed }); await t.game('pause'); await t.game('step', 241);
+  await t.game('setState', { ball: { saveUntil: 0 } }); await t.game('act', 'dmdClear'); await t.game('step', 1);
+};
+const toFlat = async (t) => { await t.game('act', 'tier', '2d'); await t.page.waitForFunction(() => document.body.dataset.view === '2d', null, { timeout: 30000 }); };
+
+// ---------------------------------------------------------------------------------------------- W6-S4-01 the name tags and the hit flash
+// What a tag or the hit flash may never cover (table mm, on the floor): the Central Avenue orbit lane and its wall (CD-WF6-06: never narrowed or
+// moved), the four feature plates beside it fully grown, the thermometer's inserts, the bumpers' footprints; and, as before, the Arlington, its lock
+// and Reserve Street. labels.js is read as a namespace, so that this file loads on a tree from before W7-B02 and its tests fail there.
+const LAMPS = buildLamps(), LABS = allLabels(LAMPS);
+const aabb = (pts) => [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+const boxCorners = (b) => { const c = Math.cos(b.angle), s = Math.sin(b.angle); return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, d]) => [b.x + a * b.hw * c - d * b.hh * s, b.y + a * b.hw * s + d * b.hh * c]); };
+const plate = (text) => { const l = LABS.find((q) => q.text === text); return aabb(boxCorners(labelBox(l, labelScale(0.55, l.size, l.cap)))); };
+const KEEP_OFF = {
+  'the Central Avenue orbit lane': [14, 560, 62, 880],
+  'the CENTRAL AVENUE plate': plate('CENTRAL AVENUE'), 'the THERMAL SPRINGS plate': plate('THERMAL SPRINGS'), 'the 143°F BOIL plate': plate('143°F BOIL'), 'the FIFTH SEASON plate': plate('FIFTH SEASON'),
+  'the thermometer': aabb(LAMPS.filter((l) => /^temp\d$/.test(l.name)).flatMap((l) => [[l.x - l.size * 0.85, l.y - l.size * 0.85], [l.x + l.size * 0.85, l.y + l.size * 0.85]])),
+  ...Object.fromEntries(T.circles.filter((c) => /^bumper\d$/.test(c.name || '')).map((c) => [`${c.name}'s footprint`, [c.x - c.r, c.y - c.r, c.x + c.r, c.y + c.r]])),
+  'the Arlington': [213, 746, 272, 800], 'its lock': [224, 600, 262, 662], 'Reserve Street': [383, 683, 428, 762],
+};
+const meetsBox = (a, b) => a && b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+tests.push(
+  {
+    name: 'W6-S4-01 check-layout holds every live tag and every hit flash off the Central Avenue orbit lane, the CENTRAL AVENUE, THERMAL SPRINGS, 143°F BOIL and FIFTH SEASON plates, the thermometer and the bumpers (as well as the Arlington, its lock and Reserve Street), on a phone and a desktop; tags in their banks\' bands from x 86 and flashes from x 90 (>= 72 mm: the orbit wall at 62 and a ball\'s radius)',
+    node: true,
+    async run(t) {
+      const r = spawnSync(process.execPath, ['tools/check-layout.mjs'], { cwd: new URL('..', import.meta.url), encoding: 'utf8' });
+      t.equal(r.status, 0, 'check-layout passes: ' + (r.stdout || '').trim().split('\n').slice(-3).join(' | '));
+      t.expect(/off the orbit lane, four plates, the thermometer and the bumpers; 16 hit flashes the same/.test(r.stdout), 'and checks the tags and the flashes against them');
+      const src = read('tools/check-layout.mjs');
+      for (const k of ['the_Central_Avenue_orbit_lane: [14, 560, 62, 880]', "plate('CENTRAL AVENUE')", "plate('THERMAL SPRINGS')", "plate('143°F BOIL')", "plate('FIFTH SEASON')", 'the_thermometer', '_footprint']) t.expect(src.includes(k), 'TAG_KEEP_OFF holds ' + k);
+      const B = LBL.TAG_BANDS;
+      t.expect(Array.isArray(B) && B[0].x[0] >= 72 && (B[0].flashX || B[0].x)[0] >= 72, 'the left bank\'s tags and flash start 72 mm or more from the rail: ' + JSON.stringify(B && B[0]));
+      // the same boxes here: all eight tags at a phone's and a desktop's scale, and every flash at its widest
+      for (const k of [0.6, 0.72]) {
+        const L = LBL.nameTagLayout(0xff, (i) => [((BATHHOUSES[i].length * 0.75 + (2 * Math.round(LBL.NAME_TAG.pad * 84) + 12) / 84) * LBL.NAME_TAG.px) / k, (LBL.NAME_TAG.px * (LBL.NAME_TAG.k || 128 / 84)) / k]);
+        for (const q of L) for (const [what, b] of Object.entries(KEEP_OFF)) t.expect(!meetsBox([q.x - q.w / 2, q.y - q.h / 2, q.x + q.w / 2, q.y + q.h / 2], b), `${k} px/mm: the ${BATHHOUSES[q.i]} tag keeps off ${what}`);
+      }
+      if (LBL.nameFlashAt) for (let i = 0; i < 8; i++) for (const w of [60, 200]) {
+        const at = LBL.nameFlashAt(i, w), box = [at.x - (w * at.s) / 2, at.y - (w * at.s) / 8, at.x + (w * at.s) / 2, at.y + (w * at.s) / 8];
+        for (const [what, b] of Object.entries(KEEP_OFF)) t.expect(!meetsBox(box, b), `the ${BATHHOUSES[i]} flash (${w} mm) keeps off ${what}`);
+      }
+    },
+  },
+  {
+    name: 'W6-S4-01 in 3D and on the flat table, with all eight houses live (Grand Soak), no tag covers the orbit lane, a feature plate, the thermometer, a bumper, the Arlington, its lock or Reserve Street; a ball under a tag is drawn over it (pixels); every hit flash keeps off the same; a house\'s tag hides while its own flash is up',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true, callouts: false });
+      for (const tier of ['3d', '2d']) {
+        if (tier === '2d') await toFlat(t);
+        else if ((await t.state()).view !== '3d') { t.log('no 3D view here'); continue; }
+        // the keep-off boxes on this canvas
+        const scr = await t.page.evaluate((K) => { const g = window.__game, out = {}; for (const [k, b] of Object.entries(K)) { const p = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].map(([x, y]) => g.viewScreen(x, y, 0)); out[k] = [Math.min(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[0])), Math.max(...p.map((q) => q[1]))]; } return out; }, KEEP_OFF);
+        await fresh(t, 4);
+        await t.game('act', 'multiball', 'soak'); await t.game('step', 30); await t.game('act', 'dmdClear');
+        const info = await t.page.evaluate(() => { const g = window.__game; g.step(0); return g.tagInfo(); });
+        t.equal(info.tags.map((q) => q.i), [0, 1, 2, 3, 4, 5, 6, 7], `${tier}: Grand Soak: a tag for every house`);
+        for (const q of info.tags) for (const [what, b] of Object.entries(scr)) t.expect(!meetsBox(q.rect, b), `${tier}: the ${q.name} tag keeps off ${what} (${q.rect.map(Math.round)} / ${b.map(Math.round)})`);
+        t.log(`${t.viewport} ${tier}: ` + info.tags.map((q) => `${q.name} ${q.px} px ${q.rect.map(Math.round)}`).join('; '));
+        await t.shot('w7-b02-tags-grand-soak-' + tier);
+        // a ball under a tag: the pixels over the ball's middle, with the ball there (F1), with no ball there (the plaque), and the same ball in open
+        // play where no tag is (the ball): the frame with the ball under the tag must look like the ball, not like the plaque
+        const disc = (ms, x, y, put) => t.page.evaluate(([at, x, y, put]) => {
+          const g = window.__game; g.act('clearBalls'); g.act('addBall', put[0], put[1]); g.act('clock', at); g.step(0);
+          const cv = document.getElementById(document.body.dataset.view === '2d' ? 'c2d' : 'gl'), rc = cv.getBoundingClientRect(), k = cv.width / rc.width;
+          const tmp = document.createElement('canvas'); tmp.width = cv.width; tmp.height = cv.height; const c2 = tmp.getContext('2d'); c2.drawImage(cv, 0, 0);
+          const [sx, sy] = g.viewScreen(x, y, document.body.dataset.view === '2d' ? 0 : 13.5), r = 0.3 * 13.5 * g.viewScale(x, y) * k, cx = sx * k, cy = sy * k;
+          const x0 = Math.floor(cx - r), y0 = Math.floor(cy - r), n = Math.ceil(2 * r) + 1, d = c2.getImageData(x0, y0, n, n).data, out = [];
+          for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (Math.hypot(x0 + i - cx, y0 + j - cy) <= r) { const o = (j * n + i) * 4; out.push(d[o], d[o + 1], d[o + 2]); }
+          return out;
+        }, [ms, x, y, put]);
+        const dist = (a, b) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
+        const probes = [info.tags.find((q) => q.i === 0), info.tags.find((q) => q.i === 6)];
+        const seen = [];
+        for (const q of probes) seen.push({ q, plaque: await disc(900000, q.x, q.y, [250, 300]), over: await disc(900000, q.x, q.y, [q.x, q.y]) });
+        await t.shot('w7-b02-ball-over-tag-' + tier);
+        await fresh(t, 4);
+        for (const s of seen) {
+          const ball = await disc(900000, s.q.x, s.q.y, [s.q.x, s.q.y]), dp = dist(s.plaque, ball), d1 = dist(s.over, ball);
+          t.expect(dp > 20, `${tier}: the probe at ${s.q.name}'s tag is on its plaque (the plaque against the ball: ${dp.toFixed(1)} of 255)`);
+          t.expect(d1 < 0.5 * dp, `${tier}: a ball under the ${s.q.name} tag is drawn over it: the frame there is ${d1.toFixed(1)} from the ball and ${dp.toFixed(1)} from the plaque`);
+          t.log(`${t.viewport} ${tier} ${s.q.name}: ball under the tag vs the ball ${d1.toFixed(1)}, the plaque vs the ball ${dp.toFixed(1)}`);
+        }
+        if (tier !== '3d') continue;
+        // every hit flash, at the end of its hold (risen), keeps off the same boxes
+        let clock = 950000;
+        for (const b of BATHHOUSES) {
+          const n = await t.page.evaluate(([h, c]) => { const g = window.__game; g.act('clock', c); g.act('placeBall', 300, 400, 0, 0); g.act('switch', 'bh' + h); g.step(2); g.act('clock', c + 600); g.step(0); return g.nameInfo(); }, [b, clock]);
+          t.expect(n.visible && n.name === b.toUpperCase(), `${b}: its flash is up`);
+          for (const [what, box] of Object.entries(scr)) t.expect(!meetsBox(n.rect, box), `${b}: its flash keeps off ${what} (${n.rect.map(Math.round)})`);
+          clock += 5000;
+        }
+        // a house's tag hides while its own flash is up: Superior is hit in Grand Soak, then every house is live again while its name flies
+        await fresh(t, 4);
+        await t.game('act', 'multiball', 'soak'); await t.game('step', 30); await t.game('act', 'dmdClear');
+        const hid = await t.page.evaluate((c) => {
+          const g = window.__game; g.act('clock', c); g.act('placeBall', 300, 400, 0, 0); g.act('switch', 'bhSuperior'); g.step(2);
+          g.act('multiball', 'soak'); g.act('clock', c + 300); g.step(0);
+          const a = g.tagInfo(), n = g.nameInfo();
+          g.act('clock', c + 1500); g.step(0); const b = g.tagInfo();
+          return { flash: n.visible && n.name, during: a.tags.map((q) => [q.i, q.visible]), after: b.tags.map((q) => [q.i, q.visible]) };
+        }, 990000);
+        t.equal(hid.flash, 'SUPERIOR', 'Superior\'s flash is up');
+        t.equal(hid.during, [[0, false], [1, true], [2, true], [3, true], [4, true], [5, true], [6, true], [7, true]], 'its tag is hidden while its flash is up, the others shown');
+        t.equal(hid.after, [[0, true], [1, true], [2, true], [3, true], [4, true], [5, true], [6, true], [7, true]], 'and shown again once the flash has gone');
+        await t.game('act', 'clock', null);
+      }
+    },
+  },
+);

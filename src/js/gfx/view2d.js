@@ -230,8 +230,9 @@ export function createView2D(canvas, T, lamps) {
   const padRgba = (a) => { const c = [1, 3, 5].map((i) => parseInt(ROW_PAD.dark.slice(i, i + 2), 16)); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
   let padsDrawn = [];
   // W6-S4-03: the live houses' name tags, as the 3D table draws them (labels.js NAME_TAG): the flash's plaque, the type NAME_TAG.px CSS pixels tall,
-  // laid out again only when the live houses or the size change; drawn under the balls, and only while a house is live
-  const tags2d = { key: '', list: [] }, TAG_K = 128 / 84;
+  // laid out again only when the live houses or the size change; drawn under the balls, and only while a house is live. W6-S4-01: in their banks'
+  // bands (labels.js TAG_BANDS), the plaque NAME_TAG.k type sizes tall (TAG_H px at the 84 px type, as view3d.js paints it), the type at q.px
+  const tags2d = { key: '', list: [] }, TAG_K = NAME_TAG.k, TAG_H = Math.round(NAME_TAG.k * 84);
   let tagsShown = [];
   const drawTags = (mask, X, Y) => {
     const fpx = NAME_TAG.px * dpr, key = mask + ':' + s + ':' + dpr;
@@ -242,11 +243,12 @@ export function createView2D(canvas, T, lamps) {
       tags2d.list = nameTagLayout(mask, (i) => [(ctx.measureText(BATHHOUSES[i].toUpperCase()).width + ((2 * Math.round(NAME_TAG.pad * 84) + 12) * fpx) / 84) / s, (fpx * TAG_K) / s]);
     }
     for (const q of tags2d.list) {
-      const w = q.w * s, h = q.h * s, x = X(q.x) - w / 2, y = Y(q.y) - h / 2, m = (h * 6) / 128;
+      const w = q.w * s, h = q.h * s, x = X(q.x) - w / 2, y = Y(q.y) - h / 2, m = (h * 6) / TAG_H;
       ctx.fillStyle = 'rgba(10,8,18,0.86)'; ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(x + m, y + m, w - 2 * m, h - 2 * m, (h * 26) / 128); else ctx.rect(x + m, y + m, w - 2 * m, h - 2 * m);
       ctx.fill(); ctx.lineWidth = m; ctx.strokeStyle = '#d4af37'; ctx.stroke();
-      ctx.fillStyle = '#fff3cf'; ctx.fillText(BATHHOUSES[q.i].toUpperCase(), X(q.x), y + (h * 68) / 128);
+      ctx.font = `700 ${q.px * dpr}px ${DISPLAY_FONT}`;
+      ctx.fillStyle = '#fff3cf'; ctx.fillText(BATHHOUSES[q.i].toUpperCase(), X(q.x), y + (h * (TAG_H / 2 + 4)) / TAG_H);
     }
     ctx.restore();
   };
@@ -701,7 +703,7 @@ export function createView2D(canvas, T, lamps) {
     tagInfo() {
       return { mask: tagsShown.reduce((m, q) => m | (1 << q.i), 0), canvas: [W, H], tags: tagsShown.map((q) => {
         const [cx, cy] = this.toScreen(q.x, q.y), hw = (q.w * s) / dpr / 2, hh = (q.h * s) / dpr / 2;
-        return { name: BATHHOUSES[q.i].toUpperCase(), i: q.i, x: +q.x.toFixed(1), y: +q.y.toFixed(1), visible: true, px: NAME_TAG.px, rect: [cx - hw, cy - hh, cx + hw, cy + hh] };
+        return { name: BATHHOUSES[q.i].toUpperCase(), i: q.i, x: +q.x.toFixed(1), y: +q.y.toFixed(1), visible: true, px: q.px, rect: [cx - hw, cy - hh, cx + hw, cy + hh] };
       }) };
     },
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },

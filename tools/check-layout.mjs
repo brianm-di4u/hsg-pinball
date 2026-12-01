@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, CX } from '../src/js/sim/table-spa-city.js';
 import { buildLamps } from '../src/js/sim/lamps.js';
-import { allLabels, labelBox, labelScale, LABEL_MIN_PX, NAME_TAG, nameTagLayout } from '../src/js/sim/labels.js';
+import { allLabels, labelBox, labelScale, LABEL_MIN_PX, NAME_TAG, TAG_BANDS, nameTagLayout, nameFlashAt } from '../src/js/sim/labels.js';
+import { NAME_FLASH } from '../src/js/gfx/view3d.js';
 import { LAYER } from '../src/js/sim/physics.js';
 import { cameraFor, seenOnFloor, FOV } from '../src/js/gfx/camera.js';
 import { BATHHOUSES } from '../src/js/sim/table-spa-city.js';
@@ -98,36 +99,67 @@ for (const aspect of [0.48, 0.56, 0.62, 0.72]) {
   if (near(rails, 1.7 + 2)) problems.push('the tower is seen over the wire');
   if (near(ties, 1.1 + 10)) problems.push('a tie of the wire crowds the tower');
 }
-// W6-S4-03: the live houses' name tags (labels.js NAME_TAG) on a 390x844 phone and a 1280x800 desktop, on the 3D table and the flat one: the type is
-// LABEL_MIN_PX CSS pixels or more, and every tag, all eight at once included, stays inside the field, off the Arlington, its lock and Reserve Street,
-// and off the other tags. TAG_SCREENS are the table canvases there (CSS px; pipeline-w6-b05 measures them in the page and holds these to them).
+// W6-S4-03: the live houses' name tags (labels.js NAME_TAG, TAG_BANDS) on a 390x844 phone and a 1280x800 desktop, on the 3D table and the flat one:
+// the type is LABEL_MIN_PX CSS pixels or more, and every tag, all eight at once included, stays inside the field and its bank's band, off the other
+// tags and off TAG_KEEP_OFF. TAG_SCREENS are the table canvases there (CSS px; pipeline-w6-b05 measures them in the page and holds these to them).
 // A tag's width is taken from its name at TAG_EM type sizes a letter, more than the display face's capitals take, so the boxes here are no smaller
 // than the ones drawn; the 3D table sizes each tag so its type is NAME_TAG.px tall where it stands on the floor, and draws it NAME_TAG.lift mm up.
+// W6-S4-01 (W6-S1-04): what a tag or the hit flash may never cover, on the floor as the play camera sees it: the Arlington, its lock and Reserve
+// Street, and now the Central Avenue orbit lane (x 14..58, with its wall at 62; a ball corridor, CD-WF6-06), the CENTRAL AVENUE, THERMAL SPRINGS,
+// 143°F BOIL and FIFTH SEASON plates fully grown, the thermometer's inserts and the three bumpers' footprints. The hit flash (3D only; the flat table
+// rings the target instead) is checked for every house the same way, at the size view3d.js gives it, from its lift to the top of its rise.
 const TAG_SCREENS = { 'phone 390x844': [390, 709], 'desktop 1280x800': [496, 800] };
-const TAG_EM = 0.75, TAG_K = 128 / 84, TAG_FIELD = [10, 479], TAG_KEEP_OFF = { the_Arlington: [213, 746, 272, 800], its_lock: [224, 600, 262, 662], Reserve_Street: [383, 683, 428, 762] };
-let tagsChecked = 0;
+const TAG_EM = 0.75, TAG_FIELD = [10, 479];
+const aabb = (pts) => [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+const plate = (text) => { const lab = LABELS.find((l) => l.text === text); return aabb(corners(labelBox(lab, labelScale(0.55, lab.size, lab.cap)))); };
+const temps = L.filter((l) => /^temp\d$/.test(l.name)), bumpers = T.circles.filter((c) => /^bumper\d$/.test(c.name || ''));
+const TAG_KEEP_OFF = {
+  the_Arlington: [213, 746, 272, 800], its_lock: [224, 600, 262, 662], Reserve_Street: [383, 683, 428, 762],
+  the_Central_Avenue_orbit_lane: [14, 560, 62, 880],
+  the_CENTRAL_AVENUE_plate: plate('CENTRAL AVENUE'), the_THERMAL_SPRINGS_plate: plate('THERMAL SPRINGS'), 'the_143°F_BOIL_plate': plate('143°F BOIL'), the_FIFTH_SEASON_plate: plate('FIFTH SEASON'),
+  the_thermometer: aabb(temps.flatMap((l) => [[l.x - l.size * 0.85, l.y - l.size * 0.85], [l.x + l.size * 0.85, l.y + l.size * 0.85]])),
+  ...Object.fromEntries(bumpers.map((c) => [`the_${c.name}_footprint`, { c: [c.x, c.y, c.r] }])),
+};
+const covers = (b, k) => (Array.isArray(k) ? b[0] < k[2] && k[0] < b[2] && b[1] < k[3] && k[1] < b[3] : Math.hypot(Math.max(b[0], Math.min(b[2], k.c[0])) - k.c[0], Math.max(b[1], Math.min(b[3], k.c[1])) - k.c[1]) < k.c[2]);
+const keepOff = (what, b) => { for (const [k, box] of Object.entries(TAG_KEEP_OFF)) if (covers(b, box)) problems.push(`${what} covers ${k.replace(/_/g, ' ')}`); };
+if (temps.length !== 5 || bumpers.length !== 3) problems.push(`the thermometer has ${temps.length} inserts and the springs ${bumpers.length} bumpers (5 and 3 wanted)`);
+let tagsChecked = 0, flashesChecked = 0;
 for (const [screen, [cw, ch]] of Object.entries(TAG_SCREENS)) {
   const cam = cameraFor(cw / ch, T.width, T.height), f = 1 / Math.tan((FOV * Math.PI) / 360);
   const depth = (y, z) => cam.d - z * Math.cos(cam.pitch) + (y - T.height * 0.47) * Math.sin(cam.pitch);   // along the view, as cameraFor (AIM 0.47)
   const perMm3d = (y, z = 0) => (f * ch) / (2 * depth(y, z)), perMm2d = () => Math.min(cw / T.width, ch / T.height);
   for (const [view, perMm] of [['3D', perMm3d], ['flat', perMm2d]]) {
     for (const mask of [0xff, 0x0f, 0xf0, 0b10100101]) {
-      const tags = nameTagLayout(mask, (i, y) => { const k = perMm(y), px = NAME_TAG.px; return [((BATHHOUSES[i].length * TAG_EM + (2 * Math.round(NAME_TAG.pad * 84) + 12) / 84) * px) / k, (px * TAG_K) / k]; });
+      const tags = nameTagLayout(mask, (i, y) => { const k = perMm(y), px = NAME_TAG.px; return [((BATHHOUSES[i].length * TAG_EM + (2 * Math.round(NAME_TAG.pad * 84) + 12) / 84) * px) / k, (px * NAME_TAG.k) / k]; });
       const boxes = tags.map((q) => {
         const z = view === '3D' ? NAME_TAG.lift : 0, corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [q.x + (a * q.w) / 2, q.y + (b * q.h) / 2]);
         const seen = view === '3D' ? corners.map(([x, y]) => seenOnFloor([x, y, z], cam)) : corners;
-        const px = view === '3D' ? (q.h * perMm3d(q.y, z)) / TAG_K : (q.h * perMm2d()) / TAG_K;
+        const px = view === '3D' ? (q.h * perMm3d(q.y, z)) / NAME_TAG.k : (q.h * perMm2d()) / NAME_TAG.k;
         tagsChecked++;
         if (!(px >= LABEL_MIN_PX)) problems.push(`${screen} ${view}: the ${BATHHOUSES[q.i]} tag's type is ${px.toFixed(2)} CSS px (${LABEL_MIN_PX} at least)`);
-        return { name: BATHHOUSES[q.i], b: [Math.min(...seen.map((p) => p[0])), Math.min(...seen.map((p) => p[1])), Math.max(...seen.map((p) => p[0])), Math.max(...seen.map((p) => p[1]))] };
+        return { name: BATHHOUSES[q.i], i: q.i, b: aabb(seen) };
       });
-      for (const { name, b } of boxes) {
+      for (const { name, i, b } of boxes) {
+        const B = TAG_BANDS[i < 4 ? 0 : 1], lo = B.hot && b[3] > B.hot[0] ? B.hot[1] : B.x[0];
         if (b[0] < TAG_FIELD[0] || b[2] > TAG_FIELD[1]) problems.push(`${screen} ${view}: the ${name} tag leaves the field (${b.map((v) => v.toFixed(0))})`);
-        for (const [what, k] of Object.entries(TAG_KEEP_OFF)) if (b[0] < k[2] && k[0] < b[2] && b[1] < k[3] && k[1] < b[3]) problems.push(`${screen} ${view}: the ${name} tag covers ${what.replace(/_/g, ' ')}`);
+        if (b[0] < lo - 0.5 || b[2] > B.x[1] + 0.5 || b[1] < B.y[0] - 0.5 || b[3] > B.y[1] + 0.5) problems.push(`${screen} ${view}: the ${name} tag leaves its bank's band (${b.map((v) => v.toFixed(0))})`);
+        keepOff(`${screen} ${view}: the ${name} tag`, b);
         for (const o of boxes) if (o.name < name && b[0] < o.b[2] && o.b[0] < b[2] && b[1] < o.b[3] && o.b[1] < b[3]) problems.push(`${screen} ${view}: the ${name} and ${o.name} tags overlap`);
       }
     }
   }
+  // the hit flash, as view3d.js nameFlash sizes it: tall enough that its type is NAME_FLASH.px CSS px (34 mm at least), as wide as its name and
+  // NAME_FLASH.pad px each side at the 84 px type (TAG_EM a letter here), then fitted to its band (nameFlashAt); from its lift to the top of its rise
+  for (let i = 0; i < 8; i++) {
+    const seg = T.segs.find((s) => s.name === 'bh' + BATHHOUSES[i]), my = (seg.ay + seg.by) / 2, N = NAME_FLASH;
+    const h = Math.max(34, N.px / perMm3d(my) / 0.55), w = (h * (BATHHOUSES[i].length * TAG_EM * 84 + 2 * N.pad + 12)) / 128, at = nameFlashAt(i, w);
+    const pts = [N.lift, N.lift + N.rise].flatMap((z) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => seenOnFloor([at.x + (a * w * at.s) / 2, at.y + (b * h * at.s) / 2, z], cam)));
+    const b = aabb(pts), what = `${screen} 3D: the ${BATHHOUSES[i]} hit flash`;
+    flashesChecked++;
+    if (!(N.px * at.s >= LABEL_MIN_PX)) problems.push(`${what}'s type is ${(N.px * at.s).toFixed(2)} CSS px (${LABEL_MIN_PX} at least)`);
+    if (b[0] < TAG_FIELD[0] || b[2] > TAG_FIELD[1]) problems.push(`${what} leaves the field (${b.map((v) => v.toFixed(0))})`);
+    keepOff(what, b);
+  }
 }
 const uniq = [...new Set(problems)];
-if (uniq.length) { console.log(uniq.join('\n')); process.exitCode = 1; } else console.log(`check-layout: ${LABELS.length} labels, at printed size and fully grown, clear of inserts, walls, posts and holes, and of the spinner, the tower, the Vapors and the ramp from the play camera; ${tagsChecked} name tags on a phone and a desktop, 3D and flat, at ${LABEL_MIN_PX} px or more and clear of the Arlington, its lock, Reserve Street and each other`);
+if (uniq.length) { console.log(uniq.join('\n')); process.exitCode = 1; } else console.log(`check-layout: ${LABELS.length} labels, at printed size and fully grown, clear of inserts, walls, posts and holes, and of the spinner, the tower, the Vapors and the ramp from the play camera; ${tagsChecked} name tags on a phone and a desktop, 3D and flat, at ${LABEL_MIN_PX} px or more and clear of the Arlington, its lock, Reserve Street and each other, inside their banks' bands and off the orbit lane, four plates, the thermometer and the bumpers; ${flashesChecked} hit flashes the same`);

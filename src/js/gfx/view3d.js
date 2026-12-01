@@ -4,7 +4,7 @@
 // glow). Geometry for walls, ramp and wire is generated from the physics table so the picture always matches play.
 import { K, BALL_R, LAYER } from '../sim/physics.js';
 import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE, DISPLAY_FONT, SANS_FONT } from './playfield.js';
-import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
+import { allLabels, labelScale, NAME_TAG, nameTagLayout, nameFlashAt } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM, rowWanted, rowLiveMask } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
@@ -179,10 +179,14 @@ export const AMBIENT = {
 // The bathhouse name that floats by the bank when a target is hit (S4-11): the painted plates are a few pixels tall on a
 // phone, so the hit says which house it was in type that can be read. Seconds in, held and out; the type's height on screen.
 // W2-S4-05 (CD-WF0-11): the plaque is as wide as its name and `pad` px each side of it (it was a 4:1 plaque for every name), it is held
-// 0.55 s (0.9), and it keeps off the Arlington, its lock and Reserve Street: a left-bank name stands above its bank at table y `at.L`, its
-// right edge `clear` mm left of the middle; a right-bank name lies under its bank at `at.R`, below Reserve Street's arrow, its left edge
-// `clear` mm right of the middle. Inside the field (`edge`, mm) where it fits; the clearance of the middle wins where it does not.
-export const NAME_FLASH = { inS: 0.08, holdS: 0.55, outS: 0.4, px: 15, lift: 30, rise: 14, pad: 34, clear: 50, at: { L: 735, R: 600 }, edge: [14, 472] };
+// 0.55 s (0.9), and it keeps off the Arlington, its lock and Reserve Street. W6-S4-01: it stands in its bank's band with the live name tags
+// (labels.js TAG_BANDS, nameFlashAt): a left-bank name above its bank on the line y 735, from x 90 (it was from x 14, inside the Central Avenue
+// orbit lane and over the THERMAL SPRINGS plate) to the Arlington's side; a right-bank name under its bank on y 600, below Reserve Street's arrow.
+// Centred on its house where the band lets it, and drawn smaller where it is wider than the band (tools/check-layout.mjs: its type 9 px or more).
+// While it is up, its own house's tag is hidden (nameTags), so the name is never shown twice.
+export const NAME_FLASH = { inS: 0.08, holdS: 0.55, outS: 0.4, px: 15, lift: 30, rise: 14, pad: 34 };
+// W6-S4-01: the draw order of the balls, their rims (+0.5) and trails (+0.5): after the name tags (5) and the hit flash (6), so no plaque covers a ball
+export const BALL_OVER = 7;
 
 // Mode art (S4-02): the game's own paintings fade into the lower playfield for the length of a mode (a feathered square,
 // drawn under the lettering and the lamps), the Mountain Tower grows with its level and the Arlington's windows light one
@@ -1343,6 +1347,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
 
   // ------------------------------------------------------------------------------------------- balls
   const ballGeo = new THREE.SphereGeometry(BALL_R, 40, 28);
+  // W6-S4-01: the balls, their rims and trails are drawn after the name tags (renderOrder 5) and the hit flash (6), which draw over everything
+  // (depthTest off), so no plaque ever covers a ball. three.js draws every opaque thing before any transparent one, so the ball's material is
+  // marked transparent (at opacity 1 it looks the same, and it still writes depth and casts its shadow) to be drawn in that later list, at BALL_OVER.
+  M.ball.transparent = true;
   const shadowMat = new THREE.MeshBasicMaterial({ map: soft, color: '#000000', transparent: true, opacity: BALL_SHADOW.field, depthWrite: false });
   const ballPool = [];
   // the rim glow: a soft ring a little outside the ball's edge; the trail: ghost discs of the same soft light
@@ -1355,10 +1363,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const TRAIL_RING = HIGHLIGHT.trailGhosts + 1;
   const getBall = (i) => {
     while (ballPool.length <= i) {
-      const m = new THREE.Mesh(ballGeo, M.ball); m.castShadow = true;
+      const m = new THREE.Mesh(ballGeo, M.ball); m.castShadow = true; m.renderOrder = BALL_OVER;
       const sh = new THREE.Mesh(new THREE.PlaneGeometry(BALL_R * BALL_SHADOW.size, BALL_R * BALL_SHADOW.size), shadowMat.clone()); sh.rotation.x = -Math.PI / 2; sh.renderOrder = 1;
-      const rim = new THREE.Mesh(rimGeo, rimMat.clone()); rim.renderOrder = 2; rim.visible = false;
-      const ghosts = Array.from({ length: HIGHLIGHT.trailGhosts }, () => { const g = new THREE.Mesh(ghostGeo, new THREE.MeshBasicMaterial({ map: soft, color: '#dfe8ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); g.renderOrder = 2; g.visible = false; return g; });
+      const rim = new THREE.Mesh(rimGeo, rimMat.clone()); rim.renderOrder = BALL_OVER + 0.5; rim.visible = false;
+      const ghosts = Array.from({ length: HIGHLIGHT.trailGhosts }, () => { const g = new THREE.Mesh(ghostGeo, new THREE.MeshBasicMaterial({ map: soft, color: '#dfe8ff', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })); g.renderOrder = BALL_OVER + 0.5; g.visible = false; return g; });
       scene.add(m, sh, rim, ...ghosts); ballPool.push({ m, sh, rim, ghosts, trail: new Float32Array(TRAIL_RING * 3), trailHead: 0, trailLen: 0, lastId: -1, z: 0, wasHeld: false, heldAt: -10, heldFromX: 0, heldFromY: 0, popAt: -10, lastX: 0, lastY: 0, lastLayer: LAYER.FIELD, lastZ: 0, landAt: -10, landH: 0 });
     }
     return ballPool[i];
@@ -1510,43 +1518,48 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const nameTex = {};
   const nameFont = `700 84px ${DISPLAY}`;
   decals.font.used.name = nameFont;
-  // the plaque: a dark ground, a gold rule and the name in cream, as wide as the name and `pad` px (at the 84 px type) each side of it
-  const plaque = (name, pad) => {
+  // the plaque: a dark ground, a gold rule and the name in cream, as wide as the name and `pad` px (at the 84 px type) each side of it, `ht` px tall
+  // (the flash's 128; the tags' NAME_TAG.k type sizes, W6-S4-01)
+  const plaque = (name, pad, ht = 128) => {
     const c = document.createElement('canvas'), g = c.getContext('2d'); g.font = nameFont;
-    c.width = Math.ceil(g.measureText(name).width) + 2 * pad + 12; c.height = 128;   // as wide as the name (W2-S4-05)
-    g.fillStyle = 'rgba(10,8,18,0.86)'; g.beginPath(); g.roundRect ? g.roundRect(6, 6, c.width - 12, 116, 26) : g.rect(6, 6, c.width - 12, 116); g.fill();
+    c.width = Math.ceil(g.measureText(name).width) + 2 * pad + 12; c.height = ht;   // as wide as the name (W2-S4-05)
+    g.fillStyle = 'rgba(10,8,18,0.86)'; g.beginPath(); g.roundRect ? g.roundRect(6, 6, c.width - 12, ht - 12, (26 * ht) / 128) : g.rect(6, 6, c.width - 12, ht - 12); g.fill();
     g.lineWidth = 6; g.strokeStyle = '#d4af37'; g.stroke();
     g.fillStyle = '#fff3cf'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = nameFont;
-    g.fillText(name, c.width / 2, 68);
+    g.fillText(name, c.width / 2, ht / 2 + 4);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.userData.aspect = c.width / c.height; return t;
   };
   const nameTexture = (name) => nameTex[name] || (nameTex[name] = plaque(name, NAME_FLASH.pad));
   const nameSprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false }));
   nameSprite.renderOrder = 6; nameSprite.visible = false; scene.add(nameSprite);
-  let nameShown = '';
+  let nameShown = '', nameHouse = -1;   // the name showing, and its house (an index into BATHHOUSES; -1 for none)
   function nameFlash(fx, t, reduced, w) {
     const e = lastFx(fx, (q) => q.k === 'flash' && /^bh/.test(q.name || '') && t - q.t >= 0 && t - q.t < NAME_FLASH.inS + NAME_FLASH.holdS + NAME_FLASH.outS);
+    nameHouse = -1;
     if (!e) { nameSprite.visible = false; nameShown = ''; return; }
     const age = t - e.t, N = NAME_FLASH, a = nameFlashAlpha(age);   // W4-S1-03: eased in, held, eased out (it ramped at a constant rate)
-    const tg = targets.find((q) => q.name === e.name); if (!tg) { nameSprite.visible = false; return; }
+    const tg = targets.find((q) => q.name === e.name), house = e.name.slice(2).toUpperCase(), hi = BATHHOUSES.findIndex((b) => b.toUpperCase() === house);
+    if (!tg || hi < 0) { nameSprite.visible = false; return; }
     const sg = T.segs[tg.seg], mx = (sg.ax + sg.bx) / 2, my = (sg.ay + sg.by) / 2;
-    const house = e.name.slice(2).toUpperCase();
     if (house !== nameShown) { nameShown = house; nameSprite.material.map = nameTexture(house); nameSprite.material.needsUpdate = true; }
     const hmm = Math.max(34, N.px / Math.max(0.2, cssPerMm(mx, my, w)) / 0.55), hw = hmm * nameSprite.material.map.userData.aspect / 2;   // tall enough that the type is N.px CSS pixels high
-    nameSprite.scale.set(hw * 2, hmm, 1);
-    const right = mx > CX, x = Math.max(N.edge[0] + hw, Math.min(N.edge[1] - hw, mx));
-    P(right ? Math.max(x, CX + N.clear + hw) : Math.min(x, CX - N.clear - hw), right ? N.at.R : N.at.L, N.lift + nameFlashRise(age, reduced), nameSprite.position);
-    nameSprite.material.opacity = Math.max(0, Math.min(1, a)); nameSprite.visible = true;
+    const at = nameFlashAt(hi, hw * 2);   // W6-S4-01: in its bank's band, fitted to it
+    nameSprite.scale.set(hw * 2 * at.s, hmm * at.s, 1);
+    P(at.x, at.y, N.lift + nameFlashRise(age, reduced), nameSprite.position);
+    nameSprite.material.opacity = Math.max(0, Math.min(1, a)); nameSprite.visible = true; nameHouse = hi;
   }
 
   // W6-S4-03: the live houses' name tags (labels.js NAME_TAG, nameTagLayout): a sprite for each house, made the first time it is live, under the
-  // flash (renderOrder 5), its plaque the flash's with NAME_TAG.pad. They are laid out again only when the live houses or the canvas's width change;
-  // a frame otherwise compares one mask. Nothing moves, under reduced motion or not.
+  // flash (renderOrder 5), its plaque the flash's with NAME_TAG.pad, NAME_TAG.k type sizes tall. They are laid out again only when the live houses or
+  // the canvas's width change; a frame otherwise compares one mask. Nothing moves, under reduced motion or not. W6-S4-01: they stand in their banks'
+  // bands (labels.js TAG_BANDS) on the floor (NAME_TAG.lift 0), so the camera sees them where the layout and tools/check-layout.mjs put them, and a
+  // house's tag is hidden while its own hit flash is up. The balls, their rims and trails are drawn after them (BALL_OVER), so no plaque covers a ball.
   const tagTex = {}, tagSprites = [], tagState = { mask: 0, w: 0, list: [] };
-  const TAG_K = 128 / 84;   // a plaque's height in its type sizes (the texture's 128 px over its 84 px type)
-  const tagTexture = (name) => tagTex[name] || (tagTex[name] = plaque(name, Math.round(NAME_TAG.pad * 84)));
+  const TAG_K = NAME_TAG.k;   // a tag plaque's height in its type sizes (the texture's round(84 k) px over its 84 px type)
+  const tagTexture = (name) => tagTex[name] || (tagTex[name] = plaque(name, Math.round(NAME_TAG.pad * 84), Math.round(TAG_K * 84)));
   function nameTags(G, demo, w) {
     const mask = demo ? 0 : rowLiveMask(G);
+    for (const q of tagState.list) if (tagSprites[q.i]) tagSprites[q.i].visible = q.i !== nameHouse;   // its own flash stands in for it
     if (mask === tagState.mask && w === tagState.w) return;
     tagState.mask = mask; tagState.w = w;
     for (const sp of tagSprites) if (sp) sp.visible = false;
@@ -1557,7 +1570,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     for (const q of tagState.list) {
       let sp = tagSprites[q.i];
       if (!sp) { sp = tagSprites[q.i] = new THREE.Sprite(new THREE.SpriteMaterial({ map: tagTexture(BATHHOUSES[q.i].toUpperCase()), transparent: true, depthTest: false, depthWrite: false, toneMapped: false })); sp.renderOrder = 5; scene.add(sp); }
-      sp.scale.set(q.w, q.h, 1); P(q.x, q.y, NAME_TAG.lift, sp.position); sp.visible = true;
+      sp.scale.set(q.w, q.h, 1); P(q.x, q.y, NAME_TAG.lift, sp.position); sp.visible = q.i !== nameHouse;
     }
   }
 
@@ -1867,7 +1880,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       artState.id = ''; artState.t0 = 0; artState.level = MODE_ART.steady;
       for (const e of Object.values(artPlanes)) { e.a = 0; e.plane.visible = false; e.plane.material.opacity = 0; }
       artRing.visible = false; artRing.material.opacity = 0;
-      nameSprite.visible = false; nameShown = '';
+      nameSprite.visible = false; nameShown = ''; nameHouse = -1;
       for (const sp of tagSprites) if (sp) sp.visible = false;
       tagState.mask = -1;
       for (const l of flashers) l.intensity = 0;

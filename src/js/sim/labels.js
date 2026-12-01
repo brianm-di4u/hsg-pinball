@@ -64,35 +64,60 @@ export function allLabels(lamps) {
 // W6-S4-03: the printed bathhouse names stay as they are (the micro-plates, CD-WF0-11, OQ-WF7-W2-02), and while a house is a live target (lamps.js
 // rowLiveMask: Soak's pair, the Raid's lit targets, a Grand Soak's houses not yet had, the Valley's houses not yet hit) its name is also shown in a
 // tag in the hit flash's style (view3d.js NAME_FLASH: a dark plaque, a gold rule, cream type), its type `px` CSS pixels tall (LABEL_MIN_PX or more)
-// whatever the screen, steady while it stays live (no motion, so the same under reduced motion). The tags keep the flash's places: a left-bank
-// name stands above its bank from table y `at.L`, a right-bank name under its bank from `at.R`, each side's tags `clear` mm off the middle (the
-// Arlington, its lock) and inside `edge`, so Reserve Street, above `at.R`, stays clear too. A bank's live tags run in Row order across its side,
-// centred on the bank where they fit, in as many rows as they need, each further row one tag further from the bank. `pad`: the plaque's room each
-// side of the name, in type sizes. `at`, `clear`, `edge` and `lift` are NAME_FLASH's (a test holds them equal).
-export const NAME_TAG = { px: 10, pad: 0.2, at: { L: 735, R: 600 }, clear: 50, edge: [14, 472], lift: 30, gap: 4 };
+// whatever the screen, steady while it stays live (no motion, so the same under reduced motion). `pad`: the plaque's room each side of the name,
+// and `k` its height, in type sizes (a tighter plaque than the flash's 128/84, so four rows fit over the left bank, W6-S4-01).
+// W6-S4-01 (W6-S4-08, W6-S1-04): the tags and the hit flash had kept one anchor chosen for a single short-lived pill (x from 14 mm, inside the
+// Central Avenue orbit lane, x 14..58 and its wall at 62; over the CENTRAL AVENUE and THERMAL SPRINGS plates). Each bank's tags now stand in their
+// own band beside it, TAG_BANDS, in table mm as the play camera sees them on the floor (the 3D table draws them at `lift` 0, so the flat and the 3D
+// tables put them in the same place): the left bank's above it, between the THERMAL SPRINGS plate fully grown (x 84.3; the lane is never narrowed
+// or moved, CD-WF6-06) and the Arlington (x 213) and its lock lane, from over the houses' roofs as the camera sees them (Fordyce's at 710) to under
+// the Thermal Springs bumper (793); its top corner starts at x 98, past the thermometer's inserts (from y 784). The right bank's under it, as
+// before (its first row on the flash's line, y 600), off the Arlington's side and Reserve Street. Rows run in Row order from the top of the band
+// down (top to bottom, left to right, reads Superior to Fordyce and Quapaw to Lamar), each row centred on its own houses where the band lets it.
+// Where a bank's rows would not fit their band, the type is made smaller, never under LABEL_MIN_PX. tools/check-layout.mjs holds every tag and
+// flash off the orbit lane, the feature plates, the thermometer, the bumpers, the Arlington, its lock and Reserve Street on a phone and a desktop.
+export const NAME_TAG = { px: 10, pad: 0.2, k: 100 / 84, gap: 3, lift: 0 };
+export const TAG_BANDS = [
+  { x: [86, 212], y: [711, 792], hot: [784, 98], flash: 735, flashX: [90, 212] },   // the left bank (Superior..Fordyce); `hot`: above y 784 it starts at x 98
+  { x: [292.5, 472], y: [470, 612], flash: 600 },                 // the right bank (Quapaw..Lamar)
+];
+/** Where house i stands along its bank (table mm, x): the middle of its target, as table-spa-city.js lays the bank out. */
+export const houseX = (i) => { const [a, b, first] = BANKS[i < 4 ? 0 : 1]; return a[0] + ((b[0] - a[0]) * (i - first + 0.5)) / 4; };
 /** Where the live houses' tags stand, for the houses set in `mask` (bit i: BATHHOUSES[i]); `size(i, y)` is a tag's [width, height] in table mm
- * on its row at table y. Returns [{ i, x, y, w, h }] (centres, table mm), in Row order. */
+ * at NAME_TAG.px type on its row at table y. Returns [{ i, x, y, w, h, px }] (centres and sizes in table mm, the type's CSS px), in Row order. */
 export function nameTagLayout(mask, size) {
   const N = NAME_TAG, out = [];
-  BANKS.forEach(([a, b, first], side) => {
-    const lo = side ? CX + N.clear : N.edge[0], hi = side ? N.edge[1] : CX - N.clear, dir = side ? -1 : 1, mid = (a[0] + b[0]) / 2;
-    let y = side ? N.at.R : N.at.L, row = [], used = 0;
-    const place = () => {
-      if (!row.length) return;
-      let x = Math.max(lo, Math.min(hi - used, mid - used / 2));
-      const h = Math.max(...row.map((q) => q.h));
-      for (const q of row) { out.push({ i: q.i, x: x + q.w / 2, y, w: q.w, h: q.h }); x += q.w + N.gap; }
-      y += dir * (h + N.gap); row = []; used = 0;
+  BANKS.forEach(([, , first], side) => {
+    const B = TAG_BANDS[side], live = [0, 1, 2, 3].map((j) => first + j).filter((i) => (mask >> i) & 1);
+    const pack = (s) => {
+      const rows = []; let top = B.y[1], row = [], used = 0, lo = B.x[0];
+      const close = () => { if (!row.length) return; const h = Math.max(...row.map((q) => q.h)); rows.push({ row, used, lo, top, h }); top -= h + N.gap; row = []; used = 0; };
+      for (const i of live) {
+        if (!row.length) lo = B.hot && top > B.hot[0] ? B.hot[1] : B.x[0];
+        let [w, h] = size(i, top).map((v) => v * s);
+        if (row.length && used + N.gap + w > B.x[1] - lo) { close(); lo = B.hot && top > B.hot[0] ? B.hot[1] : B.x[0]; [w, h] = size(i, top).map((v) => v * s); }
+        used += (row.length ? N.gap : 0) + w; row.push({ i, w, h });
+      }
+      close();
+      return rows;
     };
-    for (let i = first; i < first + 4; i++) {
-      if (!((mask >> i) & 1)) continue;
-      let [w, h] = size(i, y);
-      if (row.length && used + N.gap + w > hi - lo) { place(); [w, h] = size(i, y); }
-      used += (row.length ? N.gap : 0) + w; row.push({ i, w, h });
+    let s = 1, rows = pack(1);
+    const bottom = (r) => (r.length ? r[r.length - 1].top - r[r.length - 1].h : B.y[1]);
+    while (bottom(rows) < B.y[0] - 1e-9 && s > LABEL_MIN_PX / N.px + 1e-9) { s = Math.max(LABEL_MIN_PX / N.px, s - 0.01); rows = pack(s); }
+    for (const { row, used, lo, top, h } of rows) {
+      const mid = row.reduce((a, q) => a + houseX(q.i), 0) / row.length;
+      let x = Math.max(lo, Math.min(B.x[1] - used, mid - used / 2));
+      for (const q of row) { out.push({ i: q.i, x: x + q.w / 2, y: top - h / 2, w: q.w, h: q.h, px: +(N.px * s).toFixed(2) }); x += q.w + N.gap; }
     }
-    place();
   });
-  return out;
+  return out.sort((p, q) => p.i - q.i);
+}
+/** Where the hit flash of house i stands (W6-S4-01): on its band's flash line, centred on the house where the band lets it (`flashX`: the
+ * flash floats 30-44 mm up, so the camera sees its edge a few mm further out than it stands), and made smaller (by
+ * `s`) where it is wider than the band (tools/check-layout.mjs holds its type at LABEL_MIN_PX or more). `w` is the flash's width (table mm) at full size. */
+export function nameFlashAt(i, w) {
+  const B = TAG_BANDS[i < 4 ? 0 : 1], [x0, x1] = B.flashX || B.x, s = Math.min(1, (x1 - x0) / w), hw = (w * s) / 2;
+  return { x: Math.max(x0 + hw, Math.min(x1 - hw, houseX(i))), y: B.flash, s };
 }
 
 /** Where a label's centre is once it is enlarged by `scale`: it grows away from `grow`'s opposite side (see allLabels). */

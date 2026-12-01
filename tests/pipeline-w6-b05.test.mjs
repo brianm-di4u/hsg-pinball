@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { THERMAL, thermal, buildLamps, IDLE_ARROW, rowLiveMask } from '../src/js/sim/lamps.js';
 import { LAMP_2D, lampAlpha2D, PLASTIC_2D, plasticShade, litAlpha2D, compositeRGB } from '../src/js/gfx/view2d.js';
 import { LAMP_GAIN, NAME_FLASH } from '../src/js/gfx/view3d.js';
-import { NAME_TAG, nameTagLayout, allLabels, LABEL_MIN_PX, BATH_MAX_SCALE } from '../src/js/sim/labels.js';
+import { NAME_TAG, TAG_BANDS, nameTagLayout, nameFlashAt, allLabels, LABEL_MIN_PX, BATH_MAX_SCALE } from '../src/js/sim/labels.js';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES, CX } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, api, MODES } from '../src/js/sim/rules.js';
@@ -294,14 +294,21 @@ function inPlay5(seed) {
   return G;
 }
 const bits = (m) => BATHHOUSES.map((_, i) => i).filter((i) => (m >> i) & 1);
-// a tag's [width, height] in mm as check-layout takes it, at k CSS px per mm
-const tagSize = (k) => (i) => [((BATHHOUSES[i].length * 0.75 + (2 * Math.round(NAME_TAG.pad * 84) + 12) / 84) * NAME_TAG.px) / k, (NAME_TAG.px * 128) / 84 / k];
+// a tag's [width, height] in mm as check-layout takes it, at k CSS px per mm (W7-B02, W6-S4-01: the tag's own plaque, NAME_TAG.k type sizes tall;
+// it was the flash's 128/84)
+const tagSize = (k) => (i) => [((BATHHOUSES[i].length * 0.75 + (2 * Math.round(NAME_TAG.pad * 84) + 12) / 84) * NAME_TAG.px) / k, (NAME_TAG.px * NAME_TAG.k) / k];
 tests.push(
   {
-    name: 'W6-S4-03 the name tags keep the hit flash\'s places (NAME_FLASH at, clear, edge, lift) and type of LABEL_MIN_PX or more; the printed micro-plates are unchanged',
+    name: 'W6-S4-03 the name tags and the hit flash share their banks\' places (labels.js TAG_BANDS, W6-S4-01) and the tags\' type is LABEL_MIN_PX or more; the printed micro-plates are unchanged',
     node: true,
     async run(t) {
-      t.equal([NAME_TAG.at, NAME_TAG.clear, NAME_TAG.edge, NAME_TAG.lift], [NAME_FLASH.at, NAME_FLASH.clear, NAME_FLASH.edge, NAME_FLASH.lift], 'the flash\'s places');
+      // W7-B02 (ruling 39): this held NAME_TAG's at/clear/edge/lift equal to NAME_FLASH's. W6-S4-01 moved both off the anchor that put them in the
+      // orbit lane: the tags and the flash now take one band per bank (TAG_BANDS), so the flash is held inside its tags' band for every house
+      for (let i = 0; i < 8; i++) for (const w of [40, 120, 400]) {
+        const B = TAG_BANDS[i < 4 ? 0 : 1], at = nameFlashAt(i, w), [x0, x1] = B.flashX || B.x;
+        t.expect(at.y === B.flash && at.x - (w * at.s) / 2 >= x0 - 1e-9 && at.x + (w * at.s) / 2 <= x1 + 1e-9 && x0 >= B.x[0] && x1 <= B.x[1], `${BATHHOUSES[i]}, ${w} mm: the flash stands inside its bank's band (${JSON.stringify(at)})`);
+      }
+      t.equal(NAME_FLASH.lift >= NAME_TAG.lift, true, 'the flash floats over the tags');
       t.expect(NAME_TAG.px >= LABEL_MIN_PX, `type ${NAME_TAG.px} px, ${LABEL_MIN_PX} at least`);
       const plates = allLabels(buildLamps()).filter((l) => BATHHOUSES.map((b) => b.toUpperCase()).includes(l.text));
       t.equal(plates.map((l) => [l.text, l.size, l.maxW, l.cap, l.plate, l.color]), BATHHOUSES.map((b) => [b.toUpperCase(), 4.6, 22.5, BATH_MAX_SCALE, true, '#f4ecd8']), 'the eight printed name plates are as they were (OQ-WF7-W2-02 leaves retiring them to the owner)');
@@ -327,22 +334,27 @@ tests.push(
     },
   },
   {
-    name: 'W6-S4-03 nameTagLayout puts a bank\'s live tags in Row order across its side, clear of the middle, the first row on the flash\'s line and each next row further from the bank; all eight fit and never overlap',
+    name: 'W6-S4-03 nameTagLayout puts a bank\'s live tags in Row order inside its band, clear of the middle, rows from the top of the band down (W6-S4-01, W6-S4-08: top to bottom, left to right reads the bank\'s order); all eight fit and never overlap',
     node: true,
     async run(t) {
+      // W7-B02 (ruling 39): 'inside its side' was NAME_TAG.edge/clear and the rows ran from the flash's line away from the bank (up the table on the
+      // left, which read MAURICE FORDYCE over SUPERIOR HALE); now each tag is held inside its bank's band, clear of the middle as before, and in
+      // reading order: a later house of a bank is never on a higher row, and on the same row it is further right
       for (const k of [0.6, 0.72]) {
         const L = nameTagLayout(0xff, tagSize(k));
         t.equal(L.map((q) => q.i), [0, 1, 2, 3, 4, 5, 6, 7], `${k} px/mm: all eight, in Row order`);
         for (const q of L) {
-          const left = q.i < 4, x0 = q.x - q.w / 2, x1 = q.x + q.w / 2;
-          t.expect(left ? x0 >= NAME_TAG.edge[0] - 1e-6 && x1 <= CX - NAME_TAG.clear + 1e-6 : x0 >= CX + NAME_TAG.clear - 1e-6 && x1 <= NAME_TAG.edge[1] + 1e-6, `${k}: ${BATHHOUSES[q.i]} inside its side (${x0.toFixed(1)}-${x1.toFixed(1)})`);
-          t.expect(left ? q.y >= NAME_TAG.at.L : q.y <= NAME_TAG.at.R, `${k}: ${BATHHOUSES[q.i]} from the flash's line away from its bank (y ${q.y.toFixed(1)})`);
+          const left = q.i < 4, B = TAG_BANDS[left ? 0 : 1], x0 = q.x - q.w / 2, x1 = q.x + q.w / 2, y0 = q.y - q.h / 2, y1 = q.y + q.h / 2;
+          t.expect(x0 >= (B.hot && y1 > B.hot[0] ? B.hot[1] : B.x[0]) - 1e-6 && x1 <= B.x[1] + 1e-6 && y0 >= B.y[0] - 1e-6 && y1 <= B.y[1] + 1e-6, `${k}: ${BATHHOUSES[q.i]} inside its band (${x0.toFixed(1)}-${x1.toFixed(1)}, ${y0.toFixed(1)}-${y1.toFixed(1)})`);
+          t.expect(left ? x1 <= CX - 30 : x0 >= CX + 50, `${k}: ${BATHHOUSES[q.i]} clear of the middle (the Arlington's side, x 213, and its lock lane; ${x0.toFixed(1)}-${x1.toFixed(1)})`);
+          t.expect(q.px >= LABEL_MIN_PX, `${k}: ${BATHHOUSES[q.i]} type ${q.px} px`);
         }
+        for (const a of L) for (const b of L) if (a.i < b.i && (a.i < 4) === (b.i < 4)) t.expect(b.y < a.y - 1e-6 || (Math.abs(b.y - a.y) < 1e-6 && b.x > a.x), `${k}: ${BATHHOUSES[b.i]} reads after ${BATHHOUSES[a.i]}`);
         for (const a of L) for (const b of L) if (a.i < b.i) t.expect(Math.abs(a.x - b.x) >= (a.w + b.w) / 2 - 1e-6 || Math.abs(a.y - b.y) >= (a.h + b.h) / 2 - 1e-6, `${k}: ${BATHHOUSES[a.i]} and ${BATHHOUSES[b.i]} apart`);
         t.log(`${k} px/mm: ` + L.map((q) => `${BATHHOUSES[q.i]} (${q.x.toFixed(0)}, ${q.y.toFixed(0)}) ${q.w.toFixed(0)}x${q.h.toFixed(0)} mm`).join(', '));
       }
       const one = nameTagLayout(1 << 6, tagSize(0.7));
-      t.equal([one.length, one[0].y], [1, NAME_TAG.at.R], 'a single live house stands on the flash\'s line');
+      t.equal([one.length, +(one[0].y + one[0].h / 2).toFixed(6)], [1, TAG_BANDS[1].y[1]], 'a single live house stands at the top of its band (W7-B02: on the flash\'s line before)');
     },
   },
   {
