@@ -103,7 +103,7 @@ STANDARDS ruling 88): measured and listed, failing `balance:targets`, not loosen
 ## Mechanics test campaign (`TEST-CAMPAIGN.md`)
 - **Rules fuzzing:** a state-fuzz against a shadow model. 15,000 random switch events produced 0 score mismatches
   and no broken invariants.
-- **Soak:** 150 bot games (about 250 simulated minutes) all ended normally, with 0 exceptions.
+- **Soak:** 150 bot games (1,610 simulated minutes under the honest bot; median 558 s, p90 1,171 s, longest 1,944 s, 1 over 30 minutes) all ended normally, with 0 stalls and 0 exceptions (spread tracked in `TEST-CAMPAIGN.md` beside `OQ-WF6-R3-04`).
 - **Physics:** a three-ball fuzz had no escapes, plus the edge cases listed in `TEST-CAMPAIGN.md`.
 - **Defects found:** five (C1–C5). Two were game-hanging tilt bugs; the others were a stuck flipper after pause, a
   race between pause and a queued flip, and Esc not closing the pause menu. Each has a regression test.

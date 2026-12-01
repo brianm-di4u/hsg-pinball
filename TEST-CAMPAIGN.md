@@ -16,7 +16,7 @@ node tools/flow.mjs --n 4000 --seed 2026
 | Tunnelling | m1 › AC2 | 1,500 shots at the 6.5 m/s speed cap, flippers up and down | 0 escapes |
 | Three-ball physics | campaign › three-ball fuzz | 600 runs × 6 s | no escapes, no overlaps deeper than 4 mm |
 | Rules vs shadow model | campaign › state-fuzz | 40 games, ~15,000 random switch events plus drains, nudges, flips and saucer kicks | 6,250 simple-switch scores checked, 0 mismatches; invariants held (score finite and non-negative, multiplier 1–5, spring 100–143 °F, locks ≤ 2, tower ≤ 3, ball within the game, mode timers bounded, no NaN balls) |
-| Soak | campaign › 150 bot games | about 180 simulated minutes | every game ends; 0 exceptions |
+| Soak | campaign › 150 bot games (`--slow`) | 150 skill-0.9 games (1,610 simulated minutes; median 558 s, p90 1,171 s, longest 1,944 s, 1 over 30 minutes) | every game ends; 0 stalls, 0 exceptions (spread tracked as line 16 beside OQ-WF6-R3-04) |
 | Long-session soak (W6-S6-05, `--slow`) | pipeline-w6-b01 › a long session leaks nothing | one of everything, then ten 150 s attract games with three forced multiballs, a Valley and two tier cycles (high, low, 2d, medium, high), desktop and mobile | GPU geometries back where they were before the ten games and textures at their post-boot count; heap within 4 MB; a 60 s frame window logged |
 | Shot coverage | m1 › AC3, `tools/shot-map.mjs` | 3 feeds × 2 flippers × ~1 ms flip steps | every feature reached; ramp, orbit, Vapors and lock from both flippers |
 | Determinism | m1 › AC5 | 60 s scripted game twice | identical snapshots |
@@ -88,6 +88,7 @@ wave-6 tip (`7aba2fb`, `npm run balance:targets`: the honest bot of W6-S3-09 and
 | 13 | Ball time, Standard skill 0.8 (30 games) | an average ball of 35 to 90 s | 56.3 s (`7109ed1`) | 51.0 s | 110.3 s: **worse** (met -> missed) | OQ-WF6-R3-04 (ruling 88) |
 | 14 | Side drains, raw Expert skill 0.8 (100 games) | under 35% of drains | 29% (`7109ed1`, outL 41 : outR 54) | 31% (outL 71 : outR 34) | 42% (outL 120 : outR 41): **worse** (met -> missed) | OQ-WF6-R3-04 (ruling 88) |
 | 15 | Throttled phone, the quality governor (`tests/council-w1-a1` S6-07): Low at the throttle that forced its step down (8x here), the median of three settled 3 s windows | 45 fps (and a fifth over the frame rate that forced the step, or the 2D table) | not measured (the test read 4x, where every tier draws 60 fps) | 43.8 fps (verifier 1's nine settled windows, 35.6-48.1; `wf-7/wave-6-suites/verify1-r89-s607-5trees`) | 48.9 fps (three runs alone after the post-wave step, medians 48.9 / 52.1 / 48.8): met on this machine | OQ-WF6-R3-06 (ruling 93) |
+| 16 | 150-game campaign game-length spread (`tests/campaign.test.mjs`, skill 0.9, `--slow`): median, p90, longest, and games over 30 minutes | every game ends under 30 minutes (1,800 s, the pre-`3ea181e` cap) with 0 stalls and 0 exceptions | not logged (all 150 games under 1,800 s) | median 189 s, 0 over 30 minutes (old bot; `STANDARDS` ruling 99) | 150 games, 1,610 sim minutes: median 558 s, p90 1,171 s, longest 1,944 s, 1 over 30 minutes, 0 stalls, 0 exceptions (**worse**: game 145 passes the old 30-minute cap under honest bot `9eea8d1` / `3ea181e`) | OQ-WF6-R3-04 (ruling 99) |
 
 Against W6-B01's reading (`9eea8d1`) the interim Raid and Soak rule moved line 5 from 29% (met) to 18%, line 3 from 2 of 108 to
 1 of 130 (still not under the base's 0 of 27), line 4 from 16% to 21% and line 13 from 107.4 s to 110.3 s; the window lines did not move.
@@ -105,6 +106,12 @@ the step. On this machine the reading sits near the floor (5 to 6 runs in 10 und
 and iPad (CD-WF6-11, `?debug=physics`).
 The window lines (6 to 11) are static shot-map windows; the bot does not read them. Each shot's in-play made rate beside
 its window is in every balance report (W6-S3-09).
+Line 16 (`OQ-WF6-R3-04`, `STANDARDS` ruling 99, `W6-S6-04`) is a slow-soak campaign pacing line rather than a `balance.mjs`
+gate, so it is not on `OWNER_TRACKED` (which `tests/pipeline-w5-b01` pins) and `npm run balance:targets` does not print it.
+`3ea181e` replaced the 30-minute game-length failure cap in `tests/campaign.test.mjs` with a 120 s no-score-change stall
+detector (`STALL_S`) and a 60-minute hang cap (`CAP_S`), while logging the full spread (`median`, `p90`, `longest`,
+`over 30 minutes`) on every run; tracking it here beside `OQ-WF6-R3-04` carries the whole-game pacing shift into the WF-1
+pacing retune rather than leaving it as a log line only.
 
 The mode wins go to the WF-1 retrofit's throughput levers (W6-S3-04); the Super, the Reserve, lock and house windows to the
 WF-1 geometry (the Vapors/Superior move, approved in OQ-WF6-R2-03 for that retrofit); the Valley to the WF-1 Valley
@@ -130,6 +137,17 @@ window and the rate that window predicts for the bot's aim, and flags a shot mad
 explained, not gated; wf-6 CONTRACT section 5 gate 7). `node tools/balance.mjs --makes` drives every position of every
 roll and cradle window on the real rules and checks that the make rule (the shot's own sound, saucer or bathhouse flash
 within 1.6 s of the flip) hears it; `tests/pipeline-w6-b01` holds all of this.
+
+## Release evidence (CD-WF6-25)
+Under owner decision `OQ-WF6-03`, closed door `CD-WF6-25`, and `STANDARDS` ruling 100, the "automatically verified" bar for
+publishing a release requires:
+- **One full fast idle suite** (`npm test`) and **one full slow idle suite** (`npm test -- --slow`), both run through
+  `_game_pipeline/tools/test_queue.py` on an idle machine, both finishing with **`EXIT_CODE=0` at the exact release SHA**.
+- **No stitched evidence:** single-test reruns, `retest-alone` passes, parent-commit suites, or post-run test rewrites are
+  recorded as flake evidence only and never substitute for a green full fast and slow run at the release SHA.
+- **Who produces it:** the orchestrator's idle clerk checks (`_game_pipeline/tools/wave_clerk_checks.py`) produce the full
+  fast and slow idle runs on the final wave tip. Individual implementer batches run targeted tests only and do not claim
+  that release-gate run.
 
 ## Human checks owed before release
 The suite cannot judge these; the owner does them by hand (wf-6 CONTRACT section 9):
