@@ -124,7 +124,8 @@ function calloutExitFrame(dt = 0) {
 }
 function reducedMotion() { return app.settings.motion === 'reduced' || (app.settings.motion === 'auto' && matchMedia('(prefers-reduced-motion: reduce)').matches); }
 // the page's own animations follow the setting, and the system setting when that changes mid-visit. `motion-full`: the player chose Full, so the stylesheet's @media guard stands aside (W5-S4-01)
-function motionClasses() { document.body.classList.toggle('reduced', reducedMotion()); document.body.classList.toggle('motion-full', app.settings.motion === 'full'); }
+function motionClasses() { document.body.classList.toggle('reduced', reducedMotion()); document.body.classList.toggle('motion-full', app.settings.motion === 'full'); if (screens.current === 'settings') screens.syncMotion(); }
+app.reducedMotion = reducedMotion;
 const motionWatch = matchMedia('(prefers-reduced-motion: reduce)');   // only listened to: Chromium drops the change event of a list whose `matches` was read since the change
 motionWatch.addEventListener('change', motionClasses);
 

@@ -1,5 +1,5 @@
 // Pipeline wave 7, batch W7-B04 (R4-C, round 4): feel and UI minors. W6-S5-03: a ready beat when a game resumes with a ball loose on the table.
-// W6-S5-05: the phone's mode pips grow with Text size.
+// W6-S5-05: the phone's mode pips grow with Text size. W6-S5-06: Settings says Vibration is off while Motion is Reduced.
 // Locked specifics: wf-6/CONTRACT.md section 5 (R4-C), CD-WF5-05 (the menu closes at once), CD-WF4-01 (not a mid-rally hit-stop).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -135,6 +135,45 @@ export const tests = [
       t.expect(sizes['320x568 130%'] >= sizes['320x568 100%'], 'and never shrink below their 100% size: ' + JSON.stringify(sizes));
       await t.game('applySettings', { textScale: 1 });
       await t.page.setViewportSize({ width: 390, height: 844 });
+    },
+  },
+  {
+    name: 'W6-S5-06 Settings says Vibration is off while Motion is Reduced (chosen, or asked for by the system), keeps the player\'s choice, and says nothing when Motion is Full',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      const read = () => t.page.evaluate(() => {
+        const s = document.querySelector('#s-haptics'), h = document.querySelector('#s-haptics-hint');
+        return s ? { val: s.value, desc: s.getAttribute('aria-describedby'), hint: h ? h.textContent : null, live: h ? h.getAttribute('aria-live') : null, shown: !!h && h.getBoundingClientRect().height > 0 } : null;
+      });
+      const OFF = 'Off while Motion is Reduced.';
+      for (const from of ['title', 'pause']) {
+        await t.game('applySettings', { motion: 'reduced', haptics: true, tipsSeen: true });
+        if (from === 'title') await t.game('scene', 'settings');
+        else { await t.game('newGame', { balls: 3, seed: 5 }); await t.game('scene', 'pause'); await t.page.click('#b-settings'); }
+        let v = await read();
+        t.expect(!!v, from + ': the Vibration row is there');
+        if (!v) return;
+        t.equal(v, { val: '1', desc: 's-haptics-hint', hint: OFF, live: 'polite', shown: true }, from + ': Motion Reduced: the row still reads On (the player\'s choice) and its hint, tied to it, says it is off');
+        await t.page.selectOption('#s-motion', 'full');
+        v = await read();
+        t.equal([v.val, v.hint], ['1', ''], from + ': Motion Full: no hint');
+        t.equal((await t.state()).settings.haptics, true, from + ': the choice is kept');
+        await t.page.selectOption('#s-motion', 'reduced');
+        t.equal((await read()).hint, OFF, from + ': Reduced again: the hint is back at once');
+        await t.page.selectOption('#s-motion', 'auto');
+        t.equal((await read()).hint, '', from + ': Follow system, and the system asks for nothing: no hint');
+        await t.page.emulateMedia({ reducedMotion: 'reduce' });
+        await t.page.waitForFunction((o) => (document.querySelector('#s-haptics-hint') || {}).textContent === o, OFF, { timeout: 5000 }).catch(() => {});
+        t.equal((await read()).hint, OFF, from + ': Follow system, and the system asks for reduced motion: the hint follows');
+        if (from === 'title') await shot(t, 'w6-s5-06-settings-vibration');
+        await t.page.emulateMedia({ reducedMotion: 'no-preference' });
+        await t.page.waitForFunction(() => (document.querySelector('#s-haptics-hint') || {}).textContent === '', null, { timeout: 5000 }).catch(() => {});
+        t.equal((await read()).hint, '', from + ': and goes when the system stops asking');
+        await t.page.click('#b-back');
+      }
+      await t.game('applySettings', { motion: 'auto' });
+      await t.game('scene', 'title');
     },
   },
 ];

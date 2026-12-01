@@ -229,6 +229,7 @@ export function createScreens(root, app) {
     });
   };
 
+  const hapticsHint = () => (app.reducedMotion && app.reducedMotion() ? 'Off while Motion is Reduced.' : '');
   const S = {
     get current() { return current; },
     get capturingKey() { return !!unbind; },
@@ -378,7 +379,7 @@ export function createScreens(root, app) {
           ${opt('s-motion', 'Motion', [['auto', 'Follow system'], ['full', 'Full'], ['reduced', 'Reduced']], s.motion)}
           ${opt('s-tier', 'Graphics quality', [['auto', 'Automatic'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low'], ['2d', 'Flat 2D']], s.tier)}
           ${opt('s-glow', 'Ball highlight', [[1, 'On'], [0, 'Off']], +s.ballGlow)}
-          ${typeof navigator.vibrate === 'function' || typeof navigator.getGamepads === 'function' ? opt('s-haptics', 'Vibration', [[1, 'On'], [0, 'Off']], +s.haptics) : ''}
+          ${typeof navigator.vibrate === 'function' || typeof navigator.getGamepads === 'function' ? opt('s-haptics', 'Vibration', [[1, 'On'], [0, 'Off']], +s.haptics, 's-haptics-hint') + `<p class="hint" id="s-haptics-hint" aria-live="polite">${hapticsHint()}</p>` : ''}
           ${matchMedia('(max-aspect-ratio: 4 / 5)').matches ? '' : opt('s-callouts', 'Callouts on the table', [[1, 'On'], [0, 'Off']], +s.callouts)}
           ${opt('s-rim', 'Lit inserts', [[0, 'Normal'], [1, 'High contrast: white rim']], +s.litRim)}
           ${opt('s-text', 'Text size', [[1, 'Normal'], [1.15, 'Large'], [1.3, 'Larger']], s.textScale)}
@@ -448,6 +449,8 @@ export function createScreens(root, app) {
       on('#b-back', () => { read(); back === 'pause' ? S.pause() : S.title(); });
       if (focusSel) { const target = root.querySelector(focusSel); if (target) target.focus({ preventScroll: false }); }
     },
+    // W6-S5-06: vibration is motion's (WF-4 section 2.3), so Settings says it is off while Motion is Reduced, the system's request included, and keeps the player's choice; main.js calls this whenever the motion changes
+    syncMotion() { const h = root.querySelector('#s-haptics-hint'); if (h) h.textContent = hapticsHint(); },
     // the gamepad in a menu: up and down move between controls, left and right switch tabs or change a list/slider, LB/RB and right stick scroll .cols/.form, A presses
     navigate(cmd) {
       const body = root.querySelector('.cols, .form');
