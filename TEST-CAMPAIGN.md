@@ -142,15 +142,29 @@ The suite cannot judge these; the owner does them by hand (wf-6 CONTRACT section
 - Play Expert games and watch the left outlane: side drains on raw Expert at skill 0.95 are an owner-tracked line
   (OQ-WF6-R3-03); a run of left-sling hits is the commonest way in.
 
+## Suite coverage
+Generated from `tests/` by `node tools/report-stats.mjs --write` and checked by `npm run verify` (`node tools/report-stats.mjs --check`); see `tests/INDEX.md` for the full feature-to-file index.
+
+<!-- report-stats:coverage:start -->
+- **Test files (`tests/INDEX.md`):** 125 `tests/*.test.mjs` files (123 in the default suite + 2 opt-in: `gates.test.mjs`, `review.test.mjs`; 4 files with `--slow` tests: `campaign.test.mjs`, `m1.test.mjs`, `pipeline-w2-b13.test.mjs`, `pipeline-w6-b01.test.mjs`).
+- **Gamepad input (mocked `navigator.getGamepads`):** 6 files — `council-w3-b.test.mjs`, `pipeline-w3-b03.test.mjs`, `pipeline-w3-b04.test.mjs`, `pipeline-w3-b05.test.mjs`, `pipeline-w3-b06.test.mjs`, `pipeline-w4-b14.test.mjs` (menu steering, stick nudge, Initials Entry, Help tabs/scroll, same-frame zero-lag flip, dual-rumble haptics, UI audio).
+- **Phone landscape in play:** 9 files — `council-w1-c.test.mjs`, `council-w3-d.test.mjs`, `pipeline-w2-b01.test.mjs`, `pipeline-w2-b02.test.mjs`, `pipeline-w2-b13.test.mjs`, `pipeline-w2-b15.test.mjs`, `pipeline-w3-b10.test.mjs`, `pipeline-w6-b05.test.mjs`, `pipeline-w6-b06.test.mjs` (cabinet aspect, touch flips/nudges, Title, arch banner).
+- **Cross-tab storage & save integrity:** `pipeline-w4-b21.test.mjs`, `pipeline-w4-b27.test.mjs` (synthetic `StorageEvent`, read-merge-write, mid-visit `v > 1` guard, `QuotaExceededError`).
+- **Cross-engine boot & play (`npm run test:engines`):** `engines.test.mjs` (Playwright Firefox and WebKit, plus Chromium in the default suite).
+<!-- report-stats:coverage:end -->
+
 ## Not covered by any test
 `tests/engines.test.mjs` boots and plays the game in Playwright's Firefox and WebKit (`npm run test:engines`; the `engines` CI
 job): boot, title, a new game, plunge, flip, pause and resume, the audio unlock and a `file://` boot. Playwright's WebKit on
 Windows has no Web Audio, so there it checks the game stays silent without an error; it is not iOS Safari, and the owner's
 real-iPhone check stays the release gate (CD-WF6-11).
 
-Areas the suite does not exercise: gamepad input, two tabs open on the same saved scores, typed-storage corruption
-beyond the settings and scores shapes checked in `tests/council-w1-a1.test.mjs`, real (not synthetic) window blur,
-real game-over timing (the 2.6 s delay is 50 ms under `__TEST__`), and phone landscape in play.
+Areas the suite does not exercise: physical USB/Bluetooth gamepad hardware (the 6 gamepad test files mock
+`navigator.getGamepads`), two simultaneous real browser tabs racing on `hsg-pinball:scores` (settings/stats cross-tab
+`StorageEvent` handling and read-merge-write are exercised in `tests/pipeline-w4-b21.test.mjs`), typed-storage corruption
+beyond the settings and scores shapes checked in `tests/council-w1-a1.test.mjs`, real (not synthetic) OS window blur,
+real game-over timing (the 2.6 s delay is 50 ms under `__TEST__`), and real-iPhone/iPad Safari touch, audio interruption
+and Low-tier frame rate (CD-WF6-11, OQ-WF6-R3-06).
 
 `npm run sim` runs the headless containment fuzz (`tools/flow.mjs`) and the balance run (`tools/balance.mjs`).
 The throttled-phone test (AC31) turns the quality governor on with `window.__GOVERNOR__`, because the governor is
