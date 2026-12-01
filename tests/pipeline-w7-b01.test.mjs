@@ -87,59 +87,69 @@ const stats = (r) => { const ps = r.map((x) => x.peak), s = [...ps].sort((a, b) 
 export const tests = [
   // ---------------------------------------------------------------------------------------------- W6-S4-02 the Valley's light
   {
-    name: 'W6-S4-02 (CD-WF6-09, CD-WF6-18) the Valley\'s mood is the climax\'s, not the darkest: its violet sky stays, its key turns toward the WF-2 gold, its share is over every mode\'s and multiball\'s but under the 0.85 of room light alone, its lit arrows ride a Valley-only gain; the 0.22 medallion floor, the 1.25 bloom threshold and the 132 BPM wizard piece are unchanged',
+    name: 'W6-S4-02 (CD-WF6-09, CD-WF6-18) the Valley\'s mood is the climax\'s, not the darkest: its violet sky stays, its key turns toward the WF-2 gold, its share is over every mode\'s and multiball\'s (lifted while its painting opens), and its lit arrows ride a Valley-only gain; the 0.22 medallion floor, the 1.25 bloom threshold and the 132 BPM wizard piece are unchanged',
     node: true,
     async run(t) {
-      const L = LIGHTING_SPEC, [sky, share, keyCol = ''] = L.mood.mb.valley;
+      const L = LIGHTING_SPEC, [sky, share, keyCol = '', lift = 0] = L.mood.mb.valley;
       const others = [...Object.entries(L.mood.mb).filter(([k]) => k !== 'valley'), ...Object.entries(L.mood.mode)].map(([k, m]) => [k, m[1]]);
       t.equal(sky, '#b48cff', 'the Valley keeps its violet sky');
       t.expect(others.every(([, s]) => share > s), `its share ${share} is over every other mood's (${others.map(([k, s]) => k + ' ' + s).join(', ')}): the climax is not the dimmest state`);
-      t.expect(share < 0.85, `CD-WF6-18: the room light alone does not carry it (share ${share} under 0.85)`);
+      t.expect(share + lift <= 1.05 + 1e-9 && lift >= 0, `its share ${share}, ${share + lift} while its painting opens, stays near open play\'s light (1): the arrows carry the rest`);
       t.expect(/^#[0-9a-f]{6}$/i.test(keyCol), 'the Valley names a key colour of its own: ' + (keyCol || 'none'));
       const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) || 0);
       const [kr, kg, kb] = rgb(keyCol), [br, bg, bb] = rgb(L.key.color), [ar, ag, ab] = rgb('#ffd877');
       t.expect(kr === ar && kr === br && kg >= ag && kg <= bg && kb >= ab && kb < bb, `its key ${keyCol} sits between the key's steam white ${L.key.color} and WF-2's #FFD877 gold`);
-      t.expect(L.lamp.valleyArrow > 1, 'a Valley-only arrow gain: ' + L.lamp.valleyArrow);
+      t.expect(L.lamp.valleyArrow > 1, 'CD-WF6-18: not room light alone, a Valley-only arrow gain comes with it: ' + L.lamp.valleyArrow);
       t.equal([MODE_ART.multi, BLOOM.threshold, SCORES.wizard.bpm], [0.22, 1.25, 132], 'the multiball medallion floor, the bloom threshold and the wizard piece\'s tempo (CD-WF6-09)');
       t.expect(Object.values(L.mood.mode).every((m) => m.length === 2) && ['soak', 'arlington'].every((k) => L.mood.mb[k].length === 2), 'no other mood changes the key\'s colour');
     },
   },
   {
-    name: 'W6-S4-02 in the page, desktop High and phone Medium: the Valley\'s playfield median is at least open play\'s, at the probe\'s moment (0.95 s in, under the wizard\'s show) and settled, and each lit shot arrow stands at least as far over its field as the lit arrows of open play (the Row\'s made and blinking houses are measured and logged)',
+    name: 'W6-S4-02 in the page, desktop High and phone Medium, along the play probe\'s path (Derby, then Arlington Multiball, then the Valley) with frames drawn as play draws them: over the Valley\'s first six seconds, its painting opening and settling, the playfield median never falls under open play\'s and every lit shot arrow stands at least as far over the field as the lit arrows of open play (the Row\'s made and blinking houses are measured and logged)',
     async run(t) {
       await t.waitIdle(30000);
       await t.game('applySettings', { motion: 'full', tipsSeen: true });
       const s0 = await t.state();
       if (s0.view !== '3d') { t.log('no 3D view here (' + s0.view + ')'); return; }
-      await openPlay(t);
-      const open = await readFrame(t, ON);
+      let clock = 10000;
+      // the game advances `secs`, a frame drawn every tick at a clock that moves with it, so what fades on frame time (the paintings) fades as in play
+      const adv = async (secs) => { clock = await t.page.evaluate(([n, c0]) => { const g = window.__game; let c = c0; for (let i = 0; i < n; i++) { c += 1000 / 120; g.act('clock', c); g.step(1); } return c; }, [Math.round(secs * 120), clock]); };
+      // a frame at the next clock where every blink is up (lamps.js: 6 Hz and 2.5 Hz), a few ms on
+      const read = async () => { let c = clock; while (!(Math.floor((c / 1000) * 6) % 2 && Math.floor((c / 1000) * 2.5) % 2)) c += 1; clock = c; return readFrame(t, c); };
+      await t.game('newGame', { balls: 3, seed: 5 }); await t.game('pause'); await adv(0.5);
+      await t.game('setState', { ball: { inLane: false, saveUntil: 0 } }); await adv(2);
+      const open = await read();
       const litOpen = Object.entries(open.arrow).filter(([, a]) => a.v >= 0.99);
       const openRatio = Object.fromEntries(litOpen.map(([n, a]) => [n, a.core / open.field]));
       t.log(`${open.tier} open play: field ${open.field.toFixed(4)}, lower ${open.lower.toFixed(4)}, lit arrows ${litOpen.map(([n, a]) => `${n} ${a.core.toFixed(3)} (${openRatio[n].toFixed(1)}x)`).join(', ')}`);
       t.expect(litOpen.length >= 2, 'open play has lit arrows to measure against: ' + litOpen.map(([n]) => n));
       const least = Math.min(...Object.values(openRatio));
-      await t.game('act', 'multiball', 'valley'); await t.game('step', 1);
-      for (const [label, steps] of [['0.95 s in (the play probe\'s play-wizard)', 113], ['settled, after the show', 600]]) {
-        await t.game('step', steps);
-        const v = await readFrame(t, ON);
-        t.equal(v.mood, 'mb:valley', 'the Valley\'s mood is on');
-        const lit = Object.entries(v.arrow).filter(([, a]) => a.v >= 0.99);
-        t.log(`${v.tier} Valley ${label}: field ${v.field.toFixed(4)}, lower ${v.lower.toFixed(4)}, lit arrows ${lit.map(([n, a]) => `${n} ${a.core.toFixed(3)} (${(a.core / v.field).toFixed(1)}x)`).join(', ')}; key ${v.lights.key}, sky #${v.lights.sky}`);
-        t.equal(lit.length, 5, `${label}: all five shots lit`);
-        t.expect(v.field >= open.field, `${label}: the Valley's field median ${v.field.toFixed(4)} is at least open play's ${open.field.toFixed(4)}`);
-        for (const [n, a] of lit) {
-          const r = a.core / v.field, want = openRatio[n] != null ? openRatio[n] : least;
-          t.expect(r >= want, `${label}: ${n} stands ${r.toFixed(2)}x over the field, at least ${openRatio[n] != null ? 'its own' : 'the least lit arrow\'s'} ${want.toFixed(2)}x in open play`);
-        }
+      await t.game('act', 'mode', 1); await adv(0.95);
+      await t.game('act', 'multiball', 'arlington'); await adv(0.95);
+      await t.game('act', 'multiball', 'valley');
+      let low = Infinity, lowAt = 0, worst = Infinity, worstAt = '';
+      const seen = [], keys = {};
+      for (let i = 1; i <= 24; i++) {
+        await adv(0.25);
+        const v = await read(), lit = Object.entries(v.arrow).filter(([, a]) => a.v >= 0.99);
+        t.equal([v.mood, lit.length], ['mb:valley', 5], `${(i * 0.25).toFixed(2)} s: the Valley's mood is on and all five shots are lit`);
+        if (v.field < low) { low = v.field; lowAt = i * 0.25; }
+        for (const [n, a] of lit) { const r = (a.core / v.field) / (openRatio[n] != null ? openRatio[n] : least); if (r < worst) { worst = r; worstAt = `${n} at ${(i * 0.25).toFixed(2)} s`; } }
+        if (i === 4 || i === 24) keys[i] = v.lights.key;
+        if (i === 4 || i === 24) seen.push(`${(i * 0.25).toFixed(2)} s: field ${v.field.toFixed(4)}, lower ${v.lower.toFixed(4)}, lit arrows ${lit.map(([n, a]) => `${n} ${(a.core / v.field).toFixed(1)}x`).join(', ')}, key ${v.lights.key}`);
       }
+      t.log(`${open.tier} Valley ` + seen.join('; '));
+      t.expect(low >= open.field, `the Valley's field median is at least open play's ${open.field.toFixed(4)} all through its first six seconds (lowest ${low.toFixed(4)} at ${lowAt} s)`);
+      t.expect(keys[4] > keys[24] * 1.1, `the light is lifted while the Valley's painting opens (key ${keys[4]} at 1 s, ${keys[24]} settled at 6 s)`);
+      t.expect(worst >= 1, `every lit arrow stands at least as far over the field as in open play all through them (least ${worst.toFixed(3)} of its open-play ratio, ${worstAt})`);
       // the Row in the Valley (logged for the report, not a gate): two houses made stay lit (1) while the rest blink between 1 and 0.2 (W1-S4-04).
       // The 3:1 Row contrast of W6-S4-01 is for the houses a mode or Grand Soak wants (tests/pipeline-w6-b04, whose moods this item leaves alone)
-      for (const h of ['Maurice', 'Fordyce']) { await t.game('act', 'switch', 'bh' + h); await t.game('step', 2); }
+      for (const h of ['Maurice', 'Fordyce']) { await t.game('act', 'switch', 'bh' + h); await adv(0.02); }
       const r = await readFrame(t, DOWN), rows = Object.entries(r.rows);
       const up = rows.filter(([, a]) => a.v >= 0.99), down = rows.filter(([, a]) => a.v > 0 && a.v <= 0.25);
       t.expect(up.length === 2 && down.length === 6, `two houses lit, six blinking down (${up.length}, ${down.length})`);
-      const worst = Math.min(...up.flatMap(([, a]) => down.map(([, b]) => (a.core > b.core ? ratio(a.core, b.core) : 0))));
-      t.log(`${r.tier} Valley Row at a blink's bottom: ` + BATHHOUSES.map((h) => `${h} ${r.rows['bh' + h].v} ${r.rows['bh' + h].core.toFixed(3)}`).join(', ') + `; a made house over one blinking down, worst ${worst.toFixed(2)}:1`);
+      const wr = Math.min(...up.flatMap(([, a]) => down.map(([, b]) => (a.core > b.core ? ratio(a.core, b.core) : 0))));
+      t.log(`${r.tier} Valley Row at a blink's bottom: ` + BATHHOUSES.map((h) => `${h} ${r.rows['bh' + h].v} ${r.rows['bh' + h].core.toFixed(3)}`).join(', ') + `; a made house over one blinking down, worst ${wr.toFixed(2)}:1`);
       await t.game('act', 'clock', null);
     },
   },

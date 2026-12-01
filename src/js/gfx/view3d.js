@@ -45,13 +45,15 @@ export const LOW_METAL = { at: 0.5, metalness: 0.3, lift: 0.14, max: 0.9 };
 //       and anything over 1 clips, so an idle and a lit arrow looked alike there. Without bloom the gain is `ldr`: idle to lit, all under 1.
 //       W2-S1-01: a lit Row insert is 1.8 (1.5 before), so a house that is done reads beside its own windows; an idle arrow (lamps.js IDLE_ARROW) is 0.45.
 //   sling (W3-S2-02): a slingshot's plastic is calm at rest, a quiet area of the table (it glowed at 0.25), and flares by `kick` when it kicks
-//   mood: each multiball (`mb`) and mode (`mode`) tints the sky light [colour, share of the lights' strength, key colour], over `fadeS` s, never strobing;
-//       a mood without a key colour keeps the key's own
+//   mood: each multiball (`mb`) and mode (`mode`) tints the sky light [colour, share of the lights' strength, key colour, lift], over `fadeS` s,
+//       never strobing; a mood without a key colour keeps the key's own; `lift` is added to the share while the mood's painting opens at its
+//       reveal strength (MODE_ART.reveal), easing out with it as the painting settles to its floor
 //   W6-S4-02 (CD-WF6-09, CD-WF6-18): the Valley of the Vapors is the climax, so it is no longer the darkest light of the game (it was 0.35, under
-//       every mode and multiball): a gold key (between the key's steam white and WF-2's #FFD877 gold) under its violet sky, at 0.8, the lowest
-//       share of 0.05 steps whose field is at least open play's on desktop High and phone Medium; and its lit shot arrows at `valleyArrow` times
-//       their gain (lamp.valleyArrow), so each stands as far over that brighter field as in open play. The 0.22 medallion floor (MODE_ART.multi),
-//       the 1.25 bloom threshold and the wizard's music are unchanged
+//       every mode and multiball): a gold key (between the key's steam white and WF-2's #FFD877 gold) under its violet sky at 0.9, 1.05 while its
+//       painting opens over the field, and its lit shot arrows at `valleyArrow` times their gain (lamp.valleyArrow), so they stand as far over
+//       the brighter field as in open play. Measured on the play probe's play-wizard frame (desktop High, phone Medium): 0.8 and 0.9 without the
+//       lift left the field under open play's while the painting opens; a lift of 0.3 put the lit arrows under their open-play ratio. The 0.22
+//       medallion floor (MODE_ART.multi), the 1.25 bloom threshold and the wizard's music are unchanged
 // Upstream, not ours (CD-WF3-06): on phones whose browser draws through ANGLE's Direct3D 11 back end, the shader compiler may log warning X4122
 // ("sum of 0.996094 and -2.98545e-017 cannot be represented accurately in double precision") for a constant three.js r186 folds into its shaders.
 // It changes no pixel, UnrealBloomPass already rounds its sizes, and no probe or test fails on it; nothing here works round it.
@@ -64,11 +66,11 @@ export const LIGHTING_SPEC = {
   gi: { color: '#ffcf88', intensity: 2200, distance: 560, decay: 2, h: 110, at: [[60, 300], [420, 300], [150, 900], [330, 900]], share: 0.6, pulse: 1.25, pulseS: 0.06 },
   flasher: { color: '#ffb070', distance: 260, decay: 2, h: 70, glowH: 60, hit: { s: 0.2, light: 9000, glow: 0.85 }, big: { s: 0.26, light: 12000, glow: 0.95 }, search: { s: 0.16, light: 6500, glow: 0.65 } },
   bloom: { strength: 0.48, radius: 0.3, threshold: 1.25 },
-  lamp: { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0.08, 0.95], valleyArrow: 1.6 },
+  lamp: { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0.08, 0.95], valleyArrow: 2 },
   sling: { rest: 0.12, kick: 2.2 },
   mood: {
     fadeS: 0.6,
-    mb: { valley: ['#b48cff', 0.8, '#ffdc94'], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] },
+    mb: { valley: ['#b48cff', 0.9, '#ffdc94', 0.15], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] },
     mode: { soak: ['#8fe6d6', 0.75], derby: ['#ffc070', 0.75], raid: ['#ff8a8a', 0.65], tower: ['#9cc8ff', 0.75], tub: ['#7fe0e8', 0.75], coaster: ['#ff9ad6', 0.75] },
   },
 };
@@ -2261,6 +2263,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       }
       // mood lighting per mode and multiball (lerped, never strobing; W4-S2-02: anchor moodState.t0 = G.t on every moodKey change)
       const mood = G.mb && !G.mb.cooldown ? MOOD_MB[G.mb.kind] : G.mode ? MOOD_MODE[G.mode.id] : null;
+      // W6-S4-02: a mood with a `lift` (mood[3]) adds it to its share while its painting is shown at the reveal's strength, eased down with the
+      // painting as it settles to the multiball floor (artState.level, last frame's), so the field does not dip while the painting opens over it
+      const reveal = mood && mood[3] && artState.id ? Math.max(0, Math.min(1, (artState.level - MODE_ART.multi) / (MODE_ART.reveal - MODE_ART.multi))) : 0;
+      const share = mood ? mood[1] + (mood[3] || 0) * reveal : 1;
       const moodKey = mood ? (G.mb && !G.mb.cooldown ? 'mb:' + G.mb.kind : 'mode:' + G.mode.id) : 'none';
       if (moodKey !== moodState.key) { moodState.key = moodKey; moodState.t0 = G.t; moodState.fromC.copy(hemi.color); moodState.fromKC.copy(key.color); moodState.fromK = key.intensity; moodState.fromH = hemi.intensity; moodState.settled = false; if (Q.cube) cubeAge = 1e9; }
       if (G.t < moodState.t0) moodState.t0 = G.t;
@@ -2268,9 +2274,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (mk === 1 && !moodState.settled) { moodState.settled = true; if (Q.cube) cubeAge = 1e9; }   // the reflection follows the lights: as they begin to change, and as they have
       hemi.color.copy(moodState.fromC).lerp(tmpC.set(mood ? mood[0] : LS.hemi.sky), mk);
       key.color.copy(moodState.fromKC).lerp(tmpC.set(mood && mood[2] ? mood[2] : LS.key.color), mk);   // W6-S4-02: a mood with a key colour of its own (the Valley's gold) warms the key; the others keep it
-      key.intensity = moodState.fromK + (LS.key.intensity * (mood ? mood[1] : 1) - moodState.fromK) * mk;
-      hemi.intensity = moodState.fromH + (hemiBase() * (mood ? mood[1] : 1) - moodState.fromH) * mk;
-      const moodScale = moodState.fromK / LS.key.intensity + ((mood ? mood[1] : 1) - moodState.fromK / LS.key.intensity) * mk;
+      key.intensity = moodState.fromK + (LS.key.intensity * share - moodState.fromK) * mk;
+      hemi.intensity = moodState.fromH + (hemiBase() * share - moodState.fromH) * mk;
+      const moodScale = moodState.fromK / LS.key.intensity + (share - moodState.fromK / LS.key.intensity) * mk;
       lastMoodScale = moodScale;
       const pulse = !o.reduced && lastFx(fx, (e) => e.k === 'flash' && /^bumper/.test(e.name || '') && t - e.t >= 0 && t - e.t < GI.pulseS) ? GI.pulse : 1;
       for (const l of giLights) l.intensity = l.userData.base * moodScale * pulse;

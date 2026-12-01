@@ -93,13 +93,13 @@ export const tests = [
       t.equal(Object.keys(L), ['exposure', 'env', 'hemi', 'key', 'rim', 'gi', 'flasher', 'bloom', 'lamp', 'sling', 'mood'], 'what it holds');
       t.expect(BLOOM === L.bloom && LAMP_GAIN === L.lamp && SLING_GLOW === L.sling, 'the older names are the same objects, not copies');
       t.equal(L.bloom, { strength: 0.48, radius: 0.3, threshold: 1.25 }, 'bloom (W3-S2-02)');
-      t.equal(L.lamp, { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0.08, 0.95], valleyArrow: 1.6 }, 'insert gain (W2-S1-01), and the arrows of the Valley (W6-S4-02)');
+      t.equal(L.lamp, { floor: 0.1, shot: 2.9, row: 1.8, wizard: 1.5, ldr: [0.08, 0.95], valleyArrow: 2 }, 'insert gain (W2-S1-01), and the arrows of the Valley (W6-S4-02)');
       t.equal(L.sling, { rest: 0.12, kick: 2.2 }, 'sling glow (W3-S2-02)');
       t.equal([L.exposure, L.env, L.hemi, L.key, L.rim], [1, 0.32, { sky: '#9fb4ff', ground: '#3a2418', intensity: 0.42, low: 0.85 }, { color: '#ffe6c4', intensity: 1.35 }, { color: '#8fb0ff', intensity: 0.25 }], 'exposure, room, sky, key and rim lights');
       t.equal(L.gi, { color: '#ffcf88', intensity: 2200, distance: 560, decay: 2, h: 110, at: [[60, 300], [420, 300], [150, 900], [330, 900]], share: 0.6, pulse: 1.25, pulseS: 0.06 }, 'the GI fill');
       t.equal(L.flasher, { color: '#ffb070', distance: 260, decay: 2, h: 70, glowH: 60, hit: { s: 0.2, light: 9000, glow: 0.85 }, big: { s: 0.26, light: 12000, glow: 0.95 }, search: { s: 0.16, light: 6500, glow: 0.65 } }, 'the flashers and their glow');
       t.equal(L.mood.fadeS, 0.6, 'a mood comes in over 0.6 s');
-      t.equal(L.mood.mb, { valley: ['#b48cff', 0.8, '#ffdc94'], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] }, 'the multiball moods (the Valley: W6-S4-02, a gold key at 0.8)');
+      t.equal(L.mood.mb, { valley: ['#b48cff', 0.9, '#ffdc94', 0.15], soak: ['#5fe8d0', 0.55], arlington: ['#ffc860', 0.55] }, 'the multiball moods (the Valley: W6-S4-02, a gold key at 0.9, 1.05 while its painting opens)');
       t.equal(L.mood.mode, { soak: ['#8fe6d6', 0.75], derby: ['#ffc070', 0.75], raid: ['#ff8a8a', 0.65], tower: ['#9cc8ff', 0.75], tub: ['#7fe0e8', 0.75], coaster: ['#ff9ad6', 0.75] }, 'the mode moods');
     },
   },
