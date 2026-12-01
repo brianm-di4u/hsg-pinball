@@ -194,12 +194,14 @@ export const lifeTests = [
       const building = () => t.page.evaluate(() => !document.getElementById('boot-strip').hidden);
       await held(t); await tier(t, 'medium');
       // (1) lost: the flat table. The context is given back and the rebuild starts; the moment it has started, the context is lost again and its
-      // event held, so the rebuild makes its renderer on a lost context and fails
+      // event held, so the rebuild finds its context lost (W7-B06-hotfix: it is not built on, quietly; before, it made its renderer there and failed)
       await lose(); await seen('2d');
+      const met0 = (await t.game('glInfo')).met, err0 = errors.length;
       await t.page.evaluate(() => { document.getElementById('gl').addEventListener('webglcontextrestored', () => { window.__holdLost = true; window.__lose.loseContext(); }, { once: true }); window.__lose.restoreContext(); });
       await t.page.waitForFunction(() => window.__heldLost === 1 && document.getElementById('boot-strip').hidden, null, { timeout: 30000 });
       t.equal((await t.state()).view, '2d', 'the rebuild on the lost context did not show a broken table');
-      t.expect(errors.some((e) => /3D view failed/.test(e)), 'and it failed, as it does on a phone: ' + JSON.stringify(errors.slice(-2)));
+      // W7-B06-hotfix (ruling 39/97): was `errors.some(/3D view failed/)` ('and it failed, as it does on a phone'); the build now checks the context first
+      t.equal([(await t.game('glInfo')).met - met0, errors.slice(err0)], [1, []], 'and it found the context lost and was not built on it, with no console error');
       // the system's lost event comes now, after the failure; then the context is given back
       await t.page.evaluate(() => { window.__holdLost = false; document.getElementById('gl').dispatchEvent(new Event('webglcontextlost', { cancelable: true })); });
       await back();

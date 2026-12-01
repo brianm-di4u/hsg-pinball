@@ -189,7 +189,7 @@ function show3D() {
 // context comes back the 3D table is built again behind it, if it was the one showing; a page that keeps losing it stays flat until the player picks a tier.
 // W6-S6-02: `back` is a rebuild owed, kept until a build starts: the system's lost event can come after a build already failed on the lost context
 // (three.js reads a null shader precision), and must not then clear it. `ctx` is the canvas's context once a 3D table was built on it.
-const gl = { lost: false, losses: 0, back: false, most: 3, ctx: null };
+const gl = { lost: false, losses: 0, back: false, most: 3, ctx: null, met: 0 };   // met: builds that found the context lost (W6-S6-02 follow-up; tests read it)
 const ctxLost = () => { try { return !!gl.ctx && gl.ctx.isContextLost(); } catch { return false; } };
 const backTo3D = () => (gl.back && !gl.lost && !ctxLost() && gl.losses <= gl.most && !upgrading ? upgradeTo3D() : null);
 canvasGL.addEventListener('webglcontextlost', (e) => {
@@ -204,13 +204,19 @@ async function buildAndSwap(want, loads) {
   await loads;
   if (gl.lost) { gl.back = true; return; }   // lost while the packs came (a rebuild downloads the models again, W3-S4-04): built when the context is back
   if (!probeGL()) return;
+  // W6-S6-02 follow-up: a context already lost whose event has not come yet (Chrome may run a finished download's task first) is not built on; three.js
+  // would read a null shader precision, log it and fail. Checked in the same task that makes the renderer, so no loss slips in between; built when it is back.
+  if (ctxLost()) { gl.back = true; gl.met++; return; }
   let v3 = null; const losses = gl.losses;
-  try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, cap: () => app.settings.tierCap, reducedMotion, gate: whenQuiet, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) { console.error('3D view failed, using 2D', e); if (gl.losses !== losses || ctxLost()) gl.back = true; return; }   // an error, so tests catch it; one from a lost context is built again when it is back (W6-S6-02)
+  try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, cap: () => app.settings.tierCap, reducedMotion, gate: whenQuiet, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) {
+    if (gl.losses !== losses || ctxLost()) { gl.back = true; gl.met++; return; }   // the context went while it was building: expected, built again when it is back (W6-S6-02), not an error
+    console.error('3D view failed, using 2D', e); return;   // a real failure: an error, so tests catch it
+  }
   finally { if (!window.__PB_MODELS) modelsP = null; }   // a built table lets go of the model pack (W3-S4-04): one built again after a lost context downloads it again
   const size = () => { const r = tableEl.getBoundingClientRect(); return [r.width, r.height, Math.min(window.devicePixelRatio || 1, v3.maxRatio())]; }, at = size();
   v3.resize(...at); await v3.warm();
   await whenQuiet();
-  if (gl.losses !== losses || ctxLost()) { v3.dispose(); gl.back = true; return; }   // lost while building: built again when the context is back (W6-S6-02)
+  if (gl.losses !== losses || ctxLost()) { v3.dispose(); gl.back = true; gl.met++; return; }   // lost while building: built again when the context is back (W6-S6-02)
   view3d = v3;
   if (!gl.ctx) try { gl.ctx = canvasGL.getContext('webgl2'); } catch { /* none to watch */ }   // the context three.js made on this canvas (not a new one)
   // the governor's last step: software GL still too slow at Low → the flat 2D table
@@ -1465,6 +1471,7 @@ window.__game = {
   bumperInfo() { return view && view.bumperInfo ? view.bumperInfo() : null; },
   nameInfo() { return view && view.nameInfo ? view.nameInfo() : null; },
   tagInfo() { return view && view.tagInfo ? view.tagInfo() : null; },
+  glInfo() { return { lost: gl.lost, losses: gl.losses, back: gl.back, met: gl.met }; },   // tests: the WebGL context's losses and the builds that found it lost (W6-S6-02)
   governor(frames) { return view3d && view3d.governorFeed ? view3d.governorFeed(frames) : null; },   // tests: frames [interval ms, work ms] through the 3D table's governor, and what it knows (W6-S6-01)
   plasticInfo() { return view2d && view2d.plasticInfo ? view2d.plasticInfo() : null; },   // tests: the flat table's unlit insert plastics (W6-S4-04)   // tests: the live Row houses' name tags (W6-S4-03)
   litZones() { return view2d && view2d.litZones ? view2d.litZones() : null; },   // tests: the lit ranges the flat table steps over (W6-S4-04 follow-up)
