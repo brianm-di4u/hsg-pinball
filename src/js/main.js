@@ -49,13 +49,17 @@ function refreshBeat() {
 }
 let demo = true, bot = null, paused = false, acc = 0, lastNow = performance.now(), timeScale = 1, slowLeft = 0;
 const SLOW_EASE = 0.18;   // final 180 ms ease-out back to 1.0x visual relief (W4-S2-03)
+// W6-S5-03: the ready beat. Resume closes the menu and brings the sound back at once, but a ball loose on the table stays where it is for
+// READY_SEC ('READY' on the display and the callout) so the hands can get back to the flippers; the first flip, plunge or nudge starts it at once.
+const READY_SEC = 0.8, READY_CALLOUT = { text: 'READY', sub: '', prio: 2 };
+let readyLeft = 0;
 let renderClock = null, clockBase = 0, pausedAt = null, view = null, view2d = null, view3d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0, overShow = null, overReadyAt = 0;
 const uiFrozen = () => paused || (!demo && !!screens.current);
 const freezeClock = () => { if (pausedAt == null) pausedAt = performance.now(); };
 const unfreezeClock = () => { if (pausedAt != null) { clockBase += performance.now() - pausedAt; pausedAt = null; } };
 const syncClockFreeze = () => { if (uiFrozen()) freezeClock(); else unfreezeClock(); };
 function resetVisualState() {
-  timeScale = 1; slowLeft = 0; acc = 0;
+  timeScale = 1; slowLeft = 0; acc = 0; readyLeft = 0;
   effects.length = 0; prev.clear();
   hapticAt = 0; hapticPrio = 0;
   hideCalloutNow();
@@ -406,7 +410,9 @@ function recordsStats() {
 // what the Records screen and the title show, read fresh from the saves (plus the active ranked game's live tally when open mid-game)
 app.progress = () => { const today = todayKey(), daily = loadDaily(today), stats = liveStats(); return { stats, rank: rankOf(stats.score), daily, today, streak: streakOf(daily.days, today) }; };
 app.recordsProgress = () => { const today = todayKey(), daily = loadDaily(today), { stats, inProgress } = recordsStats(); return { stats, rank: rankOf(stats.score), daily, today, streak: streakOf(daily.days, today), inProgress }; };
-app.resume = () => { resumeAudio(); unfreezeClock(); paused = false; acc = 0; restView = null; screens.close(); document.body.dataset.scene = demo ? 'title' : 'game'; lastNow = performance.now(); tableEl.focus({ preventScroll: true }); };
+// a ball is loose: not held in a saucer or lock and not waiting in the shooter lane (the resume beat is for these only, W6-S5-03)
+const looseBall = () => !demo && G.scene === 'game' && G.w.balls.some((b) => !b.held && !(b.x > 480 && b.y < 150));
+app.resume = () => { resumeAudio(); unfreezeClock(); paused = false; acc = 0; restView = null; screens.close(); document.body.dataset.scene = demo ? 'title' : 'game'; lastNow = performance.now(); readyLeft = looseBall() ? (window.__game.readyMs ?? READY_SEC * 1000) / 1000 : 0; tableEl.focus({ preventScroll: true }); };
 app.quit = () => { clearLive(); resumeAudio(); unfreezeClock(); paused = false; acc = 0; coach.disarm(); startDemo(); screens.title(); };
 // the speaker button and the M key: silence everything for this visit (nothing in the saved settings changes)
 const muteBtn = $('#b-mute');
@@ -467,7 +473,7 @@ function cancelHeldPlunger() {
 }
 function pause() {
   if (demo || paused || G.scene === 'over') return;
-  paused = true; freezeClock(); acc = 0; pauseAudio();
+  paused = true; freezeClock(); acc = 0; readyLeft = 0; pauseAudio();
   clearLive();   // W5-S5-05: silence stale gameplay callout backlog on pause
   launchPtr = null;
   input.releaseAll('pause', 'pause');   // W4-S2-01: flush touches/mice Maps and resync pad.prev on pause
@@ -582,6 +588,7 @@ const input = createInput(tableEl, {
       return;
     }
     if (paused || demo || screens.current) return;
+    if (down && readyLeft > 0 && (a === 'flipL' || a === 'flipR' || a === 'plunge' || a.startsWith('nudge'))) readyLeft = 0;   // W6-S5-03: the hands are back: the table starts now, and the press is applied as always
     // W5-S1-01 / W5-S4-03: after 0.65 s of the post-game wait, a flipper, Enter/Space or any table tap skips straight to Game Over / Initials
     if (overShow && G.scene === 'over') {
       const tapSkip = (src === 'touch' || src === 'mouse') && a.startsWith('nudge');
@@ -613,7 +620,7 @@ const abortLaunch = (e) => { if (launchPtr === null || (e && e.pointerId !== lau
 launchBtn.addEventListener('pointerdown', (e) => {
   unlock(); coach.setKind(e.pointerType === 'touch' || app.touch ? 'touch' : 'key');
   launchPtr = e.pointerId; try { launchBtn.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
-  if (!demo && !paused) plunger(G, true);
+  if (!demo && !paused) { readyLeft = 0; plunger(G, true); }
   e.preventDefault();
 });
 launchBtn.addEventListener('pointermove', (e) => {
@@ -1200,7 +1207,9 @@ function frame(ts) {
   // W5-S5-04: poll gamepad after updating lastNow so simTimeFor(ts) lands on substep 0 of this frame (zero +1-frame lag)
   input.pollPad(ts);
   const resting = demoResting(ts);
-  const running = !paused && !resting && !(TEST && window.__game.paused);
+  const ready = readyLeft > 0 && !paused;   // W6-S5-03: the resume beat holds the table still; it ends by itself after READY_SEC
+  if (ready) readyLeft = Math.max(0, readyLeft - dt);
+  const running = !paused && !resting && !ready && !(TEST && window.__game.paused);
   if (running) {
     // W4-S2-03: pause-safe visual relief countdown with smooth 180 ms ease-out; physics & autoLaunch stay at 1.0x (CD-WF4-01)
     if (slowLeft > 0) {
@@ -1270,6 +1279,8 @@ function render(alpha, still = false) {
   if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, timeScale, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
   while (effects.length && t - effects[0].t > 2) effects.shift();
   dmd.frame(t * 1000, dmdBase, reduced);
+  const readyOn = readyLeft > 0 && !paused;
+  if (readyOn) { dmd.clear(); dmd.center('READY', 9, 2); }   // W6-S5-03: the resume beat, over whatever the display was saying
   // repaint the dot canvas only when a dot changed (4,096 dots is real work on a phone)
   if (!lastDots || lastDots.length !== dmd.buf.length || dmd.buf.some((v, i) => v !== lastDots[i]) || dmdCanvas.width !== lastDmdW) {
     paintDMD(dmdCtx, dmd, dmdCanvas.width, dmdCanvas.height);
@@ -1338,7 +1349,7 @@ function render(alpha, still = false) {
   const pill = demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder, peak) : (modeText || ladder) + boilTag + saveLeft;
   setLine('#modeline', pill, pill.includes(' · Mountain Tower ') ? pill.replace(' · Mountain Tower ', ' · Mt. Tower ') : null);
   // the callout banner on the table (P-N01 / W5-P-N05 / W5-S4-04): priority-tiered enter/exit transitions (subtle fade for routine, warm gilded highlight for prio >= 3 climaxes)
-  const co = calloutBanner(dmd.cur, G);
+  const co = readyOn ? READY_CALLOUT : calloutBanner(dmd.cur, G);
   const canCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden;
   // W6-S4-02 (CD-WF6-17): the banner is for the display's callouts only. The running mode and multiball stay on #modeline and the display and
   // ride the banner's third line while a callout is up; they no longer hold a chip over the arch's apex for the whole mode. Every viewport that
@@ -1422,6 +1433,7 @@ window.__game = {
   demoRestMs: null,   // tests: how long (ms) the title may sit untouched before the demo rests; null is the usual 30 s, and never under test
   overDelay: null,   // tests: how long (ms) after the last ball the entry or game-over card waits; null is the usual delay
   toastHoldSec: null,   // tests: how long (s) each goal toast holds before its 140 ms exit; null is TOAST_SEC
+  readyMs: null,   // tests: how long (ms) the resume beat holds a loose ball (W6-S5-03); null is READY_SEC
   overPending() { return !!overTimer; },
   slowmo: false,   // tests: let the ball-save slow motion run (it is off under test so timing stays exact)
   seed(n) { G.rng = createGame(T, { seed: n }).rng; G.seedValue = n; return n; },
@@ -1429,7 +1441,7 @@ window.__game = {
     const s = gameState(G);
     s.paused = paused || this.paused; s.demo = demo; s.view = view ? view.kind : null; s.tier = view && view.tier ? view.tier : null; s.gfx = view && view.info ? view.info() : null;
     s.lamps = lampStates(G, LAMPS, now(), reducedMotion(), coachStep()); s.lampShow = G.lampShow ? G.lampShow.name : null; s.dmd = { text: dmd.cur ? dmd.cur.text : null, sub: dmd.cur ? dmd.cur.sub : null, queue: dmd.queue.map((q) => q.text), line: demo ? null : statusLine() };
-    s.newerSave = newerSave(); s.screen = screens.current; s.settings = { ...app.settings }; s.reduced = reducedMotion(); s.timeScale = timeScale; s.scores = loadScores(demo ? app.scoresBalls() : G.player.ballsPerGame, demo ? app.scoresDiff() : G.difficulty); s.frame = frameNo; s.drawn = drawn; s.resting = demoResting(performance.now());
+    s.newerSave = newerSave(); s.screen = screens.current; s.settings = { ...app.settings }; s.reduced = reducedMotion(); s.timeScale = timeScale; s.scores = loadScores(demo ? app.scoresBalls() : G.player.ballsPerGame, demo ? app.scoresDiff() : G.difficulty); s.frame = frameNo; s.drawn = drawn; s.resting = demoResting(performance.now()); s.ready = readyLeft > 0 ? +readyLeft.toFixed(3) : 0;
     s.audio = { dips: audio.dips, ctx: !!audio.ctx, state: audio.ctx ? audio.ctx.state : null, hold: audio.hold, paused: audio.paused, played: [...audio.played], audible: [...audio.audible], demoPlayed: [...audio.demoPlayed], pans: { ...audio.pans }, depths: { ...audio.depths }, roll: { ...audio.roll }, charge: { ...audio.charge }, lastDuck: audio.lastDuck ? { ...audio.lastDuck } : null, ...audioNow() };
     return s;
   },

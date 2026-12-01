@@ -1,0 +1,103 @@
+// Pipeline wave 7, batch W7-B04 (R4-C, round 4): feel and UI minors. W6-S5-03: a ready beat when a game resumes with a ball loose on the table.
+// Locked specifics: wf-6/CONTRACT.md section 5 (R4-C), CD-WF5-05 (the menu closes at once), CD-WF4-01 (not a mid-rally hit-stop).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DMD } from '../src/js/ui/dmd.js';
+
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const shot = async (t, name) => {
+  const d = path.resolve(GAME, 'screenshots', 'w7-b04', t.viewport);
+  fs.mkdirSync(d, { recursive: true });
+  await t.page.screenshot({ path: path.join(d, name + '.png') });
+};
+// the display's dots as the hook gives them: 32 rows of 0-3 levels
+const dotsOf = (d) => Array.from({ length: 32 }, (_, y) => Array.from(d.buf.slice(y * 128, y * 128 + 128)).join(''));
+const READY_DOTS = (() => { const d = new DMD(); d.center('READY', 9, 2); return dotsOf(d); })();
+
+// a live game, the clock held by the test hook, with one ball loose high on the table (it falls as soon as the table runs)
+async function loose(t, seed = 5) {
+  await t.game('applySettings', { tipsSeen: true });
+  await t.game('newGame', { balls: 3, seed });
+  await t.page.evaluate(() => { const g = window.__game; g.pause(); g.act('placeBall', 250, 500, 0, 0); g.setState({ ball: { inLane: false, launched: true, saveUntil: 0 } }); g.step(1); g.act('dmdClear'); });
+}
+const ballOf = (s) => s.physics.balls.filter((b) => !b.held).map((b) => [+b.x.toFixed(3), +b.y.toFixed(3)]);
+// a page with the real clock stopped, and one live ball held still where it touches nothing (as pipeline-w1-b02)
+const still = (t, seed = 5) => t.page.evaluate((n) => { const g = window.__game; g.newGame({ seed: n }); g.pause(); g.act('placeBall', 250, 500, 0, 0); g.setState({ ball: { inLane: false, launched: true, saveUntil: 0 } }); g.step(1); }, seed);
+// the phone header as it is drawn (as pipeline-w1-b02)
+const header = (t) => t.page.evaluate(() => {
+  const r = (q) => { const b = document.querySelector(q).getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height }; };
+  const line = (q) => { const e = document.querySelector(q), c = getComputedStyle(e), range = document.createRange(); range.selectNodeContents(e); const w = range.getBoundingClientRect(); return { text: e.textContent, cut: e.scrollWidth > e.clientWidth || w.width > e.getBoundingClientRect().width + 0.5, px: parseFloat(c.fontSize), shown: c.display !== 'none' && c.visibility === 'visible' && e.getBoundingClientRect().width > 0, lines: range.getClientRects().length }; };
+  return { score: line('#score'), pill: line('#modeline'), rs: r('#score'), rp: r('#modeline'), dmd: r('.dmd-frame'), menu: r('#b-menu'), mute: r('#b-mute'), grid: r('#modegrid'), vw: innerWidth };
+});
+const overlap = (a, b) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
+
+export const tests = [
+  {
+    name: 'W6-S5-03 Resume with a ball loose holds the table still under READY (display and callout) until the first flip, which starts it and is applied; the menu closes and the sound comes back at once',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await loose(t);
+      // the player's pause (Esc), then the test hook lets go of the clock: the menu alone holds the game now
+      await t.page.keyboard.press('Escape');
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+      await t.page.evaluate(() => { window.__game.readyMs = 60000; window.__game.resume(); });
+      await t.page.keyboard.press('Escape');
+      let s = await t.state();
+      t.equal(s.screen, null, 'the menu closed with the press (CD-WF5-05: no slow transition)');
+      t.expect(!s.paused && !s.audio.paused, 'the game and its sound are back at once: ' + JSON.stringify({ paused: s.paused, audio: s.audio.paused }));
+      t.expect(s.ready > 0, 'and the ready beat runs: ' + s.ready);
+      const tick0 = s.physics.tick, at0 = ballOf(s), frame0 = s.frame;
+      await t.page.waitForFunction((f) => window.__game.getState().frame >= f + 20, frame0, { timeout: 10000 });
+      s = await t.state();
+      t.equal(s.physics.tick, tick0, 'twenty frames later the table has not run a tick');
+      t.equal(ballOf(s), at0, 'and the loose ball has not moved');
+      t.equal(await t.game('dmdRows'), READY_DOTS, 'the display says READY');
+      if (t.viewport === 'desktop') t.equal(await t.page.textContent('#co-t'), 'READY', 'and so does the callout on the table');
+      await shot(t, 'w6-s5-03-ready');
+      // the first flip: the beat ends and the flip lands
+      await t.page.keyboard.down('KeyZ');
+      await t.page.waitForFunction((k) => { const g = window.__game.getState(); return g.physics.tick > k + 3; }, tick0, { timeout: 5000 });
+      s = await t.state();
+      t.equal(s.ready, 0, 'the flip ended the beat');
+      t.expect(s.physics.flippers.find((f) => f.side === 'L').held, 'and was applied: the left flipper is up');
+      t.expect(JSON.stringify(ballOf(s)) !== JSON.stringify(at0), 'the ball is moving again: ' + JSON.stringify([at0, ballOf(s)]));
+      await t.page.keyboard.up('KeyZ');
+      t.expect((await t.game('dmdRows')).join('') !== READY_DOTS.join(''), 'READY is gone from the display');
+      await t.page.evaluate(() => { window.__game.readyMs = null; });
+    },
+  },
+  {
+    name: 'W6-S5-03 the beat ends by itself after 0.8 s; a pause on blur ends the same way; no beat for a ball in the shooter lane',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await loose(t, 7);
+      // the window loses focus with the ball loose: the game pauses itself, and Resume brings the beat
+      await t.page.evaluate(() => { window.__game.resume(); window.dispatchEvent(new Event('blur')); });
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+      const tick0 = (await t.state()).physics.tick;
+      await t.page.click('#b-resume');
+      await t.page.evaluate(() => { window.__w7b04 = performance.now(); });
+      let s = await t.state();
+      t.expect(s.screen === null && s.ready > 0.5, 'Resume after a pause on blur starts the beat: ' + s.ready);
+      t.expect(s.physics.tick <= tick0 + 1, 'with the table still: ' + [tick0, s.physics.tick]);
+      // it ends by itself (waited for as a state), never before 0.8 s of frames, and the table runs
+      await t.page.waitForFunction(() => window.__game.getState().ready === 0, null, { timeout: 10000 });
+      const held = await t.page.evaluate(() => performance.now() - window.__w7b04);
+      const end = (await t.state()).physics.tick;
+      await t.page.waitForFunction((k) => window.__game.getState().physics.tick > k + 30, end, { timeout: 10000 });
+      t.expect(held >= 750, 'the beat lasted its 0.8 s: ' + Math.round(held) + ' ms');
+      t.expect(end <= tick0 + 1, 'and nothing ran during it: ' + [tick0, end]);
+      // a served ball waiting in the lane: no beat
+      await t.game('newGame', { balls: 3, seed: 7 });
+      await t.page.waitForFunction(() => { const g = window.__game.getState(); return g.ball.inLane; }, null, { timeout: 10000 });
+      await t.page.keyboard.press('Escape');
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+      await t.page.keyboard.press('Escape');
+      s = await t.state();
+      t.expect(s.screen === null && s.ready === 0, 'a ball in the shooter lane resumes with no beat: ' + s.ready);
+    },
+  },
+];

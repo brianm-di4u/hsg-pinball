@@ -28,6 +28,10 @@ sim/physics.js ──events──► sim/rules.js ──callouts, lamps, scores�
   `1.0×` over the final `180 ms`, while physics and `autoLaunch` stay at `1.0×`, `CD-WF4-01`; never in tests unless
   asked). Reduced motion disables it.
 - **Pause** stops the accumulator. `__game.step(n)` runs n ticks while paused.
+- **Resume beat** (`W6-S5-03`): Resume (the button, Esc, P or Start) closes the menu and brings the sound back at once; if a ball is
+  loose on the table (not held, not in the shooter lane) the table stays still for `0.8 s` more with READY on the display, and the
+  first flip, plunge or nudge starts it at once (the press is applied). No beat for a ball in the lane, in the demo, or under
+  `__game.resume()`; `__game.readyMs` sets its length for tests.
 
 ## 3. Physics model (`physics.js`)
 Units mm and s; +y up the table; gravity along the playfield `G_TABLE = 1350 mm/s²` (about 7.9°).
