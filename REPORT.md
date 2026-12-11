@@ -73,7 +73,7 @@ Measured on `pipeline/wave-7`. The AC33 size row, AC35 fact count and suite coun
 | AC30 contrast | met | m4 |
 | AC31 performance and tiers | met | 60 fps on a real GPU; throttled phone 36–53 fps; SwiftShader 33–60 fps (review gates). The governor test measures Low at the CPU throttle that forced the step down (W6-S6-03); a real-phone frame rate is the owner's check (`?debug=physics` shows fps and tier) |
 | AC32 no errors, no network, file:// | met | every test; `--file-url` final run |
-| AC33 size and load | met | `index.html` 639,760 B (624.8 KB); the flat table downloads `index.html` + `assets/art.js` = 1,466.3 KB of 1,536 KB (69.7 KB free; `pipeline-w4-b13` keeps 40 KB); lazy packs 1,549.2 KB (`art.js` 841.5 KB, `models.js` 707.6 KB) + `three.js` 667.9 KB = 2,217.1 KB of 2,560 KB; warm boot to interactive about 0.2 s |
+| AC33 size and load | met | `index.html` 642,741 B (627.7 KB); the flat table downloads `index.html` + `assets/art.js` = 1,469.2 KB of 1,536 KB (66.8 KB free; `pipeline-w4-b13` keeps 40 KB); lazy packs 1,549.2 KB (`art.js` 841.5 KB, `models.js` 707.6 KB) + `three.js` 667.9 KB = 2,217.1 KB of 2,560 KB; warm boot to interactive about 0.2 s |
 | AC34 storage blocked | met | m2 |
 | AC35 facts sourced | met | m4 (`check-facts`: 51 facts) |
 
@@ -211,3 +211,38 @@ The backglass painting was repainted. The new source PNGs replace the `art-src/a
 workspace keeps copies of the old and new paintings in `reference/backgrounds/`) and were packed with the usual tools.
 
 `npm test`: 77/77 passed.
+
+## Fix: Android Back gesture could leave the game (2026-12-10)
+
+**Cause.** Android's gesture navigation reads a touch that starts in the outer ~24 dp of either side edge (~32 dp at high
+sensitivity; one CSS px is one dp in Android Chrome) and moves inward as Back. On a phone Menu and the speaker stood 10 px
+from the right edge in portrait, and the speaker and Launch 8 px from it in landscape, so a press that drifted inward left
+the page; if the game was the tab's first page, Back closed the tab. The flipper halves and the cabinet wings reach both
+edges and the thumbs rest there, so a flip that starts in the strip could do the same. iPhone has no side-edge Back.
+Separately, in the site's landscape player frame (863 x 256) Launch hung 40 px below the screen on every platform.
+
+**What changed.**
+- `main.js` sets `html.android` from the user agent. Only under it (`main.css`, `--edge-guard: 32px`): the side panel's
+  right padding is at least 32 px in portrait (Menu and the speaker 10 → 32 px from the edge, the tip's Skip 18 → 34 px,
+  the mode pips' room shrinks to match) and in phone landscape (the speaker and Launch 8 → 32 px, the tip's Skip 16 → 40 px);
+  the dialogs' frame keeps 32 px each side (the title and pause cards' speaker 28 → 44 px). The table, the flipper halves
+  and the wings stay as they are. iOS and desktop pixels do not move.
+- On every platform, frames at most 300 px tall and at least twice as wide put Menu, the speaker and Launch on one row,
+  the six modes in two rows of three, and close the status lines up a little: at 863 x 256 Launch ends 19 px above the
+  bottom (was 40 px below), 16 px at 130% text.
+- The Back guard (Android only, while a game is on: from Play or Continue to the last drain, paused or not). A press
+  (`pointerup`, `click`, `keydown`) pushes one history entry; the first Back lands on it. If How to play, Settings or
+  Credits is open over the pause card, Back takes it back to the card, as Esc does. Otherwise the table pauses (the
+  usual pause: flippers and a pulled plunger let go, the clock stops) and the pause card says "Go back again to leave
+  the table." (also announced). The entry is not pushed again until the next press, so a second Back leaves. Quitting
+  to the title and game over step off the entry. There is no backdrop to tap on this game's dialogs, so the "dialog
+  closed just before" case the other games handle does not arise. Resume saves stay at ball boundaries, as before.
+- Canvas context loss: not part of this fix. The game already survives a lost WebGL context by drawing the flat table
+  and rebuilding the 3D one (W6-S6-02, `pipeline-w2-b04`).
+- Test hook `__game.backGuard(opts)` (MECHANICS §11).
+
+**Tests.** `tests/android-edge.test.mjs`: on Android every button clears the strips at 412 x 915, 915 x 412 and
+863 x 256 on the title, in play, with the first-game tip and paused; off Android Menu, the speaker and Launch fit those
+sizes plus 700 x 300 and 568 x 320 at 100% and 130% text, and keep their old edge distances; one Back is caught (paused,
+the line shown, a held flip let go, the game untouched), a Back over Settings returns to the pause card with no line, and
+the next Back leaves the page; the guard does not arm on the title or after game over and steps off its entry on both.

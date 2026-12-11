@@ -313,7 +313,8 @@ export function createScreens(root, app) {
       </section>`);
       on('#b-back', () => (back === 'pause' ? S.pause() : S.title()));
     },
-    pause() {
+    // note: a line under the run's details (the Android Back guard's 'Go back again to leave the table.')
+    pause(note = '') {
       const prev = current;
       const restore = prev === 'settings' || prev === 'help' || prev === 'credits' ? popTrigger('pause') : null;
       if (!prev) pushTrigger(null);
@@ -326,6 +327,7 @@ export function createScreens(root, app) {
         ${modalMuteHtml()}
         <h2 id="p-h">Paused</h2>
         <p class="pause-meta" id="p-meta">${pill}<span>Ball ${r.ball} of ${r.balls} · ${DIFF_NAME[r.difficulty] || 'Standard'}</span></p>
+        ${note ? `<p class="back-note" id="p-back">${esc(note)}</p>` : ''}
         <p class="small goal-line">${GOAL_LINE}</p>
         <div class="menu">
           <button type="button" id="b-resume" class="btn primary" autofocus>Resume</button>

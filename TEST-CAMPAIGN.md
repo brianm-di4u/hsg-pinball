@@ -164,9 +164,9 @@ The suite cannot judge these; the owner does them by hand (wf-6 CONTRACT section
 Generated from `tests/` by `node tools/report-stats.mjs --write` and checked by `npm run verify` (`node tools/report-stats.mjs --check`); see `tests/INDEX.md` for the full feature-to-file index.
 
 <!-- report-stats:coverage:start -->
-- **Test files (`tests/INDEX.md`):** 125 `tests/*.test.mjs` files (123 in the default suite + 2 opt-in: `gates.test.mjs`, `review.test.mjs`; 4 files with `--slow` tests: `campaign.test.mjs`, `m1.test.mjs`, `pipeline-w2-b13.test.mjs`, `pipeline-w6-b01.test.mjs`).
+- **Test files (`tests/INDEX.md`):** 126 `tests/*.test.mjs` files (124 in the default suite + 2 opt-in: `gates.test.mjs`, `review.test.mjs`; 4 files with `--slow` tests: `campaign.test.mjs`, `m1.test.mjs`, `pipeline-w2-b13.test.mjs`, `pipeline-w6-b01.test.mjs`).
 - **Gamepad input (mocked `navigator.getGamepads`):** 6 files — `council-w3-b.test.mjs`, `pipeline-w3-b03.test.mjs`, `pipeline-w3-b04.test.mjs`, `pipeline-w3-b05.test.mjs`, `pipeline-w3-b06.test.mjs`, `pipeline-w4-b14.test.mjs` (menu steering, stick nudge, Initials Entry, Help tabs/scroll, same-frame zero-lag flip, dual-rumble haptics, UI audio).
-- **Phone landscape in play:** 9 files — `council-w1-c.test.mjs`, `council-w3-d.test.mjs`, `pipeline-w2-b01.test.mjs`, `pipeline-w2-b02.test.mjs`, `pipeline-w2-b13.test.mjs`, `pipeline-w2-b15.test.mjs`, `pipeline-w3-b10.test.mjs`, `pipeline-w6-b05.test.mjs`, `pipeline-w6-b06.test.mjs` (cabinet aspect, touch flips/nudges, Title, arch banner).
+- **Phone landscape in play:** 10 files — `android-edge.test.mjs`, `council-w1-c.test.mjs`, `council-w3-d.test.mjs`, `pipeline-w2-b01.test.mjs`, `pipeline-w2-b02.test.mjs`, `pipeline-w2-b13.test.mjs`, `pipeline-w2-b15.test.mjs`, `pipeline-w3-b10.test.mjs`, `pipeline-w6-b05.test.mjs`, `pipeline-w6-b06.test.mjs` (cabinet aspect, touch flips/nudges, Title, arch banner).
 - **Cross-tab storage & save integrity:** `pipeline-w4-b21.test.mjs`, `pipeline-w4-b27.test.mjs` (synthetic `StorageEvent`, read-merge-write, mid-visit `v > 1` guard, `QuotaExceededError`).
 - **Cross-engine boot & play (`npm run test:engines`):** `engines.test.mjs` (Playwright Firefox and WebKit, plus Chromium in the default suite).
 <!-- report-stats:coverage:end -->

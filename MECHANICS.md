@@ -130,4 +130,6 @@ A save written by a newer version (`v > 1`) is left untouched and the visit runs
 `newGame(opts)`, and `act(name, …)` with: `flip(side, down)`, `flipAt(side, ms)`, `plunge(strength)`,
 `nudge(dir)`, `placeBall(x, y, vx, vy, layer)`, `clock(ms)` (freeze the render clock for captures),
 `tier(name)`, `mode(id)` (start a mode), `lamps(name)` (light show), `award(name)`, `camera(name)`.
+`backGuard(opts)` → `{android, armed, onEntry, live, arms, caught}`: the Android Back guard (§ REPORT 2026-12-10); `{android: true|false}`
+turns the Android behaviour (the guard and the `html.android` edge insets) on or off, `{arm: true}` arms it now if a game is on.
 Full contract in `DEV-PLAN.md` §3.
