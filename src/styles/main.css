@@ -94,6 +94,7 @@ body:not(.reduced) .mode-grid li.on { animation: mode-active-pulse 1.2s ease-in-
 .run-badge.daily { background: #2e230d; color: #ffd877; border: 1px solid var(--gold); }
 .run-badge.practice { background: #0f2928; color: #9bf5ec; border: 1px solid var(--teal); }
 .run-badge.diff { background: #27223d; color: var(--text); border: 1px solid #7c6aa8; }
+.back-note { margin: -2px 0 10px; color: var(--gold-2); font-weight: 700; }   /* the pause card after Android's Back was caught: one more Back leaves */
 .pause-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin: -6px 0 8px; font-size: 0.88em; color: var(--cream); }
 /* W1-S3-03: the nudge warnings given on this ball, beside the ball number while there are any: a filled dot for each, an open one for each left (red on the last) */
 .tilt-warn { color: #ffab8f; font-size: 0.85em; white-space: nowrap; letter-spacing: 0.04em; }
@@ -465,6 +466,30 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .screen.title .hint { margin-top: 2px; }
 }
 @media (max-height: 340px) and (min-aspect-ratio: 4 / 5) { .side { gap: 2px; } .buttons { gap: 3px; } }
+/* Short, wide frames (the site's player on a phone on its side is 863 x 256): the side column is wide, so the display is tall, and Launch under
+   Menu and the speaker ended 40 px below the screen. Here the three share one row (Launch the widest), the six modes take two rows of three
+   and the status lines close up a little, which keeps them on screen at 130% text too. */
+@media (max-height: 300px) and (min-aspect-ratio: 2 / 1) {
+  .buttons { grid-template-columns: minmax(44px, 1fr) minmax(44px, 1fr) minmax(0, 2fr); }
+  .buttons .launch { grid-column: auto; }
+  .info { gap: 4px; }
+  .mode-grid { grid-template-columns: repeat(3, 1fr); }
+}
+/* Android turns a swipe in from either side edge into Back (24 dp by default, ~32 dp at high sensitivity; a CSS px is a dp there), so a tap that
+   drifts inside that strip leaves the game. On Android no button starts inside it: the panels and the table still reach the edge, only the buttons
+   move in (main.js sets html.android). The flipper halves and the cabinet wings stay where they are: the Back guard in main.js covers them. */
+html.android { --edge-guard: 32px; }
+html.android .screens, html.android .screens:has(> .title) { padding-left: max(calc(16px + var(--sal)), var(--edge-guard)); padding-right: max(calc(16px + var(--sar)), var(--edge-guard)); }
+html.android .save-notice { left: max(calc(16px + var(--sal)), var(--edge-guard)); right: max(calc(16px + var(--sar)), var(--edge-guard)); max-width: min(500px, calc(100vw - 2 * var(--edge-guard))); }
+@media (max-height: 520px) and (min-aspect-ratio: 4 / 5) {   /* phone landscape: Menu, the speaker, Launch and the tip's Skip sit in the right-hand column */
+  html.android .side { padding-right: max(calc(8px + var(--sar)), var(--edge-guard)); }
+}
+@media (max-aspect-ratio: 4 / 5) {   /* phone portrait: Menu and the speaker stand at the right of the header; the tip's Skip ends at the right of its line */
+  html.android .side { padding-right: max(calc(10px + var(--sar)), var(--edge-guard)); }
+  /* the pips' room (W6-S5-05) loses what the wider right padding takes */
+  html.android .side .mode-grid { --pip: max(20px, min(calc(20px * var(--text-scale)), calc((100vw - var(--sal) - max(calc(10px + var(--sar)), var(--edge-guard)) - 126px - 50.3px * var(--text-scale)) / 6))); }
+  html.android .coach { max-width: min(calc(100% - 48px), 460px); }
+}
 body.reduced *, body.reduced *::before, body.reduced *::after { animation: none !important; transition: none !important; }
 /* the same from the system setting alone, before the script has set its class; not for a player who set Motion to Full */
 @media (prefers-reduced-motion: reduce) { body:not(.motion-full) *, body:not(.motion-full) *::before, body:not(.motion-full) *::after { animation: none !important; transition: none !important; } }

@@ -182,6 +182,7 @@ Helper files (not test suites):
 - `tests/pipeline-w4-b14.test.mjs` — W4-S5-01 gamepad menu navigation audio (`navigator.getGamepads`)
 - `tests/pipeline-w4-b21.test.mjs` — W6-P-N04 `autoPause` during bonus interlude, `pause()` clears `launchPtr`
 - `tests/pipeline-w7-b04.test.mjs` — W6-S5-03 0.8 s READY resume beat cancelled early by first flip/plunge/nudge
+- `tests/android-edge.test.mjs` — Android Back gesture (2026-12-10): buttons clear the 32 px edge strips on Android, the 863x256 player frame keeps Launch on screen, one stray Back pauses the table, then the next leaves
 
 ## HUD, DMD, screens, layout & typography
 - `tests/m2.test.mjs` — AC20–AC21 screens and 128x32 DMD

@@ -289,6 +289,7 @@ function debugReadout() {
 }
 
 function startDemo() {
+  disarmBackGuard();   // the title (quit, or the attract mode) has no game for Back to lose
   resetVisualState();
   lastScore = 0;
   demo = true;
@@ -478,7 +479,7 @@ function cancelHeldPlunger() {
     effects.push({ ...c, t: now() });
   }
 }
-function pause() {
+function pause(note = '') {
   if (demo || paused || G.scene === 'over') return;
   paused = true; freezeClock(); acc = 0; readyLeft = 0; pauseAudio();
   clearLive();   // W5-S5-05: silence stale gameplay callout backlog on pause
@@ -488,7 +489,7 @@ function pause() {
   G.w.pending.length = 0;   // a flip queued for a later substep must not fire after the release
   for (const f of G.w.flippers) if (f.held) flipper(G, f.side, false);
   cancelHeldPlunger();   // a plunger held through the pause is let go without firing
-  screens.pause(); document.body.dataset.scene = 'pause';
+  screens.pause(note); document.body.dataset.scene = 'pause';
 }
 
 // the window lost focus or the tab was hidden with a ball in play or during the end-of-ball bonus tally: the sim must not keep running unattended (W6-P-N04)
@@ -499,6 +500,45 @@ document.addEventListener('visibilitychange', () => {
   else if (!paused) resumeAudio();
   else unsuspendAudio();
 });
+
+// ------------------------------------------------------------------------------------------------- Android Back guard
+// Android's Back (a swipe in from either side edge, or the Back key) leaves the page, and on a tab's first page it closes the tab. The flipper
+// halves and the cabinet wings reach both edges and the thumbs rest there, so a flip that starts in the gesture strip could end a game. While a
+// game is on (from the first serve to the last drain, paused or not) the page keeps one extra history entry: the first Back lands on it and
+// pauses the table with a line saying how to leave (or takes an open How to play / Settings / Credits back to the pause card), and the next
+// Back leaves as usual. The entry is pushed from a press (Chrome skips entries pushed without one) and never put back on its own, so the guard
+// costs at most one extra Back. html.android also moves the buttons out of the strips (main.css --edge-guard).
+const IS_ANDROID = /Android/i.test(navigator.userAgent || '');
+document.documentElement.classList.toggle('android', IS_ANDROID);
+const BACK_NOTE = 'Go back again to leave the table.';
+const BG = { android: IS_ANDROID, armed: false, skip: 0, arms: 0, caught: 0 };
+const onGuardEntry = () => { try { return !!(history.state && history.state.hsgGuard); } catch { return false; } };
+const backGuardLive = () => BG.android && !demo && G.scene !== 'over';
+function armBackGuard() {
+  if (BG.armed || !backGuardLive()) return;
+  try { history.pushState({ hsgGuard: 1 }, ''); BG.armed = true; BG.arms++; } catch { /* history locked (a sandboxed frame) */ }
+}
+function disarmBackGuard() {
+  if (!BG.armed) return;
+  BG.armed = false;
+  // step off the entry, so the next Back leaves at once instead of landing on a guard that no longer guards a game
+  if (onGuardEntry()) { BG.skip++; try { history.back(); } catch { BG.skip--; } }
+}
+// after the press's own handler, so the Play or Continue press that starts a game arms it
+for (const ev of ['pointerup', 'click', 'keydown']) document.addEventListener(ev, () => { if (BG.android && !BG.armed) setTimeout(armBackGuard, 0); }, { passive: true, capture: true });
+window.addEventListener('popstate', () => {
+  const was = BG.armed;
+  BG.armed = onGuardEntry();
+  if (BG.skip) { BG.skip--; return; }
+  if (!was || BG.armed) return;
+  BG.caught++;
+  if (!backGuardLive()) return;
+  if (paused && screens.current && screens.current !== 'pause') { screens.pause(); return; }   // Back closes the open dialog, as Esc does
+  if (paused) screens.pause(BACK_NOTE);
+  else pause(BACK_NOTE);   // lets go of the flippers and a pulled plunger, and stops the clock
+  announce(BACK_NOTE, 'urgent');
+});
+window.addEventListener('pageshow', () => { BG.armed = onGuardEntry(); BG.skip = 0; });
 
 // ------------------------------------------------------------------------------------------------- input
 // The sim time an input event belongs to. The offset is capped like a frame's step (MAX_DT), so an event never lands
@@ -901,6 +941,7 @@ function nextRunOf() {
 }
 
 function gameOverFlow(c) {
+  disarmBackGuard();   // a finished game has nothing left to lose, so Back leaves at once
   clearResume();
   const did = didOf();
   const next = nextRunOf();
@@ -1438,6 +1479,12 @@ function render(alpha, still = false) {
 
 // ------------------------------------------------------------------------------------------------- hooks
 window.__game = {
+  // the Android Back guard (armBackGuard): {android: true|false} turns the Android behaviour (the guard and the edge insets) on or off; {arm: true} arms it now if a game is on
+  backGuard(o) {
+    if (o && typeof o.android === 'boolean') { BG.android = o.android; document.documentElement.classList.toggle('android', o.android); if (!o.android) disarmBackGuard(); }
+    if (o && o.arm) armBackGuard();
+    return { android: BG.android, armed: BG.armed, onEntry: onGuardEntry(), live: backGuardLive(), arms: BG.arms, caught: BG.caught };
+  },
   paused: false,
   ladder: false,   // tests: rotate the first mode of each game as a player's games do; off under test so a game starts at Soak
   demoRestMs: null,   // tests: how long (ms) the title may sit untouched before the demo rests; null is the usual 30 s, and never under test
