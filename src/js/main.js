@@ -2,7 +2,7 @@
 // lamps, effects), screens, saves and the window.__game test hooks.
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
-import { TICK, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
+import { TICK, BALL_R, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
 import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, isBoiling, WIZARD } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
@@ -15,7 +15,7 @@ import { createCoach, setTipKeys } from './ui/coach.js';
 import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rideRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
 import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, addScore, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, loadPending, savePending, clearPending } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, pruneDays, setToday, bestWinsOf } from './progress.js';
-import { createView2D, PLUNGER_ANIM, plungerCancelPull } from './gfx/view2d.js';
+import { createView2D, plungerCancelPull } from './gfx/view2d.js';
 import { createView3D, probeGL } from './gfx/view3d.js';
 
 const $ = (s) => document.querySelector(s);
@@ -60,7 +60,7 @@ const unfreezeClock = () => { if (pausedAt != null) { clockBase += performance.n
 const syncClockFreeze = () => { if (uiFrozen()) freezeClock(); else unfreezeClock(); };
 function resetVisualState() {
   timeScale = 1; slowLeft = 0; acc = 0; readyLeft = 0;
-  effects.length = 0; prev.clear();
+  effects.length = 0; prev.clear(); returningStroke = null;
   hapticAt = 0; hapticPrio = 0;
   hideCalloutNow();
   scoreEl.classList.remove('score-pop');
@@ -79,6 +79,7 @@ let lastActive = performance.now(), restView = null, drawn = 0;   // drawn count
 for (const ev of ['pointerdown', 'pointermove', 'keydown', 'touchstart', 'wheel']) window.addEventListener(ev, () => { lastActive = performance.now(); }, { passive: true });
 const demoResting = (ts) => demo && (reducedMotion() || (!!screens.current && screens.current !== 'title') || ts - lastActive > (window.__game.demoRestMs ?? (TEST ? Infinity : DEMO_REST_MS)));
 const prev = new Map();
+let returningStroke = null, drawnSeat = null;
 let lastDots = null, lastDmdW = 0;
 const uiCache = {};
 const touchChip = () => matchMedia('(max-aspect-ratio: 4 / 5)').matches;   // the phone-portrait score plate
@@ -476,7 +477,8 @@ function cancelHeldPlunger() {
   const ci = G.cues.findIndex((c, k) => k >= n && c.k === 'plungerCancel');
   if (ci >= 0) {
     const c = G.cues.splice(ci, 1)[0];
-    effects.push({ ...c, t: now() });
+    if (c.ball != null) prev.delete(c.ball);
+    returningStroke = { ...c, t: null };
   }
 }
 function pause(note = '') {
@@ -677,7 +679,12 @@ launchBtn.addEventListener('pointermove', (e) => {
 });
 launchBtn.addEventListener('pointerup', (e) => { if (e.pointerId !== launchPtr) return; launchPtr = null; if (!demo && !paused) plunger(G, false); });
 launchBtn.addEventListener('pointercancel', abortLaunch);
+launchBtn.addEventListener('lostpointercapture', abortLaunch);
 launchBtn.addEventListener('pointerleave', abortLaunch);
+matchMedia('(orientation: portrait)').addEventListener('change', () => {
+  launchPtr = null;
+  if (!demo && !paused) cancelHeldPlunger();
+});
 window.addEventListener('blur', () => { launchPtr = null; });
 muteBtn.addEventListener('click', () => { unlock(); app.toggleMute(); tableEl.focus({ preventScroll: true }); });
 $('#b-menu').addEventListener('click', () => { unlock(); if (demo) screens.title(); else pause(); });
@@ -769,7 +776,7 @@ function routeCues() {
         announce(msg, kind);
       } break;
       case 'sound': if (c.name === 'plungerHit') effects.push({ k: 'plungerHit', t: now() }); if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c), demo: true }); else { const hHint = c.name === 'modeStart' && G.mode ? { scene: 'mode', modeId: G.mode.id } : c.name === 'multiball' && G.mb ? { scene: mbScene(G.mb.kind), modeId: G.mb.kind === 'valley' ? null : G.mb.kind } : null; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, ...hHint, yNorm: depthOf(c) }); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name)) effects.push({ k: 'climax', name: c.name, x: c.x, kind: G.mb ? G.mb.kind : null, t: now() }); else if (BURST_CUES.has(c.name)) effects.push({ k: 'burst', name: c.name, x: c.x, lane: G.ball.skillLane, t: now() }); if (c.name === 'boil' || c.name === 'boilCool') mixState(); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by x, subtle depth attenuation by y; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
-      case 'flash': case 'steam': case 'spin': case 'kick': case 'autoPull': case 'kickPrep': case 'plungerCancel': effects.push({ ...c, t: now() }); break;
+      case 'flash': case 'steam': case 'spin': case 'kick': case 'autoPull': case 'kickPrep': effects.push({ ...c, t: now() }); break;
       case 'kickback': effects.push({ ...c, t: now() }); if (!demo) { haptic('kickback'); if (coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } } break;   // outlane solenoid flasher, camera kick & haptic (W3-S4-09 / W4-S2-02)
       case 'nudge': if (!demo && !reducedMotion()) effects.push({ k: 'shake', dir: NUDGE_DIR[c.dir] || c.dir || 'nudgeU', t: now() }); break;   // W4-S2-02: only live nudges shake the camera (never tilted or bonus)
       case 'search': effects.push({ ...c, t: now() }); if (!demo) haptic('kick'); break;   // W4-S2-02 / W4-S4-03: ball search solenoid twitch + haptic (ballSearch audio emitted from rules.js)
@@ -1326,6 +1333,22 @@ function render(alpha, still = false) {
   const reduced = reducedMotion(), step = coachStep(), lampOn = lampStates(G, LAMPS, t, reduced, step);
   const rimOn = app.settings.litRim ? steadyRimStates(G, LAMPS, step) : null;
   const interp = interpolated(alpha);
+  // One return clock for the meter, both views, and only the steel that rode
+  // this stroke. Never interpolate from below the tip after a cancellation.
+  const rod = G.w.plunger;
+  if (returningStroke) {
+    const c = returningStroke;
+    if (c.t == null) c.t = t;   // first presented frame, even across a pause
+    const pull = plungerCancelPull(c.from, t - c.t, reduced);
+    if (!pull || rod.holding || rod.pull || rod.vel) returningStroke = null;
+    else {
+      interp.cancelPull = pull;
+      const seat = interp.balls.find(b => b.id === c.ball);
+      if (seat && !seat.held && seat.y === rod.y + BALL_R) seat.y -= pull;
+      else c.ball = null;
+    }
+  }
+  if (TEST && !still) drawnSeat = interp.balls.find(b => b.id === G.ball.serveId);
   if (view && !still) drawn++;
   if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, timeScale, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
   while (effects.length && t - effects[0].t > 2) effects.shift();
@@ -1455,13 +1478,7 @@ function render(alpha, still = false) {
     grid.setAttribute('aria-label', demo ? 'Modes' : `Modes: ${won} of ${LADDER.wizardWins} wins` + (eb ? '' : `, extra ball at ${LADDER.ebWins}`));
   }
   if (showLaunch !== uiCache.launch) { $('#b-launch').classList.toggle('ready', showLaunch); uiCache.launch = showLaunch; }
-  let powerPull = G.w.plunger.pull;
-  if (powerPull === 0 && !G.w.plunger.holding && G.w.plunger.vel === 0 && !reduced) {
-    for (let i = effects.length - 1; i >= 0; i--) {
-      const e = effects[i];
-      if (e.k === 'plungerCancel' && t - e.t >= 0 && t - e.t < PLUNGER_ANIM.cancelDur) { powerPull = plungerCancelPull(e.from, t - e.t, reduced); break; }
-    }
-  }
+  const powerPull = interp.cancelPull || rod.pull;
   const pullFrac = Math.max(0, Math.min(G.w.plunger.maxPull, powerPull)) / G.w.plunger.maxPull;
   const pw = pullFrac.toFixed(3);
   const lit = showLaunch && G.ball.inLane ? G.ball.skillLane : -1;   // the lane the skill shot is lit on: its mark on the Launch bar turns gold
@@ -1547,6 +1564,7 @@ window.__game = {
   rimInfo() { return view && view.rimInfo ? view.rimInfo() : null; },
   rowPadInfo() { return view && view.rowPadInfo ? view.rowPadInfo() : null; },   // tests: the wanted Row houses' rest pads and gold under-rings (W6-S4-01)
   drawnFlippers(alpha) { return interpolated(alpha).flippers.map((f) => f.angle); },   // tests: the angles the picture would draw at this fraction of a tick
+  drawnShooter() { return drawnSeat && { id: drawnSeat.id, y: drawnSeat.y }; },
   isIdle() { return !loading && (!view || !view.busy || !view.busy()); },
   step(n = 1) { for (let i = 0; i < n; i++) { capturePrev(); if (bot) bot(); tick(G); routeCues(); } mixState(); render(1); return G.w.tick; },
   pause() { this.paused = true; return true; },

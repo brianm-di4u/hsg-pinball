@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { cancelPlunger, setPlunger, step } from '../src/js/sim/physics.js';
-import { createGame, newGame, tick, plunger, plungerCancel } from '../src/js/sim/rules.js';
+import { createGame, newGame, tick, plunger, plungerCancel, launchReady } from '../src/js/sim/rules.js';
+import { DAILY_OPTS } from '../src/js/progress.js';
 import { audio, unlock, sfx, stopMusic } from '../src/js/ui/audio.js';
 import { PLUNGER_ANIM, plungerCancelPull, shakeOffset2D } from '../src/js/gfx/view2d.js';
 
@@ -69,6 +70,99 @@ function makeAudioSpy() {
 }
 
 export const tests = [
+  {
+    name: 'W4-S2-01 cancel at every draw tick preserves the served ball, including long and repeated pulls',
+    node: true,
+    run(t) {
+      const advance = (G, n) => { for (let i = 0; i < n; i++) tick(G); };
+      const modes = ['easy', 'standard', 'expert'].flatMap(difficulty => [3, 5].map(balls => ({ difficulty, balls })));
+      for (const mode of [...modes, DAILY_OPTS]) {
+        const daily = mode === DAILY_OPTS, misses = [];
+        for (let hold = 1; hold <= 180; hold++) {
+          const G = createGame(T, { seed: 1 });
+          if (daily) G.daily = '2026-12-12';
+          newGame(G, { ...mode, seed: 1, firstMode: daily ? 1 : null });
+          advance(G, 30);
+          const id = G.w.balls[0].id, lane = G.ball.skillLane;
+          const safe = () => G.scene === 'game' && G.player.ball === 1 && G.player.ballsPerGame === mode.balls &&
+            G.player.score === 0 && G.ball.skillLane === lane && !G.ball.launched && !G.ball.saveUntil &&
+            !G.ball.saving && !G.ball.skillUntil && !G.ball.switches && launchReady(G) &&
+            G.w.balls[0].id === id && G.w.balls[0].y === 103.5 && !G.w.plunger.holding && !G.w.plunger.pull && !G.w.plunger.vel;
+          G.cues.length = 0;
+          let good = true;
+          const count = hold === 120 ? 3 : 1;
+          for (let i = 0; i < count; i++) {
+            plunger(G, true); advance(G, hold); plungerCancel(G); plungerCancel(G);
+            good &&= safe() && G.w.balls[0].py === 103.5 && G.w.balls[0].vy === 0;
+            advance(G, 60); good &&= safe();
+            advance(G, 420); good &&= safe();
+          }
+          const sounds = () => G.cues.filter(c => c.k === 'sound').map(c => c.name);
+          good &&= sounds().join() === Array(count).fill('plungerRelax').join() &&
+            G.cues.filter(c => c.k === 'plungerCancel' && c.ball === id).length === count;
+          const state = { hold, count, id: G.w.balls[0]?.id, y: G.w.balls[0]?.y, scene: G.scene, ball: G.player.ball,
+            score: G.player.score, lane: G.ball.skillLane, switches: G.ball.switches, timers: G.timers.length, save: G.ball.saveUntil };
+          plunger(G, true); advance(G, 1); plunger(G, false); advance(G, 80);
+          good &&= G.ball.launched && !G.ball.inLane && G.w.balls[0]?.id === id &&
+            ['plunger', 'launch'].every(name => sounds().filter(s => s === name).length === 1);
+          if (!good) misses.push(hold);
+          if ([1, 80, 81, 82, 120, 150, 180].includes(hold) || !good && misses.length === 1)
+            t.log(JSON.stringify({ mode, daily, ...state, cues: sounds(), launched: G.ball.launched }));
+        }
+        t.equal(misses, [], JSON.stringify({ mode, daily }));
+      }
+      for (const change of [{ y: 118 }, { x: 320 }, { vy: 500 }, { id: 42 }, { held: {} }]) {
+        const G = fresh(1);
+        plunger(G, true); advance(G, 180);
+        const b = Object.assign(G.w.balls[0], change), before = { ...b };
+        plungerCancel(G);
+        t.equal(b, before, 'leave detached or unrelated traffic alone');
+      }
+    },
+  },
+  {
+    name: 'W4-S2-01 interrupt a deep draw, show the same steel and rod returning together, then retry',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      const kb = t.page.keyboard;
+      const tiers = (await t.state()).view === '3d' ? ['high', '2d'] : ['2d'];
+      for (const tier of tiers) for (const motion of ['full', 'reduced']) {
+        await t.game('applySettings', { tipsSeen: true, motion, tier });
+        await t.game('newGame', { balls: 3, seed: 1 });
+        await t.game('pause');
+        await t.game('step', 30);
+        await kb.down('Space');
+        await t.game('step', 180);
+        const before = await t.state();
+        t.equal(before.physics.plunger.pull, 50, 'full draw');
+        await t.game('act', 'clock', 10000);
+        await kb.press('Escape');
+        await kb.up('Space');
+        await kb.press('Escape');
+        const trace = await t.page.evaluate(() => {
+          const g = window.__game;
+          return [0, 35, 90, 110].map(ms => {
+            g.act('clock', 10000 + ms); g.step(0);
+            const s = g.getState(), seat = g.drawnShooter?.() || s.physics.balls[0];
+            const rod = (s.view === '2d' ? g.vfxInfo() : g.timingInfo().visual).plungerVisPull;
+            return { ms, seat, rod, meter: +document.getElementById('power').style.getPropertyValue('--p') };
+          });
+        });
+        t.log(JSON.stringify({ tier, motion, trace }));
+        for (const { ms, seat, rod, meter } of trace) {
+          const expected = motion === 'full' ? 50 * Math.max(0, 1 - ms / 90) ** 2 : 0;
+          t.expect(seat?.id === before.physics.balls[0].id && Math.abs(seat.y + rod - 103.5) < 0.01 &&
+            Math.abs(rod - expected) < 0.01 && Math.abs(meter * 50 - expected) < 0.03, 'synchronized pose at ' + ms);
+        }
+        await t.game('step', 480);
+        const after = await t.state();
+        t.equal([after.player.ball, after.physics.balls[0]?.id, after.ball.inLane], [1, before.physics.balls[0].id, true], 'no loss');
+        await kb.press('Space'); await t.game('step', 80);
+        t.expect((await t.state()).ball.launched, 'fresh tap clears the gate');
+      }
+    },
+  },
   // ---------------------------------------------------------------------------------------------- W4-S4-12 (Node)
   {
     name: 'W4-S4-12 cancelPlunger preserves instant zero-fire safety, plungerCancel emits positional plungerRelax + plungerCancel cues only when pulled, and plungerCancelPull glides smoothly over 90 ms (0 when reduced)',

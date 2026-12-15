@@ -1,7 +1,7 @@
 // Spa City Pinball rules: turns physics events into scores, modes, multiballs and presentation cues. Deterministic
 // (seeded rng, sim time only), no DOM, so Node tools and tests drive full games headless. PRD.md §4 is the spec.
 import { createWorld, addBall, removeBall, step, setFlipper, setPlunger, cancelPlunger, autoPlunge, nudge as physNudge, kickOut,
-  queueInput, snapshot, restore, TICK, LAYER } from './physics.js';
+  queueInput, snapshot, restore, TICK, LAYER, plungerSeat } from './physics.js';
 import { BATHHOUSES, ROW_AIM } from './table-spa-city.js';
 import { makeRng } from './rng.js';
 import { FACTS, fact } from './facts.js';
@@ -270,6 +270,7 @@ function serve(G) {
   G.w.dead = false;
   G.player.tilted = false; G.player.warnings = 0; G.player.bob = 0;
   const b = addBall(G.w, SHOOTER.x, SHOOTER.y);
+  G.ball.serveId = b.id;
   G.ball.inLane = true; G.ball.launched = false; G.ball.fed = false; G.ball.switches = 0;   // fed: the table has put a ball in the lane since this serve
   G.ball.skillLane = G.rng.int(3);
   G.ball.lastMajor = { t: -10, side: '' }; G.ball.combo = 0;   // S3-10: a new ball starts with no combo window open
@@ -1382,11 +1383,12 @@ export function plunger(G, holding) {
 }
 
 export function plungerCancel(G) {
-  const pulled = cancelPlunger(G.w);
+  const seat = G.ball.inLane && plungerSeat(G.w, G.ball.serveId);
+  const pulled = cancelPlunger(G.w, seat || null);
   if (pulled > 0 && G.scene === 'game') {
     const frac = Math.min(1, pulled / (G.w.plunger.maxPull || 50));
     sound(G, 'plungerRelax', Math.max(0.25, frac), SHOOTER.x, { y: SHOOTER.y });
-    cue(G, { k: 'plungerCancel', from: pulled });
+    cue(G, { k: 'plungerCancel', from: pulled, ball: seat ? seat.id : null });
   }
   return pulled;
 }

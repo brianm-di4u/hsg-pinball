@@ -1104,7 +1104,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   let spinAngle = 0, spinVel = 0;
   const spinSt = { angle: 0, vel: 0 };   // spinnerStep's scratch (no allocation a frame)
   const gateFall = { at: -1, from: 0 };   // W4-S1-01: when the lane gate began to fall shut (view clock) and from what angle
-  let plungerPrevPull = 0, plungerCancelFrom = 0, plungerCancelAt = -10, lastPlungerVis = 0;
+  let lastPlungerVis = 0;
   const CAP_STEPS = 12; let capShown = 0;   // the bumper caps' heat, in twelfths from 100 F to 143 F; drawn cold at first
   // plunger (W3-S4-09): a brass strike plate across the lane at the cabinet's front, the rod from it to the tip, and a spring round the rod that the
   // pull squeezes against the plate; the rod is a unit long and stretched to its span each frame, the spring is made at its length at rest and
@@ -1906,7 +1906,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       spinVel = 0; spinAngle = 0;
       if (spinPlate) spinPlate.rotation.x = 0;
       flap.rotation.x = 0; gateFall.at = -1;
-      plungerPrevPull = 0; plungerCancelFrom = 0; plungerCancelAt = -10; lastPlungerVis = 0;
+      lastPlungerVis = 0;
       for (const tg of targets) tg.mesh.rotation.x = 0;
       for (const sb of slingBands) setSlingFlex(sb, 0);
       for (const s of SIDES) { slings[s].userData.tilt = 0; slings[s].quaternion.identity(); }
@@ -2239,10 +2239,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       // plunger (W6-S5-07: compressing coil + autoPull pre-cue + 120 ms release rebound + 90 ms cancel return glide, strictly clamped to [0, maxPull])
       const pl = G.w.plunger;
       const hitPl = lastFx(fx, (e) => e.k === 'plungerHit' && t - e.t >= 0 && t - e.t < PLUNGER_ANIM.reboundDur);
-      if (!o.reduced && plungerPrevPull > 1 && pl.pull === 0 && !pl.holding && pl.vel === 0 && !hitPl) {
-        plungerCancelFrom = plungerPrevPull; plungerCancelAt = t;
-      }
-      let visPull = pl.pull;
+      let visPull = interp.cancelPull || pl.pull;
       if (pl.pull === 0 && !pl.holding && !o.reduced) {
         const ap = pl.vel === 0 ? lastFx(fx, (e) => e.k === 'autoPull' && t - e.t >= 0 && t - e.t < (e.dur || PLUNGER_ANIM.autoDur)) : null;
         if (ap) {
@@ -2251,15 +2248,13 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         } else if (hitPl) {
           const ha = t - hitPl.t;
           visPull = PLUNGER_ANIM.reboundAmp * Math.exp(-20 * ha) * Math.abs(Math.sin(ha * 52));
-        } else if (t - plungerCancelAt >= 0 && t - plungerCancelAt < PLUNGER_ANIM.cancelDur) {
-          visPull = plungerCancelPull(plungerCancelFrom, t - plungerCancelAt, o.reduced);
         } else {
           const pc = pl.vel === 0 ? lastFx(fx, (e) => e.k === 'plungerCancel' && t - e.t >= 0 && t - e.t < PLUNGER_ANIM.cancelDur) : null;
           if (pc) visPull = plungerCancelPull(pc.from, t - pc.t, o.reduced);
         }
       }
       visPull = Math.max(0, Math.min(pl.maxPull, visPull));
-      plungerPrevPull = pl.pull; lastPlungerVis = visPull;
+      lastPlungerVis = visPull;
       const ps = plungerSpan(pl, visPull);
       P(plX, pl.y - visPull - PLUNGER.tip / 2, PLUNGER.z, plungerTip.position);
       P(plX, (ps.from + ps.to) / 2, PLUNGER.z, plungerRod.position); plungerRod.scale.y = ps.len;

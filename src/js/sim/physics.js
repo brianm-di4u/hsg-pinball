@@ -103,11 +103,24 @@ export function setPlunger(w, holding) {
   }
 }
 
-/** Let go of a held plunger without firing it (focus lost, pause): the pull springs back to rest (returns pulled mm, 0 if not held). */
-export function cancelPlunger(w) {
+// During the first eight ticks gravity catches the descending tip (up to 1.07 mm
+// of daylight on a fresh serve). The end stop rebounds by 0.035 mm.
+export function plungerSeat(w, id) {
+  const p = w.plunger;
+  return w.balls.find(b => b.id === id && !b.held && b.layer === LAYER.FIELD &&
+    b.x >= p.x0 && b.x <= p.x1 && b.vy <= 1 && b.vy >= -100 &&
+    Math.abs(b.y - (p.y - p.pull + BALL_R)) <= (p.pull < 3 ? 1.1 : 0.04));
+}
+
+/** Return the held stroke and its supported ball together, without firing. Returns mm drawn. */
+export function cancelPlunger(w, seat = w.balls.length === 1 && plungerSeat(w, w.balls[0].id)) {
   const p = w.plunger;
   if (!p.holding) return 0;
   const pulled = p.pull;
+  if (seat && pulled > 0) {
+    seat.y = seat.py = p.y + BALL_R;
+    seat.vy = 0;
+  }
   p.holding = false; p.pull = 0; p.vel = 0;
   return pulled;
 }

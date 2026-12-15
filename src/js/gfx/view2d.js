@@ -260,7 +260,7 @@ export function createView2D(canvas, T, lamps) {
   const emptyVfx = () => ({ active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 }, plungerVisPull: 0, shake: [0, 0], bumperPulse: [0, 0, 0], slingKick: [0, 0], targetHits: [], kickback: [0, 0] });
   let lastVfx = emptyVfx();
   const spin2d = { angle: 0, vel: 0 }, spinTrig = T.triggers.find((q) => q.name === 'spinner');   // W4-S1-03
-  let plungerPrevPull = 0, plungerCancelFrom = 0, plungerCancelAt = -10, lastPlungerVis = 0;   // W4-S4-12
+  let lastPlungerVis = 0;   // W4-S4-12
   const marks = landmarks2D(T);   // W3-S1-03
   let marksDrawn = 0;
   let lastT2d = null;
@@ -718,7 +718,7 @@ export function createView2D(canvas, T, lamps) {
       }) };
     },
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
-    resetVisual() { lastVfx = emptyVfx(); trails2d.clear(); spin2d.angle = spin2d.vel = 0; plungerPrevPull = 0; plungerCancelFrom = 0; plungerCancelAt = -10; lastPlungerVis = 0; },
+    resetVisual() { lastVfx = emptyVfx(); trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
@@ -838,10 +838,7 @@ export function createView2D(canvas, T, lamps) {
       // plunger (W4-S4-12: 90 ms damped cancel return glide + autoPull / rebound parity with 3D; compressing coil behind tip)
       const p = G.w.plunger;
       const hitPl = lastFx2d(fx, (e) => e.k === 'plungerHit' && tNow - e.t >= 0 && tNow - e.t < PLUNGER_ANIM.reboundDur);
-      if (!reduced && plungerPrevPull > 1 && p.pull === 0 && !p.holding && p.vel === 0 && !hitPl) {
-        plungerCancelFrom = plungerPrevPull; plungerCancelAt = tNow;
-      }
-      let visPull = p.pull;
+      let visPull = interp.cancelPull || p.pull;
       if (p.pull === 0 && !p.holding && !reduced) {
         const ap = p.vel === 0 ? lastFx2d(fx, (e) => e.k === 'autoPull' && tNow - e.t >= 0 && tNow - e.t < (e.dur || PLUNGER_ANIM.autoDur)) : null;
         if (ap) {
@@ -850,15 +847,13 @@ export function createView2D(canvas, T, lamps) {
         } else if (hitPl) {
           const ha = tNow - hitPl.t;
           visPull = PLUNGER_ANIM.reboundAmp * Math.exp(-20 * ha) * Math.abs(Math.sin(ha * 52));
-        } else if (tNow - plungerCancelAt >= 0 && tNow - plungerCancelAt < PLUNGER_ANIM.cancelDur) {
-          visPull = plungerCancelPull(plungerCancelFrom, tNow - plungerCancelAt, reduced);
         } else {
           const pc = p.vel === 0 ? lastFx2d(fx, (e) => e.k === 'plungerCancel' && tNow - e.t >= 0 && tNow - e.t < PLUNGER_ANIM.cancelDur) : null;
           if (pc) visPull = plungerCancelPull(pc.from, tNow - pc.t, reduced);
         }
       }
       visPull = Math.max(0, Math.min(p.maxPull, visPull));
-      plungerPrevPull = p.pull; lastPlungerVis = visPull;
+      lastPlungerVis = visPull;
       {
         const pxMid = (p.x0 + p.x1) / 2, tipTop = p.y - visPull, tipBot = Math.max(2, tipTop - 10);
         // compressing coil spring between front plate (y=2) and tip base
