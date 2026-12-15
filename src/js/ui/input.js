@@ -32,35 +32,47 @@ export const keyOwner = (code) => Object.keys(KEYS).find((a) => KEYS[a].includes
 
 // `wings`: the parts of the cabinet beside the table. A finger on one flips its side too, so a table drawn narrower is no smaller to the thumbs (W2-S3-04).
 export function createInput(target, handlers, wings = []) {
-  const down = new Set();
+  const down = new Map();   // physical code → action accepted on keydown, even after focus or bindings change
   const which = (code) => Object.keys(KEYS).find((k) => KEYS[k].includes(code));
   // an action is held while any of its keys is down: it presses on the first key and releases on the last
-  const held = (a) => KEYS[a].some((c) => down.has(c));
+  const held = (a) => { for (const action of down.values()) if (action === a) return true; return false; };
   const release = (code, ts, src) => {
+    const a = down.get(code);
     if (!down.delete(code)) return;
-    const a = which(code);
     if (!held(a)) handlers.action(a, false, ts, src);
   };
   const onKey = (e, isDown) => {
     // Windows sends no keyup for the first Shift released while both are down; the last one's keyup (and every
     // later key event) reports Shift up, so any Shift still recorded as down was released
     if (!e.getModifierState('Shift')) for (const c of SHIFTS) if (c !== e.code) release(c, e.timeStamp, 'key');
-    const a = which(e.code);
+    if (!isDown) {
+      if (down.has(e.code)) e.preventDefault();
+      release(e.code, e.timeStamp, 'key');
+      return;
+    }
+    // Native Enter clicks on down and Space clicks on up. An activation can
+    // move focus or close a menu before its repeats arrive on the table.
+    let button;
+    if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') {
+      if (e.repeat || down.has(e.code)) { e.preventDefault(); return; }
+      button = handlers.buttonAction?.();
+      if (button === 'native') return;
+    }
+    const a = button || which(e.code);
     if (!a) return;
     const wanted = !handlers.wantsKeys || handlers.wantsKeys(a, e);
     if (wanted) e.preventDefault();
-    if (!isDown) { release(e.code, e.timeStamp, 'key'); return; }   // tracked even while a menu has the keys
     // a repeat for a key not yet down is a real press: Windows flags the second Shift's keydown as a repeat
     if (down.has(e.code) || !wanted) return;
     const first = !held(a);
-    down.add(e.code);
+    down.set(e.code, a);
     if (first) handlers.action(a, true, e.timeStamp, 'key');
   };
   const kd = (e) => onKey(e, true), ku = (e) => onKey(e, false);
   // focus lost or paused: keyups/touchends may never arrive, so let go of held keys, touches, mice and gamepad holds and resync pad.prev (W4-S2-01)
   const releaseAll = (keepAction = null, src = 'blur') => {
     const ts = performance.now();
-    for (const c of [...down]) if (!keepAction || which(c) !== keepAction) release(c, ts, src);
+    for (const [c, a] of down) if (a !== keepAction) release(c, ts, src);
     const heldPtr = new Set();
     for (const o of touches.values()) if (!o.nudge) heldPtr.add(o.a);
     touches.clear();

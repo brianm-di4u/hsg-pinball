@@ -21,6 +21,107 @@ async function inPlay(t) {
 
 export const tests = [
   {
+    name: 'W4-P-N01 focused cabinet activation owns Enter, keypad Enter and Space through keyup',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      const p = t.page, kb = p.keyboard;
+      await p.evaluate(() => {
+        window.clicks = [];
+        document.addEventListener('click', e => window.clicks.push(e.target.closest('button')?.id), true);
+      });
+      const focus = async id => {
+        for (let n = 0; n < 8 && await p.evaluate(() => document.activeElement.id) !== id; n++) await kb.press('Tab');
+        const ring = await p.evaluate(() => {
+          const el = document.activeElement;
+          return [el.id, el.matches(':focus-visible'), parseFloat(getComputedStyle(el).outlineWidth)];
+        });
+        t.expect(ring[0] === id && ring[1] && ring[2] >= 2, 'visible focus on ' + id + ': ' + ring);
+      };
+      for (const custom of [false, true]) {
+        for (const code of ['Enter', 'NumpadEnter', 'Space']) {
+          for (const id of ['b-menu', 'b-mute', 'coach-skip', 'save-notice-close', 'b-launch', 'table']) {
+            await p.evaluate(({ custom, id }) => {
+              const g = window.__game;
+              g.applySettings({ keys: custom ? { plunge: 'KeyQ', flipL: 'Space' } : {}, tipsSeen: false });
+              g.newGame({ balls: 3, seed: 1 }); g.pause(); g.step(30);
+              const mute = document.getElementById('b-mute');
+              if ((mute.getAttribute('aria-pressed') === 'true') !== custom) mute.click();
+              if (id === 'save-notice-close') {
+                const write = Storage.prototype.setItem;
+                Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };
+                try { g.applySettings({ tipsSeen: false }); } finally { Storage.prototype.setItem = write; }
+              }
+              window.clicks.length = 0;
+            }, { custom, id });
+            await p.waitForSelector('#coach-skip:visible');
+            if (id !== 'table') await focus(id);
+            if (custom && id === 'b-menu') {
+              await kb.press('Tab'); await kb.press('Shift+Tab');
+              t.equal(await p.evaluate(() => document.activeElement.id), id, 'reverse Tab returns to Menu');
+            }
+            const before = await t.state(), launch = id === 'b-launch' || id === 'table';
+            if (custom && code === 'Space' && id !== 'table') await t.shot('keyboard-' + id, { wait: false });
+            const key = custom && id === 'table' ? 'KeyQ' : code;
+            await kb.down(key); await kb.down(key);
+            await t.game('step', 90);
+            const held = await t.state();
+            await kb.up(key); await t.game('step', 90);
+            const after = await t.state(), input = await t.game('inputInfo');
+            const clicks = await p.evaluate(() => window.clicks);
+            const label = JSON.stringify({ custom, id, key, clicks, input, pull: held.physics.plunger.pull,
+              ball: after.physics.balls[0]?.id, lane: after.ball.skillLane, audio: after.audio.played.slice(-4), screen: after.screen });
+            t.log(label);
+            t.equal(clicks, launch ? [] : [id], label);
+            t.expect(!input.keys && !input.launchHeld && !after.physics.plunger.holding &&
+              held.physics.flippers.every(f => !f.held) && after.physics.balls[0]?.id === before.physics.balls[0].id, label);
+            if (launch) t.expect(Math.abs(held.physics.plunger.pull - 30) < 0.01 && after.ball.launched, label);
+            else t.expect(!held.physics.plunger.pull && after.ball.inLane && !after.ball.launched &&
+              after.ball.skillLane === before.ball.skillLane && (id !== 'b-menu' || after.screen === 'pause'), label);
+          }
+        }
+      }
+      // Launch is the last button. Reverse Tab keeps the page focused and
+      // moves to Mute, so the original Space must still release the stroke.
+      await t.game('newGame', { seed: 1 }); await t.game('step', 30);
+      await focus('b-launch');
+      await kb.down('Space'); await t.game('step', 90); await kb.press('Shift+Tab');
+      t.equal(await p.evaluate(() => document.activeElement.id), 'b-mute', 'focus moved while Space was held');
+      t.expect((await t.state()).physics.plunger.holding, 'internal focus transfer preserves charge');
+      await kb.up('Space');
+      await t.game('step', 80);
+      t.expect((await t.state()).ball.launched && !(await t.game('inputInfo')).keys, 'release follows the accepted press');
+      // Forward Tab from the last button may leave the document. Window
+      // blur must then cancel, while an internal transfer still releases.
+      await t.game('newGame', { seed: 1 }); await t.game('step', 30);
+      await focus('b-launch');
+      await kb.down('Space'); await t.game('step', 90); await kb.press('Tab');
+      const transfer = await p.evaluate(() => ({
+        page: document.hasFocus(), id: document.activeElement.id, screen: __game.getState().screen,
+        rod: __game.getState().physics.plunger, keys: __game.inputInfo().keys,
+      }));
+      t.log(JSON.stringify({ transfer }));
+      await kb.up('Space'); await t.game('step', 80);
+      const end = await t.state();
+      t.expect(transfer.screen === 'pause'
+        ? !transfer.rod.holding && !transfer.rod.pull && end.ball.inLane && !end.ball.launched
+        : transfer.rod.holding && end.ball.launched, 'follow page focus across forward Tab');
+      t.equal((await t.game('inputInfo')).keys, 0, 'no stranded keys');
+      if (!transfer.page) await p.bringToFront();
+      // Keep READY long enough for a deliberate button press, independent of frame rate.
+      await p.evaluate(() => {
+        const g = window.__game;
+        g.applySettings({ keys: {}, tipsSeen: true }); g.newGame({ seed: 1 }); g.readyMs = 60000;
+        g.act('placeBall', 260, 390);
+      });
+      await kb.press('Escape'); await kb.press('Escape');
+      await focus('b-mute'); await kb.press('Enter');
+      t.expect((await t.state()).ready > 0, 'mute does not dismiss READY');
+      await kb.press('KeyZ');
+      t.equal((await t.state()).ready, 0, 'a table action still ends READY');
+    },
+  },
+  {
     name: 'input: a release queued with an earlier time than its press still applies last', node: true,
     async run(t) {
       const w = createWorld(T);

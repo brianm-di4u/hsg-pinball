@@ -606,11 +606,11 @@ const input = createInput(tableEl, {
     else screens.navigate(cmd);
   },
   menuScroll(dy) { if (screens.scrollMenu) screens.scrollMenu(dy); },
-  wantsKeys(a, e) {
-    if (screens.current && e && (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter')) {
-      const act = document.activeElement;
-      if (act && act.tagName === 'BUTTON' && $('#screens').contains(act)) return false;
-    }
+  buttonAction() {
+    const act = document.activeElement;
+    if (act && act.tagName === 'BUTTON') return act === launchBtn && !screens.current ? 'plunge' : 'native';
+  },
+  wantsKeys(a) {
     if (a === 'mute') {
       if (screens.current === 'entry' || screens.capturingKey) return false;
       const act = document.activeElement;
