@@ -149,6 +149,7 @@ Helper files (not test suites):
 - `tests/pipeline-w4-b04.test.mjs` — W2-S2-04 gilded apron scrollwork & Rokkitt decals, W2-S5-08 portrait title crop
 - `tests/pipeline-w4-b06.test.mjs` — W3-S2-05 centralized `LIGHTING_SPEC` & dead material removal (CD-WF3-06)
 - `tests/pipeline-w4-b07.test.mjs` — W3-S1-05 plunger brass collar, equalized multiball rims
+- `tests/exposed-return.test.mjs` — W1-S3-11 exposed return selection, stable ties, paired arc contrast and equal rim brightness
 - `tests/pipeline-w4-b08.test.mjs` — W3-S3-16 declarative `TOY_FINISH` and toys.py native finishes
 - `tests/pipeline-w4-b09.test.mjs` — W3-S3-03 walnut cabinet wood grain, apron scuffs, shooter-lane groove, W3-S3-05 PROMPTS.md sync (CD-WF2-01)
 - `tests/pipeline-w4-b23.test.mjs` — W6-S4-05 `paintLabels()` letterSpacing fix clearing MOUNTAIN TOWER from 5X

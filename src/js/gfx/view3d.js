@@ -10,7 +10,7 @@ import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
-import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull, ROW_PAD } from './view2d.js';
+import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull, ROW_PAD, exposedReturn, returnArcs } from './view2d.js';
 
 export const SPARK_MAX = 48;   // W4-S3-02: pooled single-draw-call burst spark cap (zero per-frame allocations, off under reduced motion)
 
@@ -176,7 +176,7 @@ export function createGovernor() {
 export const HIGHLIGHT = {
   rim: 0.55,            // opacity of the rim glow
   rimSingle: '#fff1d0', // single-ball warm rim
-  rimThreat: '#ffd080', // lowest-Y active multiball rim (closest to flippers)
+  rimThreat: '#ffd080', // lowest exposed return
   rimUpper: '#cfe4ff',  // upper active multiball rim
   trailGhosts: 6,       // 6-sample per-ball world-position ring buffer (cleared on spawn/saucer capture)
   trailStep: 0.006,     // kept for reference; trails read actual world-position history
@@ -1388,6 +1388,16 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   M.ball.transparent = true;
   const shadowMat = new THREE.MeshBasicMaterial({ map: soft, color: '#000000', transparent: true, opacity: BALL_SHADOW.field, depthWrite: false });
   const ballPool = [];
+  const shooterExit = T.triggers.find(q => q.name === 'shooterLane');
+  // One camera-facing pair below the steel and above the live tags. Keep it
+  // out of the cube camera so it never comes back as a false reflection.
+  const arcPlate = document.createElement('canvas');
+  arcPlate.width = arcPlate.height = 96;
+  returnArcs(arcPlate.getContext('2d'), 48, 48, 22);
+  const arcMap = new THREE.CanvasTexture(arcPlate); arcMap.colorSpace = THREE.SRGBColorSpace;
+  const arcs = new THREE.Sprite(new THREE.SpriteMaterial({ map: arcMap, depthTest: false, depthWrite: false, toneMapped: false }));
+  arcs.scale.setScalar(BALL_R * 96 / 22);
+  arcs.renderOrder = BALL_OVER - 0.5; arcs.visible = false; scene.add(arcs);
   // the rim glow: a soft ring a little outside the ball's edge; the trail: ghost discs of the same soft light
   const rimTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
     gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.4, 'rgba(255,255,255,0)'); gr.addColorStop(0.62, 'rgba(255,255,255,0.95)'); gr.addColorStop(0.8, 'rgba(255,255,255,0.3)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
@@ -1880,6 +1890,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     },
     highlightInfo() {
       return {
+        returnId: arcs.visible ? arcs.userData.ball : null,
         rims: ballPool.filter((B) => B.rim.visible).length,
         ghosts: ballPool.reduce((n, B) => n + B.ghosts.filter((g) => g.visible).length, 0),
         floorDark: pfDark.value,
@@ -1962,11 +1973,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       interp.flippers.forEach((f, i) => { flipperObjs[i].rotation.y = f.angle; flipperShadow(i, f.angle); });
       // balls (W4-S3-03: 6-sample ring-buffer trails + threat rim; W6-S5-07: saucer capture ease-in with -5.5 mm Z drop, kickPrep rattle, 70 ms launch pop, 220 mm spin guard)
       const fx = o.effects;
-      let activeBalls = 0, threatId = -1, lowestY = Infinity;
-      for (let i = 0; i < interp.balls.length; i++) {
-        const q = interp.balls[i];
-        if (!q.held) { activeBalls++; if (q.y < lowestY) { lowestY = q.y; threatId = q.id; } }
-      }
+      const threat = o.highlight && exposedReturn(interp.balls, shooterExit);
+      arcs.visible = false;
       interp.balls.forEach((b, i) => {
         const B = getBall(i);
         B.m.visible = B.sh.visible = true;
@@ -2039,10 +2047,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const hy = p.y - BALL_R + 0.9;
         B.rim.visible = !!o.highlight && drainDrop < 0.5; B.rim.position.set(p.x, hy, p.z);
         if (B.rim.visible) {
-          if (activeBalls >= 2 && !b.held) {
-            const isThreat = b.id === threatId;
+          if (interp.balls.length >= 2 && !b.held) {
+            const isThreat = b === threat;
+            if (isThreat) { arcs.position.copy(p); arcs.userData.ball = b.id; }
             B.rim.material.color.set(isThreat ? HIGHLIGHT.rimThreat : HIGHLIGHT.rimUpper);
-            B.rim.material.opacity = HIGHLIGHT.rim;   // W3-S1-05: the lowest ball is told by its warmer tint alone; no other ball's rim is dimmed
+            B.rim.material.opacity = HIGHLIGHT.rim;
           } else {
             B.rim.material.color.set(HIGHLIGHT.rimSingle);
             B.rim.material.opacity = HIGHLIGHT.rim;
@@ -2404,6 +2413,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         steam.visible = true;
         interp.balls.forEach((b, i) => { ballPool[i].m.visible = true; });
       }
+      arcs.visible = !!threat;
       if (composer) composer.render(); else renderer.render(scene, camera);
       lastWork = performance.now() - w0;
     },

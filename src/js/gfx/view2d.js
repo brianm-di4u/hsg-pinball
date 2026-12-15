@@ -1,10 +1,10 @@
 // 2D canvas renderer: the fallback when WebGL is missing or too slow (tier '2d'), and the `?debug=physics` overlay.
 // Draws the same sim and lamp states as the 3D view, top-down.
-import { K, BALL_R } from '../sim/physics.js';
+import { K, BALL_R, LAYER } from '../sim/physics.js';
 import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, IDLE_ARROW } from '../sim/lamps.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
 import { shape, paintLabels, paintPlayfield, paintInsert, DISPLAY_FONT } from './playfield.js';
-import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt } from './hardware.js';
+import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, drainDropZ } from './hardware.js';
 import { CX, VAP, BATHHOUSES } from '../sim/table-spa-city.js';
 
 export { shape };
@@ -82,6 +82,33 @@ export function shakeOffset2D(fx, t, reduced = false) {
 
 // W3-S1-05: a ball's rim glow on the flat table, as bright on every ball (view3d HIGHLIGHT.rim)
 export const RIM_2D = 0.55;
+
+// W1-S3-11: rank the steel at its drawn position. The serve pocket ends well
+// before the shooter exit. A captive companion still counts for multiball.
+export function exposedReturn(balls, exit) {
+  if (balls.length < 2) return null;
+  let best = null;
+  for (const b of balls) {
+    if (b.held || b.layer !== LAYER.FIELD || b.z > 0 || drainDropZ(b.x, b.y)) continue;
+    if (b.x >= exit.ax && b.x <= exit.bx && b.y < exit.ay) continue;
+    if (!best || b.y < best.y || (b.y === best.y && b.id < best.id)) best = b;
+  }
+  return best;
+}
+
+// Leave the contact edges open. Draw below every ball, including at crossings.
+export function returnArcs(ctx, x, y, r) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (let a = 0; a <= Math.PI; a += Math.PI) {
+    ctx.moveTo(x + Math.cos(a - 0.67) * r * 1.72, y + Math.sin(a - 0.67) * r * 1.72);
+    ctx.arc(x, y, r * 1.72, a - 0.67, a + 0.67);
+  }
+  ctx.lineWidth = r * 0.72; ctx.strokeStyle = '#100e1c'; ctx.stroke();
+  ctx.lineWidth = r * 0.32; ctx.strokeStyle = '#fff1d0'; ctx.stroke();
+  ctx.restore();
+}
 // W6-S4-01: behind each Row house a mode or Grand Soak wants (lamps.js rowWanted), and only then, a steady dark rest pad and a thin warm-gold
 // under-ring, so a wanted house stands apart from the houses it does not want at every phase of its blink (Tier 2, a secondary state; CD-WF2-07).
 // The pad is view3d.js MODE_ART.rest's recipe (the cabinet's near-black `dark` at `alpha` in the middle, 0.7 of that at 0.55 of the way out,
@@ -257,6 +284,7 @@ export function createView2D(canvas, T, lamps) {
     document.fonts.ready.then(() => { labelsFor = ''; }, () => {});   // W5-S2-02: once Rokkitt is in, the lettering is painted again (into the same canvas, ensureLabels)
   }
   let lastHl = { rims: 0, ghosts: 0, floorDark: 0, rimColors: [], rimOpacity: [], trailPts: [] };
+  const shooterExit = T.triggers.find(q => q.name === 'shooterLane');
   const emptyVfx = () => ({ active: 0, rings: 0, lastAt: null, spin: { angle: 0, vel: 0 }, plungerVisPull: 0, shake: [0, 0], bumperPulse: [0, 0, 0], slingKick: [0, 0], targetHits: [], kickback: [0, 0] });
   let lastVfx = emptyVfx();
   const spin2d = { angle: 0, vel: 0 }, spinTrig = T.triggers.find((q) => q.name === 'spinner');   // W4-S1-03
@@ -959,11 +987,8 @@ export function createView2D(canvas, T, lamps) {
       // balls (W4-S3-03: 6-sample world-position ring-buffer trails + lowest-Y multiball threat rim priority)
       let rims = 0, ghosts = 0;
       const rimColors = [], rimOpacity = [], trailPts = [];
-      let activeBalls = 0, threatId = -1, lowestY = Infinity;
-      for (let i = 0; i < interp.balls.length; i++) {
-        const q = interp.balls[i];
-        if (!q.held) { activeBalls++; if (q.y < lowestY) { lowestY = q.y; threatId = q.id; } }
-      }
+      const threat = opts.highlight && exposedReturn(interp.balls, shooterExit);
+      if (threat) returnArcs(ctx, X(threat.x), Y(threat.y), BALL_R * s);
       for (const id of trails2d.keys()) if (!interp.balls.some((q) => q.id === id)) trails2d.delete(id);
       for (const b of interp.balls) {
         const r = BALL_R * s * (1 + b.z / 400);
@@ -992,10 +1017,9 @@ export function createView2D(canvas, T, lamps) {
             ctx.fillStyle = '#dfe8ff';
             ctx.beginPath(); ctx.arc(X(px), Y(py), r * (1.0 - (k + 1) * 0.11), 0, Math.PI * 2); ctx.fill();
           }
-          const isThreat = activeBalls >= 2 && !b.held && b.id === threatId;
-          const rimCol = activeBalls >= 2 && !b.held ? (isThreat ? '#ffd080' : '#cfe4ff') : '#fff1d0';
+          const rimCol = interp.balls.length >= 2 && !b.held ? (b === threat ? '#ffd080' : '#cfe4ff') : '#fff1d0';
           rimColors.push(rimCol); rimOpacity.push(RIM_2D);
-          ctx.globalAlpha = RIM_2D;   // W3-S1-05: the lowest ball is told by its warmer tint alone; no other ball's rim is dimmed
+          ctx.globalAlpha = RIM_2D;
           ctx.strokeStyle = rimCol; ctx.lineWidth = r * 0.35; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), r * 1.3, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
         }
         trailPts.push(bPts);
@@ -1004,7 +1028,7 @@ export function createView2D(canvas, T, lamps) {
         ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), r, 0, Math.PI * 2); ctx.fill();
       }
       ctx.restore();
-      lastHl = { rims, ghosts, floorDark: opts.highlight ? FLOOR_DARK : 0, rimColors, rimOpacity, trailPts };
+      lastHl = { rims, ghosts, floorDark: opts.highlight ? FLOOR_DARK : 0, rimColors, rimOpacity, trailPts, returnId: threat?.id ?? null };
     },
   };
   return view;
