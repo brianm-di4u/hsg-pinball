@@ -170,6 +170,7 @@ Helper files (not test suites):
 ## Input: keyboard, touch, mouse & gamepad
 - `tests/m2.test.mjs` — AC28 keyboard & touch input
 - `tests/input.test.mjs` — C6–C10 Windows dual-Shift, stalled-frame press/release ordering, keys behind pause menu, flip latency, quick plunger tap
+- `tests/full-header.test.mjs` — W1-S1-03 full points, ball, run badge, tilt and mode identities across guarded and compact headers
 - `tests/serve-clearance.test.mjs` — W1-S5-09 first serve, guarded meter, stable cabinet, idle lesson and early lane change
 - `tests/campaign.test.mjs` — pause during held flip, keys ignored behind menus, Esc navigation
 - `tests/council-w1-c.test.mjs` — S1-02 two-thumb flip vs same-side two-finger nudge

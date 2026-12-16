@@ -624,7 +624,9 @@ body:not(.reduced) .btn.launch.coached { animation: coach-ring 1.1s ease-in-out 
   .side .score-line { gap: 4px; }
   .side .score-line .ballno, .side .score-line .tilt-warn { font-size: min(0.72em, 4vw); }
   .side .score-line .run-badge { font-size: min(0.64em, 3.6vw); padding-inline: 3px; }
-  .side .score { padding-inline: 4px; }
+  /* Let the 1.06x score pulse grow away from Mute, even on a
+     320px screen. Keep the type and the two control tracks fixed. */
+  .side .score { padding: 1px 4px; transform-origin: center top; }
   .side .dmd-frame { width: min(100%, 228px); }
   .side { grid-template-rows: 65px calc(0.943em + 8px) calc(1.1em + 6px) calc(1.25em + 6px); }
 }
@@ -703,7 +705,16 @@ body:not(.reduced) .btn.launch.coached { animation: coach-ring 1.1s ease-in-out 
   .side .info > .toast { position: absolute; inset: auto 0 calc(100% + 6px) 160px; flex-direction: column; }
 }
 @media (max-aspect-ratio: 4 / 5) and (min-width: 380px) and (max-width: 500px) {
-  html:not(.android):not(.large-type) .score-line:has(.tilt-warn:not([hidden])) { gap: 2px; font-size: 0.94em; }
+  /* On the compact plate, use the full height of the mode marks rather
+     than squeezing points between the warning and the first mark. */
+  html:not(.android):not(.large-type) .score-line:has(.tilt-warn:not([hidden])):has(.run-badge:not([hidden])) {
+    display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 0 4px; line-height: 1;
+  }
+  html:not(.android):not(.large-type) .score-line:has(.tilt-warn:not([hidden])) .run-badge {
+    grid-area: 2 / 1; justify-self: start; padding-block: 0; line-height: 1;
+  }
+  .side .score-line .tilt-warn { grid-area: 1 / 2 / 3; }
+  .side .score-line .score { grid-area: 1 / 3 / 3; justify-self: start; max-width: calc(100% - 8px); }
 }
 @media (max-height: 300px) and (min-aspect-ratio: 2 / 1) {
   .side .info > .toast { min-height: 36px; }
