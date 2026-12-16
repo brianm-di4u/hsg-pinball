@@ -78,6 +78,7 @@ Helper files (not test suites):
 - `tests/pipeline-w1-b01.test.mjs` — W4-P-N05 callout border pulse <= 2.5 Hz, reduced-motion steady inserts
 - `tests/pipeline-w2-b01.test.mjs` — W2-P-N05 ambient light-show restraint, W2-S2-10 bathhouse facade windows, breathing last-two houses, Arlington lock lantern
 - `tests/pipeline-w2-b13.test.mjs` — W2-P-N01 Low-tier lamp headroom, W2-S1-01 idle shot-arrow 0.12 restraint
+- `tests/spring-impact.test.mjs` — W4-S3-02 muted pop bumper collisions in every tier, still geometry, repeated strikes, motion toggles, impulses and points
 - `tests/pipeline-w3-b09.test.mjs` — W4-S3-04 dirty-checked lamp/halo/rim GPU uploads, W4-S3-02 snap-out/deceleration curves
 - `tests/pipeline-w4-b12.test.mjs` — W4-S3-05 `LIT_RIM` steady NormalBlending dark separation keyline
 - `tests/pipeline-w6-b03.test.mjs` — W6-S2-05 every shot a mode credits is lit

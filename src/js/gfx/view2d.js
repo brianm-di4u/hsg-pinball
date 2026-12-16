@@ -59,7 +59,7 @@ export function shakeOffset2D(fx, t, reduced = false) {
     if (age < 0) continue;
     if (!sh && ((e.k === 'shake' && age < 0.25) || (e.k === 'tilt' && age < 0.34))) sh = e;
     if (!kb && e.k === 'kickback' && age < 0.16) kb = e;
-    if (!bp && e.k === 'flash' && /^bumper/.test(e.name || '') && age < 0.08) bp = e;
+    if (!bp && !e.still && !e.heldLight && e.k === 'flash' && /^bumper/.test(e.name || '') && age < 0.08) bp = e;
     if (!cl && e.k === 'climax' && age < 0.18) cl = e;
   }
   if (bp) dy -= 1.0 * (1 - (t - bp.t) / 0.08);
@@ -444,16 +444,18 @@ export function createView2D(canvas, T, lamps) {
     for (const c of T.circles) {
       const cx = X(c.x), cy = Y(c.y);
       if (c.kind === K.BUMPER) {
-        const bp = d.bumperPulse[bumperIdx++] || 0;
-        const cr = c.r * s * (d.reduced ? 1 : 1 + 0.16 * bp);
+        const i = bumperIdx++, bp = d.bumperPulse[i] || 0;
+        const fixed = d.reduced || (d.fixedCaps & (1 << i));
+        const recoil = fixed ? 0 : bp;
+        const cr = c.r * s * (1 + 0.16 * recoil);
         // W1-S5-03 / W2-S1-05: thermal spring teal (#3fe0c5 -> #2a9d8f) & brass (#ffd877) bumper caps; W3-S2-02: warming with the springs; W4-S2-05: expand/flash recoil
         const bg = ctx.createRadialGradient(cx, cy, cr * 0.35, cx, cy, cr);
         bg.addColorStop(0, th.glow);
-        bg.addColorStop(0.68, th.glow);
+        bg.addColorStop(0.68, fixed && bp > 0.2 ? '#fff4d2' : th.glow);
         bg.addColorStop(1, th.edge);
         ctx.fillStyle = bg;
         ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = bp > 0.1 ? '#fff4d2' : PALETTE_2D.bumperBrass; ctx.lineWidth = Math.max(1.5, (2.5 + 1.5 * bp) * s); ctx.stroke();
+        ctx.strokeStyle = bp > 0.1 ? '#fff4d2' : PALETTE_2D.bumperBrass; ctx.lineWidth = Math.max(1.5, (2.5 + 1.5 * recoil) * s); ctx.stroke();
         ctx.fillStyle = bp > 0.2 ? '#fff4d2' : PALETTE_2D.bumperBrass; ctx.beginPath(); ctx.arc(cx, cy, cr * 0.45, 0, Math.PI * 2); ctx.fill();
       } else {
         ctx.fillStyle = PALETTE_2D.post;
@@ -760,10 +762,12 @@ export function createView2D(canvas, T, lamps) {
       // W4-S2-05: per-frame kinetic state from opts.effects (newest-first, reduced-motion-safe)
       const srch = lastFx2d(fx, (e) => e.k === 'search' && tNow - e.t >= 0 && tNow - e.t < 0.16);
       const srchK = srch ? (reduced ? 0.45 : 1 - (tNow - srch.t) / 0.16) : 0;
-      const bumperPulse = [0, 0, 0];
+      const bumperPulse = [0, 0, 0]; let fixedCaps = 0;
       for (let bi = 0; bi < 3; bi++) {
-        const hit = lastFx2d(fx, (e) => e.k === 'flash' && e.name === 'bumper' + (bi + 1) && tNow - e.t >= 0 && tNow - e.t < 0.18);
-        bumperPulse[bi] = Math.max(hit ? snapFade((tNow - hit.t) / 0.18) : 0, srchK * 0.4);
+        const hit = lastFx2d(fx, (e) => e.k === 'flash' && e.name === 'bumper' + (bi + 1) && tNow >= e.t && tNow < e.until);
+        const fixed = reduced || (hit && (hit.still || hit.heldLight));
+        if (fixed) fixedCaps |= 1 << bi;
+        bumperPulse[bi] = Math.max(hit ? (fixed ? 0.55 : snapFade((tNow - hit.t) / 0.18)) : 0, srchK * 0.4);
       }
       const slingBow = { L: 0, R: 0 }, kbGlow = { L: 0, R: 0 };
       for (const side of ['L', 'R']) {
@@ -839,7 +843,7 @@ export function createView2D(canvas, T, lamps) {
       const lbl = ensureLabels();
       if (lbl) ctx.drawImage(lbl, ox, oy);
       const th = thermal(springHeat(G));   // W3-S2-02: the springs' colour, teal at 100 F to white-gold at 143 F, as on the 3D table (the bumpers and their hit rings)
-      Object.assign(dyn2d, { slingBow, targetHitK, kbGlow, bumperPulse, reduced, drops: G.w.drops, th: th });
+      Object.assign(dyn2d, { slingBow, targetHitK, kbGlow, bumperPulse, fixedCaps, reduced, drops: G.w.drops, th: th });
       drawRails(X, Y, dyn2d);
       // W6-S4-04 follow-up: a kickback's insert sits on its kicker plate, which covered it (the plate's brass read as the insert, 1.4:1 to the floor)
       for (const l of lamps) if (l.group === 'kick') drawLamp(l, true);
@@ -926,6 +930,7 @@ export function createView2D(canvas, T, lamps) {
           const isKb = e.k === 'kickback';
           const isFlash = e.k === 'flash';
           if (!isClimax && !isKb && !isFlash) continue;
+          if (e.heldLight || (e.still && isFlash && /^bumper/.test(e.name))) continue;
           const dur = isClimax ? 0.26 : isKb ? 0.3 : (e.name && e.name.startsWith('bh') ? 0.25 : e.name && e.name.startsWith('bumper') ? 0.18 : 0.2);
           if (age >= dur) continue;
           const pos = effectPos(e);

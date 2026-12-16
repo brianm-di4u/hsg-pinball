@@ -125,7 +125,17 @@ function calloutExitFrame(dt = 0) {
 }
 function reducedMotion() { return app.settings.motion === 'reduced' || (app.settings.motion === 'auto' && matchMedia('(prefers-reduced-motion: reduce)').matches); }
 // the page's own animations follow the setting, and the system setting when that changes mid-visit. `motion-full`: the player chose Full, so the stylesheet's @media guard stands aside (W5-S4-01)
-function motionClasses() { document.body.classList.toggle('reduced', reducedMotion()); document.body.classList.toggle('motion-full', app.settings.motion === 'full'); if (screens.current === 'settings') screens.syncMotion(); }
+function motionClasses() {
+  const reduced = reducedMotion();
+  if (reduced) {
+    // Consume live triggers even if the 3D table is hidden or the clock is paused.
+    for (const e of effects) e.still = true;
+    if (view3d) view3d.clearSparks();
+  }
+  document.body.classList.toggle('reduced', reduced);
+  document.body.classList.toggle('motion-full', app.settings.motion === 'full');
+  if (screens.current === 'settings') screens.syncMotion();
+}
 app.reducedMotion = reducedMotion;
 const motionWatch = matchMedia('(prefers-reduced-motion: reduce)');   // only listened to: Chromium drops the change event of a list whose `matches` was read since the change
 motionWatch.addEventListener('change', motionClasses);
@@ -786,6 +796,7 @@ function now() { return renderClock != null ? renderClock : ((uiFrozen() && paus
 const depthOf = (c) => (c && c.y != null ? Math.max(0, Math.min(1, c.y / G.T.height)) : null);
 
 function routeCues() {
+  const start = effects.length;
   for (const c of G.cues) {
     switch (c.k) {
       case 'dmd': if (!demo || c.prio >= 3) dmd.push(c); if (!demo) {
@@ -809,6 +820,41 @@ function routeCues() {
     }
   }
   G.cues.length = 0;
+  if (effects.length === start) return;
+  const still = reducedMotion();
+  for (let i = start; i < effects.length; i++) {
+    const e = effects[i];
+    if (still) e.still = true;
+    // A fixed Reduced accent spans a third of a second. Each fresh
+    // strike on that cap extends the same light without another peak.
+    if (e.k !== 'steam' && !(e.k === 'flash' && /^bumper/.test(e.name))) continue;
+    e.until = e.t + (still ? 1 / 3 : 0.18);
+    if (still) continue;
+    // Full keeps the spring stroke and immediate body light. Hold a
+    // rapid second contact, or a third peak until the first is a second
+    // old. Contacts inside an existing hold do not spend another peak.
+    let peaks = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const p = effects[j], age = e.t - p.t;
+      if (age >= 1) break;
+      if (age < 0 || p.k !== e.k || p.name !== e.name || p.i !== e.i || p.still) continue;
+      if (p.heldLight && e.t < p.until) {
+        e.joined = e.heldLight = true;
+        e.until = Math.max(p.until, e.t + 1 / 3);
+        break;
+      }
+      if (p.joined) continue;
+      if (++peaks === 2) {
+        e.heldLight = true;
+        e.until = Math.max(e.t + 1 / 3, p.t + 1);
+        break;
+      }
+      if (age < 1 / 3) {
+        p.heldLight = e.heldLight = true;
+        e.until = e.t + 1 / 3;
+      }
+    }
+  }
 }
 
 // the piece for a multiball: the wizard mode has its own

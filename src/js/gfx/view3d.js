@@ -1708,6 +1708,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     /** For tests (W6-S6-01): frames [interval ms, work ms] fed to the governor as draw feeds it, with what it did; then what it knows. */
     governorFeed(list = []) { const acts = list.map(([ms, work]) => govern(ms / 1000, work)).filter(Boolean); return { acts, tier: tierName, ...gov.info() }; },
     hide() { canvas.style.visibility = 'hidden'; },
+    clearSparks() {
+      spAlive.fill(0); spActive = 0; spGeo.setDrawRange(0, 0); sparks.visible = false;
+    },
     /** Free everything this view holds on the GPU (W3-P-N01). The canvas keeps its context, so a new view can be made on it; this one is not drawn again. */
     dispose() {
       freeCube();   // while the ball's material still knows its reflection
@@ -1934,7 +1937,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       tagState.mask = -1;
       for (const l of flashers) l.intensity = 0;
       glowSprite.visible = false; glowSprite.material.opacity = 0;
-      spAlive.fill(0); spActive = 0; spGeo.setDrawRange(0, 0); sparks.visible = false;
+      view.clearSparks();
       for (const B of ballPool) { B.lastId = -1; B.trailLen = 0; B.trailHead = 0; B.wasHeld = false; B.heldAt = -10; B.popAt = -10; }
       if (camera.userData.base) camera.position.copy(camera.userData.base);
       if (Q.cube) cubeAge = 1e9;
@@ -2153,20 +2156,23 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (capStep !== capShown) { capShown = capStep; decals.repaintCap(thermal(capStep / CAP_STEPS).cap); }   // in steps: a picture is drawn again only when the heat moves a step
       for (const r of ripple) r.mesh.material.color.set(AMBIENT.lake.color).lerp(tmpC.set(th.glow), POOL_WARM * springHeat(G));
       bumperObjs.forEach((b, i) => {
-        const hit = lastFx(fx, (e) => e.k === 'flash' && e.name === 'bumper' + (i + 1) && t - e.t >= 0 && t - e.t < 0.18);
+        const hit = lastFx(fx, (e) => e.k === 'flash' && e.name === 'bumper' + (i + 1) && t >= e.t && t < e.until);
+        const still = o.reduced || (hit && hit.still), fixed = still || (hit && hit.heldLight);
         const u = hit ? (t - hit.t) / 0.18 : 1;
-        const k = Math.max(hit ? snapFade(u) : 0, srchK * 0.4);   // W4-S3-02: shared non-linear snapFade + snapOut ring (zero 90 ms freeze)
-        for (const m of b.mats) m.emissiveIntensity = 0.3 + k * 3.2;
+        const k = Math.max(hit ? (fixed ? 0.55 : snapFade(u)) : 0, srchK * 0.4);
+        for (const m of b.mats) m.emissiveIntensity = !still && fixed ? 3.5 : 0.3 + k * 3.2;
+        // Light only the struck cap's own finish. The lettering and heat remain visible.
+        if (b.cap) b.cap.emissive.setHex(still && hit ? 0x926238 : 0);
         // only the skirt goes down; the base is bolted to the floor and stays. W4-S1-01: held down by the solenoid, then up on its spring (bumperSkirtK)
-        if (b.skirt) b.skirt.position.y = -Math.max(hit ? bumperSkirtK(t - hit.t) : 0, srchK * 0.4) * BUMPER_SKIRT.drop / 1000;
-        if (b.ring) { b.ring.material.opacity = k * 0.85; b.ring.scale.setScalar(hit ? 0.72 + 1.15 * snapOut(u) : 1 + srchK * 0.3); }
+        if (b.skirt) b.skirt.position.y = still ? 0 : -Math.max(hit ? bumperSkirtK(t - hit.t) : 0, srchK * 0.4) * BUMPER_SKIRT.drop / 1000;
+        if (b.ring) { b.ring.material.opacity = k * 0.85; b.ring.scale.setScalar(fixed ? 1 : hit ? 0.72 + 1.15 * snapOut(u) : 1 + srchK * 0.3); }
       });
       // flashers follow newest big events (W4-S2-02: newest-first so 3-hit bursts never drop the newest hit; W4-S3-02 snapOut/snapFade + exact flashAt)
       bigBuf.length = 0;
       const big = bigBuf, wantFlash = Math.max(flashers.length, Q.glow ? 1 : 0);
       for (let i = fx.length - 1; i >= 0 && big.length < wantFlash; i--) {
         const e = fx[i], age = t - e.t;
-        if (age < 0) continue;
+        if (age < 0 || e.still || e.heldLight) continue;
         if (((e.k === 'flash' || e.k === 'kickback') && age < FL.hit.s) || ((e.k === 'climax' || e.k === 'burst') && age < FL.big.s) || (e.k === 'search' && age < FL.search.s)) big.push(e);
       }
       for (const k of kickers) {   // the kicker's own glow: up at once, out over flashS (held steady, then off, under reduced motion) + search solenoid twitch
@@ -2191,12 +2197,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       } else glowSprite.visible = false;
       // W4-S3-02: pooled spark bursts (<= 48 active sparks, 1 draw call, zero per-frame allocations, off under reduced motion)
       if (o.reduced) {
-        if (spActive > 0) { spAlive.fill(0); spActive = 0; spGeo.setDrawRange(0, 0); sparks.visible = false; }
+        if (spActive > 0) view.clearSparks();
       } else {
         const hdr2 = Q.bloom ? 1.15 : 0.92, hdr3 = Q.bloom ? 1.65 : 0.95;
         for (let i = fx.length - 1; i >= 0; i--) {
           const e = fx[i];
-          if (e.sparked || t - e.t < 0 || t - e.t > 0.15) continue;
+          if (e.still || e.heldLight || e.sparked || t - e.t < 0 || t - e.t > 0.15) continue;
           if (e.k === 'climax' || e.k === 'burst') {
             e.sparked = true;
             const pos = flashAt(e), col = e.name === 'boil' ? th.glow : e.name === 'wizard' ? '#d4a6ff' : e.name === 'extraBall' ? '#7dde7a' : '#ffd877';
@@ -2275,7 +2281,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const poolN = Math.max(1, Q.steam), puffN = Math.min(8, Math.max(6, Math.floor(poolN / 4)));
         for (let i = fx.length - 1; i >= 0; i--) {
           const e = fx[i];
-          if (e.k !== 'steam' || e.puffed || t - e.t < 0 || t - e.t > 0.25) continue;
+          if (e.k !== 'steam' || e.still || e.heldLight || e.puffed || t - e.t < 0 || t - e.t > 0.25) continue;
           e.puffed = true;
           const srcIdx = Math.max(0, Math.min(steamSources.length - 1, e.i | 0));
           for (let k = 0; k < puffN; k++) {
@@ -2332,7 +2338,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       hemi.intensity = moodState.fromH + (hemiBase() * share - moodState.fromH) * mk;
       const moodScale = moodState.fromK / LS.key.intensity + (share - moodState.fromK / LS.key.intensity) * mk;
       lastMoodScale = moodScale;
-      const pulse = !o.reduced && lastFx(fx, (e) => e.k === 'flash' && /^bumper/.test(e.name || '') && t - e.t >= 0 && t - e.t < GI.pulseS) ? GI.pulse : 1;
+      const pulse = !o.reduced && lastFx(fx, (e) => e.k === 'flash' && !e.still && !e.heldLight && /^bumper/.test(e.name || '') && t - e.t >= 0 && t - e.t < GI.pulseS) ? GI.pulse : 1;
       for (const l of giLights) l.intensity = l.userData.base * moodScale * pulse;
       scene.environmentIntensity = LS.env * moodScale;   // the room reflections dim with the lights
       // camera shake (nudge, tilt, a small kick on bumper hits); none with reduced motion
@@ -2380,7 +2386,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const base = camera.userData.base;
       if (base) {
         camera.position.copy(base);
-        const kick = lastFx(fx, (e) => e.k === 'flash' && /^bumper/.test(e.name || '') && t - e.t >= 0 && t - e.t < 0.08);
+        const kick = lastFx(fx, (e) => e.k === 'flash' && !e.still && !e.heldLight && /^bumper/.test(e.name || '') && t - e.t >= 0 && t - e.t < 0.08);
         if (kick && !o.reduced) { const k = 1 - (t - kick.t) / 0.08; camera.position.y -= 1.2 * k; }
         const kb = lastFx(fx, (e) => e.k === 'kickback' && t - e.t >= 0 && t - e.t < 0.16);
         if (kb && !o.reduced) { const u = 1 - (t - kb.t) / 0.16, k = u * u; camera.position.y -= 1.8 * k; camera.position.z += 2.0 * k; camera.position.x += (kb.side === 'L' ? 1 : -1) * 1.4 * k; }
