@@ -279,13 +279,13 @@ export function createScreens(root, app) {
         if (diffLive) diffLive.textContent = `${DIFF_NAME[k]} table · ${app.settings.balls}-ball${app.settings.practice ? ' · Practice (unranked)' : ''}`;
         for (const q of diffBtns) { const isOn = q.dataset.tdiff === k; q.classList.toggle('is-on', isOn); q.setAttribute('aria-pressed', String(isOn)); }
       });
-      on('#b-continue', () => app.continueGame());
+      on('#b-continue', () => app.chooseGame(res, 'continue'));
       if (hasRes) {
-        confirmOn('#b-play', () => app.start(), 'ui', 'Tap again — replaces saved game');
-        confirmOn('#b-daily', () => app.startDaily(), 'ui', 'Tap again — replaces saved game');
+        confirmOn('#b-play', () => app.chooseGame(res, 'play'), 'ui', 'Tap again — replaces saved game');
+        confirmOn('#b-daily', () => app.chooseGame(res, 'daily'), 'ui', 'Tap again — replaces saved game');
       } else {
-        on('#b-play', () => app.start());
-        on('#b-daily', () => app.startDaily());
+        on('#b-play', () => app.chooseGame(res, 'play'));
+        on('#b-daily', () => app.chooseGame(res, 'daily'));
       }
       on('#b-rules-chip', () => S.settings('title', app.settings.practice ? '#s-practice' : '#s-balls'));
       on('#b-credits', () => S.credits('title'));

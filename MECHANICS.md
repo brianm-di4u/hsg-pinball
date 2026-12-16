@@ -27,7 +27,7 @@ sim/physics.js ──events──► sim/rules.js ──callouts, lamps, scores�
 - **Slow motion:** ball-save rescue requests a visual-only relief time scale (`0.35×` for `0.5 s`, easing back to
   `1.0×` over the final `180 ms`, while physics and `autoLaunch` stay at `1.0×`, `CD-WF4-01`; never in tests unless
   asked). Reduced motion disables it.
-- **Pause** stops the accumulator. `__game.step(n)` runs n ticks while paused.
+- **Pause** stops the accumulator. `__game.step(n)` runs n ticks while paused and returns the tick synchronously. The harness’s awaited game step also waits for a queued ball-boundary write. Closing before the browser grants the save lock leaves the last committed boundary in force.
 - **Resume beat** (`W6-S5-03`): Resume (the button, Esc, P or Start) closes the menu and brings the sound back at once; if a ball is
   loose on the table (not held, not in the shooter lane) the table stays still for `0.8 s` more with READY on the display, and the
   first flip, plunge or nudge starts it at once (the press is applied). No beat for a ball in the lane, in the demo, or under
@@ -121,8 +121,9 @@ event timestamps; held keys use `keydown`/`keyup` only (auto-repeat ignored).
 - `hsg-pinball:scores` / `hsg-pinball:scores5` `{v:1, table:[{initials, score, date, difficulty, runId?}]}` (3-ball and 5-ball Top-10 tables partitioned by difficulty, seeded with fictional defaults)
 - `hsg-pinball:stats` `{v:1, games, score, best, bestWins, earned, facts, ...}` (`bestWins`: the most of the four modes one game won; a record from before it starts at what its tallies prove)
 - `hsg-pinball:daily` `{v:1, days, longest}` (a Daily game counts on the day it was dealt, even when it ends after midnight, while that day is in the kept history)
-- `hsg-pinball:resume` `{v:1, practice, difficulty, daily, rng, skillLane, player, features}` (single-use crash recovery, `CD-WF6-02`)
+- `hsg-pinball:resume` `{v:1, practice, difficulty, daily, rng, skillLane, player, features, owner?}` (single-use crash recovery, `CD-WF6-02`)
 - `hsg-pinball:pending` `{v:1, score, difficulty, balls, date, runId?, daily?, legacy?}` (a qualifying score whose initials are not in yet: offered again on the next visit; cleared when the row is added or the finished game is left in the app)
+A ball-boundary save belongs to the game that wrote it. Continue must consume the displayed boundary before the next ball starts. If the browser refuses the write, retry Continue or confirm a fresh game.
 An unsuccessful submission leaves the initials editable. Try again retries the same finish. Skip initials dismisses it. A saved row carries the finish ID so a failed cleanup cannot add it twice.
 A save written by a newer version (`v > 1`) is left untouched and the visit runs in memory only (`CD-WF0-01`). The game runs with storage blocked.
 

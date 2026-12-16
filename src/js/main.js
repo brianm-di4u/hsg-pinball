@@ -13,7 +13,7 @@ import { createInput, applyKeys, customKeys, keyName, KEYS } from './ui/input.js
 import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
 import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rideRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
-import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, finishRecord, commitPending, saveLock, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, recoverPending, savePending, clearPending } from './save.js';
+import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, finishRecord, commitPending, saveLock, loadResume, saveResume, storageWritable, claimResume, newId, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, recoverPending, savePending, clearPending } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, pruneDays, setToday, bestWinsOf } from './progress.js';
 import { createView2D, plungerCancelPull } from './gfx/view2d.js';
 import { createView3D, probeGL } from './gfx/view3d.js';
@@ -339,12 +339,53 @@ function mergeKnown(dst, src) {
   }
 }
 
-app.canContinue = () => !!loadResume();
+// Each start, including a continuation, owns only its own serves. Losing
+// a checkpoint to a claim in another tab also retires this writer.
+let boundary = null, boundaryPending = null;
+function changeBoundary(act) {
+  const task = saveLock('resume', act);
+  if (!task) return;   // synchronous fallback already finished
+  const done = task.finally(() => {
+    if (boundaryPending === done) boundaryPending = null;
+  });
+  boundaryPending = done;
+}
+function releaseBoundary() {
+  if (!boundary) return;
+  const owner = boundary;
+  boundary = null;
+  changeBoundary(() => {
+    const r = loadResume();
+    if (r && r.owner === owner.id) claimResume(r);
+  });
+}
+function saveBoundary() {
+  if (!boundary || (G.player.ball === 1 && !G.player.score)) return;
+  const owner = boundary;
+  // Freeze at the serve. Play can advance while a second tab holds the lock.
+  const args = JSON.parse(JSON.stringify([G.player, G.f, G.settings.practice, G.difficulty, G.daily, G.rng.state(), G.ball.skillLane, owner.id]));
+  changeBoundary(() => {
+    const r = loadResume();
+    if (r ? r.owner !== owner.id : owner.written) {
+      if (owner === boundary) boundary = null;
+      return;
+    }
+    if (saveResume(...args)) {
+      owner.written = true;
+      // Returning to Title while the lock was busy can predate the write.
+      // The browser sends storage events only to the other documents.
+      if (boundary === owner && screens.current === 'title') screens.title();
+    }
+  });
+}
+app.canContinue = () => !!boundary && loadResume()?.owner === boundary.id;
 app.resumeInfo = () => loadResume();
 app.runInfo = () => ({ ball: G.player.ball, balls: G.player.ballsPerGame, daily: !!G.daily, dailyKey: G.daily || null, practice: !!G.settings.practice, difficulty: G.difficulty, score: G.player.score });
 app.isDaily = () => !!G.daily;
 app.start = (resume = null, o = {}) => {
   unlock(); resumeAudio();
+  if (!resume) releaseBoundary();
+  boundary = { id: newId(), written: false };
   clearLive();   // W5-S5-05: flush any stale screen-reader backlog before a new/resumed game starts
   resetVisualState();
   demo = false; bot = null; paused = false;
@@ -356,7 +397,6 @@ app.start = (resume = null, o = {}) => {
   // the ladder starts at a different mode each game (CL-02): by the count of games started, or by the date on a daily table; a resumed game has its own
   let first = null;
   if (!resume) {
-    clearResume();   // W5-P-N02: starting a fresh game clears any prior ball-boundary resume immediately
     if (daily) first = dailySeed(daily) % 6;
     else if (!TEST || window.__game.ladder) {
       const st = storageFailed() ? app.stats : loadStats();
@@ -368,7 +408,6 @@ app.start = (resume = null, o = {}) => {
   }
   newGame(G, { firstMode: first, balls: fixed ? fixed.balls : resume ? resume.player.ballsPerGame : app.settings.balls, practice: fixed ? fixed.practice : resume ? resume.practice : app.settings.practice, difficulty: fixed ? fixed.difficulty : resume ? resume.difficulty : app.settings.difficulty });
   if (resume) {
-    clearResume();   // W1-P-N04: single-use crash recovery; consume the saved token on load
     mergeKnown(G.player, resume.player); mergeKnown(G.f, resume.features);
     G.f.locks = Math.max(0, Math.min(2, Math.floor(G.f.locks || 0)));
     G.f.locksLit = Math.max(0, Math.min(3 - G.f.locks, Math.floor(G.f.locksLit || 0)));
@@ -402,7 +441,27 @@ app.start = (resume = null, o = {}) => {
   abandonOver();
   tableEl.focus({ preventScroll: true });
 };
-app.continueGame = () => { const r = loadResume(); if (r) app.start(r); };
+app.chooseGame = (expected, choice) => {
+  if (!expected && !loadResume()) { app.start(null, { daily: choice === 'daily' }); return; }
+  unlock();
+  saveLock('resume', () => {
+    if (screens.current !== 'title') return;
+    const r = loadResume();
+    if (!r || JSON.stringify(r) !== JSON.stringify(expected)) {
+      screens.title();
+      showSaveNotice('The saved game changed. Choose again.');
+      return;
+    }
+    const consumed = claimResume(expected);
+    if (!consumed && choice === 'continue') {
+      saveNoticeDismissed = false;
+      showSaveNotice('Could not open this saved game. Retry Continue or start a new game.');
+      return;
+    }
+    boundary = null;
+    app.start(choice === 'continue' ? expected : null, { daily: choice === 'daily' });
+  });
+};
 app.restart = () => app.start(null, { daily: !!G.daily });
 app.startDaily = () => app.start(null, { daily: true });
 // W6-S2-02: merge the live ranked game's tally into the displayed stats when Records or progress() reads mid-game,
@@ -813,7 +872,7 @@ function routeCues() {
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowLeft = (c.ms || 500) / 1000; if (!demo) slowmoDip(c.ms || 500); } break;
       case 'mode': if (!demo) { if (c.on && c.id === 'derby') sfx('derbyBugle'); if (G.mb) startMusic(mbScene(G.mb.kind), G.mb.kind === 'valley' ? null : G.mb.kind); else if (c.on) startMusic('mode', c.id, { fade: 0.7, quantize: 'half' }); else startMusic('main', null); mixState(); } break;
       case 'mb': if (!demo) { if (c.on) startMusic(mbScene(c.kind), c.kind === 'valley' ? null : c.kind, { now: true, fade: 0.6 }); else startMusic(G.mode ? 'mode' : 'main', G.mode ? G.mode.id : null); mixState(); } break;
-      case 'serve': if (!demo) { unduckMusic('bonus'); announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.', 'prio'); if (!c.resumed) { if (G.player.ball === 1 && !G.player.score) clearResume(); else saveResume(G.player, G.f, G.settings.practice, G.difficulty, G.daily, G.rng.state(), G.ball.skillLane); } } break;
+      case 'serve': if (!demo) { unduckMusic('bonus'); announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.', 'prio'); if (!c.resumed) saveBoundary(); } break;
       case 'bonus': if (!demo) { announce('Ball ' + G.player.ball + ' over. Bonus ' + fmt(c.total) + '. Score ' + fmt(G.player.score), 'prio'); duckMusic(6, Math.round(Math.max(0.8, (c.until - c.t0) || 2.6) * 1000), 'bonus'); } break;
       case 'over': if (!demo) { announce('Game over. Final score ' + fmt(c.score), 'urgent'); gameOverFlow(c); } else setTimeout(() => demo && startDemo(), 1500); break;
       case 'tilt': if (!demo) { if (!live.textContent.startsWith('TILT')) clearLive(); else liveQ.length = 0; } effects.push({ k: 'tilt', t: now() }); break;
@@ -1012,7 +1071,7 @@ function nextRunOf() {
 
 function gameOverFlow(c) {
   disarmBackGuard();   // a finished game has nothing left to lose, so Back leaves at once
-  clearResume();
+  releaseBoundary();
   const did = didOf();
   const next = nextRunOf();
   // W5-S1-01: clear stale non-Game-Over DMD callouts immediately on G.scene = 'over'
@@ -1660,6 +1719,7 @@ window.__game = {
   drawnFlippers(alpha) { return interpolated(alpha).flippers.map((f) => f.angle); },   // tests: the angles the picture would draw at this fraction of a tick
   drawnShooter() { return drawnSeat && { id: drawnSeat.id, y: drawnSeat.y }; },
   isIdle() { return !loading && (!view || !view.busy || !view.busy()); },
+  get boundaryPending() { return boundaryPending; },
   step(n = 1) { for (let i = 0; i < n; i++) { capturePrev(); if (bot) bot(); tick(G); routeCues(); } mixState(); render(1); return G.w.tick; },
   pause() { this.paused = true; return true; },
   resume() { this.paused = false; lastNow = performance.now(); return true; },

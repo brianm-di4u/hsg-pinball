@@ -29,12 +29,12 @@ export const refreshNewer = () => {
 export const newerSave = () => refreshNewer();
 export const storageFailed = () => writeFailed;
 export function onSaveFailure(fn) { onWriteFail = typeof fn === 'function' ? fn : null; }
-export const isSaveKey = (k) => k === null || (typeof k === 'string' && k.startsWith(PREFIX));
+export const isSaveKey = (k) => k === null || (typeof k === 'string' && k !== PREFIX + 'probe' && k.startsWith(PREFIX));
 
 export const store = {
   get(key, fallback) {
     try {
-      if (newerSave()) { if (memory.has(key)) return JSON.parse(memory.get(key)); if (key === 'pending') return fallback; }
+      if (newerSave()) { if (memory.has(key)) return JSON.parse(memory.get(key)); if (key === 'pending' || key === 'resume') return fallback; }
       const v = localStorage.getItem(PREFIX + key); return v == null ? fallback : JSON.parse(v);
     } catch { return fallback; }
   },
@@ -233,15 +233,21 @@ export function loadResume(today = todayKey()) {
   if (daily && daily !== today) return null;   // CD-WF6-02: expire stale daily resume from an earlier date
   const rng = Number.isInteger(r.rng) && r.rng >= 0 && r.rng <= 0xffffffff ? r.rng : null;
   const skillLane = [0, 1, 2].includes(r.skillLane) ? r.skillLane : null;
-  return { v: 1, practice: r.practice === true, difficulty: pick(r.difficulty, DIFFICULTIES, 'standard'), daily, rng, skillLane, player: p, features: r.features };
+  return { v: 1, owner: typeof r.owner === 'string' ? r.owner : null, practice: r.practice === true, difficulty: pick(r.difficulty, DIFFICULTIES, 'standard'), daily, rng, skillLane, player: p, features: r.features };
 }
-export function saveResume(player, features, practice, difficulty = 'standard', daily = null, rng = null, skillLane = null) {
-  const rec = { v: 1, practice: !!practice, difficulty, daily, player, features };
+export function saveResume(player, features, practice, difficulty = 'standard', daily = null, rng = null, skillLane = null, owner = null) {
+  const rec = { v: 1, owner, practice: !!practice, difficulty, daily, player, features };
   if (Number.isInteger(rng) && rng >= 0 && rng <= 0xffffffff) rec.rng = rng;
   if ([0, 1, 2].includes(skillLane)) rec.skillLane = skillLane;
   return store.set('resume', rec);
 }
-export function clearResume() { return store.set('resume', null); }
+// Compare the whole displayed boundary, including legacy snapshots without
+// an owner. A ranked recovery is allowed only after a confirmed consume.
+export function claimResume(expected) {
+  const current = loadResume();
+  if (!current || JSON.stringify(expected) !== JSON.stringify(current)) return false;
+  return store.set('resume', null) && store.get('resume', false) === null;
+}
 
 // ------------------------------------------------------------------------------------------------- records (S3-01)
 // `stats`: lifetime tallies, the best score on each table difficulty and the goals earned (id -> the date). `daily`: the

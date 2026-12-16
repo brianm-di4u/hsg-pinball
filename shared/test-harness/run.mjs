@@ -168,7 +168,11 @@ function makeT({ page, viewportName, shotDir, milestone, origin, results, test }
         const g = window.__game;
         if (!g) throw new Error('window.__game is not defined');
         if (typeof g[m] !== 'function') throw new Error('window.__game.' + m + ' is not a function');
-        return g[m](...a);
+        const result = g[m](...a);
+        // A serve can queue a checkpoint behind another tab. The awaited
+        // step includes its write. Direct step and stepUntil stay synchronous.
+        if (m === 'step' && g.boundaryPending) return g.boundaryPending.then(() => result);
+        return result;
       }, [method, args]);
     },
     state() { return t.game('getState'); },

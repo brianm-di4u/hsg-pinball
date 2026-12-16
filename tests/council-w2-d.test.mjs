@@ -352,6 +352,8 @@ export const tests = [
       t.equal((await read(t, 'resume')).daily, '2026-11-14', 'the saved game remembers it is the daily');
       await t.reload(); await t.game('setToday', '2026-11-14');
       await t.page.click('#b-continue');
+      // Continue validates and consumes a saved boundary under a cross-tab lock.
+      await t.page.waitForFunction(() => !window.__game.getState().demo);
       t.equal((await t.state()).player.ball >= 2, true, 'Continue resumes the game');
       await t.game('pause'); await t.game('step', 30);
       await t.game('setState', { player: { ball: 3, score: 70000 }, ball: { saveUntil: 0 } });
@@ -378,6 +380,8 @@ export const tests = [
       const p = await t.game('progress');
       t.equal([p.stats.games, p.stats.score, Object.keys(p.stats.earned).length, p.rank.name, Object.keys(p.daily.days).length], [0, 0, 0, 'Bellhop', 0], 'records start at zero');
       await t.page.click('#b-continue');
+      // Continue validates and consumes a saved boundary under a cross-tab lock.
+      await t.page.waitForFunction(() => !window.__game.getState().demo);
       s = await t.state();
       t.equal([s.player.score, s.player.ball, s.features.springTemp, s.features.boils, s.features.mbs], [12345, 2, 120, 0, [0, 0, 0]], 'the saved game resumes, with the new counters at zero');
       t.equal(await read(t, 'scores').then((x) => x.table.length), 2, 'the saved scores key is untouched');

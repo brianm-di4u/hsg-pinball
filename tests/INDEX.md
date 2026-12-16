@@ -172,6 +172,7 @@ Helper files (not test suites):
 - `tests/input.test.mjs` — C6–C10 Windows dual-Shift, stalled-frame press/release ordering, keys behind pause menu, flip latency, quick plunger tap
 - `tests/full-header.test.mjs` — W1-S1-03 full points, ball, run badge, tilt and mode identities across guarded and compact headers
 - `tests/initials-retry.test.mjs` — W1-P-N01 failed local score writes, interrupted initials and cleanup retries
+- `tests/checkpoint-owner.test.mjs` — W1-P-N02 single-use Continue, rejected claims and stale game ownership
 - `tests/serve-clearance.test.mjs` — W1-S5-09 first serve, guarded meter, stable cabinet, idle lesson and early lane change
 - `tests/campaign.test.mjs` — pause during held flip, keys ignored behind menus, Esc navigation
 - `tests/council-w1-c.test.mjs` — S1-02 two-thumb flip vs same-side two-finger nudge
