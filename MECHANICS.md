@@ -122,8 +122,9 @@ event timestamps; held keys use `keydown`/`keyup` only (auto-repeat ignored).
 - `hsg-pinball:stats` `{v:1, games, score, best, bestWins, earned, facts, ...}` (`bestWins`: the most of the four modes one game won; a record from before it starts at what its tallies prove)
 - `hsg-pinball:daily` `{v:1, days, longest}` (a Daily game counts on the day it was dealt, even when it ends after midnight, while that day is in the kept history)
 - `hsg-pinball:resume` `{v:1, practice, difficulty, daily, rng, skillLane, player, features, owner?}` (single-use crash recovery, `CD-WF6-02`)
-- `hsg-pinball:pending` `{v:1, score, difficulty, balls, date, runId?, daily?, legacy?}` (a qualifying score whose initials are not in yet: offered again on the next visit; cleared when the row is added or the finished game is left in the app)
+- `hsg-pinball:pending` `{v:1, score, difficulty, balls, date, runId?, daily?, legacy?, more?}` (a qualifying score whose initials are not in yet: offered again on the next visit; cleared when the row is added or the finished game is left in the app)
 A ball-boundary save belongs to the game that wrote it. Continue must consume the displayed boundary before the next ball starts. If the browser refuses the write, retry Continue or confirm a fresh game.
+Outstanding offers retain their original division, UTC finish date and dealt Daily date. The first remains in the original v1 fields, with additional offers in `more`. A sessionStorage hint identifies the tab’s preferred offer. All score data stays in localStorage.
 An unsuccessful submission leaves the initials editable. Try again retries the same finish. Skip initials dismisses it. A saved row carries the finish ID so a failed cleanup cannot add it twice.
 A save written by a newer version (`v > 1`) is left untouched and the visit runs in memory only (`CD-WF0-01`). The game runs with storage blocked.
 

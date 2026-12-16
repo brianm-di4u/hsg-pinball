@@ -185,31 +185,56 @@ function readOffer(p) {
   return { v: 1, score: Math.floor(p.score), balls: p.balls, difficulty: pick(p.difficulty, DIFFICULTIES, 'standard'),
     date: isDate(p.date) ? p.date : new Date().toISOString().slice(0, 10), runId, daily: legacy ? null : p.daily, legacy: !!legacy };
 }
-export function loadPending() { return readOffer(store.get('pending', null)); }
+// One v1 head remains readable by earlier builds. The remaining offers
+// travel with it. A tab remembers only which card to reopen, never a score.
+function offers() {
+  const root = store.get('pending', null);
+  if (!root || root.v !== 1) return [];
+  return [root, ...(Array.isArray(root.more) ? root.more : [])].map(readOffer).filter(Boolean);
+}
+function putOffers([head, ...more]) {
+  return store.set('pending', more.length ? { ...head, more } : head || null);
+}
+function preferred(id) {
+  try {
+    if (id) sessionStorage.setItem(PREFIX + 'entry', id);
+    return sessionStorage.getItem(PREFIX + 'entry');
+  } catch { return null; }
+}
+export function loadPending() {
+  const all = offers(), id = preferred();
+  return all.find(p => p.runId === id) || all[0] || null;
+}
 export function savePending(score, difficulty = 'standard', balls = 3, p = finishRecord(score, difficulty, balls, null)) {
-  return store.set('pending', p);
+  const all = offers();
+  if (all.some(q => q.runId === p.runId)) return true;
+  preferred(p.runId);
+  return putOffers([...all, p]);
 }
 export function clearPending(p = loadPending()) {
-  const current = loadPending();
-  return !current || !p || p.runId !== current.runId || store.set('pending', null);
+  if (!p) return true;
+  const all = offers(), rest = all.filter(q => q.runId !== p.runId);
+  return rest.length === all.length || putOffers(rest);
 }
 function rankOfOffer(p) {
   return p.runId ? loadScores(p.balls, p.difficulty).findIndex(r => r.runId === p.runId) : -1;
 }
 export function recoverPending() {
-  const p = loadPending();
-  if (!p) return null;
-  if (rankOfOffer(p) >= 0 || !qualifies(p.score, loadScores(p.balls, p.difficulty))) { clearPending(p); return null; }
-  return p;
+  const all = offers();
+  const valid = all.filter(p => rankOfOffer(p) < 0 && qualifies(p.score, loadScores(p.balls, p.difficulty)));
+  if (all.length !== valid.length) putOffers(valid);
+  const id = preferred();
+  return valid.find(p => p.runId === id) || valid[0] || null;
 }
 // -2 is a failed write. -1 means the offer was handled elsewhere or
 // displaced from this division's top ten. Neither is a new high score.
 export function commitPending(p, initials) {
-  const current = loadPending();
-  if (!p.unsaved && (!current || p.runId !== current.runId)) return rankOfOffer(p);
+  const all = offers(), index = all.findIndex(q => q.runId === p.runId);
+  if (!p.unsaved && index < 0) return rankOfOffer(p);
   if (!p.runId) {
     const identified = { ...p, runId: newId() };
-    if (!store.set('pending', identified)) return -2;
+    all[index] = identified;
+    if (!putOffers(all)) return -2;
     p.runId = identified.runId;
   }
   let rank = rankOfOffer(p);

@@ -70,8 +70,13 @@ function resetVisualState() {
 }
 const cancelOver = () => { clearTimeout(overTimer); overTimer = 0; overShow = null; overReadyAt = 0; };
 // W6-S6-04 / S6-05: leaving a finished game in the app (the title, or a new game) before its initials are entered abandons the entry
-let overEntry = false;   // a finished game's Initials Entry is open (not the one a later visit offers)
-const abandonOver = () => { if (overShow || overEntry) clearPending(); overEntry = false; cancelOver(); };
+let overEntry = null;
+const abandonOver = () => {
+  const p = overEntry;
+  if (p) saveLock('pending', () => clearPending(p));
+  overEntry = null;
+  cancelOver();
+};
 // The attract demo is a live game: it rests (no sim, no redraw, the last picture stays up) while the player reads a menu, under
 // reduced motion, and once nobody has touched the page for DEMO_REST_MS. Any key, tap or pointer movement wakes it. (S6-09)
 const DEMO_REST_MS = 30000;
@@ -1082,41 +1087,54 @@ function gameOverFlow(c) {
   // W6-S6-04: a qualifying score is kept as a pending entry until its initials are in, so a reload, a closed tab or a crash during the card delay or the entry does not lose the row
   const p = G.settings.practice ? null : finishRecord(c.score, c.difficulty, c.balls, G.daily || null);
   const entered = p && qualifies(p.score, loadScores(p.balls, p.difficulty));
-  if (entered && !savePending(p.score, p.difficulty, p.balls, p)) p.unsaved = true;
+  let storing = !!entered, requested = false;
   if (c.won || (res && res.newBest)) sfx('celebrateTag');
   const delay = window.__game.overDelay ?? (TEST ? 50 : 2600);
   const open = () => {
-    if (!overShow) return;
+    if (overShow !== open) return;
+    if (storing) { requested = true; return; }
     cancelOver();
     dropToasts();   // the card lists every goal the game earned
     // a practice game (an endless ball save) is not ranked: no entry on the table, and the game-over card says so
     if (entered) {
-      overEntry = true;
       enterScore(p, 'over', res, did, next, c.match);
     } else screens.over(c.score, c.match, c.won, res, G.settings.practice, did, next);
   };
   overShow = open;
   overReadyAt = now() + Math.min(delay, 650) / 1000;
   overTimer = setTimeout(open, delay);
+  if (entered) {
+    // A timer or a skip can beat another tab's lock. Only offer initials
+    // after securing this result or learning that it needs a warning.
+    overEntry = p;
+    saveLock('pending', () => {
+      if (overEntry !== p) return;
+      if (!savePending(p.score, p.difficulty, p.balls, p)) p.unsaved = true;
+      storing = false;
+      if (requested) open();
+    });
+  }
 }
 
 // W6-S6-04: a High Score whose initials were never entered (the page was reloaded or closed at the game-over card or the entry) is offered again on the next visit
 function offerPending() {
-  const p = recoverPending();
-  if (!p) return false;
-  enterScore(p, 'title');
-  return true;
+  saveLock('pending', () => {
+    const p = recoverPending();
+    if (p && screens.current === 'title') enterScore(p, 'title');
+  });
 }
 function enterScore(p, back, res, did, next, match) {
   if (p.unsaved) hideSaveNotice();
+  let active;
   screens.entry(p.score, (ini, retry) => saveLock('pending', () => {
-    if (screens.current !== 'entry') return;
+    if (!active.isConnected) return;
     const i = ini === null ? -1 : commitPending(p, ini);
     if (i === -2) { hideSaveNotice(); retry(); return; }
     if (ini === null) clearPending(p);
-    overEntry = false;
+    overEntry = null;
     screens.scores(back, i, p.balls, p.difficulty, did, next, match);
   }), res, did, p.unsaved);
+  active = $('#b-ok');
 }
 
 let renderFails = 0, errorsLogged = 0;
