@@ -13,7 +13,7 @@ import { createInput, applyKeys, customKeys, keyName, KEYS } from './ui/input.js
 import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
 import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rideRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
-import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, addScore, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, loadPending, savePending, clearPending } from './save.js';
+import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, finishRecord, commitPending, saveLock, loadResume, saveResume, storageWritable, clearResume, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, recoverPending, savePending, clearPending } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, pruneDays, setToday, bestWinsOf } from './progress.js';
 import { createView2D, plungerCancelPull } from './gfx/view2d.js';
 import { createView3D, probeGL } from './gfx/view3d.js';
@@ -1021,7 +1021,9 @@ function gameOverFlow(c) {
   startMusic('results'); musicIntensity(0);
   const res = recordGame(c);
   // W6-S6-04: a qualifying score is kept as a pending entry until its initials are in, so a reload, a closed tab or a crash during the card delay or the entry does not lose the row
-  if (!G.settings.practice && qualifies(c.score, loadScores(c.balls, c.difficulty))) savePending(c.score, c.difficulty, c.balls);
+  const p = G.settings.practice ? null : finishRecord(c.score, c.difficulty, c.balls, G.daily || null);
+  const entered = p && qualifies(p.score, loadScores(p.balls, p.difficulty));
+  if (entered && !savePending(p.score, p.difficulty, p.balls, p)) p.unsaved = true;
   if (c.won || (res && res.newBest)) sfx('celebrateTag');
   const delay = window.__game.overDelay ?? (TEST ? 50 : 2600);
   const open = () => {
@@ -1029,8 +1031,10 @@ function gameOverFlow(c) {
     cancelOver();
     dropToasts();   // the card lists every goal the game earned
     // a practice game (an endless ball save) is not ranked: no entry on the table, and the game-over card says so
-    if (!G.settings.practice && qualifies(c.score, loadScores(c.balls, c.difficulty))) { overEntry = true; screens.entry(c.score, (ini) => { overEntry = false; const i = addScore(ini, c.score, c.difficulty, c.balls); clearPending(); screens.scores('over', i, c.balls, c.difficulty, did, next, c.match); }, res, did); }   // W6-P-N01: the High Scores card keeps the next-run hook
-    else { clearPending(); screens.over(c.score, c.match, c.won, res, G.settings.practice, did, next); }
+    if (entered) {
+      overEntry = true;
+      enterScore(p, 'over', res, did, next, c.match);
+    } else screens.over(c.score, c.match, c.won, res, G.settings.practice, did, next);
   };
   overShow = open;
   overReadyAt = now() + Math.min(delay, 650) / 1000;
@@ -1039,11 +1043,21 @@ function gameOverFlow(c) {
 
 // W6-S6-04: a High Score whose initials were never entered (the page was reloaded or closed at the game-over card or the entry) is offered again on the next visit
 function offerPending() {
-  const p = loadPending();
+  const p = recoverPending();
   if (!p) return false;
-  if (!qualifies(p.score, loadScores(p.balls, p.difficulty))) { clearPending(); return false; }   // the table moved on since (another tab, a newer score)
-  screens.entry(p.score, (ini) => { const i = addScore(ini, p.score, p.difficulty, p.balls, p.date); clearPending(); screens.scores('title', i, p.balls, p.difficulty); });
+  enterScore(p, 'title');
   return true;
+}
+function enterScore(p, back, res, did, next, match) {
+  if (p.unsaved) hideSaveNotice();
+  screens.entry(p.score, (ini, retry) => saveLock('pending', () => {
+    if (screens.current !== 'entry') return;
+    const i = ini === null ? -1 : commitPending(p, ini);
+    if (i === -2) { hideSaveNotice(); retry(); return; }
+    if (ini === null) clearPending(p);
+    overEntry = false;
+    screens.scores(back, i, p.balls, p.difficulty, did, next, match);
+  }), res, did, p.unsaved);
 }
 
 let renderFails = 0, errorsLogged = 0;

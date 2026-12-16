@@ -34,7 +34,7 @@ export const isSaveKey = (k) => k === null || (typeof k === 'string' && k.starts
 export const store = {
   get(key, fallback) {
     try {
-      if (newerSave()) { if (memory.has(key)) return JSON.parse(memory.get(key)); }
+      if (newerSave()) { if (memory.has(key)) return JSON.parse(memory.get(key)); if (key === 'pending') return fallback; }
       const v = localStorage.getItem(PREFIX + key); return v == null ? fallback : JSON.parse(v);
     } catch { return fallback; }
   },
@@ -144,30 +144,82 @@ export function hasPersonalScore(stats = null) {
 }
 const isDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 export function qualifies(score, table = loadScores(3)) { return score > 0 && (table.length < 10 || score > table[table.length - 1].score); }
-export function addScore(initials, score, difficulty = 'standard', balls = 3, date = null) {
+export function addScore(initials, score, difficulty = 'standard', balls = 3, date = null, runId = null) {
   const diff = pick(difficulty, DIFFICULTIES, 'standard');
   const existing = cleanScoreRows(balls);
   const mine = loadScores(balls, diff);
   const entry = { initials, score, date: isDate(date) ? date : new Date().toISOString().slice(0, 10), difficulty: diff };   // a pending entry keeps the day its game ended (W6-S6-04)
+  if (runId) entry.runId = runId;
   mine.push(entry);
   mine.sort((a, b) => b.score - a.score);
   const out = mine.slice(0, 10);
   const others = DIFFICULTIES.filter((d) => d !== diff).flatMap((d) => existing.filter((r) => r.difficulty === d).sort((a, b) => b.score - a.score).slice(0, 10));
   const combined = [...out, ...others].sort((a, b) => b.score - a.score);
-  store.set(scoreKey(balls), { v: 1, table: combined });
-  return out.indexOf(entry);
+  const i = out.indexOf(entry);
+  if (i < 0) return -1;
+  return store.set(scoreKey(balls), { v: 1, table: combined }) ? i : -2;
 }
-// W6-S6-04: a qualifying score whose initials are not entered yet. Written when the game ends, cleared when the row is added or the player
-// leaves the finished game in the app; a reload, a closed tab or a crash in between leaves it, and the next visit offers the entry again.
-// A new key, so an older build never reads it; through store.set, so a newer save is left alone (CD-WF0-01).
-export function loadPending() {
-  const p = store.get('pending', null);
+// Keep the receipt with the local row. A retry can then finish a failed
+// pending cleanup without inserting another row, even after a reload.
+export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+export function saveLock(key, act) {
+  // Web Locks serialize cooperating tabs. Private or insecure contexts may
+  // deny access, in which case the same snapshot and write checks still apply.
+  let entered = false;
+  const run = () => { entered = true; return act(); };
+  const denied = e => { if (entered) throw e; return act(); };
+  try {
+    if (navigator.locks) return navigator.locks.request(PREFIX + key, run).catch(denied);
+  } catch (e) { return denied(e); }
+  return act();
+}
+export function finishRecord(score, difficulty, balls, daily) {
+  return { v: 1, score, difficulty, balls, date: new Date().toISOString().slice(0, 10), runId: newId(), daily };
+}
+function readOffer(p) {
   if (!p || typeof p !== 'object' || Array.isArray(p) || p.v !== 1) return null;
   if (typeof p.score !== 'number' || !Number.isFinite(p.score) || p.score <= 0 || ![3, 5].includes(p.balls)) return null;
-  return { v: 1, score: Math.floor(p.score), balls: p.balls, difficulty: pick(p.difficulty, DIFFICULTIES, 'standard'), date: isDate(p.date) ? p.date : new Date().toISOString().slice(0, 10) };
+  const runId = typeof p.runId === 'string' && /^[0-9a-f]{32}$/.test(p.runId) ? p.runId : null;
+  const legacy = !runId || p.legacy || !DIFFICULTIES.includes(p.difficulty) || !Number.isInteger(p.score) ||
+    !(p.daily === null || (isDate(p.daily) && p.balls === 3 && p.difficulty === 'standard'));
+  return { v: 1, score: Math.floor(p.score), balls: p.balls, difficulty: pick(p.difficulty, DIFFICULTIES, 'standard'),
+    date: isDate(p.date) ? p.date : new Date().toISOString().slice(0, 10), runId, daily: legacy ? null : p.daily, legacy: !!legacy };
 }
-export function savePending(score, difficulty = 'standard', balls = 3) { return store.set('pending', { v: 1, score, difficulty, balls, date: new Date().toISOString().slice(0, 10) }); }
-export function clearPending() { return store.get('pending', null) == null ? true : store.set('pending', null); }
+export function loadPending() { return readOffer(store.get('pending', null)); }
+export function savePending(score, difficulty = 'standard', balls = 3, p = finishRecord(score, difficulty, balls, null)) {
+  return store.set('pending', p);
+}
+export function clearPending(p = loadPending()) {
+  const current = loadPending();
+  return !current || !p || p.runId !== current.runId || store.set('pending', null);
+}
+function rankOfOffer(p) {
+  return p.runId ? loadScores(p.balls, p.difficulty).findIndex(r => r.runId === p.runId) : -1;
+}
+export function recoverPending() {
+  const p = loadPending();
+  if (!p) return null;
+  if (rankOfOffer(p) >= 0 || !qualifies(p.score, loadScores(p.balls, p.difficulty))) { clearPending(p); return null; }
+  return p;
+}
+// -2 is a failed write. -1 means the offer was handled elsewhere or
+// displaced from this division's top ten. Neither is a new high score.
+export function commitPending(p, initials) {
+  const current = loadPending();
+  if (!p.unsaved && (!current || p.runId !== current.runId)) return rankOfOffer(p);
+  if (!p.runId) {
+    const identified = { ...p, runId: newId() };
+    if (!store.set('pending', identified)) return -2;
+    p.runId = identified.runId;
+  }
+  let rank = rankOfOffer(p);
+  if (rank < 0 && qualifies(p.score, loadScores(p.balls, p.difficulty))) {
+    rank = addScore(initials, p.score, p.difficulty, p.balls, p.date, p.runId);
+    if (rank === -2 || rankOfOffer(p) !== rank) return -2;
+  }
+  clearPending(p);
+  return rank;
+}
 
 // the game in progress, written at each ball start so a reload or crash can offer Continue
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);

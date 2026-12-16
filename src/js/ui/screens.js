@@ -621,6 +621,7 @@ export function createScreens(root, app) {
       const x = isOver ? overHook(next) : null;
       el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="hs-h">
         <h2 id="hs-h">High scores</h2>
+        ${app.newerSave() ? noSave('hs-nosave') : ''}
         ${isOver ? didLine(did) : ''}
         <div class="pair seg" role="group" aria-label="Length of game">${[3, 5].map((n) => `<button type="button" class="btn sm tab${n === curBalls ? ' active' : ''}" data-balls="${n}" aria-pressed="${n === curBalls}">${n}-ball games</button>`).join('')}</div>
         <div class="seg seg3" role="group" aria-label="Table difficulty">${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm tab${k === curDiff ? ' active' : ''}" data-diff="${k}" aria-pressed="${k === curDiff}">${name}</button>`).join('')}</div>
@@ -791,7 +792,7 @@ export function createScreens(root, app) {
       if (dailyOpen) on('#b-daily', () => app.startDaily());
       on('#b-title', () => app.quit());
     },
-    entry(score, done, res, did = null) {
+    entry(score, done, res, did = null, unsaved = false) {
       focusStack.length = 0;
       // W5-P-N01 / K-07: arrows move slots (← →) and cycle letters (↑ ↓); non-letter, non-arrow flipper keys still cycle cabinet-style (Shift, /)
       const cycleKeys = () => {
@@ -814,7 +815,9 @@ export function createScreens(root, app) {
         <p>Enter your initials</p>
         <div class="initials" role="group" aria-label="Initials">${letters.map((l, i) => `<div class="ini ${i === pos ? 'on' : ''}"><button type="button" class="btn sm" data-up="${i}" aria-label="Letter ${i + 1} next">${ico('up')}</button><span aria-live="polite">${l === ' ' ? '_' : l}</span><button type="button" class="btn sm" data-down="${i}" aria-label="Letter ${i + 1} previous">${ico('down')}</button></div>`).join('')}</div>
         <p class="hint" id="e-hint">${app.touch ? 'Tap ▲ and ▼ to pick each letter · tap OK to save' : 'Type your initials, or use ↑ ↓ and ← →' + (cycleKeys() ? ' (' + cycleKeys() + ')' : '') + ' · Enter confirms'}</p>
-        <div class="menu"><button type="button" id="b-ok" class="btn primary" autofocus>OK</button></div>
+        <p class="hint warn" id="e-retry" role="alert"></p>
+        <div class="menu"><div class="pair"><button type="button" id="b-ok" class="btn primary" autofocus>OK</button>
+          <button type="button" id="b-skip-entry" class="btn">Skip initials</button></div></div>
       </section>`);
       const iniEls = [...root.querySelectorAll('.initials .ini')];
       const spanEls = [...root.querySelectorAll('.initials .ini span')];
@@ -827,7 +830,24 @@ export function createScreens(root, app) {
       };
       const cycle = (d) => { letters[pos] = A[(A.indexOf(letters[pos]) + d + A.length) % A.length]; sync(); };
       const move = (d) => { const next = Math.max(0, Math.min(2, pos + d)); if (next !== pos) { pos = next; typedLast = false; app.sfx('uiStep'); sync(); } };
-      const finish = () => done(letters.join('').replace(/ /g, '_'));
+      const ok = root.querySelector('#b-ok'), skip = root.querySelector('#b-skip-entry');
+      const alert = root.querySelector('#e-retry');
+      alert.hidden = !unsaved;
+      if (unsaved) alert.textContent = 'This entry may be lost if you close the game.';
+      let busy = false;
+      const finish = (drop = false) => {
+        if (busy || !ok.isConnected) return;
+        busy = true;
+        done(drop ? null : letters.join('').replace(/ /g, '_'), () => {
+          busy = false;
+          alert.textContent = 'Score not saved. Try again or skip these initials.';
+          alert.hidden = false;
+          ok.textContent = 'Try again';
+          if (app.touch) root.querySelector('#e-hint').textContent = 'Tap ▲ or ▼ to edit · tap Try again to save';
+          ok.focus();
+        });
+      };
+      on('#b-skip-entry', () => finish(true));
       root.querySelectorAll('[data-up]').forEach((b) => b.addEventListener('click', () => { app.sfx('uiStep'); pos = +b.dataset.up; typedLast = false; cycle(1); }));
       root.querySelectorAll('[data-down]').forEach((b) => b.addEventListener('click', () => { app.sfx('uiStep'); pos = +b.dataset.down; typedLast = false; cycle(-1); }));
       on('#b-ok', () => finish());
@@ -875,7 +895,7 @@ export function createScreens(root, app) {
         else if (cmd === 'back') { if (pos > 0) { pos--; typedLast = false; app.sfx('uiBack'); sync(); } }
         else if (cmd === 'ok') {
           const act = document.activeElement;
-          if (act && root.contains(act) && (act.hasAttribute('data-up') || act.hasAttribute('data-down'))) act.click();
+          if (act && root.contains(act) && (act === skip || act.hasAttribute('data-up') || act.hasAttribute('data-down'))) act.click();
           else { app.sfx('ui'); finish(); }
         }
       };

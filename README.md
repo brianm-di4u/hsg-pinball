@@ -17,6 +17,8 @@ table to flip, hold Launch to plunge, and tap the top part of the table (left, m
 fingers together on one side to nudge. Mouse: click the lower left or right half to flip; click the top part
 of the table or middle-click to nudge. Gamepads work too.
 
+If your high score cannot be saved, keep your letters and choose **Try again**, or choose **Skip initials** to move on.
+
 ## Build
 ```bash
 npm run setup                 # once: test-harness dependencies + Chromium
