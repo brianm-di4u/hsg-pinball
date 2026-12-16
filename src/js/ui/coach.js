@@ -12,8 +12,8 @@ export const GOAL_LINE = 'Score big: light the Row, win four modes, reach the Va
 let tipKeys = { plunge: 'Space', flip: 'Z or /', nudge: 'X, . or ↑' };
 export const setTipKeys = (k) => { tipKeys = { ...tipKeys, ...k }; };
 export const STEPS = [
-  { id: 'plunge', until: 'launch', max: 40, text: { key: () => `Hold ${tipKeys.plunge} to the gold mark to launch.`, touch: 'Hold Launch to the gold mark, then release to fire.', pad: 'Hold A to the gold mark, then release to launch.' } },
-  { id: 'flip', until: 'flip', max: 10, text: { key: () => `Press ${tipKeys.flip} to work the flippers.`, touch: 'Tap the left or right side to flip.', pad: 'Squeeze LB or RB to flip.' } },
+  { id: 'plunge', until: 'launch', text: { key: () => `Hold ${tipKeys.plunge}. Release at the gold mark.`, touch: 'Hold Launch. Release at the gold mark.', pad: 'Hold A. Release at the gold mark.' } },
+  { id: 'flip', until: 'flip', max: 10, text: { key: () => `Press ${tipKeys.flip} to work the flippers.`, touch: 'Tap lower left or right to flip.', pad: 'Squeeze LB or RB to flip.' } },
   { id: 'goal', until: 6, text: { key: 'Light all eight bathhouses for Grand Soak.', touch: 'Light all eight bathhouses for Grand Soak.', pad: 'Light all eight bathhouses for Grand Soak.' } },
   { id: 'vapors', until: 6, text: { key: 'Roll into The Vapors to start a mode.', touch: 'Roll into The Vapors to start a mode.', pad: 'Roll into The Vapors to start a mode.' } },
 ];
@@ -21,10 +21,10 @@ export const STEPS = [
 // W1-S4-03: event-triggered contextual onboarding ladder — survives early ball saves/drains and fires each one-line tip
 // when its verb first matters during a newcomer's first game (top rollover, bathhouse hit, Vapors mode, outlane/near-drain, lock lit).
 export const CONTEXT_TIPS = {
-  lane: { until: 4.5, clearOn: 'flip', text: { key: () => `Tap ${tipKeys.flip} to shift lit S·P·A top lanes.`, touch: 'Tap either side to shift lit S·P·A top lanes.', pad: 'Tap LB or RB to shift lit S·P·A lanes.' } },
+  lane: { until: 4.5, clearOn: 'flip', text: { key: () => `Tap ${tipKeys.flip} to shift lit S·P·A top lanes.`, touch: 'Tap lower left or right to shift S·P·A.', pad: 'Tap LB or RB to shift lit S·P·A lanes.' } },
   row: { until: 4.5, clearOn: 'bathhouse', text: { key: 'Bathhouse lit: finish all eight for Grand Soak.', touch: 'Bathhouse lit: finish all eight for Grand Soak.', pad: 'Bathhouse lit: finish all eight for Grand Soak.' } },
-  mode: { until: 4.5, clearOn: 'modeHit', text: { key: 'Mode live: shoot the flashing targets to win it.', touch: 'Mode live: shoot the flashing targets to win it.', pad: 'Mode live: shoot the flashing targets to win it.' } },
-  nudge: { until: 4.5, clearOn: 'nudge', text: { key: () => `Tap ${tipKeys.nudge} to nudge; too many tilts.`, touch: 'Tap two fingers on one side to nudge.', pad: 'Flick the stick or press Y to nudge.' } },
+  mode: { until: 4.5, clearOn: 'modeHit', text: { key: 'Shoot lit targets to win the mode.', touch: 'Shoot lit targets to win the mode.', pad: 'Shoot lit targets to win the mode.' } },
+  nudge: { until: 4.5, clearOn: 'nudge', text: { key: () => `Tap ${tipKeys.nudge} to nudge; too many tilts.`, touch: 'Tap the top or use two fingers on one side to nudge.', pad: 'Flick the stick or press Y to nudge.' } },
   lock: { until: 5, clearOn: 'lock', text: { key: 'Lock lit: shoot the center Arlington alley.', touch: 'Lock lit: shoot the center Arlington alley.', pad: 'Lock lit: shoot the center Arlington alley.' } },
 };
 
@@ -142,7 +142,7 @@ export function createCoach(host) {
     // Once a ball is in play and the player starts a mode, yield the top HUD to the mode callout instead of hiding it behind onboarding.
     if (c.modeStarted && age > 0.7) { c.step = STEPS.length; c.stop(); host.done(false); return; }
     let next = false;
-    if (s.until === 'launch') next = (!lane && balls > 0 && age > 0.3) || age > s.max;
+    if (s.until === 'launch') next = !lane && balls > 0 && age > 0.3;
     else if (s.until === 'flip') next = (c.flipped && age > 0.7) || age > s.max;
     else next = (c.acted && age > 0.7) || age > s.until;
     if (!next) return;

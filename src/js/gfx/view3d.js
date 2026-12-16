@@ -208,7 +208,7 @@ export const AMBIENT = {
 // orbit lane and over the THERMAL SPRINGS plate) to the Arlington's side; a right-bank name under its bank on y 600, below Reserve Street's arrow.
 // Centred on its house where the band lets it, and drawn smaller where it is wider than the band (tools/check-layout.mjs: its type 9 px or more).
 // While it is up, its own house's tag is hidden (nameTags), so the name is never shown twice.
-export const NAME_FLASH = { inS: 0.08, holdS: 0.55, outS: 0.4, px: 15, lift: 30, rise: 14, pad: 34 };
+export const NAME_FLASH = { inS: 0.08, holdS: 0.55, outS: 0.4, px: 15, lift: 30, rise: 14, pad: 16 };
 // W6-S4-01: the draw order of the balls, their rims (+0.5) and trails (+0.5): after the name tags (5) and the hit flash (6), so no plaque covers a ball
 export const BALL_OVER = 7;
 

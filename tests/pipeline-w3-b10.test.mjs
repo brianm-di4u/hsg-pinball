@@ -85,7 +85,7 @@ export const tests = [
     },
   },
   {
-    name: 'W5-S3-02 desktop and 640x768 split window mount #coach inside #table and dock #toast inside #side clear of #callout and modals',
+    name: 'W5-S3-02 desktop and 640x768 split window dock #coach and #toast inside #side clear of #callout and modals',
     viewports: ['desktop'],
     async run(t) {
       await t.page.evaluate(() => ['settings', 'stats'].forEach((k) => localStorage.removeItem('hsg-pinball:' + k)));
@@ -107,9 +107,10 @@ export const tests = [
         const cParent = await t.page.evaluate(() => document.getElementById('coach').parentNode.id);
         const tInfo = await t.game('toast');
         const tb = await box(t, '#table'), side = await box(t, '#side'), coach = await box(t, '#coach'), toast = await box(t, '#toast');
-        t.equal(cParent, 'table', at + '#coach is mounted inside #table');
+        t.equal(cParent, 'side', at + '#coach is mounted inside #side');
         t.equal(tInfo.docked, true, at + '#toast is docked in #side .info');
-        t.expect(coach.l >= tb.l && coach.r <= tb.r, at + `#coach stays centered inside #table (${coach.l.toFixed(0)}..${coach.r.toFixed(0)} in ${tb.l.toFixed(0)}..${tb.r.toFixed(0)})`);
+        t.expect(coach.l >= side.l && coach.r <= side.r && coach.b <= h && !meets(coach, tb), at + '#coach stays inside the side rail and off the whole field');
+        for (const id of ['#modegrid', '#modeline', '#b-launch', '#gauge']) t.expect(!meets(coach, await box(t, id)), at + 'lesson clear of ' + id);
         t.expect(toast.l >= side.l - 1 && toast.r <= side.r + 1 && !meets(toast, tb), at + '#toast stays inside #side off #table');
         t.expect(!meets(toast, coach), at + '#toast clear of #coach');
         if (w === 640) await shot(t, 'w5-s3-02-split-coach-toast');

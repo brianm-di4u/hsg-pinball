@@ -195,8 +195,9 @@ tests.push(
     async run(t) {
       const r = spawnSync(process.execPath, ['tools/check-layout.mjs'], { cwd: new URL('..', import.meta.url), encoding: 'utf8' });
       t.equal(r.status, 0, 'check-layout passes: ' + (r.stdout || '').trim().split('\n').slice(-3).join(' | '));
-      t.expect(/off the orbit lane, four plates, the thermometer and the bumpers; 16 hit flashes the same/.test(r.stdout), 'and checks the tags and the flashes against them');
+      t.expect(/off the orbit lane, four plates, the thermometer and the bumpers; 24 hit flashes the same/.test(r.stdout), 'and checks the tags and the flashes against them');
       const src = read('tools/check-layout.mjs');
+      for (const shape of ['[390, 665]', '[390, 709]', '[496, 800]']) t.expect(src.includes(shape), 'new phone cabinet, original phone and desktop are checked: ' + shape);
       for (const k of ['the_Central_Avenue_orbit_lane: [14, 560, 62, 880]', "plate('CENTRAL AVENUE')", "plate('THERMAL SPRINGS')", "plate('143°F BOIL')", "plate('FIFTH SEASON')", 'the_thermometer', '_footprint']) t.expect(src.includes(k), 'TAG_KEEP_OFF holds ' + k);
       const B = LBL.TAG_BANDS;
       t.expect(Array.isArray(B) && B[0].x[0] >= 72 && (B[0].flashX || B[0].x)[0] >= 72, 'the left bank\'s tags and flash start 72 mm or more from the rail: ' + JSON.stringify(B && B[0]));

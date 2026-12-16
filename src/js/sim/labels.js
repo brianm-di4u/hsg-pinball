@@ -21,14 +21,14 @@ export const FEATURE_LABELS = [
   // [text, x, y, size, colour, angle, weight, plate, font]
   ['SPA CITY', CX + 14, 528, 27, '#8e743b', 0, 900, false, 'serif'],
   ['CENTRAL AVENUE', 40, 800, 7.5, '#9fdcff', Math.PI / 2, 700, true],
-  ['RESERVE ST', 424, 735, 7, '#8ff0dc', Math.PI / 2, 700, false],
+  ['RESERVE ST', 424, 735, 7.2, '#8ff0dc', Math.PI / 2, 700, false],
   ['MOUNTAIN TOWER', 308, 330, 8.5, '#ffd877', Math.atan2(RAMP.d[1], RAMP.d[0]), 800, true],   // along the ramp's line (W6-S3-02 moved the ramp: the name stands 11 mm left of where it was, clear of the moved tower inserts, of COASTER and of 5X)
   ['THE VAPORS', 200, 582, 7, '#ff9a7e', 0, 800, true],
   ['LOCK', CX, 610, 8, '#ff7e70', 0, 700, true],
   ['THE ARLINGTON', CX, 678, 6.5, '#ffb0a8', 0, 700, false],
   ['SHOOT AGAIN', CX, 157, 8, '#ffb0a6', 0, 800, true],
   ['EXTRA BALL', VAP.x + 30, VAP.y - 140, 6.5, '#c8ffc0', 0, 800, true],
-  ['THERMAL SPRINGS', 76, 735, 6.5, '#ffb08a', Math.PI / 2, 700, true],
+  ['THERMAL SPRINGS', 76.5, 735, 7.2, '#ffb08a', Math.PI / 2, 700, true],
   ['VALLEY OF THE VAPORS', CX, 498, 6.5, '#ffffff', 0, 700, true],
   ['FIFTH SEASON', 23, 630, 6, '#9fdcff', Math.PI / 2, 700, true],   // the spinner's meter, beside its three inserts (W2-S2-10)
   ['143°F BOIL', 87, 904, 6.5, '#ffb08a', 0, 800, true],               // the cap of the thermometer the playfield paints round the heat inserts

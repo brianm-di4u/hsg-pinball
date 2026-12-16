@@ -248,10 +248,12 @@ async function buildAndSwap(want, loads) {
   document.body.dataset.view = '3d';
 }
 
+let drawnWidth, drawnHeight;
 function resize() {
   if (!view2d) return;
   restView = null;   // a resizing canvas is blank until it is drawn: a resting demo draws again
   const r = tableEl.getBoundingClientRect();
+  drawnWidth = r.width; drawnHeight = r.height;
   const ratio = Math.min(window.devicePixelRatio || 1, view && view.kind === '3d' ? view.maxRatio() : 2);
   if (view && view.kind === '3d') view.resize(r.width, r.height, ratio);
   view2d.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2));
@@ -260,10 +262,25 @@ function resize() {
   dockCoach(); dockToast();
 }
 window.addEventListener('resize', resize);
+// Browser chrome or an inset may finish changing after the window event.
+// Recheck on the next frame, without keeping a page-wide observer alive.
+window.addEventListener('resize', () => requestAnimationFrame(() => {
+  const r = tableEl.getBoundingClientRect();
+  if (r.width && r.height && (r.width !== drawnWidth || r.height !== drawnHeight)) resize();
+}));
 
+// Mirror the meter outside the contact patch. Both scales use the same physical
+// bands, selected lane and sub-percent pull, including the cancellation glide.
+const gauge = document.createElement('div');
+gauge.id = 'gauge';
+gauge.setAttribute('aria-hidden', 'true');
+gauge.innerHTML = '<span class="skill"></span><span class="power"></span>';
+$('#side').insertBefore(gauge, $('.buttons'));
 // the marks of the three top lanes (S, P, A) along the Launch bar, where the pull puts the ball in each (S1-04)
 const skillMarks = [...document.querySelectorAll('#skill i')];
 skillMarks.forEach((m, i) => { m.style.left = SKILL_LANES[i][0] * 100 + '%'; m.style.width = (SKILL_LANES[i][1] - SKILL_LANES[i][0]) * 100 + '%'; });
+
+const gaugeMarks = skillMarks.map(m => gauge.firstChild.appendChild(m.cloneNode(true)));
 
 const dmdCanvas = $('#dmd'), dmdCtx = dmdCanvas.getContext('2d');
 function sizeDMD() {
@@ -443,6 +460,7 @@ app.toggleMute = () => {
 function syncSettingsEffects(prev) {
   const s = app.settings;
   setVolumes({ sound: s.sound, music: s.music, ambience: s.ambience, volume: s.volume, sfxVol: s.sfxVol, musicVol: s.musicVol, ambienceVol: s.ambienceVol });
+  document.documentElement.classList.toggle('large-type', s.textScale > 1);
   document.documentElement.style.setProperty('--text-scale', s.textScale);
   motionClasses();
   if (s.textScale !== prev.textScale) resize();   // the phone header grows with the text: the table and the fitted lines follow
@@ -693,13 +711,14 @@ const screens = createScreens($('#screens'), app);
 
 // ------------------------------------------------------------------------------------------------- first-game tips (S2-01)
 // Shown on the first serve of a newcomer's first game (settings.tipsSeen is false); a settings record from before the tips
-// counts as seen. The line sits over the top of the table, never over the lane, the flippers or the HUD numbers.
+// counts as seen. The reserved apron or cabinet rail stays clear of the entire playfield.
 const coachEl = $('#coach'), coachSkip = $('#coach-skip');
 coachEl.addEventListener('animationend', (e) => { if (e.animationName === 'coach-swap') coachEl.classList.remove('swap'); });
 const coach = createCoach({
   show(text, id) {
     const swapped = !coachEl.hidden && coachEl.dataset.step !== id;
-    $('#coach-text').textContent = text; coachEl.dataset.step = id; coachSkip.textContent = coach.kind === 'key' ? 'Skip tips (T)' : 'Skip tips';
+    $('#coach-text').textContent = text; coachEl.dataset.step = id; coachSkip.textContent = coach.kind === 'key' ? 'Skip (T)' : 'Skip';
+    coachSkip.setAttribute('aria-label', coach.kind === 'key' ? 'Skip tips (T)' : 'Skip tips');
     $('#b-launch').classList.toggle('coached', id === 'plunge');
     const vis = !paused && !screens.current; uiCache.coach = vis; coachEl.hidden = !vis; document.body.classList.toggle('coaching', vis);
     if (vis && swapped && !reducedMotion()) { coachEl.classList.remove('swap'); void coachEl.offsetWidth; coachEl.classList.add('swap'); }
@@ -736,9 +755,9 @@ function coachFrame() {
   const show = coach.active && !paused && !screens.current;
   if (show !== uiCache.coach) { uiCache.coach = show; coachEl.hidden = !show; document.body.classList.toggle('coaching', show); }
 }
-// desktop & portrait: mounted inside #table so the tip sits cleanly below .side without hardcoded pixel offsets; phone landscape: in #side under the buttons (W2-S3-04, W5-S3-02)
+// Stay in the table's input subtree on the portrait apron and in the button rail on wide screens.
 function dockCoach() {
-  const home = matchMedia('(max-height: 520px) and (min-aspect-ratio: 4 / 5)').matches ? $('#side') : tableEl;
+  const home = touchChip() ? tableEl : $('#side');
   if (coachEl.parentNode !== home) home.appendChild(coachEl);
 }
 
@@ -867,8 +886,6 @@ function toastFrame(dt = 0) {
       }
     }
   }
-  const top = touchChip() && !coachEl.hidden ? Math.round(coachEl.getBoundingClientRect().bottom - tableEl.getBoundingClientRect().top + 6) + 'px' : '';   // portrait: under the tip, inside #table (W5-S3-02)
-  if (toastEl.style.top !== top) toastEl.style.top = top;
 }
 function dropToasts() { toastQ.length = 0; toastLeft = 0; toastEnterLeft = 0; toastExitLeft = 0; toastPhase = 'idle'; toastEl.classList.remove('entering', 'exiting'); pumpToast(); }
 // desktop & phone landscape: in the side column off the playfield; portrait: inside #table cleanly below .side (W2-S4-05, W5-S3-02)
@@ -1039,6 +1056,13 @@ const live = $('#live');
 // W5-S5-05: prioritized screen-reader queue. Routine callouts (dmd prio <= 1) collapse to latest-wins;
 // priority lifecycle/major events (serve, bonus, over, warning, tilt, UI confirms) jump ahead of routine
 // items; start/pause/quit/tilt flush stale queued lines and cancel pending timers immediately.
+function syncLane(letter) {
+  const current = text => text.replace(/^BALL 1 · LANE [SPA]/, 'BALL 1 · LANE ' + letter);
+  const sync = item => { if (item && item.text) item.text = current(item.text); };
+  sync(dmd.cur); dmd.queue.forEach(sync); liveQ.forEach(sync);
+  const spoken = current(live.textContent);
+  if (spoken !== live.textContent) live.textContent = spoken;
+}
 const liveQ = []; let liveTimer = 0;
 function clearLive() { clearTimeout(liveTimer); liveTimer = 0; liveQ.length = 0; }
 function announce(text, kind = 'prio') {
@@ -1352,6 +1376,11 @@ function render(alpha, still = false) {
   if (view && !still) drawn++;
   if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, timeScale, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
   while (effects.length && t - effects[0].t > 2) effects.shift();
+  // Rotate the opening receipt in place without restarting its timer or replacing the first-mode subtitle.
+  if (G.ball.inLane && G.ball.skillLane !== uiCache.openLane) {
+    uiCache.openLane = G.ball.skillLane;
+    syncLane('SPA'[G.ball.skillLane]);
+  }
   dmd.frame(t * 1000, dmdBase, reduced);
   const readyOn = readyLeft > 0 && !paused;
   if (readyOn) { dmd.clear(); dmd.center('READY', 9, 2); }   // W6-S5-03: the resume beat, over whatever the display was saying
@@ -1366,7 +1395,7 @@ function render(alpha, still = false) {
   const wins = G.f.modesWon.reduce((x, y) => x + y, 0), winsText = `Wins ${wins}/${LADDER.wizardWins}`, ladder = `${winsText} · Mountain Tower ${G.f.towerLevel}/3`;   // W6-S2-06: the ramp's tower, not the Tower Climb mode
   // W5-S3-04 / W5-S4-03: keep #score populated during active play so .score-line height stays fixed, crossfade over 120 ms on desktop, and pulse 1.06x on >=25k score jumps
   const scoreOn = !demo && (!!dmd.cur || touchChip());
-  setLine('#score', demo ? '' : fmt(p.score));
+  const oldBadge = uiCache.runBadge, oldTilt = uiCache.tilt, oldBall = uiCache['#ballno'];
   if (!demo) {
     if (p.score - lastScore >= BIG_SCORE_JUMP && !reduced) {
       scoreEl.classList.remove('score-pop');
@@ -1407,6 +1436,10 @@ function render(alpha, still = false) {
     el.classList.toggle('last', warned >= allowed);
     el.setAttribute('aria-label', warned ? `Tilt warnings: ${warned} of ${allowed}` + (warned >= allowed ? ', the next one tilts' : '') : '');
   }
+  // Measure with the final ball number, badge and warning in place.
+  const digits = demo ? '' : fmt(p.score);
+  if (digits === uiCache['#score'] && (oldBadge !== bk || oldTilt !== tw || oldBall !== uiCache['#ballno'])) fitLine('#score');
+  setLine('#score', digits);
   // W6-S1-04: in the Valley, or any multiball with a paused mode, the climax leads and the paused mode follows in two words ('Derby held'),
   // so the live clock, multiplier and shots are never the part a narrow phone or 130% text cuts off
   const held = !!(G.mode && G.mode.paused != null), peak = held || !!(G.mb && G.mb.kind === 'valley' && !G.mb.cooldown);
@@ -1477,21 +1510,21 @@ function render(alpha, still = false) {
     grid.classList.toggle('eb-done', eb);
     grid.setAttribute('aria-label', demo ? 'Modes' : `Modes: ${won} of ${LADDER.wizardWins} wins` + (eb ? '' : `, extra ball at ${LADDER.ebWins}`));
   }
-  if (showLaunch !== uiCache.launch) { $('#b-launch').classList.toggle('ready', showLaunch); uiCache.launch = showLaunch; }
+  if (showLaunch !== uiCache.launch) { $('#b-launch').classList.toggle('ready', showLaunch); gauge.classList.toggle('ready', showLaunch); uiCache.launch = showLaunch; }
   const powerPull = interp.cancelPull || rod.pull;
   const pullFrac = Math.max(0, Math.min(G.w.plunger.maxPull, powerPull)) / G.w.plunger.maxPull;
   const pw = pullFrac.toFixed(3);
   const lit = showLaunch && G.ball.inLane ? G.ball.skillLane : -1;   // the lane the skill shot is lit on: its mark on the Launch bar turns gold
-  if (lit !== uiCache.skill) { uiCache.skill = lit; skillMarks.forEach((m, i) => m.classList.toggle('lit', i === lit)); }
+  if (lit !== uiCache.skill) { uiCache.skill = lit; for (const marks of [skillMarks, gaugeMarks]) marks.forEach((m, i) => m.classList.toggle('lit', i === lit)); }
   const band = lit >= 0 ? SKILL_LANES[lit] : null;
   const inBand = !!(band && G.w.plunger.holding && pullFrac >= band[0] && pullFrac <= band[1]);
   const ibKey = inBand ? lit : -1;
   if (ibKey !== uiCache.inBand) {
     uiCache.inBand = ibKey;
     launchBtn.classList.toggle('in-band', inBand);
-    skillMarks.forEach((m, i) => m.classList.toggle('in-band', i === ibKey));
+    for (const marks of [skillMarks, gaugeMarks]) marks.forEach((m, i) => m.classList.toggle('in-band', i === ibKey));
   }
-  if (pw !== uiCache.power) { $('#power').style.setProperty('--p', pw); uiCache.power = pw; }
+  if (pw !== uiCache.power) { $('#power').style.setProperty('--p', pw); gauge.style.setProperty('--p', pw); uiCache.power = pw; }
 }
 
 // ------------------------------------------------------------------------------------------------- hooks
@@ -1499,6 +1532,7 @@ window.__game = {
   // the Android Back guard (armBackGuard): {android: true|false} turns the Android behaviour (the guard and the edge insets) on or off; {arm: true} arms it now if a game is on
   backGuard(o) {
     if (o && typeof o.android === 'boolean') { BG.android = o.android; document.documentElement.classList.toggle('android', o.android); if (!o.android) disarmBackGuard(); }
+    if (o && typeof o.android === 'boolean') resize();
     if (o && o.arm) armBackGuard();
     return { android: BG.android, armed: BG.armed, onEntry: onGuardEntry(), live: backGuardLive(), arms: BG.arms, caught: BG.caught };
   },
@@ -1613,6 +1647,7 @@ window.__game = {
 (async function boot() {
   try {
     clockBase = performance.now();
+    document.documentElement.classList.toggle('large-type', app.settings.textScale > 1);
     document.documentElement.style.setProperty('--text-scale', app.settings.textScale);
     motionClasses();
     setVolumes({ sound: app.settings.sound, music: app.settings.music, ambience: app.settings.ambience, volume: app.settings.volume, sfxVol: app.settings.sfxVol, musicVol: app.settings.musicVol, ambienceVol: app.settings.ambienceVol });

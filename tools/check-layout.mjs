@@ -108,7 +108,7 @@ for (const aspect of [0.48, 0.56, 0.62, 0.72]) {
 // Street, and now the Central Avenue orbit lane (x 14..58, with its wall at 62; a ball corridor, CD-WF6-06), the CENTRAL AVENUE, THERMAL SPRINGS,
 // 143°F BOIL and FIFTH SEASON plates fully grown, the thermometer's inserts and the three bumpers' footprints. The hit flash (3D only; the flat table
 // rings the target instead) is checked for every house the same way, at the size view3d.js gives it, from its lift to the top of its rise.
-const TAG_SCREENS = { 'phone 390x844': [390, 709], 'desktop 1280x800': [496, 800] };
+const TAG_SCREENS = { 'phone 390x844': [390, 665], 'legacy 390x844': [390, 709], 'desktop 1280x800': [496, 800] };
 const TAG_EM = 0.75, TAG_FIELD = [10, 479];
 const aabb = (pts) => [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
 const plate = (text) => { const lab = LABELS.find((l) => l.text === text); return aabb(corners(labelBox(lab, labelScale(0.55, lab.size, lab.cap)))); };

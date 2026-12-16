@@ -123,14 +123,15 @@ export const tests = [
     },
   },
   {
-    name: 'W5-S3-02 (ruling 51a) Skip tips sits inside the table and is only a button: a click (desktop) or a tap (phone) skips the tips and neither nudges nor flips, and the table and side column stay put',
+    name: 'W5-S3-02 (ruling 51a) Skip tips sits in the apron or side rail and is only a button: a click (desktop) or a tap (phone) skips the tips and neither nudges nor flips, and the table and side column stay put',
     async run(t) {
       await t.page.evaluate(() => ['settings', 'scores', 'resume', 'stats', 'daily'].forEach((k) => localStorage.removeItem('hsg-pinball:' + k)));
       await t.reload(); await t.waitIdle(30000);
       await t.game('newGame', { balls: 3, seed: 7 }); await t.game('pause'); await t.game('step', 30);
       await t.page.waitForFunction(() => window.__game.coach().shown, null, { timeout: 6000 });
       const where = await t.page.evaluate(() => { const b = document.getElementById('coach-skip').getBoundingClientRect(), tb = document.getElementById('table').getBoundingClientRect(); return { inTable: document.getElementById('table').contains(document.getElementById('coach')), relY: (b.top + b.height / 2 - tb.top) / tb.height }; });
-      t.expect(where.inTable, 'the tip is inside #table (W5-S3-02)');
+      t.equal(where.inTable, t.viewport === 'mobile', 'only the portrait apron is inside #table');
+      t.equal(await t.page.locator('#coach').evaluate(c => c.parentNode.id), t.viewport === 'mobile' ? 'table' : 'side', 'Skip belongs to the correct input surface');
       t.log(`Skip tips stands at ${(100 * where.relY).toFixed(0)}% of the table's height (the nudge strip is its top 28%)`);
       const layout = () => t.page.evaluate(() => ['#table', '#gl', '#c2d', '#side'].map((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 100) / 100); }));
       const s0 = await t.state(), l0 = await layout();

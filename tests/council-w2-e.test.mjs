@@ -52,7 +52,9 @@ export const tests = [
       h = fakeHost(); c = createCoach(h); c.start(0); c.skip();
       t.equal([c.active, h.log.filter((l) => l[0] === 'done')], [false, [['done', true]]], 'Skip tips ends it and says it was skipped');
       c.poll({ t: 50, lane: false, balls: 1 }); t.equal(h.log.filter((l) => l[0] === 'show').length, 1, 'nothing shows after a skip');
-      h = fakeHost(); c = createCoach(h); c.start(0); c.poll({ t: 50, lane: true, balls: 1 }); t.equal(c.step, 1, 'a player who never launches is not hurried off the plunge tip... but after 40 s it moves on');
+      h = fakeHost(); c = createCoach(h); c.start(0); c.poll({ t: 50, lane: true, balls: 1 }); t.equal(c.step, 0, 'a patient first player still needs the launch cue');
+      c.poll({ t: 61, lane: true, balls: 1 }); t.equal(c.stepId, 'plunge', 'a minute at rest is not a launch');
+      c.poll({ t: 62, lane: false, balls: 1 }); t.equal(c.stepId, 'flip', 'an actual late launch advances the tip');
       h = fakeHost(); c = createCoach(h); c.start(0); c.poll({ t: 2, lane: false, balls: 1 }); c.poll({ t: 3, lane: true, balls: 1 });
       t.equal([c.active, h.log[h.log.length - 1]], [false, ['done', false]], 'a new ball in the lane after the first launch ends the tips: the plunger is learned');
     },
