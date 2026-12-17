@@ -73,7 +73,7 @@ const cancelOver = () => { clearTimeout(overTimer); overTimer = 0; overShow = nu
 let overEntry = null;
 const abandonOver = () => {
   const p = overEntry;
-  if (p) saveLock('pending', () => clearPending(p));
+  if (p) saveLock('pending', () => clearPending(p), pendingUnavailable);
   overEntry = null;
   cancelOver();
 };
@@ -1114,33 +1114,43 @@ function gameOverFlow(c) {
     // A timer or a skip can beat another tab's lock. Only offer initials
     // after securing this result or learning that it needs a warning.
     overEntry = p;
-    saveLock('pending', () => {
+    const settled = saved => {
       if (overEntry !== p) return;
-      if (!savePending(p.score, p.difficulty, p.balls, p)) p.unsaved = true;
+      if (!saved) p.unsaved = true;
       storing = false;
       if (requested) open();
-    });
+    };
+    saveLock('pending', () => {
+      if (overEntry === p) settled(savePending(p.score, p.difficulty, p.balls, p));
+    }, () => settled(false));
   }
 }
 
 // W6-S6-04: a High Score whose initials were never entered (the page was reloaded or closed at the game-over card or the entry) is offered again on the next visit
+function pendingUnavailable() {
+  showSaveNotice('Could not update saved initials. Reload to try again.');
+}
 function offerPending() {
   saveLock('pending', () => {
     const p = recoverPending();
     if (p && screens.current === 'title') enterScore(p, 'title');
-  });
+  }, () => { if (store.get('pending', null)) pendingUnavailable(); });
 }
 function enterScore(p, back, res, did, next, match) {
   if (p.unsaved) hideSaveNotice();
   let active;
-  screens.entry(p.score, (ini, retry) => saveLock('pending', () => {
-    if (!active.isConnected) return;
-    const i = ini === null ? -1 : commitPending(p, ini);
-    if (i === -2) { hideSaveNotice(); retry(); return; }
-    if (ini === null) clearPending(p);
-    overEntry = null;
-    screens.scores(back, i, p.balls, p.difficulty, did, next, match);
-  }), res, did, p.unsaved);
+  const recovered = back === 'title' && !p.legacy ? p : null;
+  screens.entry(p.score, (ini, retry) => {
+    const submit = locked => {
+      if (!active.isConnected) return;
+      const i = ini === null ? -1 : locked ? commitPending(p, ini) : -2;
+      if (i === -2) { hideSaveNotice(); retry(); return; }
+      if (ini === null && !p.unsaved && (!locked || !clearPending(p))) pendingUnavailable();
+      overEntry = null;
+      screens.scores(back, i, p.balls, p.difficulty, did, next, match, recovered);
+    };
+    saveLock('pending', () => submit(true), () => submit(false));
+  }, res, did, p.unsaved, recovered);
   active = $('#b-ok');
 }
 
@@ -1431,7 +1441,7 @@ function frame(ts) {
   lastNow = ts;
   syncClockFreeze();
   // W5-S5-04: poll gamepad after updating lastNow so simTimeFor(ts) lands on substep 0 of this frame (zero +1-frame lag)
-  input.pollPad(ts);
+  if (!screens.sharing) input.pollPad(ts);
   const resting = demoResting(ts);
   const ready = readyLeft > 0 && !paused;   // W6-S5-03: the resume beat holds the table still; it ends by itself after READY_SEC
   if (ready) readyLeft = Math.max(0, readyLeft - dt);

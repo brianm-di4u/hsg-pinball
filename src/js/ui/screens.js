@@ -73,6 +73,54 @@ const matchStamp = (score, won, practice) => (won && !practice ? `<p class="matc
 const matchFoot = (match) => (match == null ? '' : `<p class="small match-foot" id="o-match">Match: a score that ends in ${String(match).padStart(2, '0')} is a match, and is stamped in your records.</p>`);
 const DAILY_BTN = '<button type="button" id="b-daily" class="btn">Play today\'s Daily table</button>';
 
+// A recovered offer is attributable only when its original ID and final
+// rules survived. Never derive an online division from Settings or local tabs.
+function recoveredShare(root, app, onClean) {
+  const w = root.ownerDocument.defaultView;
+  if (!/^https?:$/.test(w.location.protocol) || w.parent === w) return () => {};
+  const origin = w.location.origin, channel = 'hsg-scores-v1', game = 'pinball';
+  const send = (type, fields) => w.parent.postMessage({ channel, game, type, ...fields }, origin);
+  let ready = false, trigger, mount;
+  w.addEventListener('message', ({ source, origin: from, data }) => {
+    if (source !== w.parent || from !== origin || !data || Array.isArray(data) ||
+        data.channel !== channel || data.game !== game) return;
+    if (data.type === 'ready' && !ready) {
+      ready = true;
+      if (mount) mount();
+    } else if (data.type === 'closed' && trigger) {
+      root.inert = false;
+      trigger.focus();
+      trigger = null;
+    }
+  });
+  w.addEventListener('keydown', e => {
+    if (trigger) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  send('hello');
+  return (p, busy) => {
+    if (!p || !p.runId || p.legacy || p.score > 999999999) return;
+    const { daily, difficulty, balls, runId, score: value } = p;
+    if (daily && (!Number.isFinite(Date.parse(daily)) || new Date(daily).toISOString().slice(0, 10) !== daily)) return;
+    const board = daily ? 'daily' : 'table';
+    const dimensions = daily ? { date: daily } : { balls: String(balls), difficulty };
+    mount = () => {
+      const b = w.document.createElement('button');
+      b.type = 'button'; b.id = 'b-share-score'; b.className = 'btn';
+      b.textContent = 'Share Score';
+      b.onclick = () => {
+        if (trigger || !root.contains(b) || busy?.()) return;
+        trigger = b;
+        root.inert = true;
+        app.sfx('ui');
+        send('share', { board, dimensions, value, runId });
+      };
+      root.querySelector('.menu').append(b);
+    };
+    onClean(() => { mount = trigger = null; root.inert = false; });
+    if (ready) mount();
+  };
+}
+
 export function createScreens(root, app) {
   let current = null;
   // with storage blocked (a private window, site data switched off) nothing the player earns is kept: say so. A save from a newer version of the game
@@ -89,6 +137,7 @@ export function createScreens(root, app) {
   let unbind = null;   // set while Settings waits for a key to bind: takes the listener off again
   const cleanups = [];   // observers/listeners torn down whenever a screen closes or switches
   const onClean = (fn) => cleanups.push(fn);
+  const share = recoveredShare(root, app, onClean);
   const focusStack = [];   // trigger-focus restore stack across modal/submenu transitions (W5-S3-12)
   const FOCUSABLE = 'button:not([disabled]), select:not([disabled]), input:not([disabled]), summary, [href], [tabindex]:not([tabindex="-1"])';
   const isVisible = (n) => !!(n && !n.disabled && !n.closest('[hidden], [inert]') && n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
@@ -231,6 +280,7 @@ export function createScreens(root, app) {
 
   const hapticsHint = () => (app.reducedMotion && app.reducedMotion() ? 'Off while Motion is Reduced.' : '');
   const S = {
+    get sharing() { return root.inert; },
     get current() { return current; },
     get capturingKey() { return !!unbind; },
     close() { current = null; el(''); },
@@ -613,7 +663,7 @@ export function createScreens(root, app) {
     },
     // back 'over': the High Scores card a qualifying game ends on (after the initials). It carries the game-over card's forward hook too (W6-P-N01):
     // the next run's mode and near-miss (#o-next), the Daily table button while today is unplayed, and the match foot
-    scores(back, highlight = -1, balls = app.scoresBalls(), diff = app.scoresDiff(), did = null, next = null, match = null) {
+    scores(back, highlight = -1, balls = app.scoresBalls(), diff = app.scoresDiff(), did = null, next = null, match = null, recovered = null) {
       if (back !== 'over' && (current === 'title' || current === 'pause')) pushTrigger(current);
       current = 'scores';
       let curBalls = balls, curDiff = diff;
@@ -630,6 +680,7 @@ export function createScreens(root, app) {
         <div class="menu">${isOver ? `<div class="pair"><button type="button" id="b-again" class="btn primary" autofocus>${x.againLabel}</button><button type="button" id="b-back" class="btn">Title</button></div>${x.dailyOpen ? DAILY_BTN : ''}` : '<button type="button" id="b-back" class="btn primary" autofocus>Back</button>'}</div>
       </section>`);
       if (isOver && x.dailyOpen) on('#b-daily', () => app.startDaily());
+      share(recovered);
       const tbody = root.querySelector('.scores tbody');
       const ballBtns = [...root.querySelectorAll('[data-balls]')];
       const diffBtns = [...root.querySelectorAll('[data-diff]')];
@@ -792,7 +843,7 @@ export function createScreens(root, app) {
       if (dailyOpen) on('#b-daily', () => app.startDaily());
       on('#b-title', () => app.quit());
     },
-    entry(score, done, res, did = null, unsaved = false) {
+    entry(score, done, res, did = null, unsaved = false, recovered = null) {
       focusStack.length = 0;
       // W5-P-N01 / K-07: arrows move slots (← →) and cycle letters (↑ ↓); non-letter, non-arrow flipper keys still cycle cabinet-style (Shift, /)
       const cycleKeys = () => {
@@ -835,6 +886,7 @@ export function createScreens(root, app) {
       alert.hidden = !unsaved;
       if (unsaved) alert.textContent = 'This entry may be lost if you close the game.';
       let busy = false;
+      share(recovered, () => busy);
       const finish = (drop = false) => {
         if (busy || !ok.isConnected) return;
         busy = true;
@@ -895,7 +947,7 @@ export function createScreens(root, app) {
         else if (cmd === 'back') { if (pos > 0) { pos--; typedLast = false; app.sfx('uiBack'); sync(); } }
         else if (cmd === 'ok') {
           const act = document.activeElement;
-          if (act && root.contains(act) && (act === skip || act.hasAttribute('data-up') || act.hasAttribute('data-down'))) act.click();
+          if (act && root.contains(act) && (act === skip || act.matches('#b-share-score, [data-up], [data-down]'))) act.click();
           else { app.sfx('ui'); finish(); }
         }
       };
