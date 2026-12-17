@@ -96,7 +96,7 @@ export function heldStrength(frac) {
 /** Hold (true) to draw the plunger back, release (false) to fire. */
 export function setPlunger(w, holding) {
   const p = w.plunger;
-  if (holding && !p.holding) p.holding = true;
+  if (holding && !p.holding) { p.holding = true; p.nudged = null; p.rebound = 0; }
   else if (!holding && p.holding) {
     if (p.pull < TAP_PULL) { autoPlunge(w, TAP_STRENGTH); return; }
     p.holding = false; p.vel = p.maxVel * heldStrength(p.pull / p.maxPull);   // longer is stronger, from a launch that always clears the lane
@@ -108,8 +108,13 @@ export function setPlunger(w, holding) {
 export function plungerSeat(w, id) {
   const p = w.plunger;
   return w.balls.find(b => b.id === id && !b.held && b.layer === LAYER.FIELD &&
-    b.x >= p.x0 && b.x <= p.x1 && b.vy <= 1 && b.vy >= -100 &&
-    Math.abs(b.y - (p.y - p.pull + BALL_R)) <= (p.pull < 3 ? 1.1 : 0.04));
+    b.x >= p.x0 && b.x <= p.x1 && (
+      b.vy <= 1 && b.vy >= -100 && Math.abs(b.y - (p.y - p.pull + BALL_R)) <= (p.pull < 3 ? 1.1 : 0.04) ||
+      // A shove adds downward speed. At the hard stop even a legal chord can
+      // lift the steel more than a radius. Use the measured bounce's rise v²/2g,
+      // solely for the observed seat in the swept pocket of this manual stroke.
+      p.holding && !w.dead && p.nudged === id && b.vy <= p.rebound && b.y <= p.y + BALL_R &&
+      Math.abs(b.y - (p.y - p.pull + BALL_R)) <= 1.1 + p.rebound ** 2 / (2 * G_TABLE)));
 }
 
 /** Return the held stroke and its supported ball together, without firing. Returns mm drawn. */
@@ -138,6 +143,7 @@ export function autoPlunge(w, strength) {
 
 /** Shove the table: every free ball takes the opposite velocity change. */
 export function nudge(w, dx, dy) {
+  if (w.plunger.holding && w.balls.length === 1 && plungerSeat(w, w.balls[0].id)) w.plunger.nudged = w.balls[0].id;
   for (const b of w.balls) if (!b.held) { b.vx -= dx; b.vy -= dy; }
 }
 
@@ -411,6 +417,7 @@ function collidePlunger(w, b) {
   if (b.vy < sv) {
     const rel = b.vy - sv;
     b.vy = draw ? sv : sv - rel * p.e;
+    if (p.holding && p.nudged === b.id) p.rebound = Math.max(0, b.vy);
   }
 }
 
@@ -518,7 +525,7 @@ export function snapshot(w) {
     tick: w.tick,
     balls: w.balls.map((b) => ({ id: b.id, x: b.x, y: b.y, vx: b.vx, vy: b.vy, layer: b.layer, held: b.held ? { ...b.held } : null })),
     flippers: w.flippers.map((f) => ({ side: f.side, theta: f.theta, omega: f.omega, held: f.held })),
-    plunger: { pull: w.plunger.pull, vel: w.plunger.vel, holding: w.plunger.holding },
+    plunger: { pull: w.plunger.pull, vel: w.plunger.vel, holding: w.plunger.holding, nudged: w.plunger.nudged ?? null, rebound: w.plunger.rebound || 0 },
     drops: Array.from(w.drops.keys()).filter((i) => w.drops[i]),
     cool: Array.from(w.cool.keys()).filter((i) => w.cool[i] > w.time).map((i) => [i, w.cool[i] - w.time]),   // the pop bumpers still resting, and for how long
     nextBallId: w.nextBallId,

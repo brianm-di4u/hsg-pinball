@@ -140,7 +140,7 @@ export function createInput(target, handlers, wings = []) {
       touches.delete(t.identifier);
       if (!rec.nudge && ![...touches.values()].some((o) => o.a === rec.a && !o.nudge)) handlers.action(rec.a, false, e.timeStamp, 'touch');
     }
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();
   };
   for (const el of [target, ...wings]) {
     el.addEventListener('touchstart', ts, { passive: false });

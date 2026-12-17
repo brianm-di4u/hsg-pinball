@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { cancelPlunger, setPlunger, step } from '../src/js/sim/physics.js';
-import { createGame, newGame, tick, plunger, plungerCancel, launchReady } from '../src/js/sim/rules.js';
+import { createGame, newGame, tick, plunger, plungerCancel, launchReady, nudge } from '../src/js/sim/rules.js';
 import { DAILY_OPTS } from '../src/js/progress.js';
 import { audio, unlock, sfx, stopMusic } from '../src/js/ui/audio.js';
 import { PLUNGER_ANIM, plungerCancelPull, shakeOffset2D } from '../src/js/gfx/view2d.js';
@@ -70,6 +70,90 @@ function makeAudioSpy() {
 }
 
 export const tests = [
+  {
+    name: 'W4-S2-01 nudged serve stays in its pocket throughout draw and rebound',
+    node: true,
+    run(t) {
+      const advance = (G, n) => { while (n--) tick(G); };
+      const misses = [];
+      for (const hold of [81, 95, 120, 150, 180]) for (const dir of [null, 'up', 'left', 'right']) {
+        for (const delay of [0, 1, 2, 3, 4, 8, 12, 24, 36]) {
+          const G = fresh(1);
+          advance(G, 30);
+          const b = G.w.balls[0], lane = G.ball.skillLane;
+          plunger(G, true); advance(G, hold);
+          if (dir) nudge(G, dir);
+          advance(G, delay);
+          const before = [b.y, b.vy];
+          plungerCancel(G);
+          const reset = b.y === 103.5 && b.py === b.y && b.vy === 0;
+          advance(G, 480);
+          const sounds = G.cues.filter(c => c.k === 'sound').map(c => c.name);
+          const ready = reset && launchReady(G) && G.w.balls[0] === b && G.player.ball === 1 && !G.player.score &&
+            !G.ball.launched && !G.ball.saveUntil && !G.ball.switches && G.ball.skillLane === lane &&
+            sounds.filter(s => s !== 'wall').join() === (dir ? 'nudge,plungerRelax' : 'plungerRelax');
+          plunger(G, true); advance(G, 1); plunger(G, false); advance(G, 80);
+          if (!ready || !G.ball.launched || G.w.balls[0] !== b) misses.push({ hold, dir, delay, before, sounds });
+        }
+      }
+      t.equal(misses, [], 'same steel and one genuine launch');
+      for (const delay of [1, 8, 20, 30]) {
+        const G = fresh(1);
+        plunger(G, true); advance(G, 180);
+        for (let i = 0; i < 3; i++) nudge(G, 'up');
+        advance(G, delay);
+        plungerCancel(G); advance(G, 480);
+        t.expect(!G.player.tilted && G.player.warnings === 1 && G.player.ball === 1 && launchReady(G), 'warning only, no drain');
+      }
+      for (const change of [{ held: {} }, { y: 118 }, { x: 450 }, { id: 2 }, { vy: 500 }]) {
+        const G = fresh(1);
+        plunger(G, true); advance(G, 180); nudge(G, 'up');
+        const b = Object.assign(G.w.balls[0], change), before = { ...b };
+        plungerCancel(G);
+        t.equal(b, before, 'a nudge cannot enroll detached traffic');
+      }
+      const G = fresh(1);
+      plunger(G, true); advance(G, 180); nudge(G, 'up'); plunger(G, false);
+      const rod = { ...G.w.plunger };
+      t.equal(plungerCancel(G), 0, 'do not interrupt an active shot');
+      t.equal(G.w.plunger, rod);
+    },
+  },
+  {
+    name: 'W4-S2-01 nudged keyboard and touch holds can be interrupted and launched again',
+    async run(t) {
+      await t.waitIdle(30000);
+      const p = t.page, mobile = t.viewport === 'mobile', kb = p.keyboard;
+      const cdp = await p.context().newCDPSession(p);
+      const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type: 'touch' + type, touchPoints });
+      await t.game('applySettings', { tipsSeen: true, motion: 'reduced' });
+      for (const [hold, key, delay] of [[81, 'ArrowUp', 0], [81, 'x', 2], [95, '.', 2], [120, 'ArrowUp', 0], [150, 'ArrowUp', 8], [180, 'ArrowUp', 8], [180, '.', 2]]) {
+        await t.game('newGame', { seed: 1, balls: 3 }); await t.game('pause'); await t.game('step', 30);
+        const start = await t.state();
+        const r = await p.locator('#b-launch').boundingBox(), field = await p.locator('#table').boundingBox();
+        const point = { id: 1, x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        if (mobile) await touch('Start', point);
+        else await kb.down('Space');
+        await t.game('step', hold);
+        if (mobile) await touch('Start', point, { id: 2, x: field.x + field.width * ({ x: 0.2, ArrowUp: 0.5, '.': 0.8 }[key]), y: field.y + field.height * 0.15 });
+        else await kb.press(key);
+        if (delay) await t.game('step', delay);
+        const s = await t.state();
+        t.expect(s.player.bob > 0 && s.physics.plunger.holding, 'actual nudge during hold');
+        if (mobile) await touch('Cancel');
+        else { await kb.press('Escape'); await kb.up('Space'); await kb.press('Escape'); }
+        await t.game('step', 480);
+        const end = await t.state();
+        t.log(JSON.stringify({ hold, key, delay, id: end.physics.balls[0]?.id, ball: end.player.ball }));
+        t.expect(end.ball.inLane && !end.ball.launched && end.player.ball === 1 && !end.physics.plunger.holding &&
+          !end.physics.plunger.pull && end.physics.balls[0]?.id === start.physics.balls[0].id, 'unplayed after cancel');
+        if (mobile) await p.tap('#b-launch');
+        else await kb.press('Space');
+        await t.game('step', 80);
+        t.expect((await t.state()).ball.launched, 'fresh release launches');
+      }
+    },
+  },
   {
     name: 'W4-S2-01 cancel at every draw tick preserves the served ball, including long and repeated pulls',
     node: true,
