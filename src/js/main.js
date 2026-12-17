@@ -348,8 +348,7 @@ function mergeKnown(dst, src) {
 // a checkpoint to a claim in another tab also retires this writer.
 let boundary = null, boundaryPending = null;
 function changeBoundary(act) {
-  const task = saveLock('resume', act);
-  if (!task) return;   // synchronous fallback already finished
+  const task = saveLock('resume', act, () => showSaveNotice('Could not update the saved game on this device.'));
   const done = task.finally(() => {
     if (boundaryPending === done) boundaryPending = null;
   });
@@ -465,6 +464,14 @@ app.chooseGame = (expected, choice) => {
     }
     boundary = null;
     app.start(choice === 'continue' ? expected : null, { daily: choice === 'daily' });
+  }, () => {
+    if (screens.current !== 'title') return;
+    saveNoticeDismissed = false;
+    if (choice === 'continue') showSaveNotice('Could not open this saved game. Retry Continue or start a new game.');
+    else {
+      app.start(null, { daily: choice === 'daily' });
+      showSaveNotice('The previous save remains. This game cannot replace it.');
+    }
   });
 };
 app.restart = () => app.start(null, { daily: !!G.daily });

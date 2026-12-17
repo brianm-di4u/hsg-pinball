@@ -3,6 +3,72 @@ const key = 'hsg-pinball:resume';
 const take = p => p.evaluate(k => localStorage.getItem(k), key);
 export const tests = [
   {
+    name: 'W1-P-N02 one ranked continuation under mixed or unavailable locks and a reentrant claim',
+    url: 'index.html?tier=2d', viewports: ['desktop'],
+    async run(t) {
+      const p = t.page;
+      await t.waitIdle(30000);
+      const item = { v: 1, daily: '2026-12-12', player: { ball: 2, score: 250000, ballsPerGame: 3 }, features: {}, skillLane: 2, rng: 124 };
+      await p.evaluate(async () => {
+        const f = document.createElement('iframe');
+        f.src = location.href; document.body.appendChild(f);
+        await new Promise(ok => { f.onload = ok; });
+      });
+      await p.waitForFunction(() => frames[0].__game?.isIdle());
+      await p.evaluate(([key, item]) => {
+        localStorage.setItem(key, JSON.stringify(item));
+        for (const w of [window, frames[0]]) { w.__game.pause(); w.__game.setToday(item.daily); }
+        Object.defineProperty(frames[0].navigator, 'locks', { value: undefined });
+        const write = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(k, v) {
+          if (k === key) {
+            Storage.prototype.setItem = write;
+            frames[0].document.querySelector('#b-continue').click();
+            window.contested = true;
+          }
+          return write.call(this, k, v);
+        };
+        document.querySelector('#b-continue').click();
+      }, [key, item]);
+      await p.waitForFunction(() => window.contested && (!frames[0].__game.getState().demo || frames[0].__game.saveStatus().noticeShown));
+      const states = await p.evaluate(() => [window, frames[0]].map(w => {
+        const s = w.__game.getState();
+        return [s.demo, s.player.ball, s.player.score, s.ball.skillLane, w.__game.saveStatus().noticeText];
+      }));
+      t.log(JSON.stringify(states));
+      t.equal(states[0].slice(0, 4), [false, 2, 250000, 2], 'first claimant resumes once');
+      t.expect(states[1][0] && /changed/.test(states[1][4]), 'nested claimant sees consumption');
+      t.equal(await take(p), 'null', 'one consume');
+    },
+  },
+  {
+    name: 'W1-P-N02 denied common transaction leaves a legacy save intact and permits retry',
+    url: 'index.html?tier=2d', viewports: ['desktop'],
+    async run(t) {
+      const p = t.page;
+      await t.waitIdle(30000);
+      const item = { v: 1, player: { ball: 2, score: 250000, ballsPerGame: 3 }, features: {} };
+      await p.evaluate(([key, item]) => {
+        localStorage.setItem(key, JSON.stringify(item));
+        __game.setToday('2026-12-12');
+        Object.defineProperty(navigator, 'locks', { value: { request: () => Promise.reject(new DOMException('locked', 'SecurityError')) } });
+        window.savedIDB = window.indexedDB;
+        Object.defineProperty(window, 'indexedDB', { configurable: true, get() { throw new DOMException('locked', 'SecurityError'); } });
+        document.querySelector('#b-continue').click();
+      }, [key, item]);
+      await p.waitForFunction(() => __game.saveStatus().noticeShown || !__game.getState().demo);
+      t.expect((await t.state()).demo && /Continue/.test((await t.game('saveStatus')).noticeText), 'retry guidance');
+      t.equal(await take(p), JSON.stringify(item), 'no unlocked consume');
+      if (await take(p) !== JSON.stringify(item)) return;
+      await p.evaluate(() => {
+        Object.defineProperty(window, 'indexedDB', { configurable: true, value: window.savedIDB });
+        document.querySelector('#b-continue').click();
+      });
+      await p.waitForFunction(() => !__game.getState().demo);
+      t.equal([(await t.state()).player.score, await take(p)], [250000, 'null'], 'recovered once');
+    },
+  },
+  {
     name: 'W1-P-N02 a locked serve settles the awaited step and updates a title opened during the write',
     async run(t) {
       const p = t.page;

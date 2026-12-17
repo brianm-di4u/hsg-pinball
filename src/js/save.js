@@ -162,16 +162,44 @@ export function addScore(initials, score, difficulty = 'standard', balls = 3, da
 // Keep the receipt with the local row. A retry can then finish a failed
 // pending cleanup without inserting another row, even after a reload.
 export const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
-export function saveLock(key, act) {
-  // Web Locks serialize cooperating tabs. Private or insecure contexts may
-  // deny access, in which case the same snapshot and write checks still apply.
+// Every participating tab must use the same gate, even when just one tab
+// can use Web Locks. An empty readwrite transaction gives us that gate.
+// No player data in IndexedDB. Run the entire synchronous localStorage
+// operation inside request success, while the transaction owns the store.
+function exclusiveSave(act, unavailable) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    function finish(fn) {
+      if (done) return;
+      done = true;
+      try { resolve(fn()); } catch (e) { reject(e); }
+    }
+    const fail = () => finish(unavailable);
+    try {
+      const open = indexedDB.open(PREFIX + 'guard', 1);
+      open.onblocked = open.onerror = fail;
+      open.onupgradeneeded = () => open.result.createObjectStore('guard');
+      open.onsuccess = () => {
+        const db = open.result;
+        try {
+          if (done) return;
+          const tx = db.transaction('guard', 'readwrite');
+          tx.onabort = fail;
+          tx.objectStore('guard').get(0).onsuccess = () => finish(act);
+        } catch { fail(); } finally { db.close(); }
+      };
+    } catch { fail(); }
+  });
+}
+export function saveLock(key, act, unavailable) {
+  // Keep the named Web Lock for compatibility and existing queued writers.
   let entered = false;
-  const run = () => { entered = true; return act(); };
-  const denied = e => { if (entered) throw e; return act(); };
+  const run = () => { entered = true; return unavailable ? exclusiveSave(act, unavailable) : act(); };
+  const denied = e => { if (entered) throw e; return run(); };
   try {
     if (navigator.locks) return navigator.locks.request(PREFIX + key, run).catch(denied);
   } catch (e) { return denied(e); }
-  return act();
+  return run();
 }
 export function finishRecord(score, difficulty, balls, daily) {
   return { v: 1, score, difficulty, balls, date: new Date().toISOString().slice(0, 10), runId: newId(), daily };
