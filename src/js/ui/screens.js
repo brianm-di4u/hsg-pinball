@@ -3,7 +3,7 @@
 import { MODES, LADDER, COMBO_MAX, EB_CAP, DIFFICULTIES } from '../sim/rules.js';
 import { BATHHOUSES } from '../sim/table-spa-city.js';
 import { FACTS, FACT_WHERE } from '../sim/facts.js';
-import { GOALS, RANKS, MODE_NAMES, shiftDay } from '../progress.js';
+import { GOALS, RANKS, MODE_NAMES, DAILY_OPTS, shiftDay } from '../progress.js';
 import { GOAL_LINE } from './coach.js';
 import { KEYS, REBIND, ACTION_NAME, TOUCH_ZONES, keyList, keyName, keyOwner, customKeys } from './input.js';
 
@@ -340,11 +340,11 @@ export function createScreens(root, app) {
   const CONFIRM_MS = 6500;
   const confirmOn = (sel, fn, doneCue = 'ui', prompt = 'Tap again to confirm') => {
     const n = root.querySelector(sel); if (!n) return;
-    const label = n.textContent; let timer = 0, armed = false, armedEnd = 0, remaining = 0;
+    let savedHtml = n.innerHTML, timer = 0, armed = false, armedEnd = 0, remaining = 0;
     const disarm = (say = false) => {
       if (!armed) return;
       clearTimeout(timer); timer = 0; armed = false; armedEnd = 0; remaining = 0;
-      n.textContent = label;
+      n.innerHTML = savedHtml;
       n.classList.remove('armed', 'armed-paused');
       n.style.removeProperty('--confirm-ms');
       if (say && app.announce) app.announce('Cancelled', 'flush');
@@ -371,6 +371,7 @@ export function createScreens(root, app) {
     n.addEventListener('click', () => {
       app.sfx(armed ? doneCue : 'uiWarn');
       if (armed) { disarm(false); fn(); return; }
+      savedHtml = n.innerHTML;
       armed = true;
       n.textContent = prompt;
       n.style.setProperty('--confirm-ms', CONFIRM_MS + 'ms');
@@ -402,8 +403,11 @@ export function createScreens(root, app) {
       const ruleChips = [];
       if (app.settings.balls === 5) ruleChips.push('5-BALL');
       if (app.settings.practice) ruleChips.push('PRACTICE · UNRANKED');
-      // W6-S5-03: the difficulty pill is the setting Play uses (the Daily deals its own fixed rules), so it sits right under Play and Daily, one
-      // row (CD-WF5-01), with a visible 'Table:' caption; its accessible name stays 'Table difficulty' (the caption is aria-hidden)
+      const playTerms = (d) => `${DIFF_NAME[d]} · ${app.settings.balls}-ball${app.settings.practice ? ' · Practice' : ''}`;
+      const playLive = (d) => `Play: ${DIFF_NAME[d]} table · ${app.settings.balls}-ball${app.settings.practice ? ' · Practice (unranked)' : ''}`;
+      const dailyTerms = `${DIFF_NAME[DAILY_OPTS.difficulty]} · ${DAILY_OPTS.balls}-ball`;
+      // W6-S5-03 / W2-S4-03: the difficulty pill is the setting Play uses (the Daily deals its own fixed rules from DAILY_OPTS), so Play and Daily
+      // each state their resolved terms visibly and accessibly on the button before commit; the pill stays one row (CD-WF5-01) with 'Table:' caption
       el(`<section class="screen title" role="dialog" aria-modal="true" aria-labelledby="t-h">
         ${modalMuteHtml()}
         <div class="title-art" aria-hidden="true"></div>
@@ -412,9 +416,9 @@ export function createScreens(root, app) {
         <p class="goal-line" id="t-goal">${GOAL_LINE}</p>
         <div class="menu">
           ${hasRes ? `<button type="button" id="b-continue" class="btn primary" autofocus>Continue game<span class="btn-meta"> · Ball ${res.player.ball} · ${fmt(res.player.score)} · ${esc(resTag)}</span></button>` : ''}
-          <button type="button" id="b-play" class="btn${hasRes ? '' : ' primary'}"${hasRes ? '' : ' autofocus'}>Play</button>
-          <button type="button" id="b-daily" class="btn">Daily table</button>
-          <div class="t-diff-row" id="t-diff-row"><span class="t-diff-cap" id="t-diff-cap" aria-hidden="true">Table:</span><div class="seg seg3 t-diff" id="t-diff" role="group" aria-label="Table difficulty"><span class="sr-only" id="t-diff-live">${DIFF_NAME[diff]} table · ${app.settings.balls}-ball${app.settings.practice ? ' · Practice (unranked)' : ''}</span>${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm${k === diff ? ' is-on' : ''}" data-tdiff="${k}" aria-pressed="${k === diff}">${name}</button>`).join('')}</div></div>
+          <button type="button" id="b-play" class="btn t-start${hasRes ? '' : ' primary'}"${hasRes ? '' : ' autofocus'}><span class="t-act-lbl">Play</span> <span class="btn-meta t-act-meta" id="t-play-meta">${playTerms(diff)}</span></button>
+          <button type="button" id="b-daily" class="btn t-start"><span class="t-act-lbl">Daily table</span> <span class="btn-meta t-act-meta" id="t-daily-meta">${dailyTerms}</span></button>
+          <div class="t-diff-row" id="t-diff-row"><span class="t-diff-cap" id="t-diff-cap" aria-hidden="true">Table:</span><div class="seg seg3 t-diff" id="t-diff" role="group" aria-label="Table difficulty"><span class="sr-only" id="t-diff-live">${playLive(diff)}</span>${DIFF_OPTS.map(([k, name]) => `<button type="button" class="btn sm${k === diff ? ' is-on' : ''}" data-tdiff="${k}" aria-pressed="${k === diff}">${name}</button>`).join('')}</div></div>
           <div class="pair"><button type="button" id="b-scores" class="btn">High scores</button><button type="button" id="b-records" class="btn">Records</button></div>
           <div class="pair"><button type="button" id="b-help" class="btn">How to play</button><button type="button" id="b-settings" class="btn">Settings</button></div>
           <button type="button" id="b-credits" class="btn">Credits</button>
@@ -430,7 +434,9 @@ export function createScreens(root, app) {
         app.sfx('ui');
         const k = b.dataset.tdiff;
         app.applySettings({ difficulty: k });
-        if (diffLive) diffLive.textContent = `${DIFF_NAME[k]} table · ${app.settings.balls}-ball${app.settings.practice ? ' · Practice (unranked)' : ''}`;
+        if (diffLive) diffLive.textContent = playLive(k);
+        const pm = root.querySelector('#t-play-meta');
+        if (pm) pm.textContent = playTerms(k);
         for (const q of diffBtns) { const isOn = q.dataset.tdiff === k; q.classList.toggle('is-on', isOn); q.setAttribute('aria-pressed', String(isOn)); }
       });
       on('#b-continue', () => app.chooseGame(res, 'continue'));

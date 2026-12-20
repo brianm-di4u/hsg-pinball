@@ -263,3 +263,5 @@ Helper files (not test suites):
 - `tests/dec12-w2-b01.test.mjs` — W1-S1-04 opening skill-lane sync, W1-P-N03 connected Daily streak span, W1-S2-01 Coaster per-ball single-lap passage, W1-S2-03 optional hosted portal scores & direct link
 - `tests/dec12-w2-b02.test.mjs` — W1-S3-14 serialized Daily & career finish commits by runId across real tabs, forced interleaving, mixed/denied/absent locks & no-IDB fallback, partial-failure retry, and blocked storage
 - `tests/dec12-w2-b03.test.mjs` — W2-S4-10 touch upper/lower nudge & flip teaching + proportional Help zone map; W2-S5-01 open-play final 1-2 Row house hint tags; W2-S5-02 Valley collect armed predicate & steady dark-backed scoop contour
+- `tests/dec12-w2-b04.test.mjs` — W2-S4-03 Title Play & Daily resolved rule terms visibly & accessibly before commit; W2-P-N02 multiball rescue lamps & steady arrow marks resolved after ordinary priorities with two-hole countdown
+

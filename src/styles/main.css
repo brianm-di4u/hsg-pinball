@@ -221,6 +221,10 @@ body:not(.reduced) .screen { animation: screen-in var(--dur-modal) var(--ease-se
 .screen.title .goal-line { margin: 0 0 10px; font-size: 0.86em; line-height: 1.35; }
 .screen.title .menu { gap: 7px; margin-top: 8px; }   /* 7 px (was 8): the pill's row moved into the menu (W6-S5-03) and the card keeps its height at 1024 x 600 */
 .screen.title .hint { margin: 8px 0 0; }
+/* W2-S4-03: Play and Daily buttons show their resolved rule terms inline (or stacked compactly on narrow phones) with high contrast */
+.btn.t-start { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 2px 8px; line-height: 1.2; }
+.btn.t-start .t-act-meta { font-size: 0.8em; font-weight: 600; color: var(--cream); letter-spacing: 0.01em; }
+.btn.t-start.primary .t-act-meta { color: #1d1405; }
 /* W6-S5-03: the difficulty pill is a setting of Play, so it sits in the menu right under Play and Daily, still one row (CD-WF5-01), after a
    small visible 'Table:' caption in the muted hint style */
 .t-diff-row { display: flex; align-items: center; gap: 8px; }
@@ -422,6 +426,8 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .screen.title .menu .pair { display: contents; }
   .screen.title .menu #b-continue, .screen.title .menu .t-diff-row, .screen.title .menu #b-credits, .screen.title .menu #b-high-scores { grid-column: 1 / -1; }   /* Play | Daily, then the pill under them (W6-S5-03) */
   .screen.title .menu .btn { padding: 4px 6px; font-size: min(0.86em, 14px); white-space: nowrap; }
+  .screen.title .menu .btn.t-start { flex-direction: column; align-items: center; gap: 1px; padding: 3px 5px; white-space: normal; line-height: 1.15; }
+  .screen.title .menu .btn.t-start .t-act-meta { font-size: clamp(11px, 0.78em, 12px); line-height: 1.12; }
   .screen.title .t-diff { gap: 5px; }
   .screen.title .t-diff-row { gap: 6px; }
   .screen.title .t-diff-cap { font-size: min(0.74em, 12.5px); }
@@ -476,6 +482,8 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .screen.title .menu .pair { display: contents; }
   .screen.title .menu #b-continue, .screen.title .menu .t-diff-row, .screen.title .menu #b-credits, .screen.title .menu #b-high-scores { grid-column: 1 / -1; }   /* Play | Daily, then the pill under them (W6-S5-03) */
   .screen.title .menu .btn { padding: 4px 8px; font-size: min(0.86em, 14.5px); white-space: nowrap; }
+  .screen.title .menu .btn.t-start { white-space: normal; gap: 1px 6px; padding: 3px 6px; }
+  .screen.title .menu .btn.t-start .t-act-meta { font-size: clamp(11px, 0.8em, 12px); }
   .screen.title .t-diff { gap: 4px; }
   .screen.title .t-diff-cap { font-size: min(0.72em, 13px); }
   .screen.title .t-diff .btn.sm { font-size: min(0.82em, 14px); }
