@@ -104,6 +104,16 @@ export function rowLiveMask(G) {
 
 // The last houses of the Row (W2-S2-10): in open play, with no more than `houses` still to hit, their inserts breathe; until then an unhit one is dark (CD-WF2-07).
 export const ROW_HINT = { houses: 2, level: 0.12, hz: 1.2 };
+// W2-S5-01: quiet open-play plaque & outline keyed to the Row insert (#ffcf8a), kept separate from active-mode gold priority.
+export const ROW_HINT_TAG = { fill: 'rgba(10,8,18,0.88)', border: '#c9a672', line: 4, text: '#f4ecd8', ring: '#ffcf8a', ringOpacity: 0.65 };
+/** W2-S5-01: open-play tag mask for the final ROW_HINT.houses (1 or 2) missing Bathhouse Row houses.
+ * Separate from rowLiveMask so active modes, Grand Soak and Valley keep their own masks and award priority. */
+export function rowOpenHintMask(G) {
+  if (!G || G.scene !== 'game' || (G.mode && G.mode.paused == null) || G.mb) return 0;
+  let mask = 0, unhit = 0;
+  for (let i = 0; i < BATHHOUSES.length; i++) if (!G.f.row[i]) { mask |= 1 << i; unhit++; }
+  return unhit >= 1 && unhit <= ROW_HINT.houses ? mask : 0;
+}
 // A ramp that lights the lock sends a golden light from the tower's top lamp to the lock arrow (W2-S2-10): `dots` soft lights along the way,
 // the two inserts at its ends. One pass, `secs` long, `tail` of the way bright at once.
 export const CHASE = { from: 'tower2', to: 'arrowLock', dots: 9, secs: 0.7, tail: 0.35 };

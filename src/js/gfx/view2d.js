@@ -1,7 +1,7 @@
 // 2D canvas renderer: the fallback when WebGL is missing or too slow (tier '2d'), and the `?debug=physics` overlay.
 // Draws the same sim and lamp states as the 3D view, top-down.
 import { K, BALL_R, LAYER } from '../sim/physics.js';
-import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, IDLE_ARROW } from '../sim/lamps.js';
+import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, IDLE_ARROW } from '../sim/lamps.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
 import { shape, paintLabels, paintPlayfield, paintInsert, DISPLAY_FONT } from './playfield.js';
 import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, drainDropZ } from './hardware.js';
@@ -260,8 +260,8 @@ export function createView2D(canvas, T, lamps) {
   // laid out again only when the live houses or the size change; drawn under the balls, and only while a house is live. W6-S4-01: in their banks'
   // bands (labels.js TAG_BANDS), the plaque NAME_TAG.k type sizes tall (TAG_H px at the 84 px type, as view3d.js paints it), the type at q.px
   const tags2d = { key: '', list: [] }, TAG_K = NAME_TAG.k, TAG_H = Math.round(NAME_TAG.k * 84);
-  let tagsShown = [];
-  const drawTags = (mask, X, Y) => {
+  let tagsShown = [], tagsLiveMask = 0, tagsHintMask = 0;
+  const drawTags = (mask, X, Y, isHint = false) => {
     const fpx = NAME_TAG.px * dpr, key = mask + ':' + s + ':' + dpr;
     ctx.save();
     ctx.font = `700 ${fpx}px ${DISPLAY_FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -269,13 +269,14 @@ export function createView2D(canvas, T, lamps) {
       tags2d.key = key;
       tags2d.list = nameTagLayout(mask, (i) => [(ctx.measureText(BATHHOUSES[i].toUpperCase()).width + ((2 * Math.round(NAME_TAG.pad * 84) + 12) * fpx) / 84) / s, (fpx * TAG_K) / s]);
     }
+    const st = isHint ? ROW_HINT_TAG : null;
     for (const q of tags2d.list) {
       const w = q.w * s, h = q.h * s, x = X(q.x) - w / 2, y = Y(q.y) - h / 2, m = (h * 6) / TAG_H;
-      ctx.fillStyle = 'rgba(10,8,18,0.86)'; ctx.beginPath();
+      ctx.fillStyle = st ? st.fill : 'rgba(10,8,18,0.86)'; ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(x + m, y + m, w - 2 * m, h - 2 * m, (h * 26) / 128); else ctx.rect(x + m, y + m, w - 2 * m, h - 2 * m);
-      ctx.fill(); ctx.lineWidth = m; ctx.strokeStyle = '#d4af37'; ctx.stroke();
+      ctx.fill(); ctx.lineWidth = st ? (h * st.line) / TAG_H : m; ctx.strokeStyle = st ? st.border : '#d4af37'; ctx.stroke();
       ctx.font = `700 ${q.px * dpr}px ${DISPLAY_FONT}`;
-      ctx.fillStyle = '#fff3cf'; ctx.fillText(BATHHOUSES[q.i].toUpperCase(), X(q.x), y + (h * (TAG_H / 2 + 4)) / TAG_H);
+      ctx.fillStyle = st ? st.text : '#fff3cf'; ctx.fillText(BATHHOUSES[q.i].toUpperCase(), X(q.x), y + (h * (TAG_H / 2 + 4)) / TAG_H);
     }
     ctx.restore();
   };
@@ -742,9 +743,9 @@ export function createView2D(canvas, T, lamps) {
     rowPadInfo() { return { drawn: [...padsDrawn], visible: padsDrawn.length > 0, pad: ROW_PAD.pad, ring: ROW_PAD.ring, gold: ROW_PAD.gold }; },
     /** W6-S4-03: the live houses' tags the last frame drew: name, centre (table mm), type height (CSS px) and box (CSS px [x0, y0, x1, y1]). */
     tagInfo() {
-      return { mask: tagsShown.reduce((m, q) => m | (1 << q.i), 0), canvas: [W, H], tags: tagsShown.map((q) => {
+      return { mask: tagsShown.reduce((m, q) => m | (1 << q.i), 0), liveMask: tagsLiveMask, hintMask: tagsHintMask, canvas: [W, H], tags: tagsShown.map((q) => {
         const [cx, cy] = this.toScreen(q.x, q.y), hw = (q.w * s) / dpr / 2, hh = (q.h * s) / dpr / 2;
-        return { name: BATHHOUSES[q.i].toUpperCase(), i: q.i, x: +q.x.toFixed(1), y: +q.y.toFixed(1), visible: true, px: q.px, rect: [cx - hw, cy - hh, cx + hw, cy + hh] };
+        return { name: BATHHOUSES[q.i].toUpperCase(), i: q.i, x: +q.x.toFixed(1), y: +q.y.toFixed(1), visible: true, px: q.px, kind: tagsHintMask ? 'hint' : 'live', rect: [cx - hw, cy - hh, cx + hw, cy + hh] };
       }) };
     },
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
@@ -810,6 +811,18 @@ export function createView2D(canvas, T, lamps) {
         ctx.globalAlpha = ROW_PAD.ringOpacity; ctx.strokeStyle = ROW_PAD.gold; ctx.lineWidth = (i1 - i0) * s;
         const m = (i0 + i1) / 2; ctx.strokeRect((-r - m) * s, (-hw - m) * s, 2 * (r + m) * s, 2 * (hw + m) * s);
         ctx.restore();
+      }
+      // W2-S5-01: quiet steady outline keyed to the final 1-2 missing Row inserts in open play (separate from active-mode pads)
+      const hintMask2d = opts.demo ? 0 : rowOpenHintMask(G);
+      if (hintMask2d) {
+        const [i0, i1] = ROW_PAD.ring, m = (i0 + i1) / 2;
+        for (let i = 0; i < rowLamp.length; i++) if ((hintMask2d >> i) & 1) {
+          const l = rowLamp[i], r = l.size, hw = r * 0.45;
+          ctx.save(); ctx.translate(X(l.x), Y(l.y)); ctx.rotate(-l.angle);
+          ctx.globalAlpha = ROW_HINT_TAG.ringOpacity; ctx.strokeStyle = ROW_HINT_TAG.ring; ctx.lineWidth = (i1 - i0) * s;
+          ctx.strokeRect((-r - m) * s, (-hw - m) * s, 2 * (r + m) * s, 2 * (hw + m) * s);
+          ctx.restore();
+        }
       }
       // lamps
       buildStep();
@@ -985,9 +998,12 @@ export function createView2D(canvas, T, lamps) {
         targetHits: targetHitNames,
         kickback: [+kbGlow.L.toFixed(3), +kbGlow.R.toFixed(3)],
       };
-      // W6-S4-03: the live houses' name tags, under the balls
-      const tagMask = opts.demo ? 0 : rowLiveMask(G);
-      if (tagMask) drawTags(tagMask, X, Y);
+      // W6-S4-03 / W2-S5-01: live houses' name tags (active modes) and quiet open-play hint tags (final 1-2 missing houses), under the balls
+      const liveMask = opts.demo ? 0 : rowLiveMask(G);
+      const hintMask = liveMask ? 0 : hintMask2d;
+      const tagMask = liveMask | hintMask;
+      tagsLiveMask = liveMask; tagsHintMask = hintMask;
+      if (tagMask) drawTags(tagMask, X, Y, !liveMask && !!hintMask);
       tagsShown = tagMask ? tags2d.list : [];
       // balls (W4-S3-03: 6-sample world-position ring-buffer trails + lowest-Y multiball threat rim priority)
       let rims = 0, ghosts = 0;

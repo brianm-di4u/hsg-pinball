@@ -5,7 +5,7 @@
 import { K, BALL_R, LAYER } from '../sim/physics.js';
 import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE, DISPLAY_FONT, SANS_FONT } from './playfield.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout, nameFlashAt } from '../sim/labels.js';
-import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM, rowWanted, rowLiveMask } from '../sim/lamps.js';
+import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
@@ -1249,16 +1249,19 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const band = box(r + i1, hw + i1); band.holes.push(new THREE.Path(box(r + i0, hw + i0).getPoints()));
     const rg = new THREE.ShapeGeometry(band); rg.rotateX(-Math.PI / 2);
     const rings = new THREE.InstancedMesh(rg, new THREE.MeshBasicMaterial({ color: ROW_PAD.gold, transparent: true, opacity: ROW_PAD.ringOpacity, depthWrite: false, toneMapped: false }), rowLamps.length);
+    const hintRings = new THREE.InstancedMesh(rg, new THREE.MeshBasicMaterial({ color: ROW_HINT_TAG.ring, transparent: true, opacity: ROW_HINT_TAG.ringOpacity, depthWrite: false, toneMapped: false }), rowLamps.length);
     const padAt = [], ringAt = [];
     rowLamps.forEach((l, k) => {
       tmpQ.setFromEuler(tmpE.set(0, l.angle, 0));
       padAt[k] = new THREE.Matrix4().compose(P(l.x, l.y, 0.28), tmpQ, tmpS.set(2 * l.size * ROW_PAD.pad[0], 1, 2 * l.size * ROW_PAD.pad[1]));
       ringAt[k] = new THREE.Matrix4().compose(P(l.x, l.y, 0.32), tmpQ, tmpS.set(1, 1, 1));
-      pads.setMatrixAt(k, ZERO_M); rings.setMatrixAt(k, ZERO_M);
+      pads.setMatrixAt(k, ZERO_M); rings.setMatrixAt(k, ZERO_M); hintRings.setMatrixAt(k, ZERO_M);
     });
-    pads.renderOrder = 0.6; rings.renderOrder = 0.8; pads.frustumCulled = rings.frustumCulled = false; pads.visible = rings.visible = false;
-    scene.add(pads); scene.add(rings);
-    return { pads, rings, padAt, ringAt, mask: 0 };
+    pads.renderOrder = 0.6; rings.renderOrder = 0.8; hintRings.renderOrder = 0.8;
+    pads.frustumCulled = rings.frustumCulled = hintRings.frustumCulled = false;
+    pads.visible = rings.visible = hintRings.visible = false;
+    scene.add(pads); scene.add(rings); scene.add(hintRings);
+    return { pads, rings, hintRings, padAt, ringAt, mask: 0, hintMask: 0 };
   })();
   // the lake: a tiling pattern of soft streaks of light (whole numbers of waves, so it tiles) scrolled over the pool under a soft oval mask
   const ripple = [];
@@ -1565,12 +1568,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   decals.font.used.name = nameFont;
   // the plaque: a dark ground, a gold rule and the name in cream, as wide as the name and `pad` px (at the 84 px type) each side of it, `ht` px tall
   // (the flash's 128; the tags' NAME_TAG.k type sizes, W6-S4-01)
-  const plaque = (name, pad, ht = 128) => {
+  const plaque = (name, pad, ht = 128, st = null) => {
     const c = document.createElement('canvas'), g = c.getContext('2d'); g.font = nameFont;
     c.width = Math.ceil(g.measureText(name).width) + 2 * pad + 12; c.height = ht;   // as wide as the name (W2-S4-05)
-    g.fillStyle = 'rgba(10,8,18,0.86)'; g.beginPath(); g.roundRect ? g.roundRect(6, 6, c.width - 12, ht - 12, (26 * ht) / 128) : g.rect(6, 6, c.width - 12, ht - 12); g.fill();
-    g.lineWidth = 6; g.strokeStyle = '#d4af37'; g.stroke();
-    g.fillStyle = '#fff3cf'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = nameFont;
+    g.fillStyle = st ? st.fill : 'rgba(10,8,18,0.86)'; g.beginPath(); g.roundRect ? g.roundRect(6, 6, c.width - 12, ht - 12, (26 * ht) / 128) : g.rect(6, 6, c.width - 12, ht - 12); g.fill();
+    g.lineWidth = st ? st.line : 6; g.strokeStyle = st ? st.border : '#d4af37'; g.stroke();
+    g.fillStyle = st ? st.text : '#fff3cf'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = nameFont;
     g.fillText(name, c.width / 2, ht / 2 + 4);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.userData.aspect = c.width / c.height; return t;
   };
@@ -1594,27 +1597,30 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     nameSprite.material.opacity = Math.max(0, Math.min(1, a)); nameSprite.visible = true; nameHouse = hi;
   }
 
-  // W6-S4-03: the live houses' name tags (labels.js NAME_TAG, nameTagLayout): a sprite for each house, made the first time it is live, under the
-  // flash (renderOrder 5), its plaque the flash's with NAME_TAG.pad, NAME_TAG.k type sizes tall. They are laid out again only when the live houses or
-  // the canvas's width change; a frame otherwise compares one mask. Nothing moves, under reduced motion or not. W6-S4-01: they stand in their banks'
-  // bands (labels.js TAG_BANDS) on the floor (NAME_TAG.lift 0), so the camera sees them where the layout and tools/check-layout.mjs put them, and a
-  // house's tag is hidden while its own hit flash is up. The balls, their rims and trails are drawn after them (BALL_OVER), so no plaque covers a ball.
-  const tagTex = {}, tagSprites = [], tagState = { mask: 0, w: 0, list: [] };
+  // W6-S4-03 / W2-S5-01: live houses' name tags (active modes) and quiet open-play hint tags (final 1-2 missing houses) share
+  // labels.js NAME_TAG and nameTagLayout, using distinct plaque styling so award priority stays separate.
+  const tagTex = {}, hintTagTex = {}, tagSprites = [], tagState = { mask: 0, liveMask: 0, hintMask: 0, hint: false, w: 0, list: [] };
   const TAG_K = NAME_TAG.k;   // a tag plaque's height in its type sizes (the texture's round(84 k) px over its 84 px type)
-  const tagTexture = (name) => tagTex[name] || (tagTex[name] = plaque(name, Math.round(NAME_TAG.pad * 84), Math.round(TAG_K * 84)));
+  const tagTexture = (name, isHint = false) => isHint
+    ? (hintTagTex[name] || (hintTagTex[name] = plaque(name, Math.round(NAME_TAG.pad * 84), Math.round(TAG_K * 84), ROW_HINT_TAG)))
+    : (tagTex[name] || (tagTex[name] = plaque(name, Math.round(NAME_TAG.pad * 84), Math.round(TAG_K * 84))));
   function nameTags(G, demo, w) {
-    const mask = demo ? 0 : rowLiveMask(G);
+    const liveMask = demo ? 0 : rowLiveMask(G);
+    const hintMask = demo || liveMask ? 0 : rowOpenHintMask(G);
+    const mask = liveMask | hintMask, isHint = !liveMask && !!hintMask;
     for (const q of tagState.list) if (tagSprites[q.i]) tagSprites[q.i].visible = q.i !== nameHouse;   // its own flash stands in for it
-    if (mask === tagState.mask && w === tagState.w) return;
-    tagState.mask = mask; tagState.w = w;
+    if (mask === tagState.mask && isHint === tagState.hint && w === tagState.w) return;
+    tagState.mask = mask; tagState.liveMask = liveMask; tagState.hintMask = hintMask; tagState.hint = isHint; tagState.w = w;
     for (const sp of tagSprites) if (sp) sp.visible = false;
     tagState.list = mask ? nameTagLayout(mask, (i, y) => {
       const h = (NAME_TAG.px * TAG_K) / Math.max(0.2, cssPerMm(i < 4 ? CX - 80 : CX + 80, y, w));   // type NAME_TAG.px CSS pixels tall
-      return [h * tagTexture(BATHHOUSES[i].toUpperCase()).userData.aspect, h];
+      return [h * tagTexture(BATHHOUSES[i].toUpperCase(), isHint).userData.aspect, h];
     }) : [];
     for (const q of tagState.list) {
+      const tex = tagTexture(BATHHOUSES[q.i].toUpperCase(), isHint);
       let sp = tagSprites[q.i];
-      if (!sp) { sp = tagSprites[q.i] = new THREE.Sprite(new THREE.SpriteMaterial({ map: tagTexture(BATHHOUSES[q.i].toUpperCase()), transparent: true, depthTest: false, depthWrite: false, toneMapped: false })); sp.renderOrder = 5; scene.add(sp); }
+      if (!sp) { sp = tagSprites[q.i] = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false })); sp.renderOrder = 5; scene.add(sp); }
+      else if (sp.material.map !== tex) { sp.material.map = tex; sp.material.needsUpdate = true; }
       sp.scale.set(q.w, q.h, 1); P(q.x, q.y, NAME_TAG.lift, sp.position); sp.visible = q.i !== nameHouse;
     }
   }
@@ -1886,10 +1892,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const sp = tagSprites[q.i], c = sp.position, hx = R.clone().multiplyScalar(sp.scale.x / 2), hy = U.clone().multiplyScalar(sp.scale.y / 2);
         const pts = [c.clone().add(hx).add(hy), c.clone().add(hx).sub(hy), c.clone().sub(hx).add(hy), c.clone().sub(hx).sub(hy)].map(on);
         const top = on(c.clone().add(hy)), bot = on(c.clone().sub(hy));
-        return { name: BATHHOUSES[q.i].toUpperCase(), i: q.i, x: +q.x.toFixed(1), y: +q.y.toFixed(1), visible: sp.visible, px: +(Math.hypot(top[0] - bot[0], top[1] - bot[1]) / TAG_K).toFixed(2),
+        return { name: BATHHOUSES[q.i].toUpperCase(), i: q.i, x: +q.x.toFixed(1), y: +q.y.toFixed(1), visible: sp.visible, px: +(Math.hypot(top[0] - bot[0], top[1] - bot[1]) / TAG_K).toFixed(2), kind: tagState.hint ? 'hint' : 'live',
           rect: [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))] };
       });
-      return { mask: tagState.mask, tags, clear: this.nameInfo().clear, canvas: [r.width, r.height] };
+      return { mask: tagState.mask, liveMask: tagState.liveMask, hintMask: tagState.hintMask, tags, clear: this.nameInfo().clear, canvas: [r.width, r.height] };
     },
     highlightInfo() {
       return {
@@ -2130,13 +2136,20 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         }
         for (let m = 0; m < rimMeshes.length; m++) if (rimMeshDirty[m]) { rimMeshes[m].instanceMatrix.needsUpdate = true; rimMeshes[m].instanceColor.needsUpdate = true; }
       }
-      // W6-S4-01: the wanted Row houses' pads and rings, uploaded only when the set changes
+      // W6-S4-01 / W2-S5-01: wanted Row houses' pads and rings, plus quiet open-play hint rings, uploaded only when masks change
       { let mask = 0; for (const i of rowWanted(G)) mask |= 1 << i;
         if (mask !== rowPad.mask) {
           rowPad.mask = mask;
           for (let k = 0; k < rowLamps.length; k++) { const on = (mask >> k) & 1; rowPad.pads.setMatrixAt(k, on ? rowPad.padAt[k] : ZERO_M); rowPad.rings.setMatrixAt(k, on ? rowPad.ringAt[k] : ZERO_M); }
           rowPad.pads.instanceMatrix.needsUpdate = rowPad.rings.instanceMatrix.needsUpdate = true;
           rowPad.pads.visible = rowPad.rings.visible = mask !== 0;
+        }
+        const hMask = o.demo || mask ? 0 : rowOpenHintMask(G);
+        if (hMask !== rowPad.hintMask) {
+          rowPad.hintMask = hMask;
+          for (let k = 0; k < rowLamps.length; k++) rowPad.hintRings.setMatrixAt(k, ((hMask >> k) & 1) ? rowPad.ringAt[k] : ZERO_M);
+          rowPad.hintRings.instanceMatrix.needsUpdate = true;
+          rowPad.hintRings.visible = hMask !== 0;
         } }
       const run = chaseStates(G, o.reduced);
       chase.visible = !!run;

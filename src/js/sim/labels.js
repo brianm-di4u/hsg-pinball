@@ -106,6 +106,12 @@ export function nameTagLayout(mask, size) {
     const bottom = (r) => (r.length ? r[r.length - 1].top - r[r.length - 1].h : B.y[1]);
     const fits = (r) => bottom(r) >= B.y[0] - 1e-9 && r.every((q) => q.used <= B.x[1] - q.lo + 1e-9);   // no row below the band, none (one long name) wider than it
     while (!fits(rows) && s > LABEL_MIN_PX / N.px + 1e-9) { s = Math.max(LABEL_MIN_PX / N.px, s - 0.01); rows = pack(s); }
+    // W2-S5-01: on tiny 320px flat screens a >=9 CSS px left-bank name can exceed TAG_BANDS[0]'s 114 mm width;
+    // seating an overflowing left row below the Arlington's y=746 edge (while staying above the lock at y=662 and x>=86) avoids overlap.
+    if (side === 0 && rows.some((q) => q.used > B.x[1] - q.lo + 1e-9)) {
+      let t = 745;
+      for (const q of rows) { if (q.used > B.x[1] - q.lo + 1e-9 && q.top > t) { q.top = t; } t = q.top - q.h - N.gap; }
+    }
     for (const { row, used, lo, top, h } of rows) {
       const mid = row.reduce((a, q) => a + houseX(q.i), 0) / row.length;
       let x = Math.max(lo, Math.min(B.x[1] - used, mid - used / 2));

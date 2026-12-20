@@ -5,6 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STEPS, CONTEXT_TIPS, TIP_MAX_WORDS, KINDS, tipText, contextTipText } from '../src/js/ui/coach.js';
 import * as INPUT from '../src/js/ui/input.js';
+import { compileTable } from '../src/js/sim/table.js';
+import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
+import { createGame, newGame, tick, api, MODES } from '../src/js/sim/rules.js';
+import * as LAMPS from '../src/js/sim/lamps.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const words = (s) => s.trim().split(/\s+/).length;
@@ -279,6 +283,193 @@ export const tests = [
           'mobile outlane nudge tip names top L/U/R and tilt cost: "' + nudgeTip.text + '"');
       } else {
         t.expect(/nudge/i.test(nudgeTip.text) && /tilt/i.test(nudgeTip.text), 'desktop outlane nudge tip names keys and tilt cost: "' + nudgeTip.text + '"');
+      }
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W2-S5-01
+  {
+    name: 'W2-S5-01 separate open-play rowOpenHintMask names only the final 1-2 missing houses, clears on completion, preserves 1.5x second Row and active mode rowLiveMask',
+    node: true,
+    async run(t) {
+      t.expect(typeof LAMPS.rowOpenHintMask === 'function', 'lamps.js exports rowOpenHintMask');
+      t.expect(LAMPS.ROW_HINT_TAG && typeof LAMPS.ROW_HINT_TAG.text === 'string', 'lamps.js exports ROW_HINT_TAG styling');
+      const T = compileTable(spec);
+      const mk = (seed = 31) => {
+        const G = createGame(T, { seed }); newGame(G, { balls: 3, seed });
+        Object.assign(G.w.balls[0], { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: 0 } });
+        Object.assign(G.ball, { inLane: false, launched: true, saveUntil: 0, skillUntil: 0 });
+        return G;
+      };
+      const hitBh = (G, i) => {
+        const b = G.w.balls[0];
+        G.w.events.push({ t: 'target', sw: T.sw['bh' + BATHHOUSES[i]], speed: 1200, dir: 1, ball: b.id, x: 240, y: 500 });
+        tick(G);
+      };
+
+      // Contrast of ROW_HINT_TAG text on dark fill >= 4.5:1
+      const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+      const lum = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b); };
+      const cr = (lum(LAMPS.ROW_HINT_TAG.text) + 0.05) / (lum('#0a0812') + 0.05);
+      t.expect(cr >= 4.5, `ROW_HINT_TAG text contrast >= 4.5:1 (${cr.toFixed(2)}:1)`);
+
+      // 5/8 control (3 missing) -> 0
+      const G = mk(31);
+      G.f.row = [1, 1, 1, 1, 1, 0, 0, 0];
+      t.equal([LAMPS.rowOpenHintMask(G), LAMPS.rowLiveMask(G)], [0, 0], '5/8 control: neither hint nor live mask');
+
+      // Each of the 8 houses last in turn (7/8) -> exact 1-bit open-play hint mask; rowLiveMask stays 0
+      for (let i = 0; i < 8; i++) {
+        G.f.row = BATHHOUSES.map((_, j) => (j === i ? 0 : 1));
+        t.equal([LAMPS.rowOpenHintMask(G), LAMPS.rowLiveMask(G)], [1 << i, 0], `7/8 last house ${BATHHOUSES[i]}: exact hint bit, rowLiveMask=0`);
+      }
+
+      // Same-bank pairs (left bank 0+1, right bank 6+7) and mixed pair (3+4)
+      for (const [label, pair] of [['left bank pair', [0, 1]], ['right bank pair', [6, 7]], ['mixed pair', [3, 4]]]) {
+        G.f.row = BATHHOUSES.map((_, j) => (pair.includes(j) ? 0 : 1));
+        const want = pair.reduce((m, j) => m | (1 << j), 0);
+        t.equal([LAMPS.rowOpenHintMask(G), LAMPS.rowLiveMask(G)], [want, 0], `6/8 ${label}: exact 2-bit hint mask`);
+      }
+
+      // Completion clears hint mask, lights Grand Soak; second Row at 6/8 & 7/8 hints and completes to 1.5x
+      G.f.row = [1, 1, 1, 1, 1, 1, 1, 0];
+      t.equal(LAMPS.rowOpenHintMask(G), 1 << 7, '7/8 Lamar missing before completion');
+      hitBh(G, 7);
+      t.equal([LAMPS.rowOpenHintMask(G), G.f.grandSoakLit, G.f.grandSoakMult], [0, true, 1], '8th hit clears hint and lights Grand Soak 1x');
+      G.f.row = [0, 1, 1, 1, 1, 1, 1, 0];
+      t.equal(LAMPS.rowOpenHintMask(G), (1 << 0) | (1 << 7), 'second Row 6/8 while grandSoakLit shows both missing houses');
+      hitBh(G, 0);
+      t.equal(LAMPS.rowOpenHintMask(G), 1 << 7, 'second Row 7/8 shows final missing house');
+      hitBh(G, 7);
+      t.equal([LAMPS.rowOpenHintMask(G), G.f.grandSoakLit, G.f.grandSoakMult], [0, true, 1.5], 'second Row 8th hit clears hint and upgrades Grand Soak to 1.5x');
+
+      // Active modes / multiballs retain their own masks and suppress open-play hint
+      const MODE = Object.fromEntries(MODES.map((m, i) => [m.id, i]));
+      for (const [label, setup] of [
+        ['Raid', (g) => api.startMode(g, MODE.raid)],
+        ['Soak', (g) => api.startMode(g, MODE.soak)],
+        ['Grand Soak', (g) => api.startGrandSoak(g)],
+        ['Valley', (g) => api.startValley(g)],
+      ]) {
+        const M = mk(41);
+        M.f.row = [1, 1, 1, 1, 1, 1, 1, 0];
+        setup(M);
+        t.equal(LAMPS.rowOpenHintMask(M), 0, `${label}: open-play hint mask is 0`);
+        t.expect(LAMPS.rowLiveMask(M) > 0, `${label}: rowLiveMask retains active mask (${LAMPS.rowLiveMask(M)})`);
+      }
+      G.f.row = [1, 1, 1, 1, 1, 1, 1, 0]; G.scene = 'attract';
+      t.equal(LAMPS.rowOpenHintMask(G), 0, 'attract scene returns 0');
+    },
+  },
+  {
+    name: 'W2-S5-01 live browser (2D & 3D, full & reduced, 320/390/430 & desktop): final 1-2 missing houses show quiet readable tags >=9px clear of hardware, clear on completion, keep modes separate',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, callouts: false, motion: 'full' });
+      const meets = (a, b) => a && b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+      const readTags = () => t.page.evaluate(() => {
+        const g = window.__game; g.step(0);
+        const info = g.tagInfo(), s = g.getState();
+        let clear = info && info.clear;
+        if (info && !clear) {
+          const box = (x0, y0, x1, y1) => { const a = g.viewScreen(x0, y1), b = g.viewScreen(x1, y0); return [a[0], a[1], b[0], b[1]]; };
+          clear = { arlington: box(213, 746, 272, 800), lock: box(224, 600, 262, 662), reserve: box(383, 683, 428, 762) };
+        }
+        return { ...info, clear, view: s.view, row: s.features.row, grandSoakLit: s.features.grandSoakLit, grandSoakMult: s.features.grandSoakMult };
+      });
+      const verifyHint = (label, info, wantIdx) => {
+        t.equal(info.tags.map((q) => q.i), wantIdx, `${label}: exact missing houses ${wantIdx.map((i) => BATHHOUSES[i]).join(',') || 'none'}`);
+        t.equal(info.liveMask, 0, `${label}: liveMask stays 0 in open play`);
+        t.equal(info.hintMask, wantIdx.reduce((m, i) => m | (1 << i), 0), `${label}: hintMask matches`);
+        for (const q of info.tags) {
+          t.equal(q.kind, 'hint', `${label}: ${q.name} tagged as quiet hint`);
+          t.expect(q.visible && q.px >= 9, `${label}: ${q.name} visible at >=9 CSS px (${q.px})`);
+          for (const [k, b] of Object.entries(info.clear)) if (b) t.expect(!meets(q.rect, b), `${label}: ${q.name} clear of ${k}`);
+        }
+        for (const a of info.tags) for (const b of info.tags) if (a.i < b.i) t.expect(!meets(a.rect, b.rect), `${label}: ${a.name} and ${b.name} do not overlap`);
+      };
+
+      for (const tier of ['3d', '2d']) {
+        if (tier === '2d') { await t.game('applySettings', { tier: '2d' }); await t.waitFrames(4); }
+        const curView = (await t.state()).view;
+        if (tier === '3d' && curView !== '3d') { t.log(`skipping 3d (view=${curView})`); continue; }
+
+        await t.game('newGame', { balls: 3, seed: 51 });
+        await t.game('pause'); await t.game('step', 241);
+        await t.game('setState', { ball: { saveUntil: 0 } });
+
+        // 5/8 control -> no tags
+        await t.game('setState', { features: { row: [1, 1, 1, 1, 1, 0, 0, 0] } });
+        await t.game('step', 1); await t.waitFrames(2);
+        verifyHint(`${tier} 5/8 control`, await readTags(), []);
+
+        // 6/8 same-bank pair (Superior + Hale) & mixed pair (Fordyce + Quapaw)
+        await t.game('setState', { features: { row: [0, 0, 1, 1, 1, 1, 1, 1] } });
+        await t.game('step', 1); await t.waitFrames(2);
+        const sameBankFull = await readTags();
+        verifyHint(`${tier} 6/8 same-bank`, sameBankFull, [0, 1]);
+
+        await t.game('applySettings', { motion: 'reduced' });
+        await t.waitFrames(2);
+        const sameBankRed = await readTags();
+        verifyHint(`${tier} 6/8 same-bank reduced`, sameBankRed, [0, 1]);
+        t.equal(sameBankRed.tags.map((q) => q.rect), sameBankFull.tags.map((q) => q.rect), `${tier}: steady tag positions in full vs reduced motion`);
+        await t.game('applySettings', { motion: 'full' });
+
+        await t.game('setState', { features: { row: [1, 1, 1, 0, 0, 1, 1, 1] } });
+        await t.game('step', 1); await t.waitFrames(2);
+        verifyHint(`${tier} 6/8 mixed pair`, await readTags(), [3, 4]);
+
+        // 7/8 single house (Lamar), then real switch completes Row -> clears tags and lights Grand Soak
+        await t.game('setState', { features: { row: [1, 1, 1, 1, 1, 1, 1, 0] } });
+        await t.game('step', 1); await t.waitFrames(2);
+        verifyHint(`${tier} 7/8 Lamar`, await readTags(), [7]);
+        await t.game('act', 'switch', 'bhLamar');
+        await t.game('step', 2); await t.waitFrames(2);
+        const after8 = await readTags();
+        verifyHint(`${tier} after 8th hit`, after8, []);
+        t.equal(after8.grandSoakLit, true, `${tier}: 8th hit lights Grand Soak`);
+
+        // Second Row while Grand Soak already lit: 7/8 shows quiet tag, 8th hit clears and upgrades to 1.5x
+        await t.game('setState', { features: { row: [0, 1, 1, 1, 1, 1, 1, 1] } });
+        await t.game('step', 1); await t.waitFrames(2);
+        verifyHint(`${tier} 2nd Row 7/8 Superior`, await readTags(), [0]);
+        await t.game('act', 'switch', 'bhSuperior');
+        await t.game('step', 2); await t.waitFrames(2);
+        const after2nd = await readTags();
+        verifyHint(`${tier} 2nd Row completed`, after2nd, []);
+        t.equal(after2nd.grandSoakMult, 1.5, `${tier}: 2nd Row upgrades Grand Soak to 1.5x`);
+
+        // Active modes (Raid, Grand Soak, Valley) retain their own live masks, separate from hintMask
+        await t.game('setState', { features: { row: [1, 1, 1, 1, 1, 1, 1, 0] } });
+        await t.game('act', 'mode', 2); await t.game('step', 300); await t.waitFrames(2);
+        const raidInfo = await readTags();
+        t.equal(raidInfo.hintMask, 0, `${tier} Raid: hintMask is 0`);
+        t.expect(raidInfo.liveMask > 0 && raidInfo.tags.every((q) => q.kind === 'live'), `${tier} Raid: retains live mode tags`);
+        await t.game('act', 'endMode', false); await t.game('step', 2);
+        await t.game('act', 'multiball', 'soak'); await t.game('step', 30); await t.waitFrames(2);
+        const soakInfo = await readTags();
+        t.equal([soakInfo.hintMask, soakInfo.liveMask], [0, 0xff], `${tier} Grand Soak: all 8 live tags, hintMask=0`);
+        await t.game('newGame', { balls: 3, seed: 53 });
+        await t.game('pause'); await t.game('step', 241);
+        await t.game('setState', { features: { row: [1, 0, 1, 1, 1, 1, 1, 0] } });
+        await t.game('act', 'multiball', 'valley'); await t.game('step', 2); await t.waitFrames(2);
+        const valInfo = await readTags();
+        t.equal([valInfo.hintMask, valInfo.liveMask], [0, (1 << 1) | (1 << 7)], `${tier} Valley: retains live unhit Row tags, hintMask=0`);
+      }
+
+      // Check 320 and 430 mobile widths in 2D
+      if (t.viewport === 'mobile') {
+        await t.game('applySettings', { tier: '2d' });
+        await t.game('newGame', { balls: 3, seed: 52 });
+        await t.game('pause'); await t.game('step', 120);
+        await t.game('setState', { ball: { inLane: false, saveUntil: 0 }, features: { row: [1, 1, 1, 0, 0, 1, 1, 1] } });
+        for (const [w, h] of [[320, 568], [430, 932]]) {
+          await t.page.setViewportSize({ width: w, height: h });
+          await t.waitFrames(6);
+          verifyHint(`mobile ${w}x${h} 2d mixed pair`, await readTags(), [3, 4]);
+        }
+        await t.page.setViewportSize({ width: 390, height: 844 });
+        await t.waitFrames(4);
       }
     },
   },
