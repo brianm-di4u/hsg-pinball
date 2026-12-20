@@ -2,6 +2,10 @@
 // - W2-S4-03 (merged W5-S4-06, W6-S2-02, W6-S5-05, W6-S4-07): Title Play & Daily actions expose resolved rule terms visibly & accessibly before commit
 // - W2-P-N02 (merged W4-S3-05): Multiball rescue lamps resolved after ordinary priorities with steady matching arrow cues and retained two-hole countdown
 import { todayKey, dailySeed } from '../src/js/progress.js';
+import { createGame, newGame, tick, api, multiballRescueActive, valleyCollectArmed } from '../src/js/sim/rules.js';
+import { compileTable } from '../src/js/sim/table.js';
+import { spec } from '../src/js/sim/table-spa-city.js';
+import { buildLamps, lampStates, IDLE_ARROW, RESCUE_MARK, VALLEY_COLLECT_RING } from '../src/js/sim/lamps.js';
 
 export const tests = [
   {
@@ -174,4 +178,256 @@ export const tests = [
       }
     },
   },
+  {
+    name: 'W2-P-N02 node: rescue lamps resolve after ordinary/coach priorities across full 10s sweeps, honor Arlington/Vapors/Grand Soak/held 4th win/Raid, clear on spend/expiry/tilt, and stay <= 3 Hz',
+    node: true,
+    async run(t) {
+      const T = compileTable(spec), LAMPS = buildLamps();
+      t.expect(!!RESCUE_MARK && Array.isArray(RESCUE_MARK.band) && RESCUE_MARK.band[1] < 1, 'RESCUE_MARK exported with nested arrow band');
+      t.expect(!!VALLEY_COLLECT_RING && VALLEY_COLLECT_RING.rMid < VALLEY_COLLECT_RING.rMid2, 'VALLEY_COLLECT_RING distinct circle contour remains intact');
+
+      const openRescue = (kind = 'arlington', extra = {}) => {
+        const G = createGame(T, { seed: 42 });
+        newGame(G, { balls: 3, seed: 42 });
+        for (let i = 0; i < 10; i++) tick(G);
+        G.ball.inLane = false; G.ball.saveUntil = 0;
+        const b = G.w.balls[0]; b.x = 250; b.y = 500; b.vx = 0; b.vy = 0;
+        G.f.locksLit = 0; G.f.lockLit = false; G.f.wizardLit = false; G.f.grandSoakLit = false; G.f.ebsLit = 0; G.f.ebLit = false;
+        if (extra.features) Object.assign(G.f, extra.features);
+        if (extra.raid2) { api.startMode(G, 2); G.mode.t0 = G.t; G.mode.phase = 2; G.mode.lit = []; G.mode.data.value = 200000; }
+        G.ball.mbRestart = { kind, until: G.t + 10, jackpot: 100000, hit: kind === 'soak' ? [1, 1, 1, 1, 1, 1, 1, 0] : null, superLit: false, mult: 1, tickSec: null };
+        return G;
+      };
+
+      // 1. Ordinary 10s Arlington rescue with 1 ball, no mode, no awards lit: sweep EVERY tick (1200 ticks) in normal & reduced motion, with coach steps & light shows
+      {
+        const G = openRescue('arlington');
+        let mismatches = 0, transitionsLock = 0, transitionsVap = 0, prevL = null, prevV = null, activeTicks = 0;
+        for (let step = 0; step < 1200; step++) {
+          const clk = step / 120;
+          if (!multiballRescueActive(G)) break;
+          activeTicks++;
+          for (const coach of [null, 'goal', 'row', 'vapors', 'lock']) {
+            const st = lampStates(G, LAMPS, clk, false, coach);
+            const fastExp = (Math.floor(clk * 6) % 2) ? 1 : 0.15;
+            if (Math.abs(st.arrowLock - fastExp) > 1e-6 || Math.abs(st.arrowVapors - fastExp) > 1e-6) mismatches++;
+            const red = lampStates(G, LAMPS, clk, true, coach);
+            if (red.arrowLock !== 1 || red.arrowVapors !== 1) mismatches++;
+          }
+          const st0 = lampStates(G, LAMPS, clk, false, null);
+          const hiL = st0.arrowLock > 0.5, hiV = st0.arrowVapors > 0.5;
+          if (prevL !== null && hiL !== prevL) transitionsLock++;
+          if (prevV !== null && hiV !== prevV) transitionsVap++;
+          prevL = hiL; prevV = hiV;
+          G.t += 1 / 120;
+        }
+        t.expect(activeTicks >= 1190, 'rescue stays active across full 10s sweep: ' + activeTicks);
+        t.equal(mismatches, 0, 'arrowLock and arrowVapors match fast pattern on every tick across coach steps and both motion modes');
+        // 3 Hz blink = 6 edges/sec -> <= 60 edges over 10s (30 full cycles -> 3.0 Hz)
+        t.expect(transitionsLock <= 62 && transitionsVap <= 62 && transitionsLock === transitionsVap,
+          `both arrows blink identically at <= 3 Hz (lock=${transitionsLock}, vap=${transitionsVap} edges in 10s)`);
+      }
+
+      // 2. Repeat after Grand Soak, under held 4th win (wizardLit), and alongside Raid Phase 2 collect
+      const hitHole = (G, name) => {
+        const h = T.holes.find((q) => q.name === name);
+        const b = G.w.balls[0];
+        b.x = h.x; b.y = h.y; b.vx = 0; b.vy = 0; b.held = null;
+        for (let i = 0; i < 6; i++) tick(G);
+      };
+
+      for (const [label, opts] of [
+        ['ordinary Arlington', { kind: 'arlington' }],
+        ['Grand Soak 7/8', { kind: 'soak' }],
+        ['Grand Soak + held 4th win (wizardLit)', { kind: 'soak', features: { wizardLit: true, modesWon: [1, 1, 1, 1, 0, 0] } }],
+        ['Arlington + Raid Phase 2', { kind: 'arlington', raid2: true }],
+      ]) {
+        // Branch A: Enter Arlington -> spends rescue once
+        const gA = openRescue(opts.kind, opts);
+        const sA0 = lampStates(gA, LAMPS, 0.25, false, null);
+        t.equal([multiballRescueActive(gA), sA0.arrowLock, sA0.arrowVapors], [true, 1, 1], label + ' both arrows fast before Arlington entry');
+        hitHole(gA, 'lock');
+        t.expect(gA.mb && gA.mb.kind === opts.kind && gA.mb.restarted === true && !gA.ball.mbRestart && !multiballRescueActive(gA),
+          label + ' Arlington spends rescue once and clears rescue state');
+        if (opts.features && opts.features.wizardLit) t.equal(gA.f.wizardLit, true, label + ' Arlington preserves held fourth win');
+
+        // Branch B: Enter Vapors -> spends rescue once (even under held wizardLit; and alongside Raid Phase 2 collects Raid too)
+        const gV = openRescue(opts.kind, opts);
+        const sV0 = lampStates(gV, LAMPS, 0.25, false, null);
+        t.equal([multiballRescueActive(gV), sV0.arrowLock, sV0.arrowVapors], [true, 1, 1], label + ' both arrows fast before Vapors entry');
+        hitHole(gV, 'vapors');
+        t.expect(gV.mb && gV.mb.kind === opts.kind && gV.mb.restarted === true && !gV.ball.mbRestart && !multiballRescueActive(gV),
+          label + ' Vapors spends rescue once and clears rescue state');
+        if (opts.features && opts.features.wizardLit) t.equal(gV.f.wizardLit, true, label + ' Vapors preserves held fourth win instead of discarding rescue');
+        if (opts.raid2) t.equal(gV.f.modesWon[2], 1, label + ' Vapors also collects Raid Phase 2 win');
+
+        // Branch C: Real 10 s expiry retires both rescue marks, leaving only eligible underlying signals
+        const gE = openRescue(opts.kind, opts);
+        for (let i = 0; i < 1210; i++) {
+          const b = gE.w.balls[0]; b.x = 250; b.y = 500; b.vx = 0; b.vy = 0;
+          tick(gE);
+        }
+        t.equal(multiballRescueActive(gE), false, label + ' expiry clears multiballRescueActive');
+        const stE = lampStates(gE, LAMPS, 0.25, false, null);
+        if (opts.features && opts.features.wizardLit) {
+          t.equal(stE.arrowVapors, 1, label + ' expiry leaves underlying wizardLit fast on Vapors');
+          t.equal(stE.arrowLock, IDLE_ARROW, label + ' expiry retires Arlington rescue lamp to idle');
+          hitHole(gE, 'vapors');
+          t.expect(gE.mb && gE.mb.kind === 'valley', label + ' after expiry Vapors launches banked Valley');
+        } else if (!opts.raid2) {
+          t.equal(stE.arrowLock, IDLE_ARROW, label + ' expiry retires Arlington lamp to idle');
+        }
+
+        // Branch D: Tilt retires both rescue marks
+        const gT = openRescue(opts.kind, opts);
+        api.tilt(gT);
+        t.equal([multiballRescueActive(gT), gT.ball.mbRestart], [false, null], label + ' tilt retires rescue immediately');
+      }
+
+      // 3. Armed Valley collect stays distinct (rescue false, valleyCollectArmed true)
+      const gVal = createGame(T, { seed: 42 });
+      newGame(gVal, { balls: 3, seed: 42 });
+      api.startValley(gVal);
+      gVal.mb.shots = 6;
+      t.equal([multiballRescueActive(gVal), valleyCollectArmed(gVal)], [false, true], 'armed Valley collect has rescue false and valleyCollectArmed true');
+    },
+  },
+  {
+    name: 'W2-P-N02 browser (flat 2D): steady dark-backed rescue detail on both arrows across peak/trough, rims on/off, reduced motion, grayscale crop delta vs 1-lock start, DMD/modeline retention, and distinct Valley collect',
+    url: 'index.html?tier=2d',
+    async run(t) {
+      await runRescueBrowserCheck(t, '2d');
+    },
+  },
+  {
+    name: 'W2-P-N02 browser (3D High): steady dark-backed rescue detail on both arrows across peak/trough, rims on/off, reduced motion, grayscale crop delta vs 1-lock start, DMD/modeline retention, and distinct Valley collect',
+    async run(t) {
+      await runRescueBrowserCheck(t, '3d');
+    },
+  },
 ];
+
+async function runRescueBrowserCheck(t, kind) {
+  const is3d = kind === '3d';
+  await t.waitIdle(30000);
+  await t.game('applySettings', { tipsSeen: true, callouts: true, litRim: false, motion: 'reduced' });
+  await t.game('newGame', { balls: 3, seed: 505 });
+  await t.game('pause');
+  await t.game('step', 10);
+
+  const sampleCrops = async (pts) => {
+    const buf = await t.page.locator(is3d ? '#gl' : '#c2d').screenshot();
+    const rect = await t.page.evaluate((use3d) => {
+      const r = document.getElementById(use3d ? 'gl' : 'c2d').getBoundingClientRect();
+      return { w: r.width, h: r.height };
+    }, is3d);
+    return t.page.evaluate(([b64, points, rc]) => new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => {
+        const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height;
+        const ctx = cv.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0);
+        const sx = img.width / rc.w, sy = img.height / rc.h;
+        res(points.map(([x, y]) => {
+          const cx = Math.round(x * sx), cy = Math.round(y * sy), rad = Math.max(6, Math.round(12 * sx));
+          const x0 = Math.max(0, cx - rad), y0 = Math.max(0, cy - rad);
+          const d = ctx.getImageData(x0, y0, Math.min(img.width - x0, rad * 2), Math.min(img.height - y0, rad * 2)).data;
+          const lum = [];
+          for (let i = 0; i < d.length; i += 4) lum.push(0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]);
+          return lum;
+        }));
+      };
+      img.onerror = () => rej(new Error('crop decode failed'));
+      img.src = 'data:image/png;base64,' + b64;
+    }), [buf.toString('base64'), pts, rect]);
+  };
+
+  const meanAbsDiff = (a, b) => {
+    const n = Math.min(a.length, b.length); let sum = 0;
+    for (let i = 0; i < n; i++) sum += Math.abs(a[i] - b[i]);
+    return n ? sum / n : 0;
+  };
+
+  // Baseline: ordinary 1-lock start (no rescue) in reduced motion, rims OFF
+  await t.game('setState', { features: { locks: 0, locksLit: 1, lockLit: true, wizardLit: false, grandSoakLit: false, ebsLit: 0, ebLit: false }, ball: { inLane: false, saveUntil: 0, mbRestart: null } });
+  await t.game('act', 'placeBall', 250, 420, 0, 0);
+  await t.game('step', 1);
+  await t.waitFrames(2);
+  const baseInfo = await t.game('rescueMarkInfo');
+  t.equal(baseInfo && baseInfo.visible, false, `${kind} ordinary 1-lock start has no rescue marks`);
+  const pts = baseInfo.marks.map((m) => m.screen);
+  t.equal(pts.length, 2, `${kind} rescueMarkInfo exposes both arrowLock and arrowVapors screen coordinates`);
+  const baseCrops = await sampleCrops(pts);
+
+  // Open a 10s Arlington rescue (1 ball, no mode, held wizardLit to verify rescue precedence too)
+  const st0 = await t.state();
+  await t.game('setState', {
+    features: { locks: 0, locksLit: 0, lockLit: false, wizardLit: true, grandSoakLit: false, ebsLit: 0, ebLit: false },
+    ball: { inLane: false, saveUntil: 0, mbRestart: { kind: 'arlington', until: st0.t + 10, jackpot: 100000, hit: null, superLit: false, mult: 1, tickSec: null } },
+  });
+  await t.game('act', 'dmdClear');
+  await t.game('step', 1);
+  await t.waitFrames(2);
+
+  // Check steady rescue marks across peak & trough blink phases, rims OFF & ON, reduced & full motion
+  for (const [label, settings, clk] of [
+    ['reduced + rims OFF', { motion: 'reduced', litRim: false }, 0.25],
+    ['reduced + rims ON', { motion: 'reduced', litRim: true }, 0.25],
+    ['full peak + rims OFF', { motion: 'full', litRim: false }, 0.25],
+    ['full trough + rims OFF', { motion: 'full', litRim: false }, 0.05],
+    ['full trough + rims ON', { motion: 'full', litRim: true }, 0.05],
+  ]) {
+    await t.game('applySettings', settings);
+    await t.game('act', 'clock', clk);
+    await t.game('step', 0);
+    await t.waitFrames(2);
+    const info = await t.game('rescueMarkInfo');
+    t.equal([info.active, info.visible, info.marks.every((m) => m.visible && m.shape === 'arrow' && m.rPx > 2)],
+      [true, true, true], `${kind} (${label}) steady rescue detail visible on both arrows: ` + JSON.stringify(info));
+    const st = await t.state();
+    t.expect(Math.abs(st.lamps.arrowLock - st.lamps.arrowVapors) < 1e-6,
+      `${kind} (${label}) both arrows share identical lamp level (${st.lamps.arrowLock} vs ${st.lamps.arrowVapors})`);
+    if (label === 'reduced + rims OFF' || label === 'full trough + rims OFF') {
+      const rescueCrops = await sampleCrops(pts);
+      const dLock = meanAbsDiff(baseCrops[0], rescueCrops[0]);
+      const dVap = meanAbsDiff(baseCrops[1], rescueCrops[1]);
+      t.expect(dLock >= 4 && dVap >= 4, `${kind} (${label}) grayscale crop differs from ordinary 1-lock start on BOTH holes (dLock=${dLock.toFixed(1)}, dVap=${dVap.toFixed(1)})`);
+    }
+  }
+  await t.game('act', 'clock', null);
+
+  // DMD line & #modeline retain both destinations and live countdown after opening callout clears / competing callout
+  await t.game('act', 'switch', 'jet1');
+  await t.game('step', 1);
+  await t.game('act', 'dmdClear');
+  await t.game('step', 1);
+  await t.waitFrames(2);
+  const stLine = await t.state();
+  t.expect(/^RESTART ARL\/VAP \d+s$/.test(stLine.dmd.line), `${kind} DMD line retains both destinations & countdown: ${stLine.dmd.line}`);
+  const sideText = await t.page.evaluate(() => document.querySelector('#modeline').textContent);
+  t.expect(/Restart MB · \d+s · (Arlington or Vapors|Arl\/Vap)/.test(sideText), `${kind} #modeline retains both destinations & countdown: ${sideText}`);
+
+  // Spend rescue via Vapors even with held wizardLit -> restarts Arlington, clears rescue marks, keeps wizardLit
+  await t.game('act', 'switch', 'vapors', 'hole');
+  await t.game('step', 2);
+  await t.waitFrames(2);
+  const afterSpend = await t.state();
+  const infoAfter = await t.game('rescueMarkInfo');
+  t.equal([afterSpend.mb && afterSpend.mb.kind, afterSpend.mb && afterSpend.mb.restarted, afterSpend.features.wizardLit, infoAfter.visible],
+    ['arlington', true, true, false], `${kind} Vapors spends rescue, preserves held wizardLit, and clears both rescue marks`);
+
+  // Separately armed Valley collect (rims OFF, dimmest phase) shows Valley circle contour, NOT rescue marks
+  await t.game('applySettings', { litRim: false, motion: 'full' });
+  await t.game('newGame', { balls: 3, seed: 506 });
+  await t.game('pause');
+  await t.game('act', 'multiball', 'valley');
+  for (let i = 0; i < 6; i++) { await t.game('act', 'switch', 'orbitTop'); await t.game('step', 1); }
+  await t.game('act', 'clock', 0.05);
+  await t.game('step', 0);
+  await t.waitFrames(2);
+  const valInfo = await t.game('collectMarkInfo');
+  const resValInfo = await t.game('rescueMarkInfo');
+  t.equal([valInfo.visible, resValInfo.visible], [true, false], `${kind} armed Valley collect keeps steady scoop ring distinct with rescue marks off`);
+  await t.game('act', 'clock', null);
+}
+

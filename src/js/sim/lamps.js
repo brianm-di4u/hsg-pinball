@@ -2,7 +2,7 @@
 // Shape carries meaning as well as colour (colourblind-safe): arrows = shots, circles = progress, stars = awards,
 // rectangles = targets, triangles = multiplier. Pure function of the game state, so tests can read lamp states.
 import { VAP, RAMP, CX, BATHHOUSES, BANKS } from './table-spa-city.js';
-import { MODES, nextModeIndex, kickbacksLeft, SOAK, lockCounts, valleyCollectArmed } from './rules.js';
+import { MODES, nextModeIndex, kickbacksLeft, SOAK, lockCounts, valleyCollectArmed, multiballRescueActive } from './rules.js';
 
 const C = { gold: '#ffc94a', red: '#ff4a3d', blue: '#4fc3ff', teal: '#3fe0c5', coral: '#ff7a5c', white: '#fff4dc', green: '#7dde7a', violet: '#c48cff' };
 
@@ -147,6 +147,8 @@ export function lampStates(G, lamps, t, reduced = false, coachStep = null) {
 
 // W2-S5-02: steady dark-backed scoop throat contour drawn in both renderers while valleyCollectArmed(G) holds.
 export const VALLEY_COLLECT_RING = { dark: '#0b0a12', light: '#fff4dc', rIn: -0.5, rMid: 0.8, rMid2: 3.4, rOut: 4.6, z: 2.65 };
+// W2-P-N02: steady dark-backed nested arrow detail drawn on arrowLock and arrowVapors while multiballRescueActive(G) holds.
+export const RESCUE_MARK = { dark: '#0b0a12', light: '#fff4dc', innerKey: [0.18, 0.30], band: [0.30, 0.56], outerKey: [0.56, 0.70], z: 0.44 };
 
 /** What the rules light. With `hold` (a light show is running) what would blink is steady at full instead. */
 function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
@@ -168,8 +170,6 @@ function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
     lift('arrowVapors', fast);
   }
   if (mb && mb.kind === 'soak' && mb.superLit) lift('arrowVapors', fast);
-  const mr = !mb && G.ball.mbRestart && G.t <= G.ball.mbRestart.until ? G.ball.mbRestart : null;   // W1-S4-07: 10 s Restart Multiball hurry-up at Arlington or The Vapors
-  if (mr) { lift('arrowLock', fast); lift('arrowVapors', fast); }
   if (f.lockLit && !mb) lift('arrowLock', slow);
   const vaporsReady = !m && !mb;
   if (vaporsReady && (f.wizardLit || f.grandSoakLit || f.ebLit)) set('arrowVapors', fast);
@@ -212,6 +212,7 @@ function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
   for (let i = 0; i < 5; i++) set('temp' + i, f.boilUntil > G.t ? fast : i < temp ? 1 : 0);
   const chase = chaseStates(G, reduced);
   if (chase) { set(CHASE.from, Math.max(out[CHASE.from], chase[0])); set(CHASE.to, Math.max(out[CHASE.to], chase[CHASE.dots - 1])); }
+  const mr = multiballRescueActive(G);
   // W2-S4-01 / W1-S4-03: first-game onboarding lamp spotlight in open play (never overrides active modes, multiballs, or earned awards)
   if (!m && !mb && !mr && (coachStep === 'goal' || coachStep === 'row' || coachStep === 'vapors' || coachStep === 'lock')) {
     const dimIdle = () => {
@@ -234,6 +235,8 @@ function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
       if (!(f.wizardLit || f.grandSoakLit || f.ebLit)) out.arrowVapors = COACH_SPOT.dimArrow;
     }
   }
+  // W2-P-N02: resolve an active two-hole Multiball Restart rescue AFTER ordinary scoop/lock/coach priorities so neither arrow is overwritten
+  if (mr) { set('arrowLock', fast); set('arrowVapors', fast); }
   return out;
 }
 

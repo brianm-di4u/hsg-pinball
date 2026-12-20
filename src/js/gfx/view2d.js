@@ -1,10 +1,10 @@
 // 2D canvas renderer: the fallback when WebGL is missing or too slow (tier '2d'), and the `?debug=physics` overlay.
 // Draws the same sim and lamp states as the 3D view, top-down.
 import { K, BALL_R, LAYER } from '../sim/physics.js';
-import { valleyCollectArmed } from '../sim/rules.js';
-import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, IDLE_ARROW } from '../sim/lamps.js';
+import { valleyCollectArmed, multiballRescueActive } from '../sim/rules.js';
+import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, RESCUE_MARK, IDLE_ARROW } from '../sim/lamps.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
-import { shape, paintLabels, paintPlayfield, paintInsert, DISPLAY_FONT } from './playfield.js';
+import { shape, shapePath, paintLabels, paintPlayfield, paintInsert, DISPLAY_FONT } from './playfield.js';
 import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, drainDropZ } from './hardware.js';
 import { CX, VAP, BATHHOUSES } from '../sim/table-spa-city.js';
 
@@ -303,6 +303,8 @@ export function createView2D(canvas, T, lamps) {
   const holeByName = Object.fromEntries(T.holes.map((h) => [h.name, h]));
   const vapHole = holeByName.vapors || null;
   let collectDrawn = false;
+  const rescueLamps = ['arrowLock', 'arrowVapors'].map((n) => lamps.find((l) => l.name === n)).filter(Boolean);
+  let rescueDrawn = false;
   const targetMid = {};
   const slingSegByName = {}, segSlingSide = new Map();
   for (let i = 0; i < T.segs.length; i++) {
@@ -755,8 +757,15 @@ export function createView2D(canvas, T, lamps) {
       const V = VALLEY_COLLECT_RING, r = vapHole ? vapHole.r + (V.rMid + V.rMid2) / 2 : 0;
       return { armed: collectDrawn, visible: collectDrawn, x: vapHole ? vapHole.x : 0, y: vapHole ? vapHole.y : 0, screen: vapHole ? this.toScreen(vapHole.x, vapHole.y) : [0, 0], rPx: vapHole ? +((r * s) / dpr).toFixed(2) : 0 };
     },
+    rescueMarkInfo() {
+      const R = RESCUE_MARK, mid = (R.band[0] + R.band[1]) / 2;
+      return {
+        active: rescueDrawn, visible: rescueDrawn,
+        marks: rescueLamps.map((l) => ({ name: l.name, shape: 'arrow', visible: rescueDrawn, x: l.x, y: l.y, screen: this.toScreen(l.x, l.y), rPx: +((l.size * mid * s) / dpr).toFixed(2) })),
+      };
+    },
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
-    resetVisual() { lastVfx = emptyVfx(); trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; collectDrawn = false; },
+    resetVisual() { lastVfx = emptyVfx(); trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; collectDrawn = false; rescueDrawn = false; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
@@ -880,6 +889,20 @@ export function createView2D(canvas, T, lamps) {
         ctx.strokeStyle = V.light; ctx.lineWidth = Math.max(1.6, (V.rMid2 - V.rMid) * s);
         ctx.beginPath(); ctx.arc(cx, cy, (vapHole.r + (V.rMid + V.rMid2) / 2) * s, 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
+      }
+      // W2-P-N02: steady dark-backed nested arrow detail on both rescue holes while multiballRescueActive(G) holds (independent of rim/phase/motion)
+      rescueDrawn = !opts.demo && rescueLamps.length > 0 && multiballRescueActive(G);
+      if (rescueDrawn) {
+        const R = RESCUE_MARK;
+        for (const l of rescueLamps) {
+          ctx.save(); ctx.translate(X(l.x), Y(l.y)); ctx.rotate(-l.angle);
+          ctx.globalAlpha = 1; ctx.lineJoin = 'round';
+          shapePath(ctx, 'arrow', l.size * ((R.innerKey[0] + R.outerKey[1]) / 2) * s);
+          ctx.strokeStyle = R.dark; ctx.lineWidth = Math.max(2.6, (R.outerKey[1] - R.innerKey[0]) * l.size * s); ctx.stroke();
+          shapePath(ctx, 'arrow', l.size * ((R.band[0] + R.band[1]) / 2) * s);
+          ctx.strokeStyle = R.light; ctx.lineWidth = Math.max(1.4, (R.band[1] - R.band[0]) * l.size * s); ctx.stroke();
+          ctx.restore();
+        }
       }
       // W4-S1-03: the Central Ave spinner turns when it is hit and settles hanging straight (still under reduced motion), as in 3D
       {

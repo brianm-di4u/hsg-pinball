@@ -3,7 +3,7 @@
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, BALL_R, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
-import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, isBoiling, WIZARD, valleyCollectArmed } from './sim/rules.js';
+import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, isBoiling, WIZARD, valleyCollectArmed, multiballRescueActive } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
@@ -1393,8 +1393,8 @@ function statusLine() {
   const p = G.player;
   let line = 'BALL ' + p.ball + (p.extraBalls ? ' · EB' : '');
   const modeLine = G.mode ? modeStatus(G.mode) : '';
-  const mr = !G.mb && G.ball.mbRestart && G.t <= G.ball.mbRestart.until ? G.ball.mbRestart : null;
-  const mbLine = G.mb ? mbStatus(G.mb) : mr ? 'RESTART MB ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's' : '';
+  const mr = multiballRescueActive(G) ? G.ball.mbRestart : null;
+  const mbLine = G.mb ? mbStatus(G.mb) : mr ? 'RESTART ARL/VAP ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's' : '';
   if (modeLine && mbLine) line = Math.floor(now() / BOTH_SECS) % 2 ? mbLine : modeLine;
   else if (modeLine || mbLine) line = modeLine || mbLine;
   else if (G.ball.inLane) line = 'SKILL SHOT: LANE ' + 'SPA'[G.ball.skillLane];
@@ -1654,8 +1654,8 @@ function render(alpha, still = false) {
   const held = !!(G.mode && G.mode.paused != null), peak = held || !!(G.mb && G.mb.kind === 'valley' && !G.mb.cooldown);
   const modeName = G.mode ? (G.mode.id === 'raid' ? 'Raid! 1967' : modeShort(G.mode.i)) : '';   // fact: raid
   const modeOnly = !G.mode ? '' : held ? modeName + ' held' : `${modeName} · ${G.mode.id === 'derby' ? (G.mode.progress | 0) + '% · ' + PLACES[derbyPlace(G.mode)].toLowerCase() : G.mode.id === 'raid' && G.mode.phase === 2 ? 'Hurry up ' + hurry(G.mode) : (G.mode.progress | 0) + '/' + G.mode.need} · ${Math.ceil(modeLeft(G))}s`;
-  const mr = !G.mb && G.ball.mbRestart && G.t <= G.ball.mbRestart.until ? G.ball.mbRestart : null;
-  const mbText = G.mb ? mbWords(G.mb, touchChip()) : mr ? 'Restart MB · ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's' : '';   // W1-S3-01 / W1-S4-07 / W5-S1-04: live multiball or restart hurry-up state
+  const mr = multiballRescueActive(G) ? G.ball.mbRestart : null;
+  const mbText = G.mb ? mbWords(G.mb, touchChip()) : mr ? 'Restart MB · ' + Math.max(1, Math.ceil(mr.until - G.t)) + 's · ' + (touchChip() ? 'Arl/Vap' : 'Arlington or Vapors') : '';   // W1-S3-01 / W1-S4-07 / W5-S1-04 / W2-P-N02: live multiball or two-hole restart hurry-up state
   const boilTag = !demo && G.scene === 'game' && !p.tilted && isBoiling(G) ? ' · 2X BOIL' : '';   // W1-S4-01: active 143 F Boil 2x playfield indicator
   const modeText = (held ? [mbText, modeOnly] : [modeOnly, mbText]).filter(Boolean).join(' · ');   // W1-S2-02: a multiball under a mode is named beside it, not hidden
   // W2-S5-04: the backglass panel's halo follows the 143 F Boil, a multiball and the Valley of the Vapors (round the panel only, CD-WF2-01)
@@ -1663,7 +1663,8 @@ function render(alpha, still = false) {
   const gs = (live && isBoiling(G) ? 'b' : '') + (mbOn ? (G.mb.kind === 'valley' ? 'v' : 'm') : '');
   if (gs !== uiCache.glassState) { uiCache.glassState = gs; const gl = $('#glass').classList; gl.toggle('st-boil', gs.includes('b')); gl.toggle('st-mb', gs.includes('m')); gl.toggle('st-valley', gs.includes('v')); }
   const pill = demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder, peak, winsText) : (modeText || ladder) + boilTag + saveLeft;
-  setLine('#modeline', pill, pill.includes(' · Mountain Tower ') ? pill.replace(' · Mountain Tower ', ' · Mt. Tower ') : null);
+  const shortPill = pill.includes(' · Arlington or Vapors') ? pill.replace(' · Arlington or Vapors', ' · Arl/Vap') : pill.includes(' · Mountain Tower ') ? pill.replace(' · Mountain Tower ', ' · Mt. Tower ') : null;
+  setLine('#modeline', pill, shortPill);
   // the callout banner on the table (P-N01 / W5-P-N05 / W5-S4-04): priority-tiered enter/exit transitions (subtle fade for routine, warm gilded highlight for prio >= 3 climaxes)
   const co = readyOn ? READY_CALLOUT : calloutBanner(dmd.cur, G);
   const canCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden;
@@ -1779,6 +1780,7 @@ window.__game = {
   nameInfo() { return view && view.nameInfo ? view.nameInfo() : null; },
   tagInfo() { return view && view.tagInfo ? view.tagInfo() : null; },
   collectMarkInfo() { return view && view.collectMarkInfo ? view.collectMarkInfo() : null; },
+  rescueMarkInfo() { return view && view.rescueMarkInfo ? view.rescueMarkInfo() : null; },
   glInfo() { return { lost: gl.lost, losses: gl.losses, back: gl.back, met: gl.met }; },   // tests: the WebGL context's losses and the builds that found it lost (W6-S6-02)
   governor(frames) { return view3d && view3d.governorFeed ? view3d.governorFeed(frames) : null; },   // tests: frames [interval ms, work ms] through the 3D table's governor, and what it knows (W6-S6-01)
   plasticInfo() { return view2d && view2d.plasticInfo ? view2d.plasticInfo() : null; },   // tests: the flat table's unlit insert plastics (W6-S4-04)   // tests: the live Row houses' name tags (W6-S4-03)

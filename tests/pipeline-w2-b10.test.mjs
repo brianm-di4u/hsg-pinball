@@ -340,7 +340,7 @@ export const tests = [
       await t.game('step', 1);
       s = await t.state();
       t.expect(s.mb === null && s.ball.mbRestart && s.ball.mbRestart.kind === 'arlington', 'restart hurry-up active in live game');
-      t.expect(/^RESTART MB \d+s$/.test(s.dmd.line), 'DMD line shows live restart clock: ' + s.dmd.line);
+      t.expect(/^RESTART ARL\/VAP \d+s$/.test(s.dmd.line), 'DMD line shows live two-hole restart clock: ' + s.dmd.line);
       const side = await t.page.evaluate(() => document.querySelector('#modeline').textContent);
       t.expect(/Restart MB · \d+s/.test(side), 'side/pill line shows Restart MB clock: ' + side);
       await t.waitFrames(2);

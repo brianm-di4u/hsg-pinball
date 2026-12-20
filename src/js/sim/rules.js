@@ -817,8 +817,8 @@ function vapors(G, e) {
   }
   if (G.mb && G.mb.kind === 'valley') { if (!G.mb.cooldown) valleyShot(G, 'vapors'); return kick(1.0); }
   if (G.mode && G.mode.id === 'raid' && G.mode.phase === 2) { modeEvent(G, 'vapors'); if (restartMultiball(G, e.ball, h)) return; return kick(1.6); }
-  if (f.wizardLit && singleBall(G)) { startValley(G); return kick(2.4); }
   if (restartMultiball(G, e.ball, h)) return;
+  if (f.wizardLit && singleBall(G)) { startValley(G); return kick(2.4); }
   if (f.grandSoakLit && singleBall(G)) { startGrandSoak(G); return kick(2.0); }
   if (f.ebsLit > 0) {
     f.ebsLit--; f.fifth = 0; G.player.extraBalls++; G.player.eb++;
@@ -1321,6 +1321,8 @@ function startValley(G) {
 
 /** W2-S5-02: single armed predicate for Valley of the Vapors scoop collect (6+ shots or Row Super Collect). */
 export const valleyCollectArmed = (G) => !!(G && G.scene === 'game' && G.mb && G.mb.kind === 'valley' && !G.mb.cooldown && (G.mb.shots >= 6 || G.mb.superCollect));
+/** W2-P-N02: single active predicate for the 10 s two-hole Multiball Restart rescue offer (Arlington or The Vapors). */
+export const multiballRescueActive = (G) => !!(G && G.scene === 'game' && !G.player.tilted && !G.mb && G.ball && G.ball.mbRestart && G.t <= G.ball.mbRestart.until && singleBall(G));
 
 function valleyShot(G, name) {
   const mb = G.mb;

@@ -136,6 +136,8 @@ export const tests = [
       const extra = G.w.balls.find((b) => !b.held);
       G.w.events.push({ t: 'drain', ball: extra.id, x: 240 }); tick(G);
       t.equal(G.mb, null, 'multiball ends at one ball');
+      t.expect(G.ball.mbRestart && G.ball.mbRestart.kind === 'soak', 'multiball ends into 10 s rescue offer');
+      G.ball.mbRestart.until = G.t - 0.01; tick(G);   // CD-WF1-10 / W2-P-N02: let the 10 s rescue expire before launching Valley
       G.f.wizardLit = true;
       sink(G, 'vapors'); run(G, 4);
       t.expect(G.mb && G.mb.kind === 'valley', 'wizard mode running');

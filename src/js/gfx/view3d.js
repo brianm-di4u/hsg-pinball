@@ -3,10 +3,10 @@
 // watchdog) and the post chain follows hsg-football post3d.js (HDR target, bloom with a high threshold so only lamps
 // glow). Geometry for walls, ramp and wire is generated from the physics table so the picture always matches play.
 import { K, BALL_R, LAYER } from '../sim/physics.js';
-import { valleyCollectArmed } from '../sim/rules.js';
+import { valleyCollectArmed, multiballRescueActive } from '../sim/rules.js';
 import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE, DISPLAY_FONT, SANS_FONT } from './playfield.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout, nameFlashAt } from '../sim/labels.js';
-import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING } from '../sim/lamps.js';
+import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, RESCUE_MARK } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
@@ -1245,6 +1245,22 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     m.position.copy(P(vapHole.x, vapHole.y, V.z)); m.renderOrder = 3; m.frustumCulled = false; m.visible = false; scene.add(m);
     return m;
   })();
+  // W2-P-N02: steady dark-backed nested arrow detail on both arrowLock and arrowVapors while multiballRescueActive(G) holds
+  const rescueLamps = ['arrowLock', 'arrowVapors'].map((n) => lamps.find((l) => l.name === n)).filter(Boolean);
+  const rescueMarks = (() => {
+    if (!rescueLamps.length) return null;
+    const R = RESCUE_MARK, parts = [rimBand('arrow', ...R.innerKey, R.dark), rimBand('arrow', ...R.band, R.light), rimBand('arrow', ...R.outerKey, R.dark)];
+    const g = merge(parts); parts.forEach((p) => p.dispose());
+    const mat = new THREE.MeshBasicMaterial({ color: '#ffffff', vertexColors: true, transparent: true, opacity: 1, blending: THREE.NormalBlending, depthWrite: false, toneMapped: false });
+    const grp = new THREE.Group();
+    for (const l of rescueLamps) {
+      const m = new THREE.Mesh(g, mat);
+      m.position.copy(P(l.x, l.y, R.z)); m.rotation.y = l.angle; m.scale.set(l.size, 1, l.size);
+      m.renderOrder = 3; m.frustumCulled = false; grp.add(m);
+    }
+    grp.visible = false; scene.add(grp);
+    return grp;
+  })();
   // W6-S4-01: the wanted Row houses' rest pads and gold under-rings (ROW_PAD), one instanced mesh each, hidden while no house is wanted
   const rowLamps = BATHHOUSES.map((h) => lamps.find((l) => l.name === 'bh' + h));
   const rowPad = (() => {
@@ -1915,6 +1931,16 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       const c = this.toScreen(vapHole.x, vapHole.y, V.z), e = this.toScreen(vapHole.x + vapHole.r + (V.rMid + V.rMid2) / 2, vapHole.y, V.z);
       return { armed: vis, visible: vis, x: vapHole.x, y: vapHole.y, screen: c, rPx: +Math.hypot(e[0] - c[0], e[1] - c[1]).toFixed(2) };
     },
+    rescueMarkInfo() {
+      const R = RESCUE_MARK, vis = !!(rescueMarks && rescueMarks.visible), mid = (R.band[0] + R.band[1]) / 2;
+      return {
+        active: vis, visible: vis,
+        marks: rescueLamps.map((l) => {
+          const c = this.toScreen(l.x, l.y, R.z), e = this.toScreen(l.x + l.size * mid, l.y, R.z);
+          return { name: l.name, shape: 'arrow', visible: vis, x: l.x, y: l.y, screen: c, rPx: +Math.hypot(e[0] - c[0], e[1] - c[1]).toFixed(2) };
+        }),
+      };
+    },
     highlightInfo() {
       return {
         returnId: arcs.visible ? arcs.userData.ball : null,
@@ -2171,6 +2197,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
           rowPad.hintRings.visible = hMask !== 0;
         } }
       if (scoopCollect) scoopCollect.visible = !o.demo && valleyCollectArmed(G);
+      if (rescueMarks) rescueMarks.visible = !o.demo && multiballRescueActive(G);
       const run = chaseStates(G, o.reduced);
       chase.visible = !!run;
       if (run) { run.forEach((v, i) => chase.setColorAt(i, tmpC.copy(chaseGold).multiplyScalar(1.3 * v))); chase.instanceColor.needsUpdate = true; }
