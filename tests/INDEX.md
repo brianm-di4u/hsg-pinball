@@ -260,3 +260,4 @@ Helper files (not test suites):
 - `tests/visual.test.mjs` — frozen-clock playfield visual regression capture
 - `tests/gates.test.mjs` — opt-in (`GATES=1`) review-loop performance gates (`tools/review-gates.mjs`)
 - `tests/review.test.mjs` — opt-in (`REVIEW=1`) visual-campaign frames, close-ups and motion strips
+- `tests/dec12-w2-b01.test.mjs` — W1-S1-04 opening skill-lane sync, W1-P-N03 connected Daily streak span, W1-S2-01 Coaster per-ball single-lap passage, W1-S2-03 optional hosted portal scores & direct link

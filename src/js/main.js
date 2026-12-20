@@ -63,6 +63,7 @@ function resetVisualState() {
   effects.length = 0; prev.clear(); returningStroke = null;
   hapticAt = 0; hapticPrio = 0;
   hideCalloutNow();
+  uiCache.openLane = -1;
   scoreEl.classList.remove('score-pop');
   unfreezeClock(); lastNow = performance.now(); restView = null;
   if (view3d && view3d.resetVisual) view3d.resetVisual();
@@ -870,7 +871,7 @@ function routeCues() {
   const start = effects.length;
   for (const c of G.cues) {
     switch (c.k) {
-      case 'dmd': if (!demo || c.prio >= 3) dmd.push(c); if (!demo) {
+      case 'dmd': if (c.openLane && G.ball.inLane) c.text = 'BALL 1 · LANE ' + 'SPA'[G.ball.skillLane]; if (!demo || c.prio >= 3) dmd.push(c); if (!demo) {
         noteFact(c.sub); noteFact(c.text);
         const msg = c.text + (c.sub ? '. ' + c.sub : '');
         const kind = c.text === 'TILT' ? 'flush' : c.text === 'DANGER' || c.text === 'LAST WARNING' ? 'urgent' : (c.prio || 0) <= 1 ? 'routine' : 'prio';
@@ -1531,9 +1532,10 @@ function render(alpha, still = false) {
   if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, timeScale, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
   while (effects.length && t - effects[0].t > 2) effects.shift();
   // Rotate the opening receipt in place without restarting its timer or replacing the first-mode subtitle.
-  if (G.ball.inLane && G.ball.skillLane !== uiCache.openLane) {
+  const openLetter = 'SPA'[G.ball.skillLane];
+  if (G.ball.inLane && (G.ball.skillLane !== uiCache.openLane || (dmd.cur && dmd.cur.openLane && dmd.cur.text !== 'BALL 1 · LANE ' + openLetter))) {
     uiCache.openLane = G.ball.skillLane;
-    syncLane('SPA'[G.ball.skillLane]);
+    syncLane(openLetter);
   }
   dmd.frame(t * 1000, dmdBase, reduced);
   const readyOn = readyLeft > 0 && !paused;

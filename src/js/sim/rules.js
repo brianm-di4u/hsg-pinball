@@ -217,7 +217,7 @@ function resetPlayer(G) {
 
 // ------------------------------------------------------------------------------------------------- cues
 function cue(G, c) { G.cues.push({ t: G.t, ...c }); }
-function dmd(G, text, sub = '', ms = 1600, prio = 1, anim = null) { cue(G, { k: 'dmd', text, sub, ms, prio, anim }); G.callouts.push(text); if (G.callouts.length > 8) G.callouts.shift(); }
+function dmd(G, text, sub = '', ms = 1600, prio = 1, anim = null, extra = null) { cue(G, { k: 'dmd', text, sub, ms, prio, anim, ...extra }); G.callouts.push(text); if (G.callouts.length > 8) G.callouts.shift(); }
 // A sound cue. x/y is where it happened on the table (panned by x, subtle depth attenuation by y); the cues of things
 // the ball does take the event's x/y (evX, evY) unless given one. o: { n, m } the step of a ladder or countdown and the mode.
 let evX = null, evY = null;
@@ -263,7 +263,7 @@ export function newGame(G, { balls = G.settings.balls, practice = G.settings.pra
   // W2-S4-03: one immediate 1.4 s Ball-1 cue naming both the lit skill lane and (when rotating) the first mode,
   // replacing the old 3.6 s two-banner intro that hid SKILL SHOT: LANE on Ball-1 serve.
   const lane = 'SPA'[G.ball.skillLane];
-  dmd(G, 'BALL 1 · LANE ' + lane, firstMode != null ? 'FIRST: ' + MODES[G.f.nextMode].name : 'SKILL SHOT', 1400, 2);
+  dmd(G, 'BALL 1 · LANE ' + lane, firstMode != null ? 'FIRST: ' + MODES[G.f.nextMode].name : 'SKILL SHOT', 1400, 2, null, { openLane: true });
 }
 
 function serve(G) {
@@ -572,7 +572,11 @@ export function laneChange(G, dir) {
   const nextSpa = dir > 0 ? [a[2], a[0], a[1]] : [a[1], a[2], a[0]];
   const spaMoved = nextSpa[0] !== a[0] || nextSpa[1] !== a[1] || nextSpa[2] !== a[2];
   G.f.spa = nextSpa;
-  if (G.ball.inLane) G.ball.skillLane = (G.ball.skillLane + (dir > 0 ? 1 : 2)) % 3;
+  if (G.ball.inLane) {
+    G.ball.skillLane = (G.ball.skillLane + (dir > 0 ? 1 : 2)) % 3;
+    const t = 'BALL 1 · LANE ' + 'SPA'[G.ball.skillLane];
+    for (const c of G.cues) if (c.k === 'dmd' && c.openLane) c.text = t;
+  }
   // W6-S5-05: crisp laneTick whenever a lit S-P-A lane or skill-shot lane rotates
   if (G.scene === 'game' && (G.ball.inLane || spaMoved)) {
     const idx = G.ball.inLane ? G.ball.skillLane : nextSpa.indexOf(1);
