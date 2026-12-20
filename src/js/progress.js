@@ -100,6 +100,14 @@ export function streakOf(days, today) {
   while (days[k] && days[k].plays > 0) { run++; k = shiftDay(k, -1); }
   return run;
 }
+// consecutive played days spanning `day` in both directions within kept history (W1-P-N03)
+export function streakSpan(days, day) {
+  if (!days || !days[day] || !(days[day].plays > 0)) return 0;
+  let run = 1;
+  for (let k = shiftDay(day, -1); days[k] && days[k].plays > 0; k = shiftDay(k, -1)) run++;
+  for (let k = shiftDay(day, 1); days[k] && days[k].plays > 0; k = shiftDay(k, 1)) run++;
+  return run;
+}
 export function pruneDays(days, today) {
   const keep = {}, oldest = dayNum(today) - DAYS_KEPT;
   for (const k of Object.keys(days)) if (dayNum(k) > oldest) keep[k] = days[k];

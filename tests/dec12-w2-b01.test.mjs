@@ -5,6 +5,7 @@ import { spec } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, laneChange, tick } from '../src/js/sim/rules.js';
 import { SKILL_LANES } from '../src/js/sim/physics.js';
 import { buildLamps, lampStates } from '../src/js/sim/lamps.js';
+import * as Progress from '../src/js/progress.js';
 
 const T = compileTable(spec);
 const LAMPS = buildLamps();
@@ -160,6 +161,147 @@ export const tests = [
       t.equal(redRes.litIdx, redRes.lane, 'muted reduced gold mark syncs');
       t.expect(redRes.lamp > 0, 'muted reduced lamp syncs');
       await t.page.evaluate(() => { window.__game.act('clock', null); window.__game.ladder = false; });
+    },
+  },
+  {
+    name: 'W1-P-N03 progress.streakSpan measures connected played days across a late-filled gap while preserving streakOf backward semantics',
+    node: true,
+    async run(t) {
+      t.equal(typeof Progress.streakSpan, 'function', 'progress.js exports streakSpan');
+      if (typeof Progress.streakSpan !== 'function') return;
+      const days3 = { '2026-12-08': { best: 10000, plays: 1 }, '2026-12-09': { best: 20000, plays: 1 }, '2026-12-10': { best: 30000, plays: 1 } };
+      t.equal(Progress.streakSpan(days3, '2026-12-09'), 3, 'Dec 9 bridges Dec 8 and Dec 10 to span 3');
+      t.equal(Progress.streakOf(days3, '2026-12-09'), 2, 'backward streak ending on Dec 9 stays 2');
+      t.equal(Progress.streakOf(days3, '2026-12-12'), 0, 'current streak on Dec 12 with no Dec 11/12 play stays 0');
+      const days7 = {};
+      for (let d = 1; d <= 7; d++) days7['2026-12-0' + d] = { best: 1000 * d, plays: 1 };
+      t.equal(Progress.streakSpan(days7, '2026-12-06'), 7, 'day 6 bridges days 1-5 and day 7 to span 7');
+      t.equal(Progress.streakOf(days7, '2026-12-06'), 6, 'backward streak ending on day 6 stays 6');
+      const gap = { '2026-12-08': { best: 10000, plays: 1 }, '2026-12-09': { best: 15000, plays: 1 }, '2026-12-11': { best: 20000, plays: 1 } };
+      t.equal(Progress.streakSpan(gap, '2026-12-09'), 2, 'genuine gap at Dec 10 stops connected span at 2');
+      t.equal(Progress.streakSpan(gap, '2026-12-10'), 0, 'unplayed day has span 0');
+    },
+  },
+  {
+    name: 'W1-P-N03 live browser: late Daily finishing middle day (3-day on Dec 12 and 7-day bridge, plus genuine gap control) unlocks streak goals once, updates longest, preserves dealt-date result and survives reload',
+    url: 'index.html?tier=2d',
+    viewports: ['desktop'],
+    async run(t) {
+      const p = t.page;
+      await t.waitIdle(30000);
+      // 1. Dec 8 & Dec 10 played; Dec 9 open and finished late on Dec 12 (no Dec 12 play)
+      const tab2 = await p.context().newPage();
+      try {
+        await tab2.goto(p.url());
+        await tab2.waitForFunction(() => window.__game?.isIdle());
+        // Seed Dec 8 played, start Dec 9 in tab1, finish Dec 10 in tab2 first
+        await p.evaluate(() => {
+          localStorage.clear();
+          localStorage.setItem('hsg-pinball:daily', JSON.stringify({ v: 1, days: { '2026-12-08': { best: 40000, plays: 1 } }, longest: 1 }));
+          const g = window.__game;
+          g.applySettings({ tier: '2d', tipsSeen: true, sound: false });
+          g.setToday('2026-12-09'); g.startDaily(); g.pause(); g.step(20); g.overDelay = 0;
+        });
+        await tab2.evaluate(() => {
+          const g = window.__game;
+          g.applySettings({ tier: '2d', tipsSeen: true, sound: false });
+          g.setToday('2026-12-10'); g.startDaily(); g.pause(); g.step(20); g.overDelay = 0;
+          g.setState({ player: { ball: 3, score: 55000 }, ball: { saveUntil: 0 } });
+          g.act('placeBall', 242, 60, 0, -1500); g.step(400);
+        });
+        await tab2.waitForSelector('#o-h', { timeout: 6000 });
+        // Now finish tab1's Dec 9 game late on Dec 12
+        await p.evaluate(() => {
+          const g = window.__game;
+          g.setToday('2026-12-12');
+          g.setState({ player: { ball: 3, score: 62000 }, ball: { saveUntil: 0 } });
+          g.act('placeBall', 242, 60, 0, -1500); g.step(400);
+        });
+        await p.waitForSelector('#o-h', { timeout: 6000 });
+        const after3 = await p.evaluate(() => {
+          const pr = window.__game.progress();
+          const card = document.querySelector('#screens').textContent;
+          return { days: pr.daily.days, longest: pr.daily.longest, streak: pr.streak, earned: pr.stats.earned, card };
+        });
+        t.expect(!!after3.days['2026-12-09'] && !after3.days['2026-12-12'], 'credited to dealt Dec 9, not Dec 12');
+        t.equal(after3.days['2026-12-09'].best, 62000, 'Dec 9 best recorded');
+        t.equal(after3.days['2026-12-09'].plays, 1, 'Dec 9 plays = 1');
+        t.equal(after3.longest, 3, 'history longest acknowledges connected 3-day span');
+        t.equal(after3.streak, 0, 'current streak on Dec 12 stays 0');
+        t.expect(!!after3.earned.streak3, 'Three Days Running unlocked on late bridge: ' + JSON.stringify(after3.earned));
+        t.expect(after3.card.includes('2 days running'), 'result card retains backward end-at-deal streak (2 days running): ' + after3.card);
+        t.expect(after3.card.includes('Three Days Running'), 'result card lists newly unlocked Three Days Running goal');
+
+        // Reload and verify Records & Goals persist and a replay of Dec 9 does not re-earn streak3
+        await p.reload();
+        await t.waitIdle(30000);
+        const reloaded = await p.evaluate(() => {
+          const g = window.__game;
+          g.setToday('2026-12-12');
+          const pr = g.progress();
+          return { longest: pr.daily.longest, streak3: pr.stats.earned.streak3 };
+        });
+        t.equal(reloaded.longest, 3, 'longest=3 survives reload');
+        t.equal(reloaded.streak3, '2026-12-12', 'streak3 earned date survives reload');
+
+        // 2. 7-day bridge: days 1-5 + 7 played, day 6 finishes late -> unlocks streak7 once, longest=7
+        await p.evaluate(() => {
+          localStorage.clear();
+          const days = {};
+          for (const d of ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-07']) days[d] = { best: 30000, plays: 1 };
+          localStorage.setItem('hsg-pinball:daily', JSON.stringify({ v: 1, days, longest: 5 }));
+          const g = window.__game;
+          g.applySettings({ tier: '2d', tipsSeen: true, sound: false });
+          g.setToday('2026-12-06'); g.startDaily(); g.pause(); g.step(20); g.overDelay = 0;
+          g.setToday('2026-12-08');
+          g.setState({ player: { ball: 3, score: 45000 }, ball: { saveUntil: 0 } });
+          g.act('placeBall', 242, 60, 0, -1500); g.step(400);
+        });
+        await p.waitForSelector('#o-h', { timeout: 6000 });
+        const after7 = await p.evaluate(() => {
+          const pr = window.__game.progress();
+          return { longest: pr.daily.longest, streak7: pr.stats.earned.streak7, card: document.querySelector('#screens').textContent };
+        });
+        t.equal(after7.longest, 7, '7-day late bridge updates longest to 7');
+        t.expect(!!after7.streak7, 'A Week on the Row (streak7) unlocked on 7-day bridge');
+        t.expect(after7.card.includes('A Week on the Row'), 'result card shows A Week on the Row once');
+
+        // Replaying Dec 6 does NOT re-award streak7
+        await p.evaluate(() => {
+          const g = window.__game;
+          g.setToday('2026-12-06'); g.startDaily(); g.pause(); g.step(20); g.overDelay = 0;
+          g.setToday('2026-12-08');
+          g.setState({ player: { ball: 3, score: 20000 }, ball: { saveUntil: 0 } });
+          g.act('placeBall', 242, 60, 0, -1500); g.step(400);
+        });
+        await p.waitForSelector('#o-h', { timeout: 6000 });
+        const replay = await p.evaluate(() => ({
+          best: window.__game.progress().daily.days['2026-12-06'].best,
+          plays: window.__game.progress().daily.days['2026-12-06'].plays,
+          card: document.querySelector('#screens').textContent,
+        }));
+        t.equal(replay.best, 45000, 'lower replay preserves higher Dec 6 best');
+        t.equal(replay.plays, 2, 'second distinct play increments Dec 6 plays');
+        t.expect(!replay.card.includes('A Week on the Row'), 'already-earned streak7 is not awarded a second time');
+
+        // 3. Genuine gap control: Dec 8 + Dec 11 played, Dec 9 finished -> span 2, no streak3
+        await p.evaluate(() => {
+          localStorage.clear();
+          localStorage.setItem('hsg-pinball:daily', JSON.stringify({ v: 1, days: { '2026-12-08': { best: 10000, plays: 1 }, '2026-12-11': { best: 10000, plays: 1 } }, longest: 1 }));
+          const g = window.__game;
+          g.applySettings({ tier: '2d', tipsSeen: true, sound: false });
+          g.setToday('2026-12-09'); g.startDaily(); g.pause(); g.step(20); g.overDelay = 0;
+          g.setToday('2026-12-12');
+          g.setState({ player: { ball: 3, score: 25000 }, ball: { saveUntil: 0 } });
+          g.act('placeBall', 242, 60, 0, -1500); g.step(400);
+        });
+        await p.waitForSelector('#o-h', { timeout: 6000 });
+        const gapRes = await p.evaluate(() => ({ longest: window.__game.progress().daily.longest, earned: window.__game.progress().stats.earned }));
+        t.equal(gapRes.longest, 2, 'genuine gap yields longest=2');
+        t.expect(!gapRes.earned.streak3, 'genuine gap earns no streak3 goal');
+      } finally {
+        await tab2.close();
+      }
     },
   },
 ];

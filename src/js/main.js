@@ -14,7 +14,7 @@ import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
 import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rideRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
 import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, finishRecord, commitPending, saveLock, loadResume, saveResume, storageWritable, claimResume, newId, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, recoverPending, savePending, clearPending } from './save.js';
-import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, pruneDays, setToday, bestWinsOf } from './progress.js';
+import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, streakSpan, pruneDays, setToday, bestWinsOf } from './progress.js';
 import { createView2D, plungerCancelPull } from './gfx/view2d.js';
 import { createView3D, probeGL } from './gfx/view3d.js';
 
@@ -1033,6 +1033,7 @@ function checkGoals() {
 // a finished game goes on the books: totals, the best score on its difficulty, the daily table, the rank and the goals that need a finished game
 function recordGame(c) {
   if (G.settings.practice) return null;   // practice (an endless ball save) is not recorded
+  if (G.recorded) return G.recorded;
   const st = storageFailed() ? app.stats : loadStats();
   const L = gameTally(G), diff = c.difficulty || 'standard', prevBest = st.best[diff] || 0, before = rankOf(st.score);
   Object.assign(st, addTally(st, { ...L, games: 1 }));
@@ -1041,22 +1042,30 @@ function recordGame(c) {
   st.bestWins = Math.max(prevWins, gameWins);
   const today = todayKey();
   let daily = null;
-  // W6-P-N02: a Daily game counts on the day it was dealt (G.daily), even when it ends after midnight, while that day is still in the kept history;
-  // its streak counts back from that day. (A stale Daily *resume* still expires at midnight: loadResume, CD-WF6-02.)
+  // W6-P-N02 / W1-P-N03: a Daily game counts on the day it was dealt (G.daily), even when it ends after midnight, while that day is still in the kept history;
+  // its displayed streak counts back from that day, while longest and streak goals use the connected span through the credited day.
   const dealt = G.daily;
   if (dealt && dealt <= today && pruneDays({ [dealt]: 1 }, today)[dealt]) {
     const d = loadDaily(today), r = d.days[dealt] || { best: 0, plays: 0 }, prev = r.best;
     r.plays++; r.best = Math.max(prev, c.score); d.days[dealt] = r; d.days = pruneDays(d.days, today);
-    const streak = streakOf(d.days, dealt); d.longest = Math.max(d.longest, streak, streakOf(d.days, today)); saveDaily(d);
-    daily = { key: dealt, best: r.best, newBest: prev > 0 && c.score > prev, plays: r.plays, streak };
+    const streak = streakOf(d.days, dealt), span = streakSpan(d.days, dealt);
+    d.longest = Math.max(d.longest, span, streakOf(d.days, today)); saveDaily(d);
+    daily = { key: dealt, best: r.best, newBest: prev > 0 && c.score > prev, plays: r.plays, streak, span };
   }
-  const ids = newlyEarned(st.earned, st, L, { difficulty: diff, streak: daily ? daily.streak : 0, daily: !!daily, finished: true });
-  for (const id of ids) { st.earned[id] = today; toastQ.push(id); }
+  const ids = newlyEarned(st.earned, st, L, { difficulty: diff, streak: daily ? daily.span : 0, daily: !!daily, finished: true });
+  const added = [];
+  for (const id of ids) {
+    if (st.earned[id]) continue;
+    st.earned[id] = today;
+    added.push(id);
+    if (!toastQ.includes(id)) toastQ.push(id);
+  }
   app.stats = st;
   saveStats(st);
   const rank = rankOf(st.score);
-  const res = { score: c.score, matched: !!c.won, diff, newBest: prevBest > 0 && c.score > prevBest, best: st.best[diff], rank, rankUp: rank.i > before.i, daily, earned: [...(G.earnedNow || []), ...ids], bestWins: st.bestWins, bestWinsNew: gameWins > prevWins };
-  if (ids.length && !toastNow) pumpToast();
+  const res = { score: c.score, matched: !!c.won, diff, newBest: prevBest > 0 && c.score > prevBest, best: st.best[diff], rank, rankUp: rank.i > before.i, daily, earned: [...new Set([...(G.earnedNow || []), ...added])], bestWins: st.bestWins, bestWinsNew: gameWins > prevWins };
+  G.recorded = res;
+  if (added.length && !toastNow) pumpToast();
   return res;
 }
 
