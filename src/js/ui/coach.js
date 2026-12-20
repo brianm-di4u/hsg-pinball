@@ -83,8 +83,15 @@ export function createCoach(host) {
       host.show(c.text, c.stepId);
     }
   };
-  c.trigger = (id, t = 0, defer = false) => {
+  const dropPending = (id) => { const idx = c.pending.indexOf(id); if (idx >= 0) c.pending.splice(idx, 1); };
+  const canShow = (id, inMode, lockReady) => !c.shownIds.has(id) && (!inMode || id === 'mode') && (id !== 'lock' || (lockReady && !inMode));
+  const popNext = (t, inMode, lockReady) => {
+    const idx = c.pending.findIndex((id) => canShow(id, inMode, lockReady));
+    if (idx >= 0) enterContext(c.pending.splice(idx, 1)[0], t);
+  };
+  c.trigger = (id, t = 0, defer = false, lockReady = true) => {
     if (!c.armed || c.skipped || !CONTEXT_TIPS[id] || c.shownIds.has(id)) return false;
+    if (id === 'lock' && !lockReady) { dropPending('lock'); return false; }
     if (c.active || defer) {
       if (c.active && c.step >= 0) {
         if (id === 'row' && c.stepId === 'goal') { c.shownIds.add('row'); c.note('bathhouse'); return false; }
@@ -96,7 +103,11 @@ export function createCoach(host) {
     enterContext(id, t);
     return true;
   };
-  c.note = (what) => {
+  c.note = (what, lockReady = true) => {
+    if (what === 'lock' && !lockReady) {
+      dropPending('lock');
+      if (c.active && c.step < 0 && c.stepId === 'lock') c.stop();
+    }
     if (!c.active) return;
     if (c.step >= 0) {
       if (what === 'flip') c.flipped = true;
@@ -107,25 +118,25 @@ export function createCoach(host) {
     const ctx = CONTEXT_TIPS[c.stepId];
     if (ctx && what === ctx.clearOn) c.acted = true;
   };
-  c.poll = ({ t, lane, balls, ball, inMode = false }) => {
+  c.poll = ({ t, lane, balls, ball, inMode = false, lockReady = true }) => {
+    if (!lockReady) dropPending('lock');
     if (!c.active) {
-      if (c.armed && !c.skipped && c.pending.length && !lane && balls > 0) {
-        const idx = c.pending.findIndex((id) => !c.shownIds.has(id) && (!inMode || id === 'mode'));
-        if (idx >= 0) enterContext(c.pending.splice(idx, 1)[0], t);
-      }
+      if (c.armed && !c.skipped && c.pending.length && !lane && balls > 0) popNext(t, inMode, lockReady);
       return;
     }
     if (c.step < 0) {
+      if (c.stepId === 'lock' && (!lockReady || inMode)) {
+        c.stop();
+        if (c.armed && !c.skipped && c.pending.length && !lane && balls > 0) popNext(t, inMode, lockReady);
+        return;
+      }
       // Contextual event-triggered tip: survives saves, kickbacks and ball drains by pausing dwell while in shooter lane
       if (lane) { if (c.laneSince == null) c.laneSince = t; return; }
       if (c.laneSince != null) { c.t0 += Math.max(0, t - c.laneSince); c.laneSince = null; }
       const age = t - c.t0, ctx = CONTEXT_TIPS[c.stepId];
       if ((c.acted && age > 0.7) || age > ctx.until) {
         c.stop();
-        if (c.pending.length && balls > 0) {
-          const idx = c.pending.findIndex((id) => !c.shownIds.has(id) && (!inMode || id === 'mode'));
-          if (idx >= 0) enterContext(c.pending.splice(idx, 1)[0], t);
-        }
+        if (c.pending.length && balls > 0) popNext(t, inMode, lockReady);
       }
       return;
     }

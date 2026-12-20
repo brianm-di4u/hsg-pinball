@@ -879,18 +879,20 @@ function coachFrame() {
   }
   if (!coach.active && !coach.armed) return;
   if (demo) { coach.disarm(); return; }
-  // W1-S4-03 / Ruling 45: contextual event triggers across the newcomer's first game (survive early ball saves & drains; yield to live modes and wait for a ball in play rather than firing on a serve or bonus)
+  // W1-S4-03 / W1-S5-02 / Ruling 45: contextual event triggers across the newcomer's first game; revalidate live single-ball lock availability
   const inMode = !!G.mode, inLane = G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150), defer = inMode || inLane || !G.w.balls.length;
+  const liveBalls = G.w.balls.filter((b) => !(b.held && b.held.drained)).length;
+  const lockReady = !G.mb && liveBalls <= 1 && (G.f.locksLit > 0 || !!G.f.lockLit);
   if (!coachLastSpa && G.f.spa.some(Boolean)) { coachLastSpa = true; coach.trigger('lane', G.t, defer); }
   if (G.f.bathHits > coachLastBath) { coachLastBath = G.f.bathHits; coach.note('bathhouse'); coach.trigger('row', G.t, defer); }
   if (G.mode) { coach.note('vapors'); if (!coachLastMode) { coachLastMode = true; if (!coach.active) coach.trigger('mode', G.t, inLane || !G.w.balls.length); } }
   else if (coachLastMode) { coachLastMode = false; }
-  if (G.f.locks > coachLastLocks) { coachLastLocks = G.f.locks; coach.note('lock'); }
-  if (G.f.locksLit > 0) coach.trigger('lock', G.t, defer);
+  if (G.f.locks > coachLastLocks) { coachLastLocks = G.f.locks; coach.note('lock', lockReady); }
+  if (lockReady) coach.trigger('lock', G.t, defer, lockReady);
   if (!coachOutlaneSeen && G.w.balls.some((b) => !b.held && b.layer === LAYER.FIELD && b.y > 140 && b.y < 320 && (b.x < 75 || b.x > G.T.width - 75) && b.vy < -60)) {
     coachOutlaneSeen = true; coach.trigger('nudge', G.t, defer);
   }
-  coach.poll({ t: G.t, lane: inLane, balls: G.w.balls.length, ball: G.player.ball, inMode });
+  coach.poll({ t: G.t, lane: inLane, balls: G.w.balls.length, ball: G.player.ball, inMode, lockReady });
   const show = coach.active && !paused && !screens.current;
   if (show !== uiCache.coach) { uiCache.coach = show; coachEl.hidden = !show; document.body.classList.toggle('coaching', show); }
 }
@@ -1901,7 +1903,7 @@ window.__game = {
   highlight() { return view && view.highlightInfo ? view.highlightInfo() : null; },
   viewScreen(x, y, h = 0) { return view.toScreen(x, y, h); },
   viewScale(x, y) { const a = view.toScreen(x, y), b = view.toScreen(x + 100, y); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 100; },
-  coach() { return { active: coach.active, armed: coach.armed, step: coach.step, stepId: coach.stepId, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen, shownIds: [...coach.shownIds] }; },
+  coach() { return { active: coach.active, armed: coach.armed, step: coach.step, stepId: coach.stepId, text: coach.text, kind: coach.kind, shown: !coachEl.hidden, seen: app.settings.tipsSeen, shownIds: [...coach.shownIds], pending: [...coach.pending] }; },
   toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode === $('#side .info'), left: +Math.max(0, toastLeft).toFixed(3), phase: toastPhase, exitLeft: +Math.max(0, toastExitLeft).toFixed(3) }; },   // tests: the goal toast (W2-S4-05, W5-S3-02, W5-P-N04, W5-S4-04)
   liveState() { return { text: live.textContent, pending: liveQ.map((q) => ({ text: q.text, kind: q.kind })), active: !!liveTimer }; },   // tests: prioritized #live region state (W5-S5-05)
   saveStatus() { return { newerSave: newerSave(), storageFailed: storageFailed(), noticeShown: !!(saveNoticeEl && !saveNoticeEl.hidden), noticeText: saveNoticeEl && !saveNoticeEl.hidden ? saveNoticeText.textContent : '' }; },   // tests: cross-tab & QuotaExceededError state (W6-S6-02)

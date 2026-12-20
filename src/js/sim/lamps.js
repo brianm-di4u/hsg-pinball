@@ -213,11 +213,13 @@ function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
   const chase = chaseStates(G, reduced);
   if (chase) { set(CHASE.from, Math.max(out[CHASE.from], chase[0])); set(CHASE.to, Math.max(out[CHASE.to], chase[CHASE.dots - 1])); }
   const mr = multiballRescueActive(G);
-  // W2-S4-01 / W1-S4-03: first-game onboarding lamp spotlight in open play (never overrides active modes, multiballs, or earned awards)
-  if (!m && !mb && !mr && (coachStep === 'goal' || coachStep === 'row' || coachStep === 'vapors' || coachStep === 'lock')) {
+  const hasLock = f.locksLit != null ? f.locksLit > 0 : !!f.lockLit;
+  const coachSpot = coachStep === 'goal' || coachStep === 'row' || coachStep === 'vapors' || (coachStep === 'lock' && hasLock);
+  // W2-S4-01 / W1-S4-03 / W1-S5-02: first-game onboarding lamp spotlight in open play (never overrides active modes, multiballs, earned awards, or a spent lock)
+  if (!m && !mb && !mr && coachSpot) {
     const dimIdle = () => {
       for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowLock']) {
-        if (n === 'arrowLock' && (f.lockLit || coachStep === 'lock')) continue;
+        if (n === 'arrowLock' && hasLock) continue;
         out[n] = COACH_SPOT.dimArrow;
       }
     };
@@ -229,7 +231,7 @@ function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
     } else if (coachStep === 'vapors') {
       set('arrowVapors', fast);
       dimIdle();
-    } else if (coachStep === 'lock') {
+    } else if (coachStep === 'lock' && hasLock) {
       set('arrowLock', fast);
       dimIdle();
       if (!(f.wizardLit || f.grandSoakLit || f.ebLit)) out.arrowVapors = COACH_SPOT.dimArrow;
