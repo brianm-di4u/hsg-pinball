@@ -3,7 +3,7 @@
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, BALL_R, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
-import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, isBoiling, WIZARD, valleyCollectArmed, multiballRescueActive } from './sim/rules.js';
+import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, HEAT, isBoiling, WIZARD, valleyCollectArmed, multiballRescueActive } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
@@ -412,7 +412,8 @@ function saveBoundary() {
   if (!boundary || (G.player.ball === 1 && !G.player.score)) return;
   const owner = boundary;
   // Freeze at the serve. Play can advance while a second tab holds the lock.
-  const args = JSON.parse(JSON.stringify([G.player, G.f, G.settings.practice, G.difficulty, G.daily, G.rng.state(), G.ball.skillLane, owner.id]));
+  const boilLeft = G.f.boilUntil > G.t ? Math.max(0, Math.min(HEAT.boilSecs, G.f.boilUntil - G.t)) : 0;
+  const args = JSON.parse(JSON.stringify([G.player, G.f, G.settings.practice, G.difficulty, G.daily, G.rng.state(), G.ball.skillLane, owner.id, boilLeft]));
   changeBoundary(() => {
     const r = loadResume();
     if (r ? r.owner !== owner.id : owner.written) {
@@ -461,7 +462,14 @@ app.start = (resume = null, o = {}) => {
     G.f.locks = Math.max(0, Math.min(2, Math.floor(G.f.locks || 0)));
     G.f.locksLit = Math.max(0, Math.min(3 - G.f.locks, Math.floor(G.f.locksLit || 0)));
     G.f.ebsLit = Math.max(0, Math.min(Math.max(0, EB_CAP - G.player.eb), Math.floor(G.f.ebsLit || 0)));
-    G.f.boilUntil = 0;   // a sim-clock time from the saved game: the clock starts again at 0
+    // W1-S2-09 (CD-WF1-13): rebase recorded remaining Boil duration once on Continue; cool legacy hot saves with no trustworthy timer to 120 F
+    if (resume.boilLeft != null && resume.boilLeft > 0 && G.f.springTemp >= 143) {
+      G.f.boilUntil = G.t + resume.boilLeft;
+      G.f.springTemp = 143;
+    } else {
+      G.f.boilUntil = 0;
+      if (G.f.springTemp >= 143) G.f.springTemp = 120;
+    }
     G.f.grandSoakMult = G.f.grandSoakMult >= 1.5 ? 1.5 : 1;   // W1-S4-01: clamp upgraded Grand Soak multiplier (legacy saves default to 1)
     G.f.held = heldFrom(resume.features.held);   // W1-S2-06: a mode held over at the drain comes back with the game (an older save has none)
     G.f.modeCarry = G.f.modeCarry.map((v) => Math.max(0, Math.min(50, Math.floor(v))));   // W1-S4-07: clamp carried mode progress from storage

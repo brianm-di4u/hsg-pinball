@@ -264,5 +264,194 @@ export const tests = [
       }
     },
   },
+  {
+    name: 'W1-S2-09 browser: Continue rebases remaining Boil window once to match uninterrupted twin, cools legacy hot save to 120F, and leaves no reusable resume',
+    url: 'index.html?tier=2d',
+    viewports: ['desktop'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.evaluate(() => localStorage.clear());
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, motion: 'reduced' });
+
+      const readRes = () => t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-pinball:resume')));
+      const waitSave = () => t.page.waitForFunction(() => !window.__game.boundaryPending, null, { timeout: 6000 });
+
+      // 1. Start Standard Ball 1, trigger one real Boil (143F, boils=1, 20s left at drain), drain to serve Ball 2
+      await t.game('newGame', { balls: 3, seed: 31, difficulty: 'standard' });
+      await t.game('pause');
+      await t.game('setState', {
+        player: { score: 15000 },
+        features: { springTemp: 141, boilUntil: 0, boils: 0, row: [0, 0, 0, 0, 0, 0, 0, 0] },
+        ball: { inLane: false, launched: true, saveUntil: 0, skillUntil: 0 },
+      });
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.game('act', 'switch', 'bumper1', 'bumper');
+      await t.game('step', 1);
+      const afterBoil = await t.state();
+      t.equal([afterBoil.features.springTemp, afterBoil.features.boils], [143, 1], 'Ball 1 enters Boil #1 at 143F');
+      // Advance 10s so ~20s of Boil remain before draining Ball 1 (minus 2.6s bonus -> ~17.4s left at Ball 2 serve)
+      await t.game('setState', { ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      for (let k = 0; k < 10; k++) {
+        await t.game('act', 'placeBall', 250, 500, 0, 0);
+        await t.game('step', 120);
+      }
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      for (let i = 0; i < 120; i++) {
+        await t.game('step', 4);
+        const st = await t.state();
+        if (st.scene === 'game' && st.player.ball === 2) break;
+      }
+      await waitSave();
+
+      const serveUninterrupted = await t.state();
+      t.equal([serveUninterrupted.scene, serveUninterrupted.player.ball, serveUninterrupted.features.springTemp, serveUninterrupted.features.boils],
+        ['game', 2, 143, 1], 'Ball 2 served at 143F with boils=1');
+      const twinRemAtServe = serveUninterrupted.features.boilUntil - serveUninterrupted.t;
+      t.expect(twinRemAtServe > 12 && twinRemAtServe < 20, `Ball 2 serve has ~17s Boil remaining: ${twinRemAtServe.toFixed(2)}s`);
+
+      const saved = await readRes();
+      t.expect(saved && saved.v === 1 && typeof saved.boilLeft === 'number' && Math.abs(saved.boilLeft - twinRemAtServe) < 0.1,
+        'v1 Ball 2 checkpoint stores relative boilLeft matching serve boundary: ' + JSON.stringify({ boilLeft: saved && saved.boilLeft, twinRemAtServe }));
+
+      // Helper to exercise the same pre-expiry and post-expiry switch sequence from Ball 2 serve
+      const runBall2Ledger = async (remExpected) => {
+        const s0 = await t.state();
+        const rem0 = s0.features.boilUntil - s0.t;
+        // Put ball in play cleanly without skill-shot bonus, advance 2.0s before expiry
+        await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 0, skillUntil: 0 } });
+        for (let k = 0; k < 2; k++) { await t.game('act', 'placeBall', 250, 500, 0, 0); await t.game('step', 120); }
+        const pre0 = await t.state();
+        await t.game('act', 'switch', 'bhSuperior', 'hit');
+        await t.game('step', 1);
+        const preHouse = await t.state();
+        const hotHouseDelta = preHouse.player.score - pre0.player.score;
+        await t.game('act', 'switch', 'laneS', 'roll');
+        await t.game('step', 1);
+        const preLane = await t.state();
+        // Step past original remaining window expiry
+        const ticksToExpire = Math.ceil((remExpected - 1.5) * 120);
+        for (let left = ticksToExpire; left > 0;) {
+          const chunk = Math.min(120, left);
+          await t.game('act', 'placeBall', 250, 500, 0, 0);
+          await t.game('step', chunk);
+          left -= chunk;
+        }
+        const postCool = await t.state();
+        const coolScore0 = postCool.player.score;
+        await t.game('act', 'switch', 'bhHale', 'hit');
+        await t.game('step', 1);
+        const postHouse = await t.state();
+        const coldHouseDelta = postHouse.player.score - coolScore0;
+        await t.game('act', 'switch', 'laneP', 'roll');
+        await t.game('step', 1);
+        const postLane = await t.state();
+        return {
+          rem0,
+          hotHouseDelta,
+          preBoils: preLane.features.boils,
+          preTemp: preLane.features.springTemp,
+          coolTemp: postCool.features.springTemp,
+          coolUntil: postCool.features.boilUntil,
+          coolBoils: postCool.features.boils,
+          coldHouseDelta,
+          postLaneTemp: postLane.features.springTemp,
+          postLaneBoils: postLane.features.boils,
+        };
+      };
+
+      // 2. Run uninterrupted twin ledger
+      const twin = await runBall2Ledger(twinRemAtServe);
+      t.equal([twin.hotHouseDelta, twin.preBoils, twin.coolTemp, twin.coolUntil, twin.coldHouseDelta, twin.postLaneTemp, twin.postLaneBoils],
+        [6000, 1, 120, 0, 3000, 122, 1], 'uninterrupted twin: 6000 hot house, boils=1, cools to 120, 3000 cold house, lane warms to 122');
+
+      // 3. Reload from the saved Ball 2 checkpoint and Continue -> must match uninterrupted twin identically!
+      await t.page.evaluate((r) => localStorage.setItem('hsg-pinball:resume', JSON.stringify(r)), saved);
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.page.click('#b-continue');
+      await t.waitFrames(4);
+      await t.game('pause');
+      await t.game('step', 1);
+      await waitSave();
+      t.equal(await readRes(), null, 'single-use Continue consumes checkpoint and leaves no reusable resume');
+
+      const cont = await runBall2Ledger(twinRemAtServe);
+      t.expect(Math.abs(cont.rem0 - twin.rem0) < 0.35, `Continued remaining Boil window matches uninterrupted twin (${cont.rem0.toFixed(2)}s vs ${twin.rem0.toFixed(2)}s)`);
+      t.equal([cont.hotHouseDelta, cont.preBoils, cont.coolTemp, cont.coolUntil, cont.coldHouseDelta, cont.postLaneTemp, cont.postLaneBoils],
+        [6000, 1, 120, 0, 3000, 122, 1], 'Continued game matches uninterrupted twin ledger identically');
+      t.equal(await readRes(), null, 'still no reusable resume written during resumed Ball 2');
+
+      // 4. Daily table variant: active Boil on Daily Ball 2 Continue preserves remaining window and single-use consumption
+      await t.game('startDaily');
+      await t.game('pause');
+      await t.game('setState', {
+        player: { score: 20000 },
+        features: { springTemp: 141, boilUntil: 0, boils: 0, row: [0, 0, 0, 0, 0, 0, 0, 0] },
+        ball: { inLane: false, launched: true, saveUntil: 0, skillUntil: 0 },
+      });
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.game('act', 'switch', 'bumper1', 'bumper');
+      await t.game('step', 1);
+      await t.game('setState', { ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 60, 0, -1500);
+      for (let i = 0; i < 120; i++) {
+        await t.game('step', 4);
+        const st = await t.state();
+        if (st.scene === 'game' && st.player.ball === 2) break;
+      }
+      await waitSave();
+      const dailySaved = await readRes();
+      t.expect(dailySaved && !!dailySaved.daily && dailySaved.boilLeft > 20 && dailySaved.boilLeft <= HEAT.boilSecs,
+        'Daily Ball 2 checkpoint stores relative boilLeft: ' + JSON.stringify({ daily: dailySaved && dailySaved.daily, boilLeft: dailySaved && dailySaved.boilLeft }));
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.page.click('#b-continue');
+      await t.waitFrames(4);
+      await t.game('pause');
+      await t.game('step', 1);
+      await waitSave();
+      const dCont = await t.state();
+      t.equal([await readRes(), !!dCont.daily, dCont.features.springTemp, dCont.features.boils], [null, true, 143, 1],
+        'Daily Continue consumes checkpoint once and keeps 143F with boils=1');
+      t.expect(dCont.features.boilUntil - dCont.t > 20, 'Daily Continue rebases remaining Boil duration');
+
+      // 5. Legacy hot save control (no boilLeft field, features.springTemp === 143, features.boilUntil > 0, boils === 1):
+      //    must normalize to cooled 120F and never mint a fresh Boil on the next heated switch!
+      const legacy = JSON.parse(JSON.stringify(saved));
+      delete legacy.boilLeft;
+      legacy.features.springTemp = 143;
+      legacy.features.boilUntil = 48.5;
+      legacy.features.boils = 1;
+      await t.page.evaluate((r) => localStorage.setItem('hsg-pinball:resume', JSON.stringify(r)), legacy);
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.page.click('#b-continue');
+      await t.waitFrames(4);
+      await t.game('pause');
+      await t.game('step', 1);
+      await waitSave();
+      t.equal(await readRes(), null, 'legacy hot Continue is single-use');
+
+      const leg0 = await t.state();
+      t.equal([leg0.features.springTemp, leg0.features.boilUntil, leg0.features.boils], [120, 0, 1],
+        'legacy hot save normalizes to cooled 120F with boilUntil=0 and boils=1');
+      await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 0, skillUntil: 0 } });
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      const legScore0 = (await t.state()).player.score;
+      await t.game('act', 'switch', 'bhSuperior', 'hit');
+      await t.game('step', 1);
+      const legHouse = await t.state();
+      await t.game('act', 'switch', 'laneS', 'roll');
+      await t.game('step', 1);
+      const legLane = await t.state();
+      t.equal([legHouse.player.score - legScore0, legLane.features.boils, legLane.features.boilUntil, legLane.features.springTemp],
+        [3000, 1, 0, 122], 'legacy hot save pays unboiled 3,000, mints no fresh Boil, and warms 120->122F');
+      await t.page.evaluate(() => localStorage.clear());
+    },
+  },
 ];
+
 

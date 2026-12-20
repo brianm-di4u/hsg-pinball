@@ -1,6 +1,6 @@
 // localStorage wrapper (pattern from hsg-property-game main.js `store`): every access in try/catch so the game runs
 // with storage blocked, in private windows and in previews.
-import { DIFFICULTIES, LADDER } from './sim/rules.js';
+import { DIFFICULTIES, LADDER, HEAT } from './sim/rules.js';
 import { FACTS } from './sim/facts.js';
 import { REBIND, RESERVED, KEYS } from './ui/input.js';
 import { addTally, emptyTally, GOALS, newlyEarned, pruneDays, rankOf, streakOf, streakSpan, todayKey } from './progress.js';
@@ -290,12 +290,14 @@ export function loadResume(today = todayKey()) {
   if (daily && daily !== today) return null;   // CD-WF6-02: expire stale daily resume from an earlier date
   const rng = Number.isInteger(r.rng) && r.rng >= 0 && r.rng <= 0xffffffff ? r.rng : null;
   const skillLane = [0, 1, 2].includes(r.skillLane) ? r.skillLane : null;
-  return { v: 1, owner: typeof r.owner === 'string' ? r.owner : null, practice: r.practice === true, difficulty: pick(r.difficulty, DIFFICULTIES, 'standard'), daily, rng, skillLane, player: p, features: r.features };
+  const boilLeft = typeof r.boilLeft === 'number' && Number.isFinite(r.boilLeft) && r.boilLeft >= 0 ? Math.min(HEAT.boilSecs, r.boilLeft) : null;
+  return { v: 1, owner: typeof r.owner === 'string' ? r.owner : null, practice: r.practice === true, difficulty: pick(r.difficulty, DIFFICULTIES, 'standard'), daily, rng, skillLane, boilLeft, player: p, features: r.features };
 }
-export function saveResume(player, features, practice, difficulty = 'standard', daily = null, rng = null, skillLane = null, owner = null) {
+export function saveResume(player, features, practice, difficulty = 'standard', daily = null, rng = null, skillLane = null, owner = null, boilLeft = null) {
   const rec = { v: 1, owner, practice: !!practice, difficulty, daily, player, features };
   if (Number.isInteger(rng) && rng >= 0 && rng <= 0xffffffff) rec.rng = rng;
   if ([0, 1, 2].includes(skillLane)) rec.skillLane = skillLane;
+  if (typeof boilLeft === 'number' && Number.isFinite(boilLeft) && boilLeft >= 0) rec.boilLeft = Math.min(HEAT.boilSecs, boilLeft);
   return store.set('resume', rec);
 }
 // Compare the whole displayed boundary, including legacy snapshots without
