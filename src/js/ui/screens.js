@@ -40,6 +40,9 @@ const niceDate = (k) => MONTHS[+k.slice(5, 7) - 1] + ' ' + +k.slice(8, 10);
 // the lines a finished game adds to the game-over and initials screens: a personal best, the rank, the daily table, the goals earned
 function summary(res, compact) {
   if (!res) return '';
+  if (res.saved === false) {
+    return '<div class="summary"><p class="hint warn" id="o-save-warn" role="alert">Could not save this result to browser storage. Try saving again or keep playing locally.</p></div>';
+  }
   const names = res.earned.map((id) => (GOALS.find((g) => g.id === id) || {}).name).filter(Boolean);
   const lines = [];
   if (res.newBest) lines.push('<p class="pb"><b>New personal best</b> on the ' + DIFF_NAME[res.diff] + ' table</p>');
@@ -303,6 +306,34 @@ export function createScreens(root, app) {
     // a Daily dealt on an earlier day (it ended after midnight): Play again deals today's table, so it says so (W6-P-N02)
     const dealtEarlier = isDaily && !!(r.dailyKey && P && P.today && r.dailyKey !== P.today);
     return { isDaily, againLabel: isDaily ? (dealtEarlier ? "Play today's Daily table" : 'Play daily again') : 'Play again', dailyOpen, nextHtml };
+  };
+  const retrySaveBtn = (r) => (r && r.saved === false && typeof r.retry === 'function' ? '<button type="button" id="b-retry-save" class="btn">Try saving again</button>' : '');
+  const wireRetry = (cur, compact, focusSel) => {
+    const btn = root.querySelector('#b-retry-save');
+    if (!btn || !cur || typeof cur.retry !== 'function') return;
+    let activeRes = cur, retrying = false;
+    btn.addEventListener('click', () => {
+      if (retrying || !btn.isConnected) return;
+      retrying = true; app.sfx('ui');
+      Promise.resolve(activeRes.retry()).then((nextRes) => {
+        retrying = false;
+        if (!btn.isConnected) return;
+        if (nextRes && nextRes.saved) {
+          const box = root.querySelector('.summary');
+          if (box) box.outerHTML = summary(nextRes, compact);
+          btn.remove();
+          const nextFocus = root.querySelector(focusSel);
+          if (nextFocus) nextFocus.focus({ preventScroll: true });
+          const names = (nextRes.earned || []).map((id) => (GOALS.find((g) => g.id === id) || {}).name).filter(Boolean);
+          app.announce(names.length ? 'Result saved. Goal reached: ' + names.join(', ') + '.' : 'Result saved.', 'prio');
+        } else {
+          if (nextRes && nextRes.retry) activeRes = nextRes;
+          const warn = root.querySelector('#o-save-warn');
+          if (warn) warn.textContent = 'Still could not save this result. Try again or keep playing locally.';
+          btn.focus({ preventScroll: true });
+        }
+      });
+    });
   };
   // a destructive button (W5-S5-05 / W5-P-N04): first tap arms with coral warning styling and an explicit #live announcement;
   // stays armed for >=6 s (6.5 s) or until blur, Escape, or screen close (pausing countdown while tab is hidden); second tap confirms.
@@ -905,7 +936,7 @@ export function createScreens(root, app) {
         <h2 id="o-h">Game over</h2>
         ${metaHtml}
         <p class="big-score">${fmt(score)}</p>
-        ${matchStamp(score, won, practice)}
+        ${matchStamp(score, won, practice || (res && res.saved === false))}
         ${didLine(did)}
         ${summary(res, false)}
         ${hsGapHtml}
@@ -914,10 +945,12 @@ export function createScreens(root, app) {
         ${matchFoot(match)}
         <div class="menu">
           <button type="button" id="b-again" class="btn primary" autofocus>${againLabel}</button>
+          ${retrySaveBtn(res)}
           ${dailyOpen ? DAILY_BTN : ''}
           <button type="button" id="b-title" class="btn">Title</button>
         </div>
       </section>`);
+      wireRetry(res, false, '#b-again');
       if (!practice) portal.mountShare(finished);
       on('#b-again', () => app.restart());
       if (dailyOpen) on('#b-daily', () => app.startDaily());
@@ -942,13 +975,14 @@ export function createScreens(root, app) {
         <p class="big-score">${fmt(score)}</p>
         ${didLine(did)}
         ${summary(res, true)}
-        ${res ? matchStamp(score, res.matched, false) : ''}
+        ${res && res.saved !== false ? matchStamp(score, res.matched, false) : ''}
         <p>Enter your initials</p>
         <div class="initials" role="group" aria-label="Initials">${letters.map((l, i) => `<div class="ini ${i === pos ? 'on' : ''}"><button type="button" class="btn sm" data-up="${i}" aria-label="Letter ${i + 1} next">${ico('up')}</button><span aria-live="polite">${l === ' ' ? '_' : l}</span><button type="button" class="btn sm" data-down="${i}" aria-label="Letter ${i + 1} previous">${ico('down')}</button></div>`).join('')}</div>
         <p class="hint" id="e-hint">${app.touch ? 'Tap ▲ and ▼ to pick each letter · tap OK to save' : 'Type your initials, or use ↑ ↓ and ← →' + (cycleKeys() ? ' (' + cycleKeys() + ')' : '') + ' · Enter confirms'}</p>
         <p class="hint warn" id="e-retry" role="alert"></p>
         <div class="menu"><div class="pair"><button type="button" id="b-ok" class="btn primary" autofocus>OK</button>
-          <button type="button" id="b-skip-entry" class="btn">Skip initials</button></div></div>
+          <button type="button" id="b-skip-entry" class="btn">Skip initials</button></div>
+          ${retrySaveBtn(res)}</div>
       </section>`);
       const iniEls = [...root.querySelectorAll('.initials .ini')];
       const spanEls = [...root.querySelectorAll('.initials .ini span')];
@@ -966,6 +1000,7 @@ export function createScreens(root, app) {
       alert.hidden = !unsaved;
       if (unsaved) alert.textContent = 'This entry may be lost if you close the game.';
       let busy = false;
+      wireRetry(res, true, '#b-ok');
       portal.mountShare(recovered, () => busy);
       const finish = (drop = false) => {
         if (busy || !ok.isConnected) return;
@@ -1027,7 +1062,7 @@ export function createScreens(root, app) {
         else if (cmd === 'back') { if (pos > 0) { pos--; typedLast = false; app.sfx('uiBack'); sync(); } }
         else if (cmd === 'ok') {
           const act = document.activeElement;
-          if (act && root.contains(act) && (act === skip || act.matches('#b-share-score, [data-up], [data-down]'))) act.click();
+          if (act && root.contains(act) && (act === skip || act.matches('#b-share-score, #b-retry-save, [data-up], [data-down]'))) act.click();
           else { app.sfx('ui'); finish(); }
         }
       };

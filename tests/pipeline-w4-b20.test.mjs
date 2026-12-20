@@ -106,10 +106,10 @@ export const tests = [
     },
   },
   {
-    // Changed in wave 6 (W6-B02, W6-P-N02, round-3 CONTRACT section 6 "Daily after midnight"): a Daily game dealt on one day and finished after midnight now
-    // counts on the day it was dealt. Part B used to require that such a game record nothing (no 2026-11-12 day, no Daily Soak); it now requires the dealt
-    // day to be recorded once, the streak to be counted from it, and nothing written for a day nobody played. Part A (stale resume) is unchanged.
-    name: 'W6-P-N03 a stale Daily resume is never offered; a Daily finished after midnight counts on the day it was dealt (W6-P-N02), never on a day nobody played, and fabricates no streak; same-day Daily still records and prunes against todayKey()',
+    // Changed in wave 6 (W6-B02, W6-P-N02) and deep-1212 W2-B01 (f8f7bd2, W1-P-N03, CD-WF1-17): a Daily game dealt on one day and finished after midnight
+    // counts on the day it was dealt, never writes an unplayed day, and unlocks streak goals (e.g. streak3) from the connected played span it completes
+    // without re-awarding on a subsequent day. Part A (stale resume) is unchanged.
+    name: 'W6-P-N03 a stale Daily resume is never offered; a Daily finished after midnight counts on the day it was dealt (W6-P-N02), never on a day nobody played, and unlocks streak3 from the connected span (W1-P-N03); same-day Daily still records and prunes against todayKey()',
     viewports: ['desktop'],
     async run(t) {
       await t.waitIdle(30000);
@@ -158,11 +158,11 @@ export const tests = [
       t.equal(Object.keys(afterStale.daily.days).sort(), ['2026-11-11', '2026-11-12', '2026-11-13'], 'no day nobody played is written');
       t.equal(afterStale.prog.streak, 3, 'the streak reads the three days really played (Nov 11, 12, 13)');
       t.equal(afterStale.daily.longest, 3, 'longest streak 3');
-      t.equal(afterStale.stats.earned.streak3, undefined, 'the streak of this game counts back from its dealt day (2): streak3 is not earned by it');
+      t.equal(afterStale.stats.earned.streak3, '2026-11-13', 'W1-P-N03: completing the Nov 11-12-13 connected span unlocks Three Days Running on finish day');
       t.equal(afterStale.stats.earned.daily, '2026-11-13', 'the finished Daily earns Daily Soak');
       t.expect(afterStale.stats.games >= 1 && afterStale.stats.score >= 150000, 'lifetime games and score are still recorded');
 
-      // Part C: same-day Daily finish on 2026-11-14 records cleanly, increments streak to 2, and prunes old entries against todayKey()
+      // Part C: same-day Daily finish on 2026-11-14 records cleanly, increments streak to 4, preserves first-earned streak3 date, and prunes old entries against todayKey()
       await t.page.evaluate(() => {
         const d = JSON.parse(localStorage.getItem('hsg-pinball:daily'));
         d.days['2026-10-01'] = { best: 50000, plays: 1 };   // > 35 days before 2026-11-14
@@ -185,7 +185,7 @@ export const tests = [
       t.expect(afterToday.daily.days['2026-11-14'].best >= 90000, 'same-day best recorded');
       t.equal(afterToday.daily.days['2026-10-01'], undefined, 'entry older than DAYS_KEPT pruned against todayKey()');
       t.equal(afterToday.prog.streak, 4, 'streak increments honestly across the days really played, Nov 11 -> Nov 14 (4)');
-      t.equal(afterToday.stats.earned.streak3, '2026-11-14', 'Three Days Running is earned by the game that makes the run');
+      t.equal(afterToday.stats.earned.streak3, '2026-11-13', 'Three Days Running keeps the day it was first earned and is not re-awarded');
       t.equal(afterToday.stats.earned.daily, '2026-11-13', 'Daily Soak keeps the day it was first earned');
 
       await t.page.evaluate(() => localStorage.clear());

@@ -13,8 +13,8 @@ import { createInput, applyKeys, customKeys, keyName, KEYS } from './ui/input.js
 import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
 import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rideRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
-import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, finishRecord, commitPending, saveLock, loadResume, saveResume, storageWritable, claimResume, newId, loadStats, saveStats, loadDaily, saveDaily, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, recoverPending, savePending, clearPending } from './save.js';
-import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, streakSpan, pruneDays, setToday, bestWinsOf } from './progress.js';
+import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, finishRecord, commitPending, saveLock, loadResume, saveResume, storageWritable, claimResume, newId, loadStats, saveStats, loadDaily, commitFinish, reconcileFinishes, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, isFinKey, recoverPending, savePending, clearPending } from './save.js';
+import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, setToday, bestWinsOf } from './progress.js';
 import { createView2D, plungerCancelPull } from './gfx/view2d.js';
 import { createView3D, probeGL } from './gfx/view3d.js';
 
@@ -71,10 +71,17 @@ function resetVisualState() {
 }
 const cancelOver = () => { clearTimeout(overTimer); overTimer = 0; overShow = null; overReadyAt = 0; };
 // W6-S6-04 / S6-05: leaving a finished game in the app (the title, or a new game) before its initials are entered abandons the entry
-let overEntry = null;
+let overEntry = null, pendingClear = null;
 const abandonOver = () => {
   const p = overEntry;
-  if (p) saveLock('pending', () => clearPending(p), pendingUnavailable);
+  if (p) {
+    const prev = pendingClear;
+    const task = saveLock('pending', () => clearPending(p), pendingUnavailable);
+    const done = (prev ? Promise.allSettled([prev, task]) : task).finally(() => {
+      if (pendingClear === done) pendingClear = null;
+    });
+    pendingClear = done;
+  }
   overEntry = null;
   cancelOver();
 };
@@ -348,12 +355,16 @@ function mergeKnown(dst, src) {
 // Each start, including a continuation, owns only its own serves. Losing
 // a checkpoint to a claim in another tab also retires this writer.
 let boundary = null, boundaryPending = null;
-function changeBoundary(act) {
-  const task = saveLock('resume', act, () => showSaveNotice('Could not update the saved game on this device.'));
-  const done = task.finally(() => {
+function trackPending(task) {
+  const prev = boundaryPending;
+  const done = (prev ? Promise.allSettled([prev, task]) : task).finally(() => {
     if (boundaryPending === done) boundaryPending = null;
   });
   boundaryPending = done;
+  return task;
+}
+function changeBoundary(act) {
+  trackPending(saveLock('resume', act, () => showSaveNotice('Could not update the saved game on this device.')));
 }
 function releaseBoundary() {
   if (!boundary) return;
@@ -1035,43 +1046,39 @@ function checkGoals() {
   const L = gameTally(G), ids = newlyEarned(app.stats.earned, addTally(app.stats, L), L, { difficulty: G.difficulty, streak: 0, daily: !!G.daily, finished: false });
   if (ids.length) earn(ids);
 }
-// a finished game goes on the books: totals, the best score on its difficulty, the daily table, the rank and the goals that need a finished game
-function recordGame(c) {
-  if (G.settings.practice) return null;   // practice (an endless ball save) is not recorded
-  if (G.recorded) return G.recorded;
-  const st = storageFailed() ? app.stats : loadStats();
-  const L = gameTally(G), diff = c.difficulty || 'standard', prevBest = st.best[diff] || 0, before = rankOf(st.score);
-  Object.assign(st, addTally(st, { ...L, games: 1 }));
-  st.best[diff] = Math.max(prevBest, c.score);
-  const gameWins = bestWinsOf(G.f), prevWins = st.bestWins || 0;   // W6-S2-04: the best game, in modes won out of LADDER.wizardWins
-  st.bestWins = Math.max(prevWins, gameWins);
-  const today = todayKey();
-  let daily = null;
-  // W6-P-N02 / W1-P-N03: a Daily game counts on the day it was dealt (G.daily), even when it ends after midnight, while that day is still in the kept history;
-  // its displayed streak counts back from that day, while longest and streak goals use the connected span through the credited day.
-  const dealt = G.daily;
-  if (dealt && dealt <= today && pruneDays({ [dealt]: 1 }, today)[dealt]) {
-    const d = loadDaily(today), r = d.days[dealt] || { best: 0, plays: 0 }, prev = r.best;
-    r.plays++; r.best = Math.max(prev, c.score); d.days[dealt] = r; d.days = pruneDays(d.days, today);
-    const streak = streakOf(d.days, dealt), span = streakSpan(d.days, dealt);
-    d.longest = Math.max(d.longest, span, streakOf(d.days, today)); saveDaily(d);
-    daily = { key: dealt, best: r.best, newBest: prev > 0 && c.score > prev, plays: r.plays, streak, span };
+// W1-S3-14 / W6-S6-02: a finished game goes on the books under a stable finish runId and cross-tab lock
+// (with lockless staging reconciliation when browser locking is unavailable), so concurrent tabs keep the
+// higher best, count distinct plays once, award one-time goals once, and allow retry after storage failure.
+function buildFinishResult(snap, out) {
+  if (!out) return null;
+  if (!out.saved) {
+    return {
+      score: snap.score, matched: snap.matched, diff: snap.diff,
+      newBest: false, best: out.best, rank: out.rank, rankUp: false,
+      daily: null, earned: [], bestWins: out.bestWins, bestWinsNew: false,
+      saved: false, runId: snap.runId,
+    };
   }
-  const ids = newlyEarned(st.earned, st, L, { difficulty: diff, streak: daily ? daily.span : 0, daily: !!daily, finished: true });
-  const added = [];
-  for (const id of ids) {
-    if (st.earned[id]) continue;
-    st.earned[id] = today;
-    added.push(id);
-    if (!toastQ.includes(id)) toastQ.push(id);
-  }
-  app.stats = st;
-  saveStats(st);
-  const rank = rankOf(st.score);
-  const res = { score: c.score, matched: !!c.won, diff, newBest: prevBest > 0 && c.score > prevBest, best: st.best[diff], rank, rankUp: rank.i > before.i, daily, earned: [...new Set([...(G.earnedNow || []), ...added])], bestWins: st.bestWins, bestWinsNew: gameWins > prevWins };
-  G.recorded = res;
-  if (added.length && !toastNow) pumpToast();
-  return res;
+  const earned = out.duplicate ? [] : [...new Set([...(snap.earnedNow || []), ...(out.added || [])])];
+  return {
+    score: snap.score, matched: snap.matched, diff: snap.diff,
+    newBest: !out.duplicate && out.prevBest > 0 && snap.score > out.prevBest,
+    best: out.best, rank: out.rank,
+    rankUp: !out.duplicate && out.rank.i > out.before.i,
+    daily: out.daily, earned,
+    bestWins: out.bestWins,
+    bestWinsNew: !out.duplicate && snap.bestWins > out.prevWins,
+    saved: true, runId: snap.runId,
+  };
+}
+function recordGame(snap) {
+  const exec = (deferCleanup) => {
+    const out = commitFinish(snap, { deferCleanup });
+    if (deferCleanup) Promise.resolve().then(() => reconcileFinishes());
+    if (out && out.saved) app.stats = out.stats || loadStats();
+    return buildFinishResult(snap, out);
+  };
+  return trackPending(saveLock('record', () => exec(false), () => exec(true)));
 }
 
 // what the game just played did, for the game-over card (S4-04)
@@ -1105,17 +1112,22 @@ function gameOverFlow(c) {
   dmd.queue = dmd.queue.filter((q) => q.text === 'GAME OVER');
   if (dmd.cur && dmd.cur.text !== 'GAME OVER') dmd.cur = null;
   startMusic('results'); musicIntensity(0);
-  const res = recordGame(c);
-  // W6-S6-04: a qualifying score is kept as a pending entry until its initials are in, so a reload, a closed tab or a crash during the card delay or the entry does not lose the row
-  const p = G.settings.practice ? null : finishRecord(c.score, c.difficulty, c.balls, G.daily || null);
+  // W6-S6-04 / W1-S3-14: freeze one finish identity before local records, initials, and optional sharing
+  const p = G.settings.practice ? null : (G.finish ||= finishRecord(c.score, c.difficulty, c.balls, G.daily || null));
   const finished = p ? Object.freeze({ score: p.score, difficulty: p.difficulty, balls: p.balls, daily: p.daily, runId: p.runId }) : null;
-  const entered = p && qualifies(p.score, loadScores(p.balls, p.difficulty));
-  let storing = !!entered, requested = false;
-  if (c.won || (res && res.newBest)) sfx('celebrateTag');
+  const entered = !!(p && qualifies(p.score, loadScores(p.balls, p.difficulty)));
+  const snap = p ? {
+    runId: p.runId, t: Date.now(), today: todayKey(), dealt: G.daily || null,
+    score: p.score, diff: p.difficulty, matched: !!c.won,
+    tally: gameTally(G), bestWins: bestWinsOf(G.f), earnedNow: [...(G.earnedNow || [])],
+  } : null;
+  const run = G;
+  let res = null, recording = !!snap, storing = !!entered, requested = false;
+  if (c.won) sfx('celebrateTag');
   const delay = window.__game.overDelay ?? (TEST ? 50 : 2600);
   const open = () => {
     if (overShow !== open) return;
-    if (storing) { requested = true; return; }
+    if (recording || storing) { requested = true; return; }
     cancelOver();
     dropToasts();   // the card lists every goal the game earned
     // a practice game (an endless ball save) is not ranked: no entry on the table, and the game-over card says so
@@ -1126,6 +1138,28 @@ function gameOverFlow(c) {
   overShow = open;
   overReadyAt = now() + Math.min(delay, 650) / 1000;
   overTimer = setTimeout(open, delay);
+  const settleOpen = () => { if (requested && !recording && !storing) open(); };
+  if (snap) {
+    const withRetry = (r) => {
+      if (r && !r.saved) r.retry = () => recordGame(snap).then(withRetry);
+      return r;
+    };
+    recordGame(snap).then((r) => {
+      res = withRetry(r);
+      if (G === run) G.recorded = res;
+      if (res && res.saved) {
+        if (!c.won && res.newBest && G === run) sfx('celebrateTag');
+        if (G === run && !screens.current && res.earned.length) {
+          for (const id of res.earned) if (!toastQ.includes(id)) toastQ.push(id);
+          if (!toastNow) pumpToast();
+        }
+        if (G !== run && screens.current === 'title') screens.title();
+        else if (G !== run && screens.current === 'records') screens.records('title');
+      }
+      recording = false;
+      settleOpen();
+    });
+  }
   if (entered) {
     // A timer or a skip can beat another tab's lock. Only offer initials
     // after securing this result or learning that it needs a warning.
@@ -1134,11 +1168,11 @@ function gameOverFlow(c) {
       if (overEntry !== p) return;
       if (!saved) p.unsaved = true;
       storing = false;
-      if (requested) open();
+      settleOpen();
     };
-    saveLock('pending', () => {
+    trackPending(saveLock('pending', () => {
       if (overEntry === p) settled(savePending(p.score, p.difficulty, p.balls, p));
-    }, () => settled(false));
+    }, () => settled(false)));
   }
 }
 
@@ -1205,6 +1239,10 @@ window.addEventListener('storage', (e) => {
   const nowNewer = refreshNewer();
   const becameNewer = !knownNewer && nowNewer;
   knownNewer = nowNewer;
+  if (!nowNewer && (e.key === null || e.key === 'hsg-pinball:daily' || e.key === 'hsg-pinball:stats' || isFinKey(e.key))) {
+    reconcileFinishes();
+  }
+  if (isFinKey(e.key)) return;
   if (e.key === null || e.key === 'hsg-pinball:stats') app.stats = loadStats();
   if (e.key === null || e.key === 'hsg-pinball:settings') {
     const prev = app.settings;
@@ -1772,6 +1810,7 @@ window.__game = {
   drawnShooter() { return drawnSeat && { id: drawnSeat.id, y: drawnSeat.y }; },
   isIdle() { return !loading && (!view || !view.busy || !view.busy()); },
   get boundaryPending() { return boundaryPending; },
+  get pendingClear() { return pendingClear; },
   step(n = 1) { for (let i = 0; i < n; i++) { capturePrev(); if (bot) bot(); tick(G); routeCues(); } mixState(); render(1); return G.w.tick; },
   pause() { this.paused = true; return true; },
   resume() { this.paused = false; lastNow = performance.now(); return true; },

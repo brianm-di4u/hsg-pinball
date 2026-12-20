@@ -172,6 +172,7 @@ function makeT({ page, viewportName, shotDir, milestone, origin, results, test }
         // A serve can queue a checkpoint behind another tab. The awaited
         // step includes its write. Direct step and stepUntil stay synchronous.
         if (m === 'step' && g.boundaryPending) return g.boundaryPending.then(() => result);
+        if ((m === 'scene' || m === 'newGame') && g.pendingClear) return g.pendingClear.then(() => result);
         return result;
       }, [method, args]);
     },

@@ -3,11 +3,14 @@
 import { DIFFICULTIES, LADDER } from './sim/rules.js';
 import { FACTS } from './sim/facts.js';
 import { REBIND, RESERVED, KEYS } from './ui/input.js';
-import { emptyTally, GOALS, pruneDays, streakOf, todayKey } from './progress.js';
+import { addTally, emptyTally, GOALS, newlyEarned, pruneDays, rankOf, streakOf, streakSpan, todayKey } from './progress.js';
 
 const FACT_SET = new Set(Object.keys(FACTS));
 
 const PREFIX = 'hsg-pinball:';
+const FIN_PREFIX = PREFIX + 'fin:';
+const RUN_ID = /^[0-9a-f]{32}$/;
+const MAX_RUNS = 64;
 
 // A save written by a newer version of the game (a release rolled back, a stale copy of the page) is left alone: its keys carry a version
 // number above 1. When any does, nothing is written to storage for the whole visit; the game plays from defaults and what the player does
@@ -29,6 +32,7 @@ export const refreshNewer = () => {
 export const newerSave = () => refreshNewer();
 export const storageFailed = () => writeFailed;
 export function onSaveFailure(fn) { onWriteFail = typeof fn === 'function' ? fn : null; }
+export const isFinKey = (k) => typeof k === 'string' && k.startsWith(FIN_PREFIX);
 export const isSaveKey = (k) => k === null || (typeof k === 'string' && k !== PREFIX + 'probe' && k.startsWith(PREFIX));
 
 export const store = {
@@ -311,6 +315,7 @@ const MAXN = 1e12;
 const cnt = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(MAXN, Math.max(0, Math.floor(v))) : 0);
 const cntArr = (v, len) => Array.from({ length: len }, (_, i) => (Array.isArray(v) ? cnt(v[i]) : 0));
 const dateKey = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+const cleanRuns = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === 'string' && RUN_ID.test(x)))].slice(-MAX_RUNS) : []);
 export function loadStats() {
   const s = store.get('stats', null), d = emptyTally();
   if (!isObj(s) || s.v !== 1) return { v: 1, ...d, seed: 2, started: 0, best: { easy: 0, standard: 0, expert: 0 }, bestWins: 0, earned: {}, facts: [] };
@@ -323,19 +328,179 @@ export function loadStats() {
   // (the Valley reached means a game won them all; any mode won means at least one), never lower than a player has shown; v stays 1 (CD-WF0-01)
   const proven = mbs[2] > 0 || wizards > 0 ? LADDER.wizardWins : modeWins.some((v) => v > 0) ? 1 : 0;
   const bestWins = Math.max(proven, Math.min(LADDER.wizardWins, cnt(s.bestWins)));
+  const runs = cleanRuns(s.runs);
   return { v: 1, seed: s.seed === 2 ? 2 : 1, games: cnt(s.games), matches: cnt(s.matches), score: cnt(s.score), skillShots: cnt(s.skillShots), baths: cnt(s.baths), rows: cnt(s.rows), boils: cnt(s.boils), jackpots: cnt(s.jackpots), wizards,
-    extraBalls: cnt(s.extraBalls), started: cnt(s.started), mbs, modeWins, best: { easy: cnt(b.easy), standard: cnt(b.standard), expert: cnt(b.expert) }, bestWins, earned, facts };
+    extraBalls: cnt(s.extraBalls), started: cnt(s.started), mbs, modeWins, best: { easy: cnt(b.easy), standard: cnt(b.standard), expert: cnt(b.expert) }, bestWins, earned, facts, ...(runs.length ? { runs } : {}) };
 }
 export function saveStats(s) { return store.set('stats', s); }
 
 export function loadDaily(today = todayKey()) {
   const s = store.get('daily', null), days = {};
-  let longest = 0;
+  let longest = 0, runs = [];
   if (isObj(s) && s.v === 1) {
     if (isObj(s.days)) for (const k of Object.keys(s.days)) { const r = s.days[k]; if (dateKey(k) && isObj(r) && cnt(r.plays) > 0) days[k] = { best: cnt(r.best), plays: cnt(r.plays) }; }
     longest = cnt(s.longest);
+    runs = cleanRuns(s.runs);
   }
   const kept = pruneDays(days, today);
-  return { v: 1, days: kept, longest: Math.max(longest, streakOf(kept, today)) };
+  return { v: 1, days: kept, longest: Math.max(longest, streakOf(kept, today)), ...(runs.length ? { runs } : {}) };
 }
-export function saveDaily(d) { return store.set('daily', { v: 1, days: d.days, longest: d.longest }); }
+export function saveDaily(d) {
+  const rec = { v: 1, days: d.days, longest: d.longest };
+  const runs = cleanRuns(d.runs);
+  if (runs.length) rec.runs = runs;
+  return store.set('daily', rec);
+}
+
+// W1-S3-14 / W6-S6-02: coordinate Daily and career completion by stable finish runId, reconciling
+// concurrent writers, retries, partial storage failures, and lockless browsers without losing maxima
+// or duplicating plays/awards. Never writes staging keys over a newer save (CD-WF0-01).
+const TALLY_FIELDS = ['matches', 'score', 'skillShots', 'baths', 'rows', 'boils', 'jackpots', 'wizards', 'extraBalls'];
+const hasValidDaily = (e) => !!(e && e.dealt && e.dealt <= e.today && pruneDays({ [e.dealt]: 1 }, e.today)[e.dealt]);
+const cmpFinish = (a, b) => (a.seq - b.seq) || (a.t - b.t) || (a.runId < b.runId ? -1 : a.runId > b.runId ? 1 : 0);
+function cleanFinish(e) {
+  if (!isObj(e) || !RUN_ID.test(e.runId || '') || !dateKey(e.today) || !isObj(e.tally)) return null;
+  const tally = { games: 0, mbs: cntArr(e.tally.mbs, 3), modeWins: cntArr(e.tally.modeWins, 6) };
+  for (const k of TALLY_FIELDS) tally[k] = cnt(e.tally[k]);
+  return {
+    runId: e.runId, seq: cnt(e.seq), t: typeof e.t === 'number' && Number.isFinite(e.t) ? e.t : 0,
+    today: e.today, dealt: e.dealt ? dateKey(e.dealt) : null, score: cnt(e.score),
+    diff: pick(e.diff, DIFFICULTIES, 'standard'), matched: !!e.matched, tally,
+    bestWins: Math.min(LADDER.wizardWins, cnt(e.bestWins)),
+    earnedNow: Array.isArray(e.earnedNow) ? e.earnedNow.filter((x) => typeof x === 'string') : [],
+  };
+}
+function readStagedFinishes() {
+  if (refreshNewer()) return [];
+  const out = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!isFinKey(k)) continue;
+      try { const f = cleanFinish(JSON.parse(localStorage.getItem(k))); if (f) out.push(f); } catch { /* ignore damaged staged entry */ }
+    }
+  } catch { return []; }
+  return out.sort(cmpFinish);
+}
+function stageFinish(entry) {
+  if (refreshNewer() || !entry || !RUN_ID.test(entry.runId || '')) return false;
+  try {
+    const prev = readStagedFinishes(), existing = prev.find((x) => x.runId === entry.runId);
+    if (existing) { entry.seq = existing.seq; return true; }
+    entry.seq = prev.reduce((m, x) => Math.max(m, x.seq || 0), 0) + 1;
+    localStorage.setItem(FIN_PREFIX + entry.runId, JSON.stringify(entry));
+    return true;
+  } catch { return false; }
+}
+const dropStagedFinish = (runId) => { try { localStorage.removeItem(FIN_PREFIX + runId); } catch { /* ignore */ } };
+const mkOut = (st, diff, o) => ({
+  saved: false, dailyOk: true, statsOk: true, duplicate: false, daily: null, added: [],
+  prevBest: st.best[diff] || 0, before: rankOf(st.score), prevWins: st.bestWins || 0,
+  best: st.best[diff] || 0, bestWins: st.bestWins || 0, rank: rankOf(st.score), stats: st, ...o,
+});
+export function commitFinish(entry = null, { deferCleanup = false } = {}) {
+  const isNewer = refreshNewer(), cleanOwn = entry ? cleanFinish(entry) : null, ownId = cleanOwn ? cleanOwn.runId : null;
+  if (cleanOwn && !isNewer) stageFinish(cleanOwn);
+
+  let ownOutcome = null, finalDailyOk = true, finalStatsOk = true;
+  for (let pass = 0; pass < 4; pass++) {
+    const staged = isNewer ? [] : readStagedFinishes(), map = new Map();
+    for (const e of staged) map.set(e.runId, e);
+    if (cleanOwn && !map.has(ownId)) map.set(ownId, { ...cleanOwn, seq: cleanOwn.seq || (staged.length + 1) });
+    const queue = [...map.values()].sort(cmpFinish);
+    if (!queue.length) break;
+
+    const latestToday = queue.reduce((m, e) => (e.today > m ? e.today : m), cleanOwn ? cleanOwn.today : todayKey());
+    const d = loadDaily(latestToday), dRuns = cleanRuns(d.runs), st = loadStats(), stRuns = cleanRuns(st.runs);
+    let dailyDirty = false, statsDirty = false;
+    const dailyInfo = new Map();
+
+    // 1. Merge Daily entries first so a Daily write failure never records uncommitted Daily goals in stats.
+    for (const e of queue) {
+      if (!hasValidDaily(e)) continue;
+      if (!dRuns.includes(e.runId)) {
+        const r = d.days[e.dealt] || { best: 0, plays: 0 }, prev = r.best;
+        r.plays++; r.best = Math.max(prev, e.score);
+        d.days[e.dealt] = r;
+        d.days = pruneDays(d.days, latestToday);
+        const streak = streakOf(d.days, e.dealt), span = streakSpan(d.days, e.dealt);
+        d.longest = Math.max(d.longest, span, streakOf(d.days, latestToday));
+        dRuns.push(e.runId);
+        dailyDirty = true;
+        dailyInfo.set(e.runId, { key: e.dealt, best: r.best, newBest: prev > 0 && e.score > prev, plays: r.plays, streak, span });
+      } else {
+        const r = d.days[e.dealt] || { best: e.score, plays: 1 };
+        dailyInfo.set(e.runId, { key: e.dealt, best: r.best, newBest: false, plays: r.plays, streak: streakOf(d.days, e.dealt), span: streakSpan(d.days, e.dealt) });
+      }
+    }
+
+    let dailyOk = true;
+    if (dailyDirty) {
+      d.runs = dRuns.slice(-MAX_RUNS);
+      dailyOk = saveDaily(d);
+      if (dailyOk && !isNewer && ownId && dailyInfo.has(ownId) && !cleanRuns(loadDaily(latestToday).runs).includes(ownId)) dailyOk = false;
+    }
+    finalDailyOk = dailyOk;
+    if (!dailyOk) {
+      finalStatsOk = false;
+      if (ownId && !isNewer) dropStagedFinish(ownId);
+      if (cleanOwn && !ownOutcome) ownOutcome = mkOut(st, cleanOwn.diff, { dailyOk: false, statsOk: false });
+      break;
+    }
+
+    // 2. Merge career stats and one-time goals.
+    for (const e of queue) {
+      const eDaily = dailyInfo.get(e.runId) || null;
+      if (!stRuns.includes(e.runId)) {
+        const prevBest = st.best[e.diff] || 0, before = rankOf(st.score), prevWins = st.bestWins || 0;
+        Object.assign(st, addTally(st, { ...e.tally, games: 1 }));
+        st.best[e.diff] = Math.max(prevBest, e.score);
+        st.bestWins = Math.max(prevWins, e.bestWins);
+        const added = [];
+        for (const id of newlyEarned(st.earned, st, e.tally, { difficulty: e.diff, streak: eDaily ? eDaily.span : 0, daily: !!eDaily, finished: true })) {
+          if (!st.earned[id]) { st.earned[id] = e.today; added.push(id); }
+        }
+        stRuns.push(e.runId);
+        statsDirty = true;
+        if (e.runId === ownId && !ownOutcome) ownOutcome = mkOut(st, e.diff, { saved: true, daily: eDaily ? { ...eDaily } : null, added, prevBest, before, prevWins });
+      } else if (e.runId === ownId && !ownOutcome) {
+        ownOutcome = mkOut(st, e.diff, { saved: true, duplicate: true, daily: eDaily ? { ...eDaily } : null });
+      }
+    }
+
+    let statsOk = true;
+    if (statsDirty) {
+      st.runs = stRuns.slice(-MAX_RUNS);
+      statsOk = saveStats(st);
+      if (statsOk && !isNewer && ownId && !cleanRuns(loadStats().runs).includes(ownId)) statsOk = false;
+    }
+    finalStatsOk = statsOk;
+    if (!statsOk) {
+      if (ownId && !isNewer) dropStagedFinish(ownId);
+      if (cleanOwn) ownOutcome = mkOut(loadStats(), cleanOwn.diff, { dailyOk, statsOk: false });
+      break;
+    }
+
+    if (isNewer) break;
+    // 3. Re-check staged finishes in case a lockless concurrent writer arrived or clobbered during setItem.
+    const afterStaged = readStagedFinishes(), checkD = loadDaily(latestToday), checkSt = loadStats();
+    const cdRuns = cleanRuns(checkD.runs), csRuns = cleanRuns(checkSt.runs);
+    if (!afterStaged.some((e) => !csRuns.includes(e.runId) || (hasValidDaily(e) && !cdRuns.includes(e.runId)))) {
+      if (!deferCleanup) for (const e of afterStaged) dropStagedFinish(e.runId);
+      if (ownOutcome && ownOutcome.daily && checkD.days[ownOutcome.daily.key]) {
+        const cur = checkD.days[ownOutcome.daily.key];
+        ownOutcome.daily.best = cur.best;
+        ownOutcome.daily.plays = cur.plays;
+        ownOutcome.stats = checkSt;
+      }
+      break;
+    }
+  }
+  if (!ownOutcome && cleanOwn) ownOutcome = mkOut(loadStats(), cleanOwn.diff, { saved: finalDailyOk && finalStatsOk, dailyOk: finalDailyOk, statsOk: finalStatsOk });
+  return ownOutcome;
+}
+export function reconcileFinishes() {
+  if (refreshNewer() || !readStagedFinishes().length) return false;
+  commitFinish(null, { deferCleanup: false });
+  return true;
+}
