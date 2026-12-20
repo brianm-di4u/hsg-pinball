@@ -73,7 +73,7 @@ Measured on `pipeline/wave-7`. The AC33 size row, AC35 fact count and suite coun
 | AC30 contrast | met | m4 |
 | AC31 performance and tiers | met | 60 fps on a real GPU; throttled phone 36–53 fps; SwiftShader 33–60 fps (review gates). The governor test measures Low at the CPU throttle that forced the step down (W6-S6-03); a real-phone frame rate is the owner's check (`?debug=physics` shows fps and tier) |
 | AC32 no errors, no network, file:// | met | every test; `--file-url` final run |
-| AC33 size and load | met | `index.html` 666,256 B (650.6 KB); the flat table downloads `index.html` + `assets/art.js` = 1,492.2 KB of 1,536 KB (43.8 KB free; `pipeline-w4-b13` keeps 40 KB); lazy packs 1,549.2 KB (`art.js` 841.5 KB, `models.js` 707.6 KB) + `three.js` 667.9 KB = 2,217.1 KB of 2,560 KB; warm boot to interactive about 0.2 s |
+| AC33 size and load | met | `index.html` 663,574 B (648.0 KB); the flat table downloads `index.html` + `assets/art.js` = 1,489.6 KB of 1,536 KB (46.4 KB free; `pipeline-w4-b13` keeps 40 KB); lazy packs 1,549.2 KB (`art.js` 841.5 KB, `models.js` 707.6 KB) + `three.js` 667.9 KB = 2,217.1 KB of 2,560 KB; warm boot to interactive about 0.2 s |
 | AC34 storage blocked | met | m2 |
 | AC35 facts sourced | met | m4 (`check-facts`: 51 facts) |
 

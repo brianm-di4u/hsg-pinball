@@ -52,8 +52,10 @@ function stripCss(css) {
   for (let i = 0; i < css.length;) {
     const c = css[i];
     if (c === '"' || c === "'") {
-      const end = skipQuoted(css, i);
-      out += css.slice(i, end); i = end; lineStart = false;
+      const end = skipQuoted(css, i), inner = css.slice(i + 1, end - 1);
+      if (out.endsWith('=') && css[end] === ']' && /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(inner)) out += inner;
+      else out += css.slice(i, end);
+      i = end; lineStart = false;
       continue;
     }
     if (c === '/' && css[i + 1] === '*') {
@@ -89,15 +91,17 @@ function stripCss(css) {
       while (i + 1 < css.length && (css[i + 1] === ' ' || css[i + 1] === '\t')) i++;
       const nxt = css[i + 1] || '', prev = out[out.length - 1] || '';
       const cdef = inCustomDef(i);
-      if (/[;{]$/.test(out) || (!cdef && (prev === ',' || prev === '(' || nxt === '}' || nxt === ')' || nxt === ';'))) { i++; continue; }
+      if (/[;{]$/.test(out) || ((!cdef || paren > 0) && (prev === ',' || prev === '(' || nxt === '}' || nxt === ')' || nxt === ';'))) { i++; continue; }
       if (nxt === '{' && !/\.boot$/.test(out)) { i++; continue; }
-      if (prev === ':' && !inBoot && !cdef) { i++; continue; }
+      if (prev === ':' && !inBoot) { i++; continue; }
       if (paren === 0 && !cdef && (/[>+~]/.test(prev) || /[>+~]/.test(nxt))) { i++; continue; }
+      if (nxt === '(' && /@media$/.test(out)) { i++; continue; }
+      if (paren > 0 && !inCalc() && !cdef && ((prev === '/' && /\d/.test(nxt)) || (nxt === '/' && /\d/.test(prev)))) { i++; continue; }
       out += ' '; i++; lineStart = false;
       continue;
     }
     if (curCustomDef === null) curCustomDef = c === '-' && css[i + 1] === '-';
-    if (c === ';' && !inCustomDef(i) && peekNonWs(i + 1) === '}') { i++; curCustomDef = null; continue; }
+    if (c === ';' && peekNonWs(i + 1) === '}') { i++; curCustomDef = null; continue; }
     if (c === '0' && css[i + 1] === '.' && /[0-9]/.test(css[i + 2] || '') && !/[0-9.]/.test(out[out.length - 1] || '')) {
       i++; lineStart = false;
       continue;
@@ -331,6 +335,19 @@ function stripJs(code) {
           continue;
         }
       }
+      if (word === 'undefined' && !afterDot) {
+        const nIdx = skipWsComments(j), nc = code[nIdx] || '';
+        const isObjKey = (prev === '{' || prev === ',') && (nc === ':' || nc === '}' || nc === ',');
+        const isPowLhs = nc === '*' && code[nIdx + 1] === '*';
+        const isAssign = nc === '=' && code[nIdx + 1] !== '=';
+        const isDecl = lastWord === 'const' || lastWord === 'let' || lastWord === 'var' || lastWord === 'function' || lastWord === 'catch';
+        if (!isObjKey && !isPowLhs && !isAssign && !isDecl) {
+          if (pend) { if (keepSpace(prev, 'v', endedRegex)) out += ' '; pend = false; }
+          out += 'void 0'; i = j;
+          lineStart = false; regexOk = false; afterDot = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = ''; endedRegex = false;
+          continue;
+        }
+      }
       if (pend) { if (keepSpace(prev, c, endedRegex)) out += ' '; pend = false; }
       out += word; i = j;
       lineStart = false; lastBraceKind = ''; afterStmtParen = false; endedRegex = false;
@@ -363,6 +380,13 @@ function stripJs(code) {
       if (/^\d*\.\d*0+$/.test(num) && !afterDot && code[j] !== '.') {
         num = num.replace(/0+$/, '');
         if (num.endsWith('.')) num = num.slice(0, -1) || '0';
+      }
+      if (/^[1-9]\d*0{3,}$/.test(num) && !afterDot && code[j] !== '.') {
+        const nIdx = skipWsComments(j), prev = out[out.length - 1] || '';
+        if (!((prev === '{' || prev === ',') && code[nIdx] === ':')) {
+          const m = /^([1-9]\d*?)(0+)$/.exec(num), sci = m[1] + 'e' + m[2].length;
+          if (sci.length < num.length) num = sci;
+        }
       }
       out += num; i = j;
       lineStart = false; regexOk = false; afterDot = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = ''; endedRegex = false;
@@ -598,10 +622,14 @@ function bundleModules(entryFile) {
       const line = code.slice(0, stray.index).split('\n').length;
       throw new Error(`unsupported export form in ${where} (bundled line ${line}): ${stray[0].trim().slice(0, 80)}`);
     }
-    const body = stripJs(code);
     const keepAll = usedAll.has(file);
     const need = usedNames.get(file);
     const liveExports = keepAll ? exportsList : need ? exportsList.filter((e) => need.has(e.split(':')[0])) : [];
+    if (!keepAll && file !== entryFile) {
+      const keepLocal = new Set(liveExports.map((e) => { const p = e.split(':'); return p[p.length - 1]; }));
+      code = pruneDeadTopLevel(code, keepLocal);
+    }
+    const body = stripJs(code);
     const sep = body.endsWith(';') ? '' : ';';
     if (!liveExports.length) {
       parts.push(`(()=>{${body}})();`);
@@ -614,11 +642,90 @@ function bundleModules(entryFile) {
   return bundled;
 }
 
+// Losslessly prune unreferenced pure top-level declarations (function declarations and single pure const literals/arrows)
+// that are not exported to any consumer and have zero internal references (e.g. test-only helpers kept in src/).
+function findDeclEnd(code, start, isFn) {
+  let d = 0, p = 0, b = 0, seenBrace = false;
+  for (let i = start; i < code.length;) {
+    const c = code[i];
+    if (c === '"' || c === "'" || c === '`') { i = skipQuoted(code, i); continue; }
+    if (c === '/' && code[i + 1] === '/') { const e = code.indexOf('\n', i); i = e < 0 ? code.length : e + 1; continue; }
+    if (c === '/' && code[i + 1] === '*') { const e = code.indexOf('*/', i + 2); i = e < 0 ? code.length : e + 2; continue; }
+    if (c === '{') { d++; seenBrace = true; i++; continue; }
+    if (c === '}') { d--; i++; if (isFn && seenBrace && d === 0 && p === 0 && b === 0) return i; continue; }
+    if (c === '(') p++; else if (c === ')') p--;
+    else if (c === '[') b++; else if (c === ']') b--;
+    else if (!isFn && d === 0 && p === 0 && b === 0 && c === ';') return i + 1;
+    i++;
+  }
+  return -1;
+}
+function blankForRefs(code) {
+  let out = '';
+  for (let i = 0; i < code.length;) {
+    const c = code[i];
+    if (c === '"' || c === "'") { const e = skipQuoted(code, i); out += code.slice(i, e).replace(/[^\n]/g, ' '); i = e; continue; }
+    if (c === '/' && code[i + 1] === '/') { const e = code.indexOf('\n', i); const end = e < 0 ? code.length : e; out += ' '.repeat(end - i); i = end; continue; }
+    if (c === '/' && code[i + 1] === '*') { const e = code.indexOf('*/', i + 2); const end = e < 0 ? code.length : e + 2; out += code.slice(i, end).replace(/[^\n]/g, ' '); i = end; continue; }
+    out += c; i++;
+  }
+  return out;
+}
+function pruneDeadTopLevel(code, keepSet) {
+  if (/\b(?:eval|with)\b/.test(blankLiterals(code))) return code;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const bl = blankLiterals(code), refsText = blankForRefs(code);
+    for (const [isFn, re] of [
+      [true, /^(?:async\s+)?function\s*\*?\s+([\w$]+)\s*\(/gm],
+      [false, /^const\s+([\w$]+)\s*=\s*(?:(?:\([^)]*\)|[\w$]+)\s*=>|(?:-?\d|['"`\[{]))/gm],
+    ]) {
+      let m;
+      while ((m = re.exec(bl)) !== null) {
+        const name = m[1];
+        if (keepSet.has(name)) continue;
+        let d = 0, p = 0, b = 0;
+        for (let k = 0; k < m.index; k++) {
+          const ch = bl[k];
+          if (ch === '{') d++; else if (ch === '}') d--;
+          else if (ch === '(') p++; else if (ch === ')') p--;
+          else if (ch === '[') b++; else if (ch === ']') b--;
+        }
+        if (d !== 0 || p !== 0 || b !== 0) continue;
+        if ((refsText.match(new RegExp('\\b' + name.replace(/\$/g, '\\$') + '\\b', 'g')) || []).length !== 1) continue;
+        const end = findDeclEnd(code, m.index, isFn);
+        if (end <= m.index) continue;
+        if (!isFn) {
+          const sn = bl.slice(m.index, end);
+          let dd = 0, pp = 0, bb = 0, hasComma = false;
+          for (const ch of sn) {
+            if (ch === '{') dd++; else if (ch === '}') dd--;
+            else if (ch === '(') pp++; else if (ch === ')') pp--;
+            else if (ch === '[') bb++; else if (ch === ']') bb--;
+            else if (ch === ',' && dd === 0 && pp === 0 && bb === 0) hasComma = true;
+          }
+          if (hasComma) continue;
+          const rhs = sn.slice(sn.indexOf('=') + 1).trim();
+          const isArrow = /^(?:\([^)]*\)|[\w$]+)\s*=>/.test(rhs);
+          if (!isArrow && /\(/.test(rhs)) continue;   // skip non-arrow initializers that may call a side-effecting function
+        }
+        code = code.slice(0, m.index) + code.slice(end);
+        changed = true;
+        break;
+      }
+      if (changed) break;
+    }
+  }
+  return code;
+}
+
 function build() {
   let html = read(entry)
     .replace(/<!--(?!\s*@inline\b)[\s\S]*?-->/g, '')
     .replace(/^[ \t]+/gm, '')
-    .replace(/\n{2,}/g, '\n');
+    .replace(/\n{2,}/g, '\n')
+    .replace(/>\n+(?=<)/g, '>');
   html = html.replace(/<link\s+[^>]*rel=["']stylesheet["'][^>]*>/gi, (tag) => {
     const href = (tag.match(/href=["']([^"']+)["']/i) || [])[1];
     if (!href) return tag;
