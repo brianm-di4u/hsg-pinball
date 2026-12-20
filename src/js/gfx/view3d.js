@@ -25,6 +25,18 @@ const TIERS = {
   medium: { ratio: 1.5, msaa: 0, shadow: 1024, bloom: 0.5, pf: 2, lbl: 1.8, steam: 120, gi: 2, flashers: 0, glow: 1, cube: 120 },   // glow was 0
   low: { ratio: 0.75, msaa: 0, shadow: 0, bloom: 0, pf: 1.6, lbl: 1.3, steam: 24, gi: 0, flashers: 0, glow: 1, cube: 0 },   // glow was 0 (W2-P-N01)
 };
+/** W3-P-N01: single-pixel-basis postprocessing target & bloom mip dimensions for a CSS canvas (w, h), devicePixelRatio and tier. */
+export function postTargetSizes(w, h, dpr, tier = 'high') {
+  const q = TIERS[tier] || TIERS.high, ratio = Math.min(dpr || 1, q.ratio);
+  const drawW = Math.max(1, Math.floor(w * ratio)), drawH = Math.max(1, Math.floor(h * ratio));
+  if (!q.bloom) return { tier, ratio, draw: [drawW, drawH], rt: null, bloom: null, bright: null, mips: [] };
+  const bw = Math.max(1, Math.round(drawW * q.bloom)), bh = Math.max(1, Math.round(drawH * q.bloom));
+  const mips = [];
+  let mw = Math.round(bw / 2), mh = Math.round(bh / 2);
+  const bright = [mw, mh];
+  for (let i = 0; i < 5; i++) { mips.push([mw, mh]); mw = Math.round(mw / 2); mh = Math.round(mh / 2); }
+  return { tier, ratio, draw: [drawW, drawH], rt: [drawW, drawH], bloom: [bw, bh], bright, mips };
+}
 
 // Low draws without the room's reflection (scene.environment), and a metal (metalness near 1) with nothing to mirror draws black: rails,
 // wireforms, guides and posts went to dark shapes on the dark floor (W2-P-N01). On Low each metal of `at` or more is a brushed finish
@@ -1655,6 +1667,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
 
   // ------------------------------------------------------------------------------------------- post
   let composer = null, bloom = null, rtW = 1, rtH = 1, postTier = '', posts = 0;   // posts: how often the chain was built, for tests
+  const tmpV2 = new THREE.Vector2();
   // the composer frees its own two targets and nothing of its passes: the bloom pass alone holds eleven more and seven materials (W3-P-N01, W3-S5-02)
   function freePost() {
     if (!composer) return;
@@ -1662,6 +1675,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     composer.dispose(); composer = bloom = null;
   }
   function freeShadow() { const m = key.shadow.map; if (!m) return; if (m.depthTexture) { m.depthTexture.dispose(); m.depthTexture = null; } m.dispose(); key.shadow.map = null; }
+  function sizeBloom() {
+    if (!bloom) return;
+    const bw = Math.max(1, Math.round(rtW * Q.bloom)), bh = Math.max(1, Math.round(rtH * Q.bloom));
+    bloom.resolution.set(bw, bh);
+    bloom.setSize(bw, bh);
+  }
   function buildPost() {
     if (key.shadow.map && key.shadow.map.width !== Q.shadow) freeShadow();   // the map keeps its first size until it is let go; Low has none
     renderer.shadowMap.enabled = Q.shadow > 0;
@@ -1670,16 +1689,26 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       key.shadow.mapSize.set(Q.shadow, Q.shadow); key.shadow.bias = -0.0005; key.shadow.normalBias = 0.8; key.shadow.radius = 3;
       const sc = key.shadow.camera; sc.left = -420; sc.right = 420; sc.top = 720; sc.bottom = -720; sc.near = 600; sc.far = 3400; sc.updateProjectionMatrix();
     }
-    if (postTier === tierName) { if (composer) composer.setSize(rtW, rtH); return; }   // a new size only: its targets are resized, its shaders stay
+    if (postTier === tierName) {
+      if (composer) {
+        if (composer._pixelRatio !== 1) composer.setPixelRatio(1);
+        composer.setSize(rtW, rtH);
+        sizeBloom();
+      }
+      return;
+    }   // a new size only: its targets are resized on the single integer drawing-buffer basis, its shaders stay
     freePost(); posts++; postTier = tierName;
     if (!Q.bloom) return;
     const rt = new THREE.WebGLRenderTarget(rtW, rtH, { type: THREE.HalfFloatType, samples: Q.msaa });
     composer = new THREE.EffectComposer(renderer, rt);
+    composer.setPixelRatio(1);   // W3-P-N01: rtW/rtH are already physical drawing-buffer pixels; never multiply by DPR a second time
     composer.addPass(new THREE.RenderPass(scene, camera));
-    bloom = new THREE.UnrealBloomPass(new THREE.Vector2(rtW * Q.bloom, rtH * Q.bloom), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
+    const bw = Math.max(1, Math.round(rtW * Q.bloom)), bh = Math.max(1, Math.round(rtH * Q.bloom));
+    bloom = new THREE.UnrealBloomPass(new THREE.Vector2(bw, bh), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
     composer.addPass(bloom);
     composer.addPass(new THREE.OutputPass());
     composer.setSize(rtW, rtH);
+    sizeBloom();
   }
 
   // ------------------------------------------------------------------------------------------- runtime
@@ -1716,14 +1745,15 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     kind: '3d',
     get tier() { return tierName; },
     /** What a test can read of the picture's cost and the flash: point lights in the scene, the glow sprite that stands in for a flasher, and how metal the metals are. */
-    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)), coats: coats.length, coat: Math.max(0, ...coats.map((e) => e.m.clearcoat)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y, color: '#' + r.mesh.material.color.getHexString() })), bloom: bloom ? { strength: bloom.strength, radius: bloom.radius, threshold: bloom.threshold } : null, slings: ['L', 'R'].map((s) => +slings[s].material.emissiveIntensity.toFixed(3)), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size, models: toys.names.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
+    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)), coats: coats.length, coat: Math.max(0, ...coats.map((e) => e.m.clearcoat)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y, color: '#' + r.mesh.material.color.getHexString() })), bloom: bloom ? { strength: bloom.strength, radius: bloom.radius, threshold: bloom.threshold } : null, drawBuf: [canvas.width, canvas.height], post: composer ? { ratio: composer._pixelRatio, draw: [canvas.width, canvas.height], rt1: [composer.renderTarget1.width, composer.renderTarget1.height], rt2: [composer.renderTarget2.width, composer.renderTarget2.height], samples: composer.renderTarget1.samples, bloomScale: Q.bloom, bloom: bloom ? { res: [bloom.resolution.x, bloom.resolution.y], bright: [bloom.renderTargetBright.width, bloom.renderTargetBright.height], mips: bloom.renderTargetsHorizontal.map((t) => [t.width, t.height]) } : null } : null, slings: ['L', 'R'].map((s) => +slings[s].material.emissiveIntensity.toFixed(3)), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size, models: toys.names.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
     maxRatio: () => Q.ratio,
     busy: () => false,
     resize(w, h, ratio) {
       renderer.setPixelRatio(Math.min(ratio, Q.ratio));
       renderer.setSize(w, h, false); renderer.setRenderTarget(null);   // three rounds a fractional size up for its viewport until a target is set, and down after: a pixel's difference
       canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
-      rtW = Math.round(w * Math.min(ratio, Q.ratio)); rtH = Math.round(h * Math.min(ratio, Q.ratio));
+      renderer.getDrawingBufferSize(tmpV2);
+      rtW = Math.max(1, Math.round(tmpV2.x)); rtH = Math.max(1, Math.round(tmpV2.y));
       fitCamera(w / Math.max(1, h));
       if (camMode !== 'full') this.setCamera(camMode);
       layoutLabels(w);

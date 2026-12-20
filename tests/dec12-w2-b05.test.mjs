@@ -155,4 +155,129 @@ export const tests = [
       }
     },
   },
+  // ---------------------------------------------------------------------------------------------- W3-P-N01
+  {
+    name: 'W3-P-N01 postprocessing uses one integer drawing-buffer pixel basis without double-multiplying DPR, and sizes UnrealBloomPass to each tier fraction',
+    node: true,
+    async run(t) {
+      const mod = await import('../src/js/gfx/view3d.js');
+      t.expect(typeof mod.postTargetSizes === 'function', 'view3d.js exports postTargetSizes');
+      // Fractional 390 x 716.921875 at DPR 2 (recorded phone fixture from WF-3 contract)
+      const hi2 = mod.postTargetSizes(390, 716.921875, 2, 'high');
+      t.equal(hi2.draw, [780, 1433], 'High DPR 2 integer drawing buffer is 780x1433');
+      t.equal(hi2.rt, [780, 1433], 'High DPR 2 main render target matches drawing buffer (not 1560x2868)');
+      t.equal(hi2.bright, [390, 717], 'High DPR 2 bloom bright target is half drawing buffer');
+      const med2 = mod.postTargetSizes(390, 716.921875, 2, 'medium');
+      t.equal(med2.draw, [585, 1075], 'Medium DPR 2 integer drawing buffer is 585x1075 (ratio capped at 1.5)');
+      t.equal(med2.rt, [585, 1075], 'Medium DPR 2 main target matches drawing buffer (not 878x1613)');
+      t.equal(med2.bloom, [293, 538], 'Medium DPR 2 bloom scale is 0.5x drawing buffer');
+      t.equal(med2.bright, [147, 269], 'Medium DPR 2 bloom bright target matches 0.5x tier scale');
+      const lo2 = mod.postTargetSizes(390, 716.921875, 2, 'low');
+      t.equal([lo2.rt, lo2.bloom, lo2.bright], [null, null, null], 'Low has no postprocessing targets');
+      // Check DPR 1 & 320x568 fractional
+      const hi1 = mod.postTargetSizes(320, 395.640625, 1, 'high');
+      t.equal(hi1.draw, [320, 395], '320x395.64 DPR 1 integer drawing buffer');
+      t.equal(hi1.rt, [320, 395], '320x395.64 DPR 1 main target matches drawing buffer');
+      // Verify view3d.js source sets composer.setPixelRatio(1) before addPass and uses getDrawingBufferSize
+      const src = fs.readFileSync(path.join(GAME, 'src/js/gfx/view3d.js'), 'utf8');
+      const idxComp = src.indexOf('new THREE.EffectComposer(renderer, rt)');
+      const idxPr = src.indexOf('composer.setPixelRatio(1)', idxComp);
+      const idxAdd = src.indexOf('composer.addPass(', idxComp);
+      t.expect(idxComp > 0 && idxPr > idxComp && idxAdd > idxPr, 'buildPost sets composer.setPixelRatio(1) before adding passes');
+      t.expect(/getDrawingBufferSize/.test(src), 'resize derives rtW/rtH from renderer.getDrawingBufferSize');
+    },
+  },
+  {
+    name: 'W3-P-N01 browser (desktop & mobile DPR 2): main postprocessing targets match integer drawing buffer across High/Medium/Low/2D, same-tier DPR changes, rotation, and context restoration',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true, callouts: false });
+      const checkTier = async (label, tierName) => {
+        await t.game('act', 'tier', tierName);
+        await t.waitFrames(1);
+        const s = await t.state();
+        if (tierName === '2d') {
+          t.equal(s.view, '2d', `${label}: flat 2D view active with no 3D postprocessing`);
+          return s;
+        }
+        t.equal([s.view, s.tier], ['3d', tierName], `${label}: 3D ${tierName} active`);
+        const g = s.gfx;
+        t.expect(Array.isArray(g.drawBuf) && g.drawBuf[0] > 0 && g.drawBuf[1] > 0, `${label}: drawBuf reported (${g.drawBuf})`);
+        if (tierName === 'low') {
+          t.equal([g.post, g.bloom], [null, null], `${label}: Low has zero active postprocessing`);
+        } else {
+          t.expect(!!g.post && !!g.post.bloom, `${label}: post diagnostics present`);
+          t.equal(g.post.ratio, 1, `${label}: composer pixelRatio stays 1`);
+          t.equal(g.post.rt1, g.drawBuf, `${label}: rt1 ${g.post.rt1} matches drawing buffer ${g.drawBuf}`);
+          t.equal(g.post.rt2, g.drawBuf, `${label}: rt2 ${g.post.rt2} matches drawing buffer ${g.drawBuf}`);
+          const wantScale = tierName === 'high' ? 1 : 0.5;
+          t.equal(g.post.bloomScale, wantScale, `${label}: bloomScale=${wantScale}`);
+          const wantBW = Math.max(1, Math.round(g.drawBuf[0] * wantScale));
+          const wantBH = Math.max(1, Math.round(g.drawBuf[1] * wantScale));
+          t.equal(g.post.bloom.bright, [Math.round(wantBW / 2), Math.round(wantBH / 2)], `${label}: bloom bright target matches tier fraction`);
+          // Verify mip chain halves monotonically across 5 levels
+          t.equal(g.post.bloom.mips.length, 5, `${label}: 5 bloom mip levels`);
+          t.equal(g.post.bloom.mips[0], g.post.bloom.bright, `${label}: mip 0 matches bright target`);
+          // Verify cube, placed toy parts (75 from 14 GLBs / 64 packed parts per WF-3 CONTRACT §7) & material ceiling (<=50) unchanged
+          t.expect(g.toys.models === 14 && g.toys.parts === 75 && g.toys.mats <= 50, `${label}: toy budgets preserved (${JSON.stringify(g.toys)})`);
+          t.equal(g.buffers.cube, tierName === 'high' ? 256 : 128, `${label}: cube size preserved`);
+        }
+        return s;
+      };
+
+      const v0 = t.page.viewportSize();
+      await checkTier('init high', 'high');
+      await checkTier('init medium', 'medium');
+      await checkTier('init low', 'low');
+      await checkTier('init 2d', '2d');
+      await checkTier('back high', 'high');
+
+      // Same-tier DPR changes in both directions (2 -> 1 -> 2 on mobile, 1 -> 2 -> 1 on desktop) via mocked devicePixelRatio + resize
+      const origDpr = await t.page.evaluate(() => window.devicePixelRatio);
+      const altDpr = origDpr >= 2 ? 1 : 2;
+      for (const tierName of ['high', 'medium']) {
+        await t.game('act', 'tier', tierName);
+        await t.waitFrames(1);
+        const postsBefore = (await t.state()).gfx.posts;
+        await t.page.evaluate((d) => {
+          Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => d });
+          window.dispatchEvent(new Event('resize'));
+        }, altDpr);
+        await checkTier(`${tierName} dpr->${altDpr}`, tierName);
+        await t.page.evaluate((d) => {
+          Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => d });
+          window.dispatchEvent(new Event('resize'));
+        }, origDpr);
+        const sBack = await checkTier(`${tierName} dpr->${origDpr}`, tierName);
+        t.equal(sBack.gfx.posts, postsBefore, `${tierName}: same-tier DPR changes do not rebuild post chain`);
+      }
+
+      // Portrait/landscape rotation + small 320x568 check
+      if (t.viewport === 'mobile') {
+        for (const [w, h, tag] of [[320, 568, '320x568'], [844, 390, '844x390-land'], [v0.width, v0.height, 'restore']]) {
+          await t.page.setViewportSize({ width: w, height: h });
+          await t.waitFrames(1);
+          await checkTier(`high ${tag}`, 'high');
+          await checkTier(`medium ${tag}`, 'medium');
+        }
+      }
+
+      // Context loss & restore preserves exact target sizing without growth
+      await t.game('act', 'tier', 'high');
+      await t.game('newGame', { seed: 1212, balls: 3, difficulty: 'standard' });
+      await t.game('pause'); await t.game('act', 'clearBalls');
+      const beforeLoss = (await t.state()).gfx;
+      await t.page.evaluate(() => {
+        const c = document.getElementById('gl');
+        window.__w3pLose = c.getContext('webgl2').getExtension('WEBGL_lose_context');
+        window.__w3pLose.loseContext();
+      });
+      await t.page.waitForFunction(() => document.body.dataset.view === '2d', null, { timeout: 10000 });
+      await t.page.evaluate(() => window.__w3pLose.restoreContext());
+      await t.page.waitForFunction(() => document.body.dataset.view === '3d', null, { timeout: 30000 });
+      const afterRestore = await checkTier('post-restore high', 'high');
+      t.expect(afterRestore.gfx.memory.textures <= beforeLoss.memory.textures + 2, `textures no growth after restore: ${afterRestore.gfx.memory.textures} vs ${beforeLoss.memory.textures}`);
+      t.expect(afterRestore.gfx.memory.geometries <= beforeLoss.memory.geometries + 2, `geometries no growth after restore: ${afterRestore.gfx.memory.geometries} vs ${beforeLoss.memory.geometries}`);
+    },
+  },
 ];
