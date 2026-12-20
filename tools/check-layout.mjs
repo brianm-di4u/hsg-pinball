@@ -99,6 +99,36 @@ for (const aspect of [0.48, 0.56, 0.62, 0.72]) {
   if (near(rails, 1.7 + 2)) problems.push('the tower is seen over the wire');
   if (near(ties, 1.1 + 10)) problems.push('a tie of the wire crowds the tower');
 }
+// W3-S5-02: both tapered bat sweeps across the full 54° stroke (including 0°, +18°, +22° and mirrored right poses) in 2D and 3D camera projection
+// must stay clear of every printed and grown playfield label.
+{
+  const deg = (d) => (d * Math.PI) / 180;
+  const batPoly = (f, a) => {
+    const c = Math.cos(a), sn = Math.sin(a), b = Math.PI / 2 - Math.asin((f.r0 - f.r1) / f.len), pts = [];
+    for (let i = 0; i <= 26; i++) {
+      const tip = i <= 8, th = tip ? -b + (2 * b * i) / 8 : b + ((2 * Math.PI - 2 * b) * (i - 9)) / 17, rr = tip ? f.r1 : f.r0;
+      const u = (tip ? f.len : 0) + rr * Math.cos(th), v = rr * Math.sin(th);
+      pts.push([f.x + u * c - v * sn, f.y + u * sn + v * c]);
+    }
+    return pts;
+  };
+  const flipUrl = new URL('../art-src/models/flipper.glb', import.meta.url);
+  const flipH = Math.max(12, ...(fs.existsSync(flipUrl) ? modelTris('flipper').flatMap((t) => t.map((p) => p[2])) : []));
+  const cams = [0.48, 0.56, 0.62, 0.72].map((a) => cameraFor(a, T.width, T.height));
+  for (const f of T.flippers) {
+    const angles = [f.rest, f.rest + f.dir * deg(32), f.rest + f.dir * deg(50), f.rest + f.dir * f.stroke];
+    for (let k = 0; k <= 18; k++) angles.push(f.rest + f.dir * f.stroke * (k / 18));
+    for (const a of angles) {
+      const poly2d = batPoly(f, a);
+      const polys3d = cams.map((cam) => poly2d.map(([x, y]) => seenOnFloor([x, y, flipH], cam)));
+      for (const lab of LABELS) for (const grown of [false, true]) {
+        const box = corners(labelBox(lab, grown ? labelScale(0.55, lab.size, lab.cap) : 1));
+        if (!apart(poly2d, box)) problems.push(`${lab.text}${grown ? ' (grown)' : ''} ↔ flipper ${f.side} 2D bat sweep`);
+        if (polys3d.some((p3) => !apart(p3, box))) problems.push(`${lab.text}${grown ? ' (grown)' : ''} ↔ flipper ${f.side} 3D bat sweep`);
+      }
+    }
+  }
+}
 // W6-S4-03: the live houses' name tags (labels.js NAME_TAG, TAG_BANDS) on a 390x844 phone and a 1280x800 desktop, on the 3D table and the flat one:
 // the type is LABEL_MIN_PX CSS pixels or more, and every tag, all eight at once included, stays inside the field and its bank's band, off the other
 // tags and off TAG_KEEP_OFF. TAG_SCREENS are the table canvases there (CSS px; pipeline-w6-b05 measures them in the page and holds these to them).
