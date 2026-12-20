@@ -127,7 +127,45 @@ function stripCss(css) {
     out += c; i++;
     if (c === ';' || c === '{' || c === '}') curCustomDef = null;
   }
-  return out.replace(/[ \t\n]+$/, '');
+  return compactCssTokens(out.replace(/[ \t\n]+$/, ''));
+}
+
+// Quote- and url()-safe CSS color & keyword compaction: rgba(r,g,b,a)->#rrggbbaa/#rgba,
+// rgb(r,g,b)->#rrggbb/#rgb, transparent->#0000, border/outline:none->:0, ` !important`->`!important`.
+function compactCssTokens(css) {
+  const hex2 = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  const shortHex = (h) => (h.length === 8 && h[0] === h[1] && h[2] === h[3] && h[4] === h[5] && h[6] === h[7]
+    ? '#' + h[0] + h[2] + h[4] + h[6]
+    : h.length === 6 && h[0] === h[1] && h[2] === h[3] && h[4] === h[5]
+      ? '#' + h[0] + h[2] + h[4]
+      : '#' + h);
+  const seg = (s) => s
+    .replace(/rgba\((\d+),(\d+),(\d+),([0-9.]+)\)/g, (_, r, g, b, a) => shortHex(hex2(+r) + hex2(+g) + hex2(+b) + hex2(parseFloat(a) * 255)))
+    .replace(/rgb\((\d+),(\d+),(\d+)\)/g, (_, r, g, b) => shortHex(hex2(+r) + hex2(+g) + hex2(+b)))
+    .replace(/(?<=[:, ])transparent(?=[;},) ])/g, '#0000')
+    .replace(/\b(border|outline|border-top|border-right|border-bottom|border-left):none(?=[;}])/g, '$1:0')
+    .replace(/ !important\b/g, '!important');
+  let out = '', start = 0;
+  for (let i = 0; i < css.length;) {
+    const c = css[i];
+    if (c === '"' || c === "'") {
+      if (i > start) out += seg(css.slice(start, i));
+      const end = skipQuoted(css, i);
+      out += css.slice(i, end); i = start = end;
+      continue;
+    }
+    if ((c === 'u' || c === 'U') && /^url\(/i.test(css.slice(i, i + 4))) {
+      if (i > start) out += seg(css.slice(start, i));
+      let j = i + 4;
+      if (css[j] === '"' || css[j] === "'") j = skipQuoted(css, j);
+      const close = css.indexOf(')', j), end = close < 0 ? css.length : close + 1;
+      out += css.slice(i, end); i = start = end;
+      continue;
+    }
+    i++;
+  }
+  if (start < css.length) out += seg(css.slice(start));
+  return out;
 }
 
 function inlineCss(file, seen = new Set()) {
@@ -216,13 +254,27 @@ function stripJs(code) {
     return { word: code.slice(s, e), start: s, end: e };
   };
 
+  // Unquote simple HTML5 attributes inside complete <tag ...> segments (no spaces, quotes, =, <, >, `, /, or $).
+  // Preserves <link>/<script> tags and `id="boot"`/`role="status"` when keepBoot is set (council-w2-f S1-28).
+  const compactHtmlAttrs = (s, keepBoot = false) => s.replace(/<([a-z][a-z0-9-]*)(\s[^<>]*)>/gi, (tag, name, attrs) => {
+    if (/^(?:link|script)$/i.test(name)) return tag;
+    return '<' + name + attrs.replace(/ ([a-z][a-z0-9:-]*)=["']([A-Za-z0-9._-]+)["'](?=[ >/])/gi, (m, k, v) => {
+      if (keepBoot && ((k === 'id' && v === 'boot') || (k === 'role' && v === 'status'))) return m;
+      return ` ${k}=${v}`;
+    }) + '>';
+  });
+
   const compactHtmlChunk = (chunk, isHtmlTmpl) => {
-    if (!chunk.includes('\n')) return chunk;
-    if (/[<>]/.test(chunk)) {
-      return chunk.replace(/>[ \t]*\n[ \t]*</g, '><').replace(/>[ \t]*\n[ \t]+/g, '>').replace(/[ \t]*\n[ \t]+(?=<)/g, '').replace(/>[ \t]+</g, '><').replace(/^[ \t]*\n[ \t]+/, '').replace(/[ \t]*\n[ \t]+$/, '');
+    let outChunk = chunk;
+    if (outChunk.includes('\n')) {
+      if (/[<>]/.test(outChunk)) {
+        outChunk = outChunk.replace(/>[ \t]*\n[ \t]*</g, '><').replace(/>[ \t]*\n[ \t]+/g, '>').replace(/[ \t]*\n[ \t]+(?=<)/g, '').replace(/>[ \t]+</g, '><').replace(/^[ \t]*\n[ \t]+/, '').replace(/[ \t]*\n[ \t]+$/, '');
+      } else if (isHtmlTmpl && /^[ \t]*\n[ \t]+$/.test(outChunk)) return '';
     }
-    if (isHtmlTmpl && /^[ \t]*\n[ \t]+$/.test(chunk)) return '';
-    return chunk;
+    if ((isHtmlTmpl || /<[a-z]/i.test(outChunk)) && outChunk.includes('<') && outChunk.includes('>')) {
+      outChunk = compactHtmlAttrs(outChunk, false);
+    }
+    return outChunk;
   };
 
   const copyTemplate = (i, isHtmlTmpl) => {
@@ -348,6 +400,13 @@ function stripJs(code) {
           continue;
         }
       }
+      if (word === 'new' && !afterDot) {
+        const nw = peekWordAt(j);
+        if (nw && nw.word === 'Array' && peekNext(nw.end) === '(') {
+          i = nw.start;
+          continue;
+        }
+      }
       if (pend) { if (keepSpace(prev, c, endedRegex)) out += ' '; pend = false; }
       out += word; i = j;
       lineStart = false; lastBraceKind = ''; afterStmtParen = false; endedRegex = false;
@@ -376,6 +435,16 @@ function stripJs(code) {
         else j++;
       }
       let num = code.slice(i, j);
+      if (/^0[xX][0-9a-fA-F]+$/.test(num) && !afterDot && code[j] !== '.') {
+        const nIdx = skipWsComments(j), prev = out[out.length - 1] || '';
+        if (!((prev === '{' || prev === ',') && code[nIdx] === ':')) {
+          const val = parseInt(num, 16);
+          if (Number.isSafeInteger(val)) {
+            const dec = String(val);
+            if (dec.length < num.length) num = dec;
+          }
+        }
+      }
       if (num.startsWith('0.') && /[0-9]/.test(num[2] || '') && !afterDot) num = num.slice(1);
       if (/^\d*\.\d*0+$/.test(num) && !afterDot && code[j] !== '.') {
         num = num.replace(/0+$/, '');
@@ -399,6 +468,13 @@ function stripJs(code) {
       continue;
     }
     afterDot = false;
+    if (c === ',') {
+      const nxt = peekNext(i + 1), prev = out[out.length - 1] || '';
+      if (nxt === '}' || (nxt === ']' && prev !== ',' && prev !== '[')) {
+        i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+        continue;
+      }
+    }
     if (c === ';') {
       const tb = topBlock();
       const atBlockStmt = parenStack.length === tb.parenBase && bracketDepth === tb.bracketBase;
@@ -725,7 +801,14 @@ function build() {
     .replace(/<!--(?!\s*@inline\b)[\s\S]*?-->/g, '')
     .replace(/^[ \t]+/gm, '')
     .replace(/\n{2,}/g, '\n')
-    .replace(/>\n+(?=<)/g, '>');
+    .replace(/>\n+(?=<)/g, '>')
+    .replace(/<([a-z][a-z0-9-]*)(\s[^<>]*)>/gi, (tag, name, attrs) => {
+      if (/^(?:link|script)$/i.test(name)) return tag;
+      return '<' + name + attrs.replace(/ ([a-z][a-z0-9:-]*)=["']([A-Za-z0-9._-]+)["'](?=[ >/])/gi, (m, k, v) => {
+        if ((k === 'id' && v === 'boot') || (k === 'role' && v === 'status')) return m;
+        return ` ${k}=${v}`;
+      }) + '>';
+    });
   html = html.replace(/<link\s+[^>]*rel=["']stylesheet["'][^>]*>/gi, (tag) => {
     const href = (tag.match(/href=["']([^"']+)["']/i) || [])[1];
     if (!href) return tag;
