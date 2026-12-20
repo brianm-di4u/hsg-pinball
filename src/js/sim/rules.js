@@ -834,13 +834,14 @@ function vapors(G, e) {
   kick(0.7);
 }
 
-// W1-P-N02 (PRD AC19 & CD-WF1-05): every drawn Mystery award must apply a real effect and respect difficulty rules
+// W1-P-N02 / W1-P-N05 (PRD AC19 & CD-WF1-05): every drawn Mystery award must apply a real effect and respect difficulty rules
 function mysteryEligible(G, id) {
   const f = G.f;
   if (id === 'eb') return ebCapLeft(G) > 0;
-  if (id === 'save') return tune(G).saveSecs > 0;
+  if (id === 'save') return tune(G).saveSecs > 0 && G.t + 15 > G.ball.saveUntil;
   if (id === 'lock') return singleBall(G) && f.locks + f.locksLit < 3;
   if (id === 'heat') return !(f.boilUntil > G.t);
+  if (id === 'tower') return f.towerLevel < 3 || (singleBall(G) && f.locks + f.locksLit < 3);
   if (id === 'bonusx') return G.player.bonusX < 5;
   return true;
 }
@@ -853,41 +854,50 @@ export function mystery(G, forced) {
   }
   const reels = [G.rng.pick(REEL), G.rng.pick(REEL), G.rng.pick(REEL)];
   const f = G.f;
-  let label = m.label;
+  let label = m.label, applied = m.id, payId = m.id;
+  const fallback = () => { score(G, 25000); label = '25,000 POINTS'; applied = payId = 'pts25'; };
   switch (m.id) {
     case 'pts10': score(G, 10000); break;
     case 'pts25': score(G, 25000); break;
     case 'lock':
       if (singleBall(G) && f.locks + f.locksLit < 3) addLockLit(G, false);
-      else { score(G, 25000); label = '25,000 POINTS'; }
+      else fallback();
       break;
     case 'heat':
       if (!(f.boilUntil > G.t)) addSpringHeat(G, HEAT.mystery);
-      else { score(G, 25000); label = '25,000 POINTS'; }
+      else fallback();
       break;
-    case 'tower': f.ramps++; if (f.ramps % 3 === 0) f.towerLevel = Math.min(3, f.towerLevel + 1); if (singleBall(G)) advanceLockRamps(G, false); break;
+    case 'tower':
+      if (f.towerLevel < 3 || (singleBall(G) && f.locks + f.locksLit < 3)) {
+        const capped = f.towerLevel >= 3;
+        f.ramps++;
+        if (!capped && f.ramps % 3 === 0) f.towerLevel = Math.min(3, f.towerLevel + 1);
+        const litNow = singleBall(G) ? advanceLockRamps(G, false) : false;
+        if (capped && litNow) { label = 'LOCK IS LIT'; payId = 'lock'; }
+      } else fallback();
+      break;
     case 'save':
-      if (tune(G).saveSecs > 0) startBallSave(G, 15, null);
-      else { score(G, 25000); label = '25,000 POINTS'; }
+      if (tune(G).saveSecs > 0 && G.t + 15 > G.ball.saveUntil) startBallSave(G, 15, null);
+      else fallback();
       break;
     case 'bonusx':
       if (G.player.bonusX < 5) G.player.bonusX++;
-      else { score(G, 25000); label = '25,000 POINTS'; }
+      else fallback();
       break;
     case 'eb':
-      if (!addEbLit(G)) { score(G, 25000); label = '25,000 POINTS'; }
+      if (!addEbLit(G)) fallback();
       break;
   }
   dmd(G, 'THE VAPORS', label, 1700, 2, { kind: 'reels', reels });
   sound(G, 'reels');
   const townFact = factTurn(G, TOWN_FACTS, reels.reduce((a, r) => a * REEL.length + REEL.indexOf(r), 0));   // W6-S2-03: the reels that stopped pick a town fact
   after(G, 1.8, () => { if (G.scene === 'game') dmd(G, 'HOT SPRINGS', townFact, 1600, 1); });
-  // each award has its own short payoff once the reels have stopped
+  // each award has its own short payoff once the reels have stopped, matching the applied reward
   after(G, 1.15, () => {
-    const pay = { pts10: ['payPts', 0], pts25: ['payPts', 1], lock: ['lit', 0], heat: ['payHeat'], tower: ['towerUp'], save: ['saveOn'], bonusx: ['multUp', G.player.bonusX - 1], eb: ['lit', 1] }[m.id];
+    const pay = { pts10: ['payPts', 0], pts25: ['payPts', 1], lock: ['lit', 0], heat: ['payHeat'], tower: ['towerUp'], save: ['saveOn'], bonusx: ['multUp', G.player.bonusX - 1], eb: ['lit', 1] }[payId];
     sound(G, pay[0], 1, null, { n: pay[1] });
   });
-  return m.id;
+  return applied;
 }
 
 function lockHole(G, e) {

@@ -266,4 +266,6 @@ Helper files (not test suites):
 - `tests/dec12-w2-b04.test.mjs` — W2-S4-03 Title Play & Daily resolved rule terms visibly & accessibly before commit; W2-P-N02 multiball rescue lamps & steady arrow marks resolved after ordinary priorities with two-hole countdown
 - `tests/dec12-w2-b05.test.mjs` — W3-S5-02 save legend clearance from 2D/3D bat sweeps; W3-P-N01 single-pixel-basis EffectComposer & explicit bloom sizing; W3-S2-09 final-pixel star occlusion gate & non-forcing 2D/3D perf telemetry; W3-S5-01 live plaque overflow/strip & projection/font cache refit
 - `tests/dec12-w2-b06.test.mjs` — W3-P-N02 (CD-WF3-09) incomplete/missing-house/corrupted-GLB model pack rejection, selective pack invalidation, recovery across flat start/cold auto/context restoration, toggle reuse, and intact `file://` startup
+- `tests/dec12-w2-b07.test.mjs` — W1-P-N05 Vapors Mystery real-benefit eligibility & fallback sound/label sync; W1-S2-09 Continue Boil window rebase & legacy hot-save cooling; W1-S4-03 multiball restart over lit Valley verification; W1-S5-05 Arlington jackpot ramp Tower progression & cap suppression
+
 
