@@ -144,7 +144,9 @@ function compactCssTokens(css) {
     .replace(/rgb\((\d+),(\d+),(\d+)\)/g, (_, r, g, b) => shortHex(hex2(+r) + hex2(+g) + hex2(+b)))
     .replace(/(?<=[:, ])transparent(?=[;},) ])/g, '#0000')
     .replace(/\b(border|outline|border-top|border-right|border-bottom|border-left):none(?=[;}])/g, '$1:0')
-    .replace(/ !important\b/g, '!important');
+    .replace(/ !important\b/g, '!important')
+    .replace(/(\d)\s*\/\s*(-?\d)/g, '$1/$2')
+    .replace(/([0-9a-z%)])\s*\*\s*([0-9.(a-z-])/gi, '$1*$2');
   let out = '', start = 0;
   for (let i = 0; i < css.length;) {
     const c = css[i];
@@ -165,7 +167,54 @@ function compactCssTokens(css) {
     i++;
   }
   if (start < css.length) out += seg(css.slice(start));
-  return out;
+  return mergeAdjacentCssRules(out);
+}
+
+// Losslessly merge adjacent CSS rules with identical bodies (`a{X}b{X}` -> `a,b{X}`) or identical selectors
+// (`a{X}a{Y}` -> `a{X;Y}`), recursing into @media blocks while never touching `.boot` or @keyframes.
+function mergeAdjacentCssRules(css) {
+  const items = [];
+  for (let i = 0; i < css.length;) {
+    const start = i;
+    let b = -1;
+    for (let j = i; j < css.length; j++) {
+      const ch = css[j];
+      if (ch === '"' || ch === "'") { j = skipQuoted(css, j) - 1; continue; }
+      if (ch === '{') { b = j; break; }
+      if (ch === ';') { items.push({ raw: css.slice(start, j + 1) }); i = j + 1; b = -2; break; }
+    }
+    if (b === -2) continue;
+    if (b < 0) { items.push({ raw: css.slice(start) }); break; }
+    let d = 0, j = b;
+    for (; j < css.length; j++) {
+      const ch = css[j];
+      if (ch === '"' || ch === "'") { j = skipQuoted(css, j) - 1; continue; }
+      if (ch === '{') d++;
+      else if (ch === '}') { d--; if (d === 0) { j++; break; } }
+    }
+    const hdr = css.slice(start, b);
+    let body = css.slice(b + 1, j - 1);
+    const isAt = hdr.startsWith('@');
+    if (isAt && hdr.startsWith('@media')) body = mergeAdjacentCssRules(body);
+    items.push({ hdr, body, isAt, keep: isAt || hdr === '.boot ' || hdr === '.boot' });
+    i = j;
+  }
+  const merged = [];
+  for (const it of items) {
+    const prev = merged[merged.length - 1];
+    if (prev && !prev.raw && !it.raw) {
+      if (prev.isAt && it.isAt && prev.hdr.startsWith('@media') && prev.hdr === it.hdr) {
+        prev.body = mergeAdjacentCssRules(prev.body + it.body);
+        continue;
+      }
+      if (!prev.keep && !it.keep) {
+        if (prev.body === it.body) { prev.hdr += ',' + it.hdr; continue; }
+        if (prev.hdr === it.hdr) { prev.body += (prev.body && it.body ? ';' : '') + it.body; continue; }
+      }
+    }
+    merged.push(it);
+  }
+  return merged.map((it) => (it.raw !== undefined ? it.raw : `${it.hdr}{${it.body}}`)).join('');
 }
 
 function inlineCss(file, seen = new Set()) {
@@ -231,7 +280,7 @@ const keepSpace = (p, c, endedRegex = false) => (WORDISH.test(p) && (WORDISH.tes
 function stripJs(code) {
   let out = '', lineStart = true, regexOk = true, afterDot = false, lastWord = '', pend = false, pendNl = false, endedRegex = false;
   let emptyStmtTarget = false, stmtStart = true, expectFnName = false, fnDeclHead = false, afterStmtParen = false, lastBraceKind = '', bracketDepth = 0;
-  const parenStack = [], braceStack = [];
+  const parenStack = [], braceStack = [], nestStack = [];
   const blockStack = [{ decl: '', parenBase: 0, bracketBase: 0 }];
   const topBlock = () => blockStack[blockStack.length - 1];
 
@@ -256,46 +305,60 @@ function stripJs(code) {
 
   // Unquote simple HTML5 attributes inside complete <tag ...> segments (no spaces, quotes, =, <, >, `, /, or $).
   // Preserves <link>/<script> tags and `id="boot"`/`role="status"` when keepBoot is set (council-w2-f S1-28).
+  const unquoteAttrs = (attrs, keepBoot = false) => attrs.replace(/ ([a-z][a-z0-9:-]*)=["']([A-Za-z0-9._-]+)["'](?=[ >/]|$)/gi, (m, k, v) => {
+    if (keepBoot && ((k === 'id' && v === 'boot') || (k === 'role' && v === 'status'))) return m;
+    return ` ${k}=${v}`;
+  });
   const compactHtmlAttrs = (s, keepBoot = false) => s.replace(/<([a-z][a-z0-9-]*)(\s[^<>]*)>/gi, (tag, name, attrs) => {
     if (/^(?:link|script)$/i.test(name)) return tag;
-    return '<' + name + attrs.replace(/ ([a-z][a-z0-9:-]*)=["']([A-Za-z0-9._-]+)["'](?=[ >/])/gi, (m, k, v) => {
-      if (keepBoot && ((k === 'id' && v === 'boot') || (k === 'role' && v === 'status'))) return m;
-      return ` ${k}=${v}`;
-    }) + '>';
+    return '<' + name + unquoteAttrs(attrs, keepBoot) + '>';
   });
 
-  const compactHtmlChunk = (chunk, isHtmlTmpl) => {
+  const compactHtmlChunk = (chunk, isHtmlTmpl, openTag = false) => {
     let outChunk = chunk;
     if (outChunk.includes('\n')) {
       if (/[<>]/.test(outChunk)) {
         outChunk = outChunk.replace(/>[ \t]*\n[ \t]*</g, '><').replace(/>[ \t]*\n[ \t]+/g, '>').replace(/[ \t]*\n[ \t]+(?=<)/g, '').replace(/>[ \t]+</g, '><').replace(/^[ \t]*\n[ \t]+/, '').replace(/[ \t]*\n[ \t]+$/, '');
       } else if (isHtmlTmpl && /^[ \t]*\n[ \t]+$/.test(outChunk)) return '';
     }
-    if ((isHtmlTmpl || /<[a-z]/i.test(outChunk)) && outChunk.includes('<') && outChunk.includes('>')) {
+    if (openTag) {
+      const gt = outChunk.indexOf('>');
+      if (gt >= 0) outChunk = unquoteAttrs(outChunk.slice(0, gt + 1), false) + outChunk.slice(gt + 1);
+      else outChunk = unquoteAttrs(outChunk, false);
+    }
+    if ((isHtmlTmpl || /<[a-z]/i.test(outChunk)) && outChunk.includes('<')) {
       outChunk = compactHtmlAttrs(outChunk, false);
+      // Also compact attributes inside a trailing unclosed `<tag ...` before `${...}` interpolation
+      outChunk = outChunk.replace(/<([a-z][a-z0-9-]*)(\s[^<>]*)$/i, (tag, name, attrs) => (
+        /^(?:link|script)$/i.test(name) ? tag : '<' + name + unquoteAttrs(attrs, false)
+      ));
     }
     return outChunk;
   };
 
-  const copyTemplate = (i, isHtmlTmpl) => {
+  const copyTemplate = (i, isHtmlTmpl, openTag = false) => {
     out += code[i++];
     lineStart = false; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = ''; endedRegex = false;
     let chunk = '';
     while (i < code.length) {
       const c = code[i];
       if (c === '\\') { chunk += code.slice(i, i + 2); i += 2; continue; }
-      if (c === '`') { out += compactHtmlChunk(chunk, isHtmlTmpl) + c; i++; regexOk = false; afterDot = false; lastWord = ''; return i; }
+      if (c === '`') { out += compactHtmlChunk(chunk, isHtmlTmpl, openTag) + c; i++; regexOk = false; afterDot = false; lastWord = ''; return i; }
       if (c === '$' && code[i + 1] === '{') {
         const htmlNow = isHtmlTmpl || /[<>]/.test(chunk);
-        out += compactHtmlChunk(chunk, htmlNow) + '${'; i += 2;
-        braceStack.push(htmlNow ? 'tmplHtml' : 'tmpl');
+        const compacted = compactHtmlChunk(chunk, htmlNow, openTag);
+        const lastLt = compacted.lastIndexOf('<'), lastGt = compacted.lastIndexOf('>');
+        const stillInTag = (lastLt > lastGt) || (openTag && lastGt < 0);
+        out += compacted + '${'; i += 2;
+        braceStack.push(stillInTag ? 'tmplTag' : htmlNow ? 'tmplHtml' : 'tmpl');
+        nestStack.push('{');
         blockStack.push({ decl: '', parenBase: parenStack.length, bracketBase: bracketDepth });
         regexOk = true; afterDot = false; lastWord = '';
         return i;
       }
       chunk += c; i++;
     }
-    out += compactHtmlChunk(chunk, isHtmlTmpl);
+    out += compactHtmlChunk(chunk, isHtmlTmpl, openTag);
     return i;
   };
 
@@ -338,7 +401,7 @@ function stripJs(code) {
       else if (keepSpace(prev, emitChar, endedRegex)) out += ' ';
       pendNl = false; pend = false;
     } else if (pend) {
-      if (c !== 't' && c !== 'f' && c !== '(') {
+      if (c !== 't' && c !== 'f' && c !== 'u' && c !== '(') {
         if (keepSpace(out[out.length - 1] || '\n', emitChar, endedRegex)) out += ' ';
         pend = false;
       }
@@ -376,9 +439,10 @@ function stripJs(code) {
       while (j < code.length && ID_CONT.test(code[j])) j++;
       const word = code.slice(i, j);
       const prev = out[out.length - 1] || '';
+      const inObjLit = nestStack[nestStack.length - 1] === 'obj';
       if ((word === 'true' || word === 'false') && !afterDot) {
         const nIdx = skipWsComments(j), nc = code[nIdx] || '';
-        const isObjKey = (prev === '{' || prev === ',') && nc === ':';
+        const isObjKey = inObjLit && (prev === '{' || prev === ',') && nc === ':';
         const isPowLhs = nc === '*' && code[nIdx + 1] === '*';
         if (!isObjKey && !isPowLhs) {
           if (pend) { if (keepSpace(prev, '!', endedRegex)) out += ' '; pend = false; }
@@ -389,7 +453,7 @@ function stripJs(code) {
       }
       if (word === 'undefined' && !afterDot) {
         const nIdx = skipWsComments(j), nc = code[nIdx] || '';
-        const isObjKey = (prev === '{' || prev === ',') && (nc === ':' || nc === '}' || nc === ',');
+        const isObjKey = inObjLit && (prev === '{' || prev === ',') && (nc === ':' || nc === '}' || nc === ',');
         const isPowLhs = nc === '*' && code[nIdx + 1] === '*';
         const isAssign = nc === '=' && code[nIdx + 1] !== '=';
         const isDecl = lastWord === 'const' || lastWord === 'let' || lastWord === 'var' || lastWord === 'function' || lastWord === 'catch';
@@ -519,11 +583,13 @@ function stripJs(code) {
       if (pend) { if (keepSpace(out[out.length - 1] || '\n', c)) out += ' '; pend = false; }
       const pKind = fnDeclHead ? 'fnDecl' : CTRL_KW.has(lastWord) ? 'ctrl' : STMT_PAREN_KW.has(lastWord) ? 'stmtParen' : 'expr';
       parenStack.push(pKind);
+      nestStack.push('(');
       out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
       continue;
     }
     if (c === ')') {
       const pKind = parenStack.pop() || 'expr';
+      if (nestStack.length) nestStack.pop();
       regexOk = pKind === 'ctrl';
       emptyStmtTarget = pKind === 'ctrl';
       afterStmtParen = pKind === 'ctrl' || pKind === 'stmtParen' || pKind === 'fnDecl';
@@ -531,23 +597,26 @@ function stripJs(code) {
       out += c; i++; lastWord = ''; expectFnName = false; fnDeclHead = false;
       continue;
     }
-    if (c === '[') { bracketDepth++; out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; continue; }
+    if (c === '[') { bracketDepth++; nestStack.push('['); out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; continue; }
     if (c === '{') {
       const isStmt = afterStmtParen || STMT_BLOCK_KW.has(lastWord) || out.endsWith('=>');
       braceStack.push(isStmt ? 'stmt' : 'expr');
+      nestStack.push(isStmt ? '{' : 'obj');
       blockStack.push({ decl: '', parenBase: parenStack.length, bracketBase: bracketDepth });
       out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = isStmt; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
       continue;
     }
     if (c === '}') {
       const kind = braceStack.pop() || 'expr';
+      if (nestStack.length) nestStack.pop();
       if (blockStack.length > 1) blockStack.pop();
-      if (kind === 'tmpl' || kind === 'tmplHtml') { i = copyTemplate(i, kind === 'tmplHtml'); continue; }
+      if (kind === 'tmpl' || kind === 'tmplHtml' || kind === 'tmplTag') { i = copyTemplate(i, kind !== 'tmpl', kind === 'tmplTag'); continue; }
       out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = kind === 'stmt'; lastBraceKind = kind; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
       continue;
     }
     if (c === ']') {
       if (bracketDepth > 0) bracketDepth--;
+      if (nestStack.length) nestStack.pop();
       out += c; i++; regexOk = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
       continue;
     }
@@ -610,6 +679,49 @@ function declaredNames(code, i, where) {
   return names;
 }
 
+// Built-in / browser global identifiers that a hoisted module must never shadow at outer IIFE scope.
+const HOIST_RESERVED = new Set([
+  'window', 'document', 'globalThis', 'self', 'top', 'parent', 'frames', 'opener', 'closed', 'origin',
+  'location', 'history', 'navigator', 'screen', 'innerWidth', 'innerHeight', 'devicePixelRatio',
+  'name', 'status', 'length', 'event', 'performance', 'localStorage', 'sessionStorage', 'console',
+  'Math', 'Object', 'Array', 'Number', 'String', 'Boolean', 'JSON', 'Date', 'Promise', 'Map', 'Set',
+  'WeakMap', 'WeakSet', 'RegExp', 'Error', 'TypeError', 'RangeError', 'Symbol', 'Proxy', 'Reflect', 'Intl',
+  'Float32Array', 'Float64Array', 'Uint8Array', 'Uint16Array', 'Uint32Array', 'Int8Array', 'Int16Array', 'Int32Array',
+  'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+  'queueMicrotask', 'structuredClone', 'getComputedStyle', 'ResizeObserver', 'IntersectionObserver', 'MutationObserver',
+  'CustomEvent', 'Event', 'StorageEvent', 'HTMLCanvasElement', 'Image', 'URL', 'Blob', 'FileReader', 'fetch',
+  'atob', 'btoa', 'crypto', 'focus', 'blur', 'print', 'stop', 'open', 'close', 'alert', 'confirm', 'prompt',
+  'isNaN', 'isFinite', 'parseInt', 'parseFloat', 'encodeURIComponent', 'decodeURIComponent', 'Infinity', 'NaN', 'undefined',
+  'AudioContext', 'OfflineAudioContext', 'THREE', 'PB_ASSETS', 'arguments', 'eval',
+]);
+
+// All depth-0 declared identifiers in a module's post-import/post-export code (const/let/var, function, class).
+function topLevelDecls(code, where) {
+  const bl = blankLiterals(code), decls = new Set();
+  let d = 0, p = 0, b = 0, prevTok = ';';
+  for (let i = 0; i < bl.length; i++) {
+    const ch = bl[i];
+    if (d === 0 && p === 0 && b === 0 && (prevTok === ';' || prevTok === '\n' || prevTok === '}')) {
+      const rest = bl.slice(i, i + 120);
+      const mf = /^(?:async\s+)?function\s*\*?\s+([\w$]+)/.exec(rest);
+      if (mf) decls.add(mf[1]);
+      else {
+        const mc = /^class\s+([\w$]+)/.exec(rest);
+        if (mc) decls.add(mc[1]);
+        else {
+          const mv = /^(?:const|let|var)(?=[\s{[])/.exec(rest);
+          if (mv) for (const n of declaredNames(bl, i + mv[0].length, where)) decls.add(n);
+        }
+      }
+    }
+    if (ch === '{') d++; else if (ch === '}') d--;
+    else if (ch === '(') p++; else if (ch === ')') p--;
+    else if (ch === '[') b++; else if (ch === ']') b--;
+    if (ch === '\n' || !/\s/.test(ch)) prevTok = ch;
+  }
+  return decls;
+}
+
 // Minimal ES module bundler for local relative imports. Supports:
 //   import X from './a.js'; import { a, b as c } from './a.js'; import * as ns from './a.js'; import './a.js';
 //   export const/let/var a = 1, b = 2; export const { a, b } = o; export function/class name;
@@ -656,30 +768,47 @@ function bundleModules(entryFile) {
   };
   visit(entryFile);
 
+  // Hoist collision-free modules and non-colliding shared exports directly into the outer strict IIFE
+  // (zero identifier renaming; private collisions keep their own IIFE wrapper).
+  const hoistedNames = new Set();
+  const hoistedExports = new Map(); // depFile -> Set of exported names already bound in outer scope
   const parts = [];
   for (let idx = 0; idx < order.length; idx++) {
     const file = order[idx];
     const id = ids.get(file);
     let code = read(file);
     const exportsList = [];
+    const localImportNames = new Set();
     code = code.replace(/^\s*import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (m, what, spec) => {
-      const dep = ids.get(path.resolve(path.dirname(file), spec));
+      const depFile = path.resolve(path.dirname(file), spec);
+      const dep = ids.get(depFile);
+      const depHoisted = hoistedExports.get(depFile);
       const out = [];
       what = what.trim();
       const ns = what.match(/^\*\s+as\s+([\w$]+)$/);
-      if (ns) return `const ${ns[1]}=${dep};`;
+      if (ns) { localImportNames.add(ns[1]); return `const ${ns[1]}=${dep};`; }
       const def = what.match(/^([\w$]+)\s*(?:,\s*(\{[\s\S]*\}))?$/);
       let named = what.startsWith('{') ? what : null;
-      if (def) { out.push(`const ${def[1]}=${dep}.default;`); named = def[2] || null; }
+      if (def) { localImportNames.add(def[1]); out.push(`const ${def[1]}=${dep}.default;`); named = def[2] || null; }
       if (named) {
-        const specs = named.replace(/[{}]/g, '').split(',').map((s) => s.trim()).filter(Boolean)
-          .map((s) => { const [a, b] = s.split(/\s+as\s+/); return b ? `${a.trim()}:${b.trim()}` : a.trim(); });
-        out.push(`const{${specs.join(',')}}=${dep};`);
+        const fromDep = [];
+        for (const s of named.replace(/[{}]/g, '').split(',').map((x) => x.trim()).filter(Boolean)) {
+          const [a0, b0] = s.split(/\s+as\s+/);
+          const a = a0.trim(), b = b0 ? b0.trim() : a;
+          if (depHoisted && depHoisted.has(a)) {
+            if (b !== a) { localImportNames.add(b); out.push(`const ${b}=${a};`); }
+          } else {
+            localImportNames.add(b);
+            fromDep.push(b !== a ? `${a}:${b}` : a);
+          }
+        }
+        if (fromDep.length) out.push(`const{${fromDep.join(',')}}=${dep};`);
       }
       return out.join('');
     });
     code = code.replace(/^\s*import\s+['"]([^'"]+)['"]\s*;?/gm, '');
-    code = code.replace(/^(\s*)export\s+default\s+/m, (m, ws) => { exportsList.push('default:__default'); return `${ws}const __default = `; });
+    let hasDefault = false;
+    code = code.replace(/^(\s*)export\s+default\s+/m, (m, ws) => { hasDefault = true; exportsList.push('default:__default'); return `${ws}const __default = `; });
     const where = path.relative(srcDir, file);
     code = code.replace(/^(\s*)export\s+(const|let|var)(?=[\s{[])/gm, (m, ws, kw, off, all) => {
       exportsList.push(...declaredNames(all, off + m.length, where));
@@ -705,12 +834,30 @@ function bundleModules(entryFile) {
       const keepLocal = new Set(liveExports.map((e) => { const p = e.split(':'); return p[p.length - 1]; }));
       code = pruneDeadTopLevel(code, keepLocal);
     }
+    const decls = topLevelDecls(code, where);
+    for (const n of localImportNames) decls.add(n);
+    const hasAliasExp = liveExports.some((e) => e.includes(':'));
+    const canHoistBody = file !== entryFile && !keepAll && !hasDefault && !hasAliasExp
+      && !/\b(?:eval|with)\b/.test(blankLiterals(code))
+      && [...decls].every((n) => !hoistedNames.has(n) && !HOIST_RESERVED.has(n));
     const body = stripJs(code);
-    const sep = body.endsWith(';') ? '' : ';';
-    if (!liveExports.length) {
+    const sep = !body || /[;}]$/.test(body) ? '' : ';';
+    if (canHoistBody) {
+      for (const n of decls) hoistedNames.add(n);
+      hoistedExports.set(file, new Set(liveExports));
+      parts.push(`${body}${sep}`);
+    } else if (!liveExports.length) {
       parts.push(`(()=>{${body}})();`);
     } else {
-      parts.push(`const ${id}=(()=>{${body}${sep}return{${liveExports.join(',')}}})();`);
+      const expNames = liveExports.map((e) => e.split(':')[0]);
+      const canHoistExp = !keepAll && !hasDefault && expNames.every((n) => !hoistedNames.has(n) && !HOIST_RESERVED.has(n));
+      if (canHoistExp) {
+        for (const n of expNames) hoistedNames.add(n);
+        hoistedExports.set(file, new Set(expNames));
+        parts.push(`const{${expNames.join(',')}}=(()=>{${body}${sep}return{${liveExports.join(',')}}})();`);
+      } else {
+        parts.push(`const ${id}=(()=>{${body}${sep}return{${liveExports.join(',')}}})();`);
+      }
     }
   }
   const bundled = `(()=>{"use strict";${parts.join('')}})();`;
@@ -813,13 +960,13 @@ function build() {
     const href = (tag.match(/href=["']([^"']+)["']/i) || [])[1];
     if (!href) return tag;
     if (isRemote(href)) throw new Error('remote stylesheet not allowed: ' + href);
-    return `<style>\n${safeStyle(inlineCss(path.resolve(srcDir, href)))}\n</style>`;
+    return `<style>${safeStyle(inlineCss(path.resolve(srcDir, href)))}</style>`;
   });
   html = html.replace(/<script\s+([^>]*)src=["']([^"']+)["']([^>]*)><\/script>/gi, (tag, pre, src, post) => {
     if (isRemote(src)) throw new Error('remote script not allowed: ' + src);
     const file = path.resolve(srcDir, src);
-    if (/type=["']module["']/i.test(pre + post)) return `<script>\n${safeScript(bundleModules(file))}\n</script>`;
-    return `<script>\n${safeScript(read(file))}\n</script>`;
+    if (/type=["']module["']/i.test(pre + post)) return `<script>${safeScript(bundleModules(file))}</script>`;
+    return `<script>${safeScript(read(file))}</script>`;
   });
   html = html.replace(/<!--\s*@inline\s+(\S+)\s+as\s+(\w+)\s*-->/g, (m, rel, name) => {
     const file = path.resolve(srcDir, rel);
