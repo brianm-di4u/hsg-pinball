@@ -280,6 +280,18 @@ input[type=range]:not(:disabled):active::-moz-range-thumb { transform: scale(0.9
 .insert-legend { list-style: none; padding: 0 !important; margin: 6px 0 4px; display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 6px 12px; }
 .insert-legend li { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 8px; background: rgba(20, 18, 31, 0.72); border: 1px solid rgba(212, 175, 55, 0.35); font-size: 0.88em; line-height: 1.3; }
 .insert-legend .ico-ins { color: var(--gold-2); }
+.zone-map { margin: 10px 0 6px; padding: 0; }
+.zm-table { display: grid; height: 112px; border-radius: 10px; overflow: hidden; border: 1px solid rgba(212, 175, 55, 0.55); background: #141122; }
+.zm-top { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 1px dashed rgba(255, 216, 119, 0.72); }
+.zm-bot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.zm-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 2px 4px; gap: 1px; line-height: 1.15; color: var(--cream); }
+.zm-nudge { background: rgba(63, 224, 197, 0.12); font-size: 0.78em; }
+.zm-nudge + .zm-nudge { border-left: 1px solid rgba(212, 175, 55, 0.32); }
+.zm-flip { background: rgba(212, 175, 55, 0.08); font-size: 0.84em; }
+.zm-flip + .zm-flip { border-left: 1px solid rgba(212, 175, 55, 0.38); }
+.zm-cell b { font-weight: 700; color: var(--gold-2); }
+.zm-cell small { font-size: 0.85em; color: var(--cream); opacity: 0.92; }
+.zone-map figcaption { margin: 4px 0 0; text-align: left; }
 /* W6-S1-05: the mode ladder in three steps, then what happens when a mode slips away */
 .ladder { color: var(--cream); font-weight: 700; }
 .slips-head { margin-bottom: 0; }

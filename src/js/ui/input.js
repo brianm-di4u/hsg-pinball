@@ -19,6 +19,7 @@ const SHIFTS = ['ShiftLeft', 'ShiftRight'];
 export const REBIND = ['flipL', 'flipR', 'plunge', 'nudgeL', 'nudgeR', 'nudgeU'];
 export const ACTION_NAME = { flipL: 'Left flipper', flipR: 'Right flipper', plunge: 'Plunger', nudgeL: 'Nudge left', nudgeR: 'Nudge right', nudgeU: 'Nudge up', pause: 'Pause', mute: 'Mute', tips: 'Skip tips' };
 export const RESERVED = ['Escape', 'Tab'];   // Escape cancels and backs out; Tab moves between buttons
+export const TOUCH_ZONES = { nudgeTop: 0.28, chordMs: 60 };   // W2-S4-10: single source of truth for upper-28% 3-way nudge and <=60 ms same-side chord
 const DEFAULT_KEYS = Object.fromEntries(REBIND.map((a) => [a, [...KEYS[a]]]));
 export function applyKeys(custom) { for (const a of REBIND) KEYS[a] = custom && typeof custom[a] === 'string' ? [custom[a]] : [...DEFAULT_KEYS[a]]; }
 export const customKeys = () => REBIND.some((a) => KEYS[a].join() !== DEFAULT_KEYS[a].join());
@@ -95,8 +96,8 @@ export function createInput(target, handlers, wings = []) {
   // - lower-table & landscape wings: Frame-1 zero-delay flip; <=60 ms same-side 2-finger chord releases that
   //   flipper and fires directional nudgeL/nudgeR; >60 ms second same-side finger holds without duplicate flip
   const touches = new Map();  // id → { a: action, at: start time, nudge: boolean }
-  const NUDGE_MS = 60;
-  const NUDGE_STRIP_H = 0.28;
+  const NUDGE_MS = TOUCH_ZONES.chordMs;
+  const NUDGE_STRIP_H = TOUCH_ZONES.nudgeTop;
   const stripDir = (relX) => (relX < 1 / 3 ? 'nudgeL' : relX > 2 / 3 ? 'nudgeR' : 'nudgeU');
   // a press on a button that sits on the table (the first-game tips' Skip, inside #table since W5-S3-02) is the button's: it neither flips nor nudges
   const onButton = (e) => e.target !== target && !!(e.target && e.target.closest && e.target.closest('button'));

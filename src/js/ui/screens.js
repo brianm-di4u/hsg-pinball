@@ -5,7 +5,7 @@ import { BATHHOUSES } from '../sim/table-spa-city.js';
 import { FACTS, FACT_WHERE } from '../sim/facts.js';
 import { GOALS, RANKS, MODE_NAMES, shiftDay } from '../progress.js';
 import { GOAL_LINE } from './coach.js';
-import { KEYS, REBIND, ACTION_NAME, keyList, keyName, keyOwner, customKeys } from './input.js';
+import { KEYS, REBIND, ACTION_NAME, TOUCH_ZONES, keyList, keyName, keyOwner, customKeys } from './input.js';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // W5-S2-02: shared 2px-stroke Art Deco inline <svg> icon kit (replaces raw Unicode controls & provides the 5-shape playfield insert legend)
@@ -420,7 +420,7 @@ export function createScreens(root, app) {
           <button type="button" id="b-credits" class="btn">Credits</button>
         </div>
         ${ruleChips.length ? `<div class="t-rules" id="t-rules"><button type="button" id="b-rules-chip" class="btn sm t-rules-chip" aria-label="Change active table rules in Settings">${ruleChips.join(' · ')}</button></div>` : ''}
-        <p class="hint">${app.touch ? 'Tap the left or right side to flip · hold Launch to plunge' : customKeys() ? `${keyName(KEYS.flipL[0])} and ${keyName(KEYS.flipR[0])} to flip · hold ${keyName(KEYS.plunge[0])} to plunge` : 'Z and / (or Shift) to flip · hold Space to plunge'}</p>
+        <p class="hint">${app.touch ? 'Tap lower left or right to flip · top nudges · hold Launch to plunge' : customKeys() ? `${keyName(KEYS.flipL[0])} and ${keyName(KEYS.flipR[0])} to flip · hold ${keyName(KEYS.plunge[0])} to plunge` : 'Z and / (or Shift) to flip · hold Space to plunge'}</p>
         ${noSave('t-nosave', true)}
         <p class="hint" id="t-rank">Rank: ${esc(P.rank.name)}${P.stats.bestWins ? ` · Best game: ${P.stats.bestWins} of ${LADDER.wizardWins} modes` : ''}${P.daily.days[P.today] ? ' · daily played today' : ' · today\'s daily table is waiting'}</p>
       </section>`, { restoreId: restore && restore.id });
@@ -653,10 +653,12 @@ export function createScreens(root, app) {
               <tr><th>Plunger</th><td>Hold ${keyList('plunge')}, then release (longer = stronger). A quick tap launches.</td></tr>
               <tr><th>Nudge</th><td>${keyList('nudgeL')} (left) · ${keyList('nudgeR')} (right) · ${keyList('nudgeU')}. Too many and the table tilts. Keys can be changed in Settings.</td></tr>
               <tr><th>Pause</th><td>Esc · P · the menu button</td></tr>
-              <tr><th>Mouse</th><td>Click the lower left or right half of the table to flip. A click in the top part of the table (left, middle or right) or a middle-click nudges; repeated nudges earn tilt warnings, then a tilt.</td></tr>
+              <tr><th>Mouse</th><td>Click the lower left or right half of the table to flip. A click in the top part of the table (left, middle for up, or right) or a middle-click nudges; repeated nudges earn tilt warnings, then a tilt.</td></tr>
               <tr><th>Gamepad</th><td>Bumpers or triggers flip, A plunges, Y or a flick of the stick nudges, Start pauses. In menus the D-pad moves, Left/Right switches tabs, LB/RB or right stick scrolls, A presses, B goes back.</td></tr>
               <tr><th>Mute</th><td>M · the speaker button</td></tr>
               <tr><th>Tip</th><td>On Windows, Z and / work best: while one Shift is held, Windows hides the other Shift's release.</td></tr>`;
+      const topPct = Math.round(TOUCH_ZONES.nudgeTop * 100), botPct = 100 - topPct;
+      const zoneMap = `<figure class="zone-map" id="help-zones" aria-labelledby="hz-cap"><div class="zm-table" style="grid-template-rows:${topPct}% ${botPct}%"><div class="zm-top"><span class="zm-cell zm-nudge" data-zone="nudgeL"><b>Nudge</b><small>Left</small></span><span class="zm-cell zm-nudge" data-zone="nudgeU"><b>Nudge</b><small>Up</small></span><span class="zm-cell zm-nudge" data-zone="nudgeR"><b>Nudge</b><small>Right</small></span></div><div class="zm-bot"><span class="zm-cell zm-flip" data-zone="flipL"><b>Left flip</b><small>${app.touch ? `2 fingers ≤${TOUCH_ZONES.chordMs} ms: nudge L` : 'Lower left'}</small></span><span class="zm-cell zm-flip" data-zone="flipR"><b>Right flip</b><small>${app.touch ? `2 fingers ≤${TOUCH_ZONES.chordMs} ms: nudge R` : 'Lower right'}</small></span></div></div><figcaption class="hint" id="hz-cap">Table zones: top ${topPct}% nudges (left, up, right); lower ${botPct}% flips immediately.</figcaption></figure>`;
       const mq = matchMedia('(max-aspect-ratio: 4 / 5)');
       const tabbed = mq.matches;
       el(`<section class="screen dialog wide" data-tab="a" role="dialog" aria-modal="true" aria-labelledby="h-h">
@@ -670,12 +672,13 @@ export function createScreens(root, app) {
           <div class="hp hp-a" id="hp-a"${tabbed ? ' role="tabpanel" aria-labelledby="ht-a"' : ''}>
             <h3>Controls</h3>
             <table class="keys"><tbody>${app.touch ? `
-              <tr><th>Flippers</th><td>Tap and hold the lower left or right half of the table</td></tr>
+              <tr><th>Flippers</th><td>Tap and hold the lower left or right half of the table.</td></tr>
               <tr><th>Plunger</th><td>Hold Launch, then let go (longer = stronger). A quick tap launches.</td></tr>
-              <tr><th>Nudge</th><td>Tap the top part of the table (left, middle or right), or tap two fingers together on one side. Repeated nudges earn tilt warnings, then a tilt.</td></tr>
+              <tr><th>Nudge</th><td>Tap the top part of the table (left, middle for up, or right) with one thumb, or tap two fingers together within ${TOUCH_ZONES.chordMs} ms on one lower side. Repeated nudges earn tilt warnings, then a tilt.</td></tr>
               <tr><th>Pause</th><td>The menu button</td></tr>
               <tr><th>Mute</th><td>The speaker button</td></tr>` : kbRows}
             </tbody></table>
+            ${zoneMap}
             ${app.touch ? `<details class="disclosure" id="h-kb-wrap"><summary class="disclosure-sum">Keyboard, mouse &amp; gamepad</summary><div class="disclosure-body"><table class="keys"><tbody>${kbRows}</tbody></table></div></details>` : ''}
           </div>
           <div class="hp hp-b" id="hp-b"${tabbed ? ' role="tabpanel" aria-labelledby="ht-b"' : ''}>

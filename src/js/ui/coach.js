@@ -13,7 +13,7 @@ let tipKeys = { plunge: 'Space', flip: 'Z or /', nudge: 'X, . or ↑' };
 export const setTipKeys = (k) => { tipKeys = { ...tipKeys, ...k }; };
 export const STEPS = [
   { id: 'plunge', until: 'launch', text: { key: () => `Hold ${tipKeys.plunge}. Release at the gold mark.`, touch: 'Hold Launch. Release at the gold mark.', pad: 'Hold A. Release at the gold mark.' } },
-  { id: 'flip', until: 'flip', max: 10, text: { key: () => `Press ${tipKeys.flip} to work the flippers.`, touch: 'Tap lower left or right to flip.', pad: 'Squeeze LB or RB to flip.' } },
+  { id: 'flip', until: 'flip', max: 10, text: { key: () => `Press ${tipKeys.flip} to work the flippers.`, touch: 'Tap lower left or right to flip; top nudges.', pad: 'Squeeze LB or RB to flip.' } },
   { id: 'goal', until: 6, text: { key: 'Light all eight bathhouses for Grand Soak.', touch: 'Light all eight bathhouses for Grand Soak.', pad: 'Light all eight bathhouses for Grand Soak.' } },
   { id: 'vapors', until: 6, text: { key: 'Roll into The Vapors to start a mode.', touch: 'Roll into The Vapors to start a mode.', pad: 'Roll into The Vapors to start a mode.' } },
 ];
@@ -24,7 +24,7 @@ export const CONTEXT_TIPS = {
   lane: { until: 4.5, clearOn: 'flip', text: { key: () => `Tap ${tipKeys.flip} to shift lit S·P·A top lanes.`, touch: 'Tap lower left or right to shift S·P·A.', pad: 'Tap LB or RB to shift lit S·P·A lanes.' } },
   row: { until: 4.5, clearOn: 'bathhouse', text: { key: 'Bathhouse lit: finish all eight for Grand Soak.', touch: 'Bathhouse lit: finish all eight for Grand Soak.', pad: 'Bathhouse lit: finish all eight for Grand Soak.' } },
   mode: { until: 4.5, clearOn: 'modeHit', text: { key: 'Shoot lit targets to win the mode.', touch: 'Shoot lit targets to win the mode.', pad: 'Shoot lit targets to win the mode.' } },
-  nudge: { until: 4.5, clearOn: 'nudge', text: { key: () => `Tap ${tipKeys.nudge} to nudge; too many tilts.`, touch: 'Tap the top or use two fingers on one side to nudge.', pad: 'Flick the stick or press Y to nudge.' } },
+  nudge: { until: 4.5, clearOn: 'nudge', text: { key: () => `Tap ${tipKeys.nudge} to nudge; too many tilts.`, touch: 'Tap top left, up, right or two fingers to nudge; repeats tilt.', pad: 'Flick the stick or press Y to nudge.' } },
   lock: { until: 5, clearOn: 'lock', text: { key: 'Lock lit: shoot the center Arlington alley.', touch: 'Lock lit: shoot the center Arlington alley.', pad: 'Lock lit: shoot the center Arlington alley.' } },
 };
 

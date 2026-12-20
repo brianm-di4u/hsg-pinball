@@ -1,0 +1,285 @@
+// Pipeline dec12 Wave 2, Batch W2-B03:
+// - W2-S4-10 (merged W2-S1-09, W2-S2-06, W2-S3-09, W2-S5-12, W6-S2-07): touch upper/lower nudge & flip teaching + proportional Help zone diagram
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { STEPS, CONTEXT_TIPS, TIP_MAX_WORDS, KINDS, tipText, contextTipText } from '../src/js/ui/coach.js';
+import * as INPUT from '../src/js/ui/input.js';
+
+const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const words = (s) => s.trim().split(/\s+/).length;
+
+function rigInput(W = 400, H = 800) {
+  const had = { window: globalThis.window, document: globalThis.document };
+  const quiet = { addEventListener() {}, removeEventListener() {} };
+  globalThis.window = quiet; globalThis.document = { ...quiet, hidden: false };
+  const L = {}, evs = [], held = { flipL: false, flipR: false };
+  const target = {
+    addEventListener: (ty, f) => { (L[ty] ||= []).push(f); },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: W, height: H }),
+    setPointerCapture() {},
+  };
+  try {
+    INPUT.createInput(target, {
+      touchActive: () => true,
+      wingsActive: () => false,
+      action(a, down, ts, src) {
+        evs.push({ a, down, ts, src });
+        if (a in held) held[a] = down;
+      },
+    }, []);
+  } finally {
+    if (had.window === undefined) delete globalThis.window; else globalThis.window = had.window;
+    if (had.document === undefined) delete globalThis.document; else globalThis.document = had.document;
+  }
+  const fire = (ty, e) => { for (const f of L[ty] || []) f({ currentTarget: target, target, preventDefault() {}, ...e }); };
+  const touch = (ty, id, x, y, ts) => fire(ty, { changedTouches: [{ identifier: id, clientX: x, clientY: y }], timeStamp: ts });
+  return { evs, held, touch };
+}
+
+export const tests = [
+  {
+    name: 'W2-S4-10 coach & input constants distinguish lower flips from upper 28% L/U/R nudges, preserve <=60 ms chord and <=12-word tips',
+    node: true,
+    async run(t) {
+      t.expect(INPUT.TOUCH_ZONES && INPUT.TOUCH_ZONES.nudgeTop === 0.28 && INPUT.TOUCH_ZONES.chordMs === 60, 'input.js exports TOUCH_ZONES { nudgeTop: 0.28, chordMs: 60 }: ' + JSON.stringify(INPUT.TOUCH_ZONES));
+
+      for (let i = 0; i < STEPS.length; i++) for (const k of KINDS) {
+        const s = tipText(i, k);
+        t.expect(words(s) >= 4 && words(s) <= TIP_MAX_WORDS && /[.]$/.test(s), `STEPS[${i}]/${k} fits <=${TIP_MAX_WORDS} words: "${s}" (${words(s)})`);
+      }
+      for (const id of Object.keys(CONTEXT_TIPS)) for (const k of KINDS) {
+        const s = contextTipText(id, k);
+        t.expect(words(s) >= 4 && words(s) <= TIP_MAX_WORDS && /[.]$/.test(s), `CONTEXT_TIPS.${id}/${k} fits <=${TIP_MAX_WORDS} words: "${s}" (${words(s)})`);
+      }
+
+      const flipTouch = tipText(1, 'touch');
+      t.expect(/lower\s+left\s+or\s+right/i.test(flipTouch) && /top\s+nudge/i.test(flipTouch), 'opening touch flip tip distinguishes lower flips from top nudges: "' + flipTouch + '"');
+      const laneTouch = contextTipText('lane', 'touch');
+      t.expect(/lower\s+left\s+or\s+right/i.test(laneTouch) && /S·P·A/.test(laneTouch), 'lane-change touch tip specifies lower left or right: "' + laneTouch + '"');
+      const nudgeTouch = contextTipText('nudge', 'touch');
+      t.expect(/top/i.test(nudgeTouch) && /left/i.test(nudgeTouch) && /up|middle|center/i.test(nudgeTouch) && /right/i.test(nudgeTouch) && /two fingers/i.test(nudgeTouch) && /nudge/i.test(nudgeTouch) && /tilt/i.test(nudgeTouch),
+        'nudge touch tip names top L/U/R, two fingers, nudge, and tilt cost: "' + nudgeTouch + '"');
+
+      // Boundary check at 27% vs 29% across all horizontal thirds and same-side chord at 60 ms vs 61 ms
+      const io = rigInput(390, 600);
+      const yAbove = 600 * 0.27, yBelow = 600 * 0.29;
+      io.touch('touchstart', 1, 390 * 0.16, yAbove, 10); io.touch('touchend', 1, 390 * 0.16, yAbove, 40);
+      io.touch('touchstart', 2, 390 * 0.50, yAbove, 80); io.touch('touchend', 2, 390 * 0.50, yAbove, 110);
+      io.touch('touchstart', 3, 390 * 0.84, yAbove, 150); io.touch('touchend', 3, 390 * 0.84, yAbove, 180);
+      t.equal(io.evs.map((e) => [e.a, e.down]), [['nudgeL', true], ['nudgeU', true], ['nudgeR', true]], 'upper 27% thirds fire nudgeL/nudgeU/nudgeR without flipping');
+      t.equal([io.held.flipL, io.held.flipR], [false, false], 'no flipper latched after upper-third taps');
+
+      io.evs.length = 0;
+      io.touch('touchstart', 4, 390 * 0.25, yBelow, 300);
+      t.equal([io.held.flipL, io.held.flipR, io.evs[0].a], [true, false, 'flipL'], 'lower 29% left flips immediately');
+      io.touch('touchend', 4, 390 * 0.25, yBelow, 350);
+      io.touch('touchstart', 5, 390 * 0.75, yBelow, 400);
+      t.equal([io.held.flipL, io.held.flipR, io.evs[io.evs.length - 1].a], [false, true, 'flipR'], 'lower 29% right flips immediately');
+      io.touch('touchend', 5, 390 * 0.75, yBelow, 450);
+
+      // Chord at 60 ms triggers nudgeL and releases flipL; at 61 ms keeps flipL held without nudge
+      io.evs.length = 0;
+      io.touch('touchstart', 6, 80, 420, 500);
+      io.touch('touchstart', 7, 100, 420, 560);
+      t.equal(io.held.flipL, false, '60 ms same-side chord releases flipL');
+      t.expect(io.evs.some((e) => e.a === 'nudgeL' && e.down), '60 ms same-side chord fires nudgeL');
+      io.touch('touchend', 6, 80, 420, 590); io.touch('touchend', 7, 100, 420, 595);
+
+      io.evs.length = 0;
+      io.touch('touchstart', 8, 80, 420, 700);
+      io.touch('touchstart', 9, 100, 420, 761);
+      t.equal(io.held.flipL, true, '61 ms second same-side finger keeps flipL held');
+      t.expect(!io.evs.some((e) => e.a.startsWith('nudge')), '61 ms second same-side finger does not nudge');
+      io.touch('touchend', 8, 80, 420, 800); io.touch('touchend', 9, 100, 420, 810);
+    },
+  },
+  {
+    name: 'W2-S4-10 live browser: Title hint, Help proportional 28% zone diagram & copy, upper/lower touch traces, Skip safety, outlane nudge tip, and pause/resume focus',
+    url: 'index.html?tier=2d',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.evaluate(() => localStorage.clear());
+      await t.reload();
+      await t.waitIdle(30000);
+
+      // 1. Title screen touch hint (on mobile touch viewport)
+      if (t.viewport === 'mobile') {
+        const titleHint = await t.page.evaluate(() => document.querySelector('.title .hint')?.textContent || '');
+        t.expect(/lower\s+left\s+or\s+right/i.test(titleHint) && /top\s+nudge/i.test(titleHint), 'Title touch hint distinguishes lower flips from top nudges: "' + titleHint + '"');
+      }
+
+      // 2. Help proportional 28% / 72% zone diagram and updated copy across 320 portrait, 430 portrait, short landscape, and desktop
+      const checkHelpAt = async (label, vp) => {
+        if (vp) { await t.page.setViewportSize(vp); await t.waitFrames(6); }
+        await t.game('scene', 'help');
+        await t.page.waitForSelector('#help-zones');
+        const info = await t.page.evaluate(() => {
+          const table = document.querySelector('#help-zones .zm-table');
+          const top = document.querySelector('#help-zones .zm-top');
+          const bot = document.querySelector('#help-zones .zm-bot');
+          const topCells = [...document.querySelectorAll('#help-zones .zm-top .zm-cell')].map((el) => ({ z: el.dataset.zone, r: el.getBoundingClientRect() }));
+          const botCells = [...document.querySelectorAll('#help-zones .zm-bot .zm-cell')].map((el) => ({ z: el.dataset.zone, r: el.getBoundingClientRect() }));
+          const tr = table.getBoundingClientRect(), topr = top.getBoundingClientRect(), botr = bot.getBoundingClientRect();
+          const hpA = document.getElementById('hp-a');
+          const rows = Object.fromEntries([...document.querySelectorAll('#hp-a > table.keys > tbody > tr')].map((r) => [r.querySelector('th').textContent, r.querySelector('td').textContent]));
+          const scr = document.querySelector('#screens .screen');
+          return {
+            topRatio: topr.height / Math.max(1, tr.height),
+            botRatio: botr.height / Math.max(1, tr.height),
+            topW: topCells.map((c) => +(c.r.width / Math.max(1, topr.width)).toFixed(3)),
+            botW: botCells.map((c) => +(c.r.width / Math.max(1, botr.width)).toFixed(3)),
+            topZones: topCells.map((c) => c.z),
+            botZones: botCells.map((c) => c.z),
+            cap: document.getElementById('hz-cap')?.textContent || '',
+            hpAText: hpA.textContent,
+            rows,
+            overflowX: scr.scrollWidth - scr.clientWidth,
+            permNudgeBtn: !!document.querySelector('#stage button[id*="nudge"], #side button[id*="nudge"]'),
+          };
+        });
+        t.expect(Math.abs(info.topRatio - 0.28) <= 0.03, `${label}: diagram top ratio ~0.28 (got ${info.topRatio.toFixed(3)})`);
+        t.expect(Math.abs(info.botRatio - 0.72) <= 0.03, `${label}: diagram bottom ratio ~0.72 (got ${info.botRatio.toFixed(3)})`);
+        t.equal(info.topZones, ['nudgeL', 'nudgeU', 'nudgeR'], `${label}: upper thirds L/U/R`);
+        t.equal(info.botZones, ['flipL', 'flipR'], `${label}: lower halves L/R`);
+        for (const w of info.topW) t.expect(Math.abs(w - 1 / 3) <= 0.03, `${label}: upper third width ~0.333 (got ${w})`);
+        for (const w of info.botW) t.expect(Math.abs(w - 0.5) <= 0.03, `${label}: lower half width ~0.500 (got ${w})`);
+        t.expect(/28%/.test(info.cap) && /left, up, right/i.test(info.cap), `${label}: caption explains 28% L/U/R: "${info.cap}"`);
+        t.expect(!/top strip/i.test(info.hpAText), `${label}: no "top strip" wording in Help`);
+        t.expect(info.overflowX <= 2, `${label}: Help has no horizontal overflow (${info.overflowX}px)`);
+        t.equal(info.permNudgeBtn, false, `${label}: CD-WF5-03 no permanent HUD nudge button`);
+        if (t.viewport === 'mobile') {
+          t.expect(/^Tap the top part of the table/.test(info.rows.Nudge || '') && /60 ms/.test(info.rows.Nudge || '') && /Repeated nudges earn tilt warnings/.test(info.rows.Nudge || ''),
+            `${label}: touch Help Nudge line names top part, 60 ms chord, and tilt warnings: "${info.rows.Nudge}"`);
+        }
+      };
+
+      if (t.viewport === 'mobile') {
+        await checkHelpAt('mobile 320x568', { width: 320, height: 568 });
+        await checkHelpAt('mobile 430x932', { width: 430, height: 932 });
+        await checkHelpAt('mobile landscape 844x390', { width: 844, height: 390 });
+        await t.page.setViewportSize({ width: 390, height: 844 });
+        await t.waitFrames(6);
+      } else {
+        await checkHelpAt('desktop 1280x800', null);
+      }
+
+      // 3. Live Expert Ball 1 touch/pointer zone tests, Skip safety, outlane nudge tip, and pause/resume focus
+      await t.game('applySettings', { difficulty: 'expert', tipsSeen: false, motion: 'reduced' });
+      await t.game('newGame', { balls: 3, seed: 19, difficulty: 'expert' });
+      await t.game('pause');
+      await t.game('step', 30);
+      await t.page.waitForFunction(() => window.__game.coach().stepId === 'plunge', null, { timeout: 6000 });
+      await t.game('act', 'plunge', 0.9);
+      await t.game('step', 90);
+      await t.page.waitForFunction(() => window.__game.coach().stepId === 'flip', null, { timeout: 6000 });
+      const flipCoach = await t.page.evaluate(() => ({ c: window.__game.coach(), live: window.__game.liveState() }));
+      if (t.viewport === 'mobile') {
+        t.expect(/lower\s+left\s+or\s+right/i.test(flipCoach.c.text) && /top\s+nudge/i.test(flipCoach.c.text), 'live mobile flip tip distinguishes lower flips from top nudges: "' + flipCoach.c.text + '"');
+        const said = flipCoach.live.text === flipCoach.c.text || flipCoach.live.pending.some((q) => q.text === flipCoach.c.text);
+        t.expect(said, 'live aria region announces or queues flip tip: ' + JSON.stringify(flipCoach.live));
+      }
+
+      // Verify Skip button while visible skips tips without flipping or nudging
+      await t.page.click('#coach-skip');
+      await t.waitFrames(3);
+      const afterSkip = await t.page.evaluate(() => ({ c: window.__game.coach(), s: window.__game.getState() }));
+      t.equal([afterSkip.c.shown, afterSkip.s.player.bob, afterSkip.s.player.warnings], [false, 0, 0], 'Skip dismisses tips with zero nudge/warnings');
+      t.expect(afterSkip.s.physics.flippers.every((f) => !f.held), 'Skip leaves both flippers released');
+
+      // Test live upper-third nudges (L/U/R) and lower-half flips on resumed Expert Ball 1 at zero warnings
+      const dispatchTableTouch = async (relX, relY) => t.page.evaluate(([rx, ry]) => {
+        const el = document.getElementById('table');
+        const r = el.getBoundingClientRect();
+        const x = r.left + r.width * rx, y = r.top + r.height * ry;
+        if (typeof Touch !== 'undefined') {
+          const id = Math.floor(Math.random() * 1e6) + 1;
+          const t0 = new Touch({ identifier: id, target: el, clientX: x, clientY: y, pageX: x, pageY: y });
+          el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t0], targetTouches: [t0], changedTouches: [t0] }));
+          el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [t0] }));
+        } else {
+          el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 11, button: 0, clientX: x, clientY: y }));
+          el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 11, button: 0, clientX: x, clientY: y }));
+        }
+      }, [relX, relY]);
+
+      // Reset to calm ball in mid-play, zero warnings; cabinet nudge left -> ball inertia right (+vx), up -> (-vy), right -> (-vx)
+      for (const [label, rx, expVxSign, expVySign] of [['upper-left', 0.16, 1, 0], ['upper-center', 0.50, 0, -1], ['upper-right', 0.84, -1, 0]]) {
+        await t.game('setState', { player: { bob: 0, warnings: 0, tilted: false }, ball: { inLane: false, saveUntil: 0 } });
+        await t.game('act', 'placeBall', 250, 500, 0, 0);
+        await t.game('step', 2);
+        const before = await t.state();
+        await dispatchTableTouch(rx, 0.20);
+        await t.game('step', 2);
+        const after = await t.state();
+        const b = after.physics.balls[0];
+        t.expect(after.player.bob > before.player.bob, `${label} tap at relY=0.20 nudges (bob ${before.player.bob} -> ${after.player.bob})`);
+        t.equal([after.player.warnings, after.player.tilted], [0, false], `${label} isolated tap from rest triggers 0 warnings and no tilt`);
+        t.expect(after.physics.flippers.every((f) => !f.held), `${label} tap leaves neither flipper latched`);
+        if (expVxSign > 0) t.expect(b.vx > 20, `${label} nudges cabinet left (ball inertia +vx=${b.vx.toFixed(1)})`);
+        if (expVxSign < 0) t.expect(b.vx < -20, `${label} nudges cabinet right (ball inertia -vx=${b.vx.toFixed(1)})`);
+        if (expVySign < 0) t.expect(b.vy < -20, `${label} nudges cabinet up (ball inertia -vy=${b.vy.toFixed(1)})`);
+      }
+
+      // Lower 29% touch flips immediately without nudging (step enough ticks to cover paused RAF timestamp offset)
+      await t.game('setState', { player: { bob: 0, warnings: 0, tilted: false } });
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.page.evaluate(() => {
+        const el = document.getElementById('table'), r = el.getBoundingClientRect();
+        const x = r.left + r.width * 0.25, y = r.top + r.height * 0.29;
+        const t0 = new Touch({ identifier: 77, target: el, clientX: x, clientY: y, pageX: x, pageY: y });
+        el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t0], targetTouches: [t0], changedTouches: [t0] }));
+      });
+      await t.game('step', 20);
+      const lowL = await t.state();
+      t.equal([lowL.physics.flippers[0].held, lowL.physics.flippers[1].held, lowL.player.bob], [true, false, 0], 'lower 29% left touch flips left immediately with zero nudge');
+      await t.page.evaluate(() => {
+        const el = document.getElementById('table'), r = el.getBoundingClientRect();
+        const x = r.left + r.width * 0.25, y = r.top + r.height * 0.29;
+        const t0 = new Touch({ identifier: 77, target: el, clientX: x, clientY: y, pageX: x, pageY: y });
+        el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [t0] }));
+      });
+      await t.game('step', 20);
+
+      // Pause & Resume returns focus to #table without latched input
+      await t.page.click('#b-menu');
+      await t.page.waitForSelector('#b-resume');
+      await t.page.click('#b-resume');
+      await t.waitFrames(4);
+      const postRes = await t.page.evaluate(() => ({
+        focusId: document.activeElement?.id || null,
+        inp: window.__game.inputInfo(),
+        flippers: window.__game.getState().physics.flippers.map((f) => f.held),
+      }));
+      t.equal(postRes.focusId, 'table', 'Resume restores focus to #table');
+      t.equal([postRes.inp.keys, postRes.inp.touches, postRes.inp.mice], [0, 0, 0], 'Resume leaves zero latched inputs');
+      t.equal(postRes.flippers, [false, false], 'Resume leaves both flippers released');
+
+      // Outlane approach triggers contextual nudge tip cleanly with updated copy
+      await t.game('applySettings', { tipsSeen: false });
+      await t.page.evaluate(() => { const g = window.__game; g.newGame({ balls: 3, seed: 23, difficulty: 'standard' }); g.setState({ features: { lockLit: false } }); });
+      await t.game('pause');
+      await t.game('step', 30);
+      await t.game('act', 'plunge', 0.9);
+      await t.game('step', 90);
+      await t.game('setState', { ball: { saveUntil: 0 } });
+      await t.game('act', 'placeBall', 242, 40, 0, -1600);
+      await t.game('step', 400);
+      await t.waitFrames(4);
+      await t.game('act', 'plunge', 0.9);
+      await t.game('step', 90);
+      await t.game('act', 'placeBall', 250, 500, 0, 0);
+      await t.game('setState', { ball: { saveUntil: 0 } });
+      await t.game('act', 'switch', 'outL');
+      await t.game('step', 2);
+      await t.page.waitForFunction(() => window.__game.coach().stepId === 'nudge', null, { timeout: 6000 });
+      const nudgeTip = await t.game('coach');
+      if (t.viewport === 'mobile') {
+        t.expect(/top/i.test(nudgeTip.text) && /left/i.test(nudgeTip.text) && /up/i.test(nudgeTip.text) && /right/i.test(nudgeTip.text) && /tilt/i.test(nudgeTip.text),
+          'mobile outlane nudge tip names top L/U/R and tilt cost: "' + nudgeTip.text + '"');
+      } else {
+        t.expect(/nudge/i.test(nudgeTip.text) && /tilt/i.test(nudgeTip.text), 'desktop outlane nudge tip names keys and tilt cost: "' + nudgeTip.text + '"');
+      }
+    },
+  },
+];
