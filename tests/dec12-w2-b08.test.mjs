@@ -207,7 +207,7 @@ export const tests = [
       for (let i = 0; i < 600 && H.player.ball < 2; i++) tick(H);
       t.expect(H.f.held && H.f.held.i === MODE.tower && H.f.held.lockAssist === false, 'held Tower preserves lockAssist: false after drain: ' + JSON.stringify(H.f.held));
       t.equal(heldFrom({ i: MODE.tower, progress: 1, phase: 1, lockAssist: false }).lockAssist, false, 'heldFrom preserves lockAssist: false');
-      t.equal(heldFrom({ i: MODE.tower, progress: 1, phase: 1 }).lockAssist, true, 'legacy v1 held save without lockAssist defaults safely to true');
+      t.equal(heldFrom({ i: MODE.tower, progress: 1, phase: 1 }).lockAssist, undefined, 'legacy v1 held save without lockAssist preserves v1 object shape and defaults to ready on resume');
       // Resume held Tower on Ball 2
       Object.assign(H.w.balls[0], { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: 0 } });
       Object.assign(H.ball, { inLane: false, launched: true, saveUntil: 0 });

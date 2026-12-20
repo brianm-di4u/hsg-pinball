@@ -976,7 +976,8 @@ function startMode(G, forceIdx) {
 function holdMode(G) {
   const m = G.mode, f = G.f;
   if (!m || G.player.tilted || !(m.progress > 0)) return false;
-  f.held = { i: m.i, progress: m.progress, phase: m.phase, horses: m.data.horses ? [...m.data.horses] : null, want: m.data.want || '', spins: m.data.spins || 0, lockAssist: m.data.lockAssist !== false };
+  f.held = { i: m.i, progress: m.progress, phase: m.phase, horses: m.data.horses ? [...m.data.horses] : null, want: m.data.want || '', spins: m.data.spins || 0 };
+  if (m.data.lockAssist === false) f.held.lockAssist = false;
   f.nextMode = m.i;
   G.mode = null;
   cue(G, { k: 'mode', id: m.id, on: false, won: false, held: true });
@@ -986,8 +987,10 @@ function holdMode(G) {
 export function heldFrom(h) {
   const num = (v, max) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : 0);
   if (!h || typeof h !== 'object' || !Number.isInteger(h.i) || h.i < 0 || h.i > 5 || !(num(h.progress, 100) > 0)) return null;
-  return { i: h.i, progress: num(h.progress, 100), phase: h.phase === 2 ? 2 : 1, horses: Array.isArray(h.horses) && h.horses.length === 4 ? h.horses.map((v) => num(v, 99)) : null,
-    want: h.want === 'L' || h.want === 'R' ? h.want : '', spins: num(h.spins, 1000), lockAssist: h.lockAssist !== false };
+  const out = { i: h.i, progress: num(h.progress, 100), phase: h.phase === 2 ? 2 : 1, horses: Array.isArray(h.horses) && h.horses.length === 4 ? h.horses.map((v) => num(v, 99)) : null,
+    want: h.want === 'L' || h.want === 'R' ? h.want : '', spins: num(h.spins, 1000) };
+  if (h.lockAssist === false) out.lockAssist = false;
+  return out;
 }
 function takeHeld(G, m) {
   const h = G.f.held;
