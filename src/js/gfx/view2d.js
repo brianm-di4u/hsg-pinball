@@ -490,14 +490,17 @@ export function createView2D(canvas, T, lamps) {
     }
     return fg;
   };
+  const perf2d = { resizeMs: 0, resizeMaxMs: 0, resizeCount: 0, paintMs: 0, paintMaxMs: 0, labelsMs: 0, labelsMaxMs: 0, overMs: 0, overMaxMs: 0, buildMs: 0, buildMaxMs: 0, drawMs: 0, drawMaxMs: 0, deferredFrames: 0, deferredTotalMs: 0 };
   // W1-S5-03 / W2-S1-05: composite the shared playfield labels layer in 2D so bathhouse/feature callouts match 3D
   const ensureLabels = () => {
     const w = Math.round(T.width * s), h = Math.round(T.height * s), key = w + 'x' + h + '@' + dpr;
     if (w < 2 || h < 2) return null;
     if (labels && labelsFor === key) return labels;
+    const t0 = performance.now();
     const cssPerMm = s / dpr;
     labels = paintLabels(T, lamps, s, (l) => labelScale(cssPerMm, l.size, l.cap), labelList, labels);   // repainted in its own canvas (CD-WF3-03)
     labelsFor = key; paintGen++; labelsGen++;
+    const dt = performance.now() - t0; perf2d.labelsMs = dt; if (dt > perf2d.labelsMaxMs) perf2d.labelsMaxMs = dt;
     return labels;
   };
   // W6-S4-04: the flat table's floor is the 3D table's own: gfx/playfield.js paintPlayfield at this scale, so the unlit insert plastics (their tinted
@@ -512,12 +515,14 @@ export function createView2D(canvas, T, lamps) {
     const w = Math.round(T.width * s), h = Math.round(T.height * s), key = w + 'x' + h;
     if (w < 2 || h < 2) return null;
     if (paint && paintFor === key) return paint;
+    const t0 = performance.now();
     const pp = paintPlayfield(T, lamps, { 'pf-full': paintImg }, s);
     paint = pp.canvas; paintTints = pp.tints || {}; paintFor = key; paintGen++;
     const g = paint.getContext('2d'), k = s;
     g.globalCompositeOperation = 'destination-in';   // only the playfield: the arch's corners stay the cabinet's dark, as before
     g.beginPath(); g.moveTo(10 * k, h); g.lineTo(10 * k, h - 830 * k); g.arc(264 * k, h - 830 * k, 254 * k, Math.PI, 0); g.lineTo(518 * k, h); g.closePath(); g.fill();
     g.globalCompositeOperation = 'source-over';
+    const dt = performance.now() - t0; perf2d.paintMs = dt; if (dt > perf2d.paintMaxMs) perf2d.paintMaxMs = dt;
     return paint;
   };
   // an insert's plastic painted on the floor `g` at tint `f` of its colour: the 3D table's own (playfield.js INSERT_ART, post-wave-6 H3)
@@ -579,6 +584,7 @@ export function createView2D(canvas, T, lamps) {
     const lab = ensureLabels();
     if (!p || !lab) return null;
     plastic = {}; litZone = {}; p.plastics = true;
+    perf2d.deferredFrames = 0; perf2d.deferredTotalMs = 0;
     const ow = canvas.width, oh = canvas.height;
     return { key: buildKey(), p, lab, w: p.width, h: p.height, ow, oh, over: new Uint8ClampedArray(ow * oh * 4), fl: new Uint8ClampedArray(p.width * p.height * 4), overBand: 0, flBand: 0, i: 0, z: 0, list: [] };
   };
@@ -588,7 +594,10 @@ export function createView2D(canvas, T, lamps) {
     if (built === buildKey() || !lastG) return;
     if (!bld || bld.key !== buildKey()) { bld = startBuild(); if (!sync) return; }   // the repaint's own frame carries nothing more
     if (!bld || bld.overBand >= BUILD.bands) return;
+    const t0 = performance.now();
     do readOver(bld.overBand++); while (sync && bld.overBand < BUILD.bands);   // a band a frame (`sync`: all of them now)
+    const dt = performance.now() - t0; perf2d.overMs = dt; if (dt > perf2d.overMaxMs) perf2d.overMaxMs = dt;
+    if (!sync) { perf2d.deferredFrames++; perf2d.deferredTotalMs += dt; }
   };
   // the floor's read, then each insert's plastic, then each insert's lit range, for at most BUILD.ms (`sync`: to the end)
   const buildStep = (sync = false) => {
@@ -597,7 +606,7 @@ export function createView2D(canvas, T, lamps) {
     const t0 = performance.now(), more = () => sync || performance.now() - t0 < BUILD.ms;
     const P = PLASTIC_2D, k = s, { p, w, h, fl, over: ov, ow, oh } = bld, pg = p.getContext('2d');
     while (bld.flBand < BUILD.bands && more()) readFloor(bld.flBand++);
-    if (bld.flBand < BUILD.bands) return;
+    if (bld.flBand < BUILD.bands) { const dt = performance.now() - t0; perf2d.buildMs = dt; if (dt > perf2d.buildMaxMs) perf2d.buildMaxMs = dt; if (!sync) { perf2d.deferredFrames++; perf2d.deferredTotalMs += dt; } return; }
     if (!zc) { zc = document.createElement('canvas'); zg = zc.getContext('2d', { willReadFrequently: true }); }
     // the floor at frame pixel (fx, fy): the floor's canvas `d` (a box of it at (bx, by), bw x bh, or all of it) drawn at (ox, oy), between its
     // pixels where the offset is not whole, rounded to 8 bits as the frame stores it
@@ -719,6 +728,8 @@ export function createView2D(canvas, T, lamps) {
       const z = z1 && z1[1] <= 1 ? (z0 ? [Math.min(z0[0], z1[0]), Math.max(z0[1], z1[1])] : z1) : z0;
       if (z) litZone[l.name] = z;
     }
+    const bdt = performance.now() - t0; perf2d.buildMs = bdt; if (bdt > perf2d.buildMaxMs) perf2d.buildMaxMs = bdt;
+    if (!sync) { perf2d.deferredFrames++; perf2d.deferredTotalMs += bdt; }
     if (bld.z < bld.list.length) return;
     built = bld.key; bld = null;
   };
@@ -727,13 +738,40 @@ export function createView2D(canvas, T, lamps) {
   const view = {
     kind: '2d',
     resize(w, h, ratio = 1) {
+      const t0 = performance.now();
       dpr = ratio; W = w; H = h;
       canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio);
       s = Math.min(w / T.width, h / T.height) * ratio;
       ox = (canvas.width - T.width * s) / 2; oy = (canvas.height - T.height * s) / 2;
       floorGrad = buildFloorGrad();
+      const dt = performance.now() - t0; perf2d.resizeMs = dt; perf2d.resizeCount++; if (dt > perf2d.resizeMaxMs) perf2d.resizeMaxMs = dt;
     },
     hasArt() { if (!ensurePaint()) return false; finishInserts(); return built === buildKey(); },   // post-wave-6 H1: with its inserts' plastics and lit ranges made
+    perfInfo(reset = false) {
+      const done = built === buildKey();
+      const snap = {
+        resizeMs: +perf2d.resizeMs.toFixed(3), resizeMaxMs: +perf2d.resizeMaxMs.toFixed(3), resizeCount: perf2d.resizeCount,
+        paintMs: +perf2d.paintMs.toFixed(3), paintMaxMs: +perf2d.paintMaxMs.toFixed(3), paintGen,
+        labelsMs: +perf2d.labelsMs.toFixed(3), labelsMaxMs: +perf2d.labelsMaxMs.toFixed(3), labelsGen,
+        overMs: +perf2d.overMs.toFixed(3), overMaxMs: +perf2d.overMaxMs.toFixed(3),
+        buildMs: +perf2d.buildMs.toFixed(3), buildMaxMs: +perf2d.buildMaxMs.toFixed(3),
+        drawMs: +perf2d.drawMs.toFixed(3), drawMaxMs: +perf2d.drawMaxMs.toFixed(3),
+        drawBuf: [canvas.width, canvas.height],
+        deferred: {
+          built: done,
+          overBand: bld ? bld.overBand : (done ? BUILD.bands : 0),
+          flBand: bld ? bld.flBand : (done ? BUILD.bands : 0),
+          bandsTotal: BUILD.bands,
+          lampsDone: bld ? bld.i : (done ? lamps.length : 0),
+          zonesDone: bld ? bld.z : (done ? lamps.length : 0),
+          lampsTotal: lamps.length,
+          frames: perf2d.deferredFrames,
+          totalMs: +perf2d.deferredTotalMs.toFixed(3),
+        },
+      };
+      if (reset) { perf2d.resizeMaxMs = perf2d.paintMaxMs = perf2d.labelsMaxMs = perf2d.overMaxMs = perf2d.buildMaxMs = perf2d.drawMaxMs = 0; }
+      return snap;
+    },
     /** For tests (W6-S4-04): each insert's unlit plastic on the flat table, its shade of its colour (PLASTIC_2D). */
     plasticInfo() { finishInserts(); return { ...plastic }; },
     /** For tests (W6-S4-04 follow-up): each insert's [lo, hi], the passing strengths either side of the lit range litAlpha2D steps over, where it has one. */
@@ -768,6 +806,7 @@ export function createView2D(canvas, T, lamps) {
     resetVisual() { lastVfx = emptyVfx(); trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; collectDrawn = false; rescueDrawn = false; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
+      const drawT0 = performance.now();
       const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
       const fx = opts.effects || [], tNow = opts.t || 0, reduced = !!opts.reduced;
       const [shx, shy] = shakeOffset2D(fx, tNow, reduced);
@@ -1092,6 +1131,7 @@ export function createView2D(canvas, T, lamps) {
       }
       ctx.restore();
       lastHl = { rims, ghosts, floorDark: opts.highlight ? FLOOR_DARK : 0, rimColors, rimOpacity, trailPts, returnId: threat?.id ?? null };
+      const drawDt = performance.now() - drawT0; perf2d.drawMs = drawDt; if (drawDt > perf2d.drawMaxMs) perf2d.drawMaxMs = drawDt;
     },
   };
   return view;

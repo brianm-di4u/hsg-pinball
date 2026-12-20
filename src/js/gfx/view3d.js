@@ -502,7 +502,13 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // The old canvas gives its memory back at once rather than when it is collected.
   function setPicture(tex, canvas) { const old = tex.image; if (old.width !== canvas.width || old.height !== canvas.height) tex.dispose(); tex.image = canvas; tex.needsUpdate = true; if (old !== canvas) old.width = old.height = 0; }
   // the painting at this tier's sharpness. It takes a moment, so in play it waits for a table with no ball loose on it (view.quiet); the old one shows until then
-  function repaintPf() { pf = paintPlayfield(T, lamps, packs.art, Q.pf, { rowTints: tierName !== 'low' }); pfFor = pfKey(); setPicture(pfTex, pf.canvas); }
+  const perf3d = { resizeMs: 0, resizeMaxMs: 0, resizeCount: 0, repaintPfMs: 0, repaintPfMaxMs: 0, repaintPfCount: 0, labelsMs: 0, labelsMaxMs: 0, labelsCount: 0, postMs: 0, postMaxMs: 0, drawMs: 0, drawMaxMs: 0 };
+  const passCalls = { main: 0, mainTris: 0, bloom: 0, output: 0, cube: 0, lastCube: 0, total: 0 };
+  function repaintPf() {
+    const t0 = performance.now();
+    pf = paintPlayfield(T, lamps, packs.art, Q.pf, { rowTints: tierName !== 'low' }); pfFor = pfKey(); setPicture(pfTex, pf.canvas);
+    const dt = performance.now() - t0; perf3d.repaintPfMs = dt; perf3d.repaintPfCount++; if (dt > perf3d.repaintPfMaxMs) perf3d.repaintPfMaxMs = dt;
+  }
   // the lettering is a transparent layer laid over the painting (and over the mode art), repainted when the screen's scale changes (S4-11)
   const lblTex = new THREE.CanvasTexture(document.createElement('canvas'));
   lblTex.colorSpace = THREE.SRGBColorSpace; lblTex.anisotropy = 4;
@@ -1597,9 +1603,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const scales = labelList.map((l) => Math.round(labelScale(cssPerMm(l.x, l.y, w), l.size, l.cap) * 20) / 20);
     const key = px + ':' + scales.join();
     if (key === lblKey) return;
+    const t0 = performance.now();
     lblKey = key; lblScales = scales;
     const byLabel = new Map(labelList.map((l, i) => [l, scales[i]]));
     setPicture(lblTex, paintLabels(T, lamps, px, (l) => byLabel.get(l) || 1, labelList)); lblMesh.visible = true;
+    const dt = performance.now() - t0; perf3d.labelsMs = dt; perf3d.labelsCount++; if (dt > perf3d.labelsMaxMs) perf3d.labelsMaxMs = dt;
   }
 
   // the bathhouse name flash: one sprite, its picture swapped for the house that was hit
@@ -1681,7 +1689,18 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     bloom.resolution.set(bw, bh);
     bloom.setSize(bw, bh);
   }
+  function wrapPass(pass, keyName, countTris = false) {
+    const orig = pass.render.bind(pass);
+    pass.render = function (r, wb, rb, dt, mask) {
+      const c0 = r.info.render.calls, t0 = r.info.render.triangles;
+      orig(r, wb, rb, dt, mask);
+      passCalls[keyName] = r.info.render.calls - c0;
+      if (countTris) passCalls.mainTris = r.info.render.triangles - t0;
+    };
+    return pass;
+  }
   function buildPost() {
+    const t0 = performance.now();
     if (key.shadow.map && key.shadow.map.width !== Q.shadow) freeShadow();   // the map keeps its first size until it is let go; Low has none
     renderer.shadowMap.enabled = Q.shadow > 0;
     key.castShadow = Q.shadow > 0;
@@ -1695,20 +1714,25 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         composer.setSize(rtW, rtH);
         sizeBloom();
       }
+      const dt = performance.now() - t0; perf3d.postMs = dt; if (dt > perf3d.postMaxMs) perf3d.postMaxMs = dt;
       return;
     }   // a new size only: its targets are resized on the single integer drawing-buffer basis, its shaders stay
     freePost(); posts++; postTier = tierName;
-    if (!Q.bloom) return;
+    if (!Q.bloom) {
+      const dt = performance.now() - t0; perf3d.postMs = dt; if (dt > perf3d.postMaxMs) perf3d.postMaxMs = dt;
+      return;
+    }
     const rt = new THREE.WebGLRenderTarget(rtW, rtH, { type: THREE.HalfFloatType, samples: Q.msaa });
     composer = new THREE.EffectComposer(renderer, rt);
     composer.setPixelRatio(1);   // W3-P-N01: rtW/rtH are already physical drawing-buffer pixels; never multiply by DPR a second time
-    composer.addPass(new THREE.RenderPass(scene, camera));
+    composer.addPass(wrapPass(new THREE.RenderPass(scene, camera), 'main', true));
     const bw = Math.max(1, Math.round(rtW * Q.bloom)), bh = Math.max(1, Math.round(rtH * Q.bloom));
-    bloom = new THREE.UnrealBloomPass(new THREE.Vector2(bw, bh), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
+    bloom = wrapPass(new THREE.UnrealBloomPass(new THREE.Vector2(bw, bh), BLOOM.strength, BLOOM.radius, BLOOM.threshold), 'bloom');
     composer.addPass(bloom);
-    composer.addPass(new THREE.OutputPass());
+    composer.addPass(wrapPass(new THREE.OutputPass(), 'output'));
     composer.setSize(rtW, rtH);
     sizeBloom();
+    const dt = performance.now() - t0; perf3d.postMs = dt; if (dt > perf3d.postMaxMs) perf3d.postMaxMs = dt;
   }
 
   // ------------------------------------------------------------------------------------------- runtime
@@ -1745,10 +1769,24 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     kind: '3d',
     get tier() { return tierName; },
     /** What a test can read of the picture's cost and the flash: point lights in the scene, the glow sprite that stands in for a flasher, and how metal the metals are. */
-    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)), coats: coats.length, coat: Math.max(0, ...coats.map((e) => e.m.clearcoat)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y, color: '#' + r.mesh.material.color.getHexString() })), bloom: bloom ? { strength: bloom.strength, radius: bloom.radius, threshold: bloom.threshold } : null, drawBuf: [canvas.width, canvas.height], post: composer ? { ratio: composer._pixelRatio, draw: [canvas.width, canvas.height], rt1: [composer.renderTarget1.width, composer.renderTarget1.height], rt2: [composer.renderTarget2.width, composer.renderTarget2.height], samples: composer.renderTarget1.samples, bloomScale: Q.bloom, bloom: bloom ? { res: [bloom.resolution.x, bloom.resolution.y], bright: [bloom.renderTargetBright.width, bloom.renderTargetBright.height], mips: bloom.renderTargetsHorizontal.map((t) => [t.width, t.height]) } : null } : null, slings: ['L', 'R'].map((s) => +slings[s].material.emissiveIntensity.toFixed(3)), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size, models: toys.names.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
+    info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)), coats: coats.length, coat: Math.max(0, ...coats.map((e) => e.m.clearcoat)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y, color: '#' + r.mesh.material.color.getHexString() })), bloom: bloom ? { strength: bloom.strength, radius: bloom.radius, threshold: bloom.threshold } : null, drawBuf: [canvas.width, canvas.height], post: composer ? { ratio: composer._pixelRatio, draw: [canvas.width, canvas.height], rt1: [composer.renderTarget1.width, composer.renderTarget1.height], rt2: [composer.renderTarget2.width, composer.renderTarget2.height], samples: composer.renderTarget1.samples, bloomScale: Q.bloom, bloom: bloom ? { res: [bloom.resolution.x, bloom.resolution.y], bright: [bloom.renderTargetBright.width, bloom.renderTargetBright.height], mips: bloom.renderTargetsHorizontal.map((t) => [t.width, t.height]) } : null } : null, passCalls: { ...passCalls }, slings: ['L', 'R'].map((s) => +slings[s].material.emissiveIntensity.toFixed(3)), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size, models: toys.names.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
+    perfInfo(reset = false) {
+      const snap = {
+        resizeMs: +perf3d.resizeMs.toFixed(3), resizeMaxMs: +perf3d.resizeMaxMs.toFixed(3), resizeCount: perf3d.resizeCount,
+        repaintPfMs: +perf3d.repaintPfMs.toFixed(3), repaintPfMaxMs: +perf3d.repaintPfMaxMs.toFixed(3), repaintPfCount: perf3d.repaintPfCount,
+        labelsMs: +perf3d.labelsMs.toFixed(3), labelsMaxMs: +perf3d.labelsMaxMs.toFixed(3), labelsCount: perf3d.labelsCount,
+        postMs: +perf3d.postMs.toFixed(3), postMaxMs: +perf3d.postMaxMs.toFixed(3), posts,
+        drawMs: +perf3d.drawMs.toFixed(3), drawMaxMs: +perf3d.drawMaxMs.toFixed(3),
+        drawBuf: [canvas.width, canvas.height],
+        passCalls: { ...passCalls },
+      };
+      if (reset) { perf3d.resizeMaxMs = perf3d.repaintPfMaxMs = perf3d.labelsMaxMs = perf3d.postMaxMs = perf3d.drawMaxMs = 0; }
+      return snap;
+    },
     maxRatio: () => Q.ratio,
     busy: () => false,
     resize(w, h, ratio) {
+      const t0 = performance.now();
       renderer.setPixelRatio(Math.min(ratio, Q.ratio));
       renderer.setSize(w, h, false); renderer.setRenderTarget(null);   // three rounds a fractional size up for its viewport until a target is set, and down after: a pixel's difference
       canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
@@ -1758,6 +1796,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (camMode !== 'full') this.setCamera(camMode);
       layoutLabels(w);
       buildPost();
+      const dt = performance.now() - t0; perf3d.resizeMs = dt; perf3d.resizeCount++; if (dt > perf3d.resizeMaxMs) perf3d.resizeMaxMs = dt;
     },
     /** Change the quality tier; true if it changed (and the view was sized again, with its buffers). */
     setTier(name, governed = false) {
@@ -1870,6 +1909,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null, font: decals.font.used.bat, fontLoaded: decals.font.loaded }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])),
       plunger: (() => { scene.updateMatrixWorld(); const y = (o) => { const b = new THREE.Box3().setFromObject(o); return [+(oz - b.max.z).toFixed(2), +(oz - b.min.z).toFixed(2)]; }; return { rod: y(plungerRod), spring: y(plungerSpring), tip: y(plungerTip), plate: y(plungerPlate), collar: plungerCollar.parent === scene && plungerCollar.visible ? y(plungerCollar) : null, squeeze: +plungerSpring.scale.y.toFixed(2) }; })(),
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
+      kickStarZ: (() => { const i = lamps.findIndex((l) => l.name === 'kickL'); if (i < 0) return null; lampInst[i].mesh.getMatrixAt(lampInst[i].k, tmpM); return +tmpM.elements[13].toFixed(3); })(),
+      kickerH: KICKER.h,
       finish: Object.fromEntries([...toyMats].map(([k, m]) => [k, { color: m.color.getHexString(), opacity: +m.opacity.toFixed(3), transparent: m.transparent, roughness: +m.roughness.toFixed(3), metalness: +m.metalness.toFixed(3), env: +m.envMapIntensity.toFixed(3), emissive: m.emissive ? m.emissive.getHexString() : null, map: !!m.map }])),   // W3-S3-16: each toy's parts as drawn
       fonts: { ready: fontsReady, loaded: decals.font.loaded, used: { ...decals.font.used } },
       cabinet: (() => {
@@ -2500,18 +2541,33 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       }
       // refresh the ball's reflection map (hide balls first so they don't reflect themselves)
       cubeAge++;
+      passCalls.cube = 0;
       if (cubeAge > (Q.cube || 1e8)) {   // a tier with no count of its own (low): once
         cubes++;
         cubeAge = 0;
         for (const B of ballPool) B.m.visible = false;
         steam.visible = false;
+        renderer.info.autoReset = false; renderer.info.reset();
         cubeCam.update(renderer, scene);
+        passCalls.cube = passCalls.lastCube = renderer.info.render.calls;
+        renderer.info.autoReset = true;
         steam.visible = true;
         interp.balls.forEach((b, i) => { ballPool[i].m.visible = true; });
       }
       arcs.visible = !!threat;
-      if (composer) composer.render(); else renderer.render(scene, camera);
+      renderer.info.autoReset = false; renderer.info.reset();
+      if (composer) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+        passCalls.main = renderer.info.render.calls;
+        passCalls.mainTris = renderer.info.render.triangles;
+        passCalls.bloom = passCalls.output = 0;
+      }
+      passCalls.total = renderer.info.render.calls + passCalls.cube;
+      renderer.info.autoReset = true;
       lastWork = performance.now() - w0;
+      perf3d.drawMs = lastWork; if (lastWork > perf3d.drawMaxMs) perf3d.drawMaxMs = lastWork;
     },
   };
   return view;

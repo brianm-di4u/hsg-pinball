@@ -21,7 +21,7 @@ export function sizes(root = GAME) {
   const packs = fs.readdirSync(path.join(root, 'assets')).filter((f) => f.endsWith('.js')).sort().map((f) => ['assets/' + f, bytes('assets/' + f)]);
   const html = bytes('index.html'), art = bytes('assets/art.js'), vendor = bytes('vendor/three-r186.min.js');
   const packsB = packs.reduce((a, [, b]) => a + b, 0);
-  return { html, art, vendor, packs: Object.fromEntries(packs), packsTotal: packsB, lazy: packsB + vendor, flat: html + art, flatLimit: FLAT_LIMIT_KB * 1024, headroom: FLAT_LIMIT_KB * 1024 - (html + art) };
+  return { html, art, vendor, packs: Object.fromEntries(packs), packsTotal: packsB, lazy: packsB + vendor, lazyLimit: LAZY_LIMIT_KB * 1024, flat: html + art, flatLimit: FLAT_LIMIT_KB * 1024, headroom: FLAT_LIMIT_KB * 1024 - (html + art), total: html + packsB + vendor, totalLimit: 3584 * 1024 };
 }
 
 /** A suite's report.json: the given one, else the newest full one under screenshots/. */

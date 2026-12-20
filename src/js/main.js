@@ -1781,6 +1781,7 @@ window.__game = {
   tagInfo() { return view && view.tagInfo ? view.tagInfo() : null; },
   collectMarkInfo() { return view && view.collectMarkInfo ? view.collectMarkInfo() : null; },
   rescueMarkInfo() { return view && view.rescueMarkInfo ? view.rescueMarkInfo() : null; },
+  perfInfo(reset = false) { const r = tableEl.getBoundingClientRect(); return { view: view ? view.kind : null, tier: view && view.tier ? view.tier : null, dpr: window.devicePixelRatio || 1, tableRect: [+r.width.toFixed(2), +r.height.toFixed(2)], ...(view && view.perfInfo ? view.perfInfo(reset) : {}) }; },
   glInfo() { return { lost: gl.lost, losses: gl.losses, back: gl.back, met: gl.met }; },   // tests: the WebGL context's losses and the builds that found it lost (W6-S6-02)
   governor(frames) { return view3d && view3d.governorFeed ? view3d.governorFeed(frames) : null; },   // tests: frames [interval ms, work ms] through the 3D table's governor, and what it knows (W6-S6-01)
   plasticInfo() { return view2d && view2d.plasticInfo ? view2d.plasticInfo() : null; },   // tests: the flat table's unlit insert plastics (W6-S4-04)   // tests: the live Row houses' name tags (W6-S4-03)

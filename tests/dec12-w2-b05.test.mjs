@@ -280,4 +280,142 @@ export const tests = [
       t.expect(afterRestore.gfx.memory.geometries <= beforeLoss.memory.geometries + 2, `geometries no growth after restore: ${afterRestore.gfx.memory.geometries} vs ${beforeLoss.memory.geometries}`);
     },
   },
+  // ---------------------------------------------------------------------------------------------- W3-S2-09
+  {
+    name: 'W3-S2-09 report-stats accounts for flat, lazy, and full local transfers within budgets, and views expose non-forcing perf & per-pass draw telemetry',
+    node: true,
+    async run(t) {
+      const rs = await import('../tools/report-stats.mjs');
+      const sz = rs.sizes();
+      t.expect(typeof sz.total === 'number' && sz.total === sz.html + sz.packsTotal + sz.vendor, `full local transfer accounted: ${sz.total} B`);
+      t.expect(sz.flat <= 1531904, `flat transfer ${sz.flat} B <= 1,531,904 B (40 KiB reserve kept)`);
+      t.expect(sz.lazy <= 2560 * 1024, `lazy 3D transfer ${sz.lazy} B <= 2,560 KiB`);
+      t.expect(sz.total <= 3584 * 1024, `full local transfer ${sz.total} B <= 3,584 KiB`);
+      const v2 = fs.readFileSync(path.join(GAME, 'src/js/gfx/view2d.js'), 'utf8');
+      const v3 = fs.readFileSync(path.join(GAME, 'src/js/gfx/view3d.js'), 'utf8');
+      const mn = fs.readFileSync(path.join(GAME, 'src/js/main.js'), 'utf8');
+      t.expect(/perfInfo\s*\(/.test(v2) && /overBand/.test(v2) && /flBand/.test(v2), 'view2d.js exposes non-forcing perfInfo with deferred band progress');
+      t.expect(/perfInfo\s*\(/.test(v3) && /passCalls/.test(v3) && /kickStarZ/.test(v3), 'view3d.js exposes perfInfo, per-pass draw calls, and kickStarZ');
+      t.expect(/perfInfo\s*\(/.test(mn), 'main.js exposes window.__game.perfInfo()');
+    },
+  },
+  {
+    name: 'W3-S2-09 browser (desktop & mobile, 2D & 3D): synchronized final-pixel star comparison gate catches occluded 3D center while passing 2D; non-forcing perfInfo separates resize, synchronous paint, deferred band completion, and per-pass draw calls',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true, callouts: false, ballGlow: false, rim: false });
+
+      const sampleStar = (side, z = 0) => t.page.evaluate(([sd, zz]) => {
+        const g = window.__game;
+        g.step(0);
+        const s = g.getState();
+        const is2d = s.view === '2d';
+        const cv = document.getElementById(is2d ? 'c2d' : 'gl');
+        const rc = cv.getBoundingClientRect(), k = cv.width / rc.width;
+        const tmp = document.createElement('canvas'); tmp.width = cv.width; tmp.height = cv.height;
+        const c2 = tmp.getContext('2d'); c2.drawImage(cv, 0, 0);
+        const x = sd === 'L' ? 31 : 454, y = 260;
+        const [sx, sy] = g.viewScreen(x, y, is2d ? 0 : zz);
+        const pxPerMm = g.viewScale(x, y) * k;
+        const rIn = Math.max(1.5, 2.5 * pxPerMm), rOut0 = 9.5 * pxPerMm, rOut1 = 12.5 * pxPerMm;
+        const cx = sx * k, cy = sy * k;
+        const x0 = Math.max(0, Math.floor(cx - rOut1 - 2)), y0 = Math.max(0, Math.floor(cy - rOut1 - 2));
+        const bw = Math.min(cv.width - x0, Math.ceil(2 * rOut1 + 5)), bh = Math.min(cv.height - y0, Math.ceil(2 * rOut1 + 5));
+        const d = c2.getImageData(x0, y0, bw, bh).data;
+        const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+        const lum = (r, gr, b) => 0.2126 * lin(r) + 0.7152 * lin(gr) + 0.0722 * lin(b);
+        let ir = 0, ig = 0, ib = 0, il = 0, inN = 0, ol = 0, outN = 0;
+        for (let j = 0; j < bh; j++) for (let i = 0; i < bw; i++) {
+          const dist = Math.hypot(x0 + i - cx, y0 + j - cy), o = (j * bw + i) * 4;
+          if (dist <= rIn) { ir += d[o]; ig += d[o + 1]; ib += d[o + 2]; il += lum(d[o], d[o + 1], d[o + 2]); inN++; }
+          else if (dist >= rOut0 && dist <= rOut1) { ol += lum(d[o], d[o + 1], d[o + 2]); outN++; }
+        }
+        const rgb = inN ? [+(ir / inN).toFixed(1), +(ig / inN).toFixed(1), +(ib / inN).toFixed(1)] : [0, 0, 0];
+        // Green dominance over BOTH red and blue (warm brass has R > G so greenMargin < 0; lit green star has G >> max(R, B))
+        const greenMargin = +(rgb[1] - Math.max(rgb[0], rgb[2])).toFixed(2);
+        const chroma = +(Math.max(rgb[0], rgb[1], rgb[2]) - Math.min(rgb[0], rgb[1], rgb[2])).toFixed(2);
+        const cLum = inN ? +(il / inN).toFixed(4) : 0, oLum = outN ? +(ol / outN).toFixed(4) : 0;
+        return {
+          view: s.view, tier: s.tier, score: s.player.score, lamp: s.lamps['kick' + sd],
+          rgb, greenMargin, chroma, lum: cLum, surroundLum: oLum,
+          contrast: +((Math.max(cLum, oLum) + 0.05) / (Math.min(cLum, oLum) + 0.05)).toFixed(3),
+        };
+      }, [side, z]);
+
+      const rgbDist = (a, b) => (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])) / 3;
+      const evaluateGate = (st) => {
+        const armedGreen = st.armed.greenMargin >= 18 && (st.armed.greenMargin - st.spent.greenMargin) >= 15 && (st.armed.greenMargin - st.empty.greenMargin) >= 15;
+        const armedLumDelta = (st.armed.lum - st.spent.lum) >= 0.035 && (st.armed.lum - st.empty.lum) >= 0.035;
+        const steelOver = st.covered.chroma <= 45 && rgbDist(st.covered.rgb, st.armed.rgb) >= 25 && st.covered.lum >= 0.14;
+        return { passed: armedGreen && armedLumDelta && steelOver, armedGreen, armedLumDelta, steelOver };
+      };
+
+      const runSynchronizedFixture = async (tierName) => {
+        await t.game('act', 'tier', tierName);
+        await t.waitFrames(1);
+        // 1. Armed (Standard, fixed seed 1212, fixed clock 32000, ball clear of outlane)
+        await t.game('newGame', { seed: 1212, balls: 3, difficulty: 'standard' });
+        await t.game('pause'); await t.game('act', 'clock', 32000);
+        await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 0, skillUntil: 0 } });
+        await t.game('act', 'placeBall', 250, 500, 0, 0); await t.game('act', 'dmdClear');
+        if (tierName === '2d') await t.page.waitForFunction(() => window.__game.art2d(), null, { timeout: 20000 });
+        const armed = await sampleStar('L', 0);
+        // 2. Covered (steel ball right on top of kickL at (31, 260), sampled at ball center height)
+        await t.game('act', 'placeBall', 31, 260, 0, 0);
+        const covered = await sampleStar('L', 13.5);
+        // 3. Spent (fire left kickback, settle clock +2000ms past solenoid flasher, move ball back to (250, 500))
+        await t.game('act', 'placeBall', 31, 320, 0, -400); await t.game('step', 40);
+        await t.game('act', 'clock', 34000);
+        await t.game('act', 'placeBall', 250, 500, 0, 0); await t.game('act', 'dmdClear');
+        const spent = await sampleStar('L', 0);
+        // 4. Empty (Expert difficulty: 0 kickbacks, settled clock)
+        await t.game('newGame', { seed: 1212, balls: 3, difficulty: 'expert' });
+        await t.game('pause'); await t.game('act', 'clock', 34000);
+        await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 0, skillUntil: 0 } });
+        await t.game('act', 'placeBall', 250, 500, 0, 0); await t.game('act', 'dmdClear');
+        const empty = await sampleStar('L', 0);
+        return { armed, covered, spent, empty };
+      };
+
+      const st2d = await runSynchronizedFixture('2d');
+      const gate2d = evaluateGate(st2d);
+      t.log(`${t.viewport} 2D kickL pixels: armed=${JSON.stringify(st2d.armed.rgb)}(gm=${st2d.armed.greenMargin},lum=${st2d.armed.lum}) spent=${JSON.stringify(st2d.spent.rgb)}(gm=${st2d.spent.greenMargin},lum=${st2d.spent.lum}) empty=${JSON.stringify(st2d.empty.rgb)}(gm=${st2d.empty.greenMargin}) covered=${JSON.stringify(st2d.covered.rgb)}(ch=${st2d.covered.chroma},lum=${st2d.covered.lum})`);
+      t.equal(gate2d.passed, true, `2D final-pixel star gate passes (armedGreen=${gate2d.armedGreen}, armedLumDelta=${gate2d.armedLumDelta}, steelOver=${gate2d.steelOver})`);
+
+      // Non-forcing 2D deferred completion observation after viewport resize (without calling art2d/hasArt!)
+      const v0 = t.page.viewportSize();
+      await t.game('perfInfo', true);
+      await t.page.setViewportSize({ width: v0.width - 24, height: v0.height - 40 });
+      await t.waitFrames(1);
+      const p2Mid = await t.game('perfInfo');
+      t.expect(p2Mid.view === '2d' && p2Mid.resizeCount >= 1 && p2Mid.deferred.bandsTotal === 8, `2D non-forcing perfInfo tracks resize & deferred bands (${JSON.stringify(p2Mid.deferred)})`);
+      await t.page.waitForFunction(() => window.__game.perfInfo().deferred.built === true, null, { timeout: 20000 });
+      const p2Done = await t.game('perfInfo');
+      t.equal([p2Done.deferred.built, p2Done.deferred.overBand, p2Done.deferred.flBand], [true, 8, 8], '2D unforced deferred build completes all 8 bands cleanly');
+      t.expect(p2Done.deferred.frames >= 1 && p2Done.resizeMs >= 0 && p2Done.paintMs >= 0, `2D separates resize (${p2Done.resizeMaxMs}ms), paint (${p2Done.paintMaxMs}ms), deferred (${p2Done.deferred.frames} frames / ${p2Done.deferred.totalMs}ms)`);
+      await t.page.setViewportSize(v0);
+      await t.waitFrames(1);
+
+      // 3D synchronized pixel fixture + per-pass draw call & target diagnostics
+      const st3d = await runSynchronizedFixture('high');
+      const hw3d = await t.game('hardwareInfo');
+      const gate3d = evaluateGate(st3d);
+      const p3 = await t.game('perfInfo');
+      const gfx3 = (await t.state()).gfx;
+      t.log(`${t.viewport} 3D kickL (z=${hw3d.kickStarZ} vs plate ${hw3d.kickerH}) pixels: armed=${JSON.stringify(st3d.armed.rgb)}(gm=${st3d.armed.greenMargin},lum=${st3d.armed.lum}) spent=${JSON.stringify(st3d.spent.rgb)}(gm=${st3d.spent.greenMargin}) empty=${JSON.stringify(st3d.empty.rgb)} covered=${JSON.stringify(st3d.covered.rgb)}(ch=${st3d.covered.chroma},lum=${st3d.covered.lum}) passCalls=${JSON.stringify(p3.passCalls)}`);
+      t.equal([st3d.armed.score, st3d.armed.lamp, st3d.spent.lamp, st3d.empty.lamp], [st2d.armed.score, st2d.armed.lamp, st2d.spent.lamp, st2d.empty.lamp], '3D and 2D fixtures share identical synchronized score and lamp states');
+      t.equal(gate3d.steelOver, true, '3D covered state shows steel ball on top of outlane plate');
+      // Depth gate: while star z <= KICKER.h (pre-W2-B10 baseline), gate MUST catch the occluded center; once raised > KICKER.h, gate MUST pass!
+      if (hw3d.kickStarZ <= hw3d.kickerH) {
+        t.equal(gate3d.passed, false, `W3-S2-09 final-pixel gate catches occluded 3D kickL center at z=${hw3d.kickStarZ} <= plate ${hw3d.kickerH} (lampLevel alone would accept it)`);
+        t.equal(gate3d.armedGreen, false, 'occluded 3D center shows warm brass (G <= R), not green star');
+      } else {
+        t.equal(gate3d.passed, true, `W3-S2-09 final-pixel gate passes raised 3D kickL center at z=${hw3d.kickStarZ} > plate ${hw3d.kickerH}`);
+      }
+      t.expect(p3.passCalls && p3.passCalls.main > 0 && p3.passCalls.bloom > 0 && p3.passCalls.output >= 1, `3D reports actual per-pass draw calls (${JSON.stringify(p3.passCalls)})`);
+      t.expect(p3.passCalls.total >= p3.passCalls.main + p3.passCalls.bloom + p3.passCalls.output, '3D total draw calls account for main + bloom + output passes');
+      t.expect(gfx3.post && gfx3.post.rt1[0] === gfx3.drawBuf[0] && gfx3.post.rt1[1] === gfx3.drawBuf[1], '3D target sizes match integer drawing buffer');
+      await t.game('act', 'clock', null);
+    },
+  },
 ];
