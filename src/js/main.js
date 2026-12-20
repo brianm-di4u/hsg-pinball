@@ -54,7 +54,7 @@ const SLOW_EASE = 0.18;   // final 180 ms ease-out back to 1.0x visual relief (W
 const READY_SEC = 0.8, READY_CALLOUT = { text: 'READY', sub: '', prio: 2 };
 let readyLeft = 0;
 let renderClock = null, clockBase = 0, pausedAt = null, view = null, view2d = null, view3d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0, overShow = null, overReadyAt = 0;
-const uiFrozen = () => paused || (!demo && !!screens.current);
+const uiFrozen = () => paused || (typeof screens !== 'undefined' && screens.sharing) || (!demo && !!screens.current);
 const freezeClock = () => { if (pausedAt == null) pausedAt = performance.now(); };
 const unfreezeClock = () => { if (pausedAt != null) { clockBase += performance.now() - pausedAt; pausedAt = null; } };
 const syncClockFreeze = () => { if (uiFrozen()) freezeClock(); else unfreezeClock(); };
@@ -701,16 +701,18 @@ applyKeys(app.settings.keys);   // the keys the player chose in Settings, if any
 const input = createInput(tableEl, {
   menuMode() { return !!screens.current; },   // the gamepad steers every menu, including Initials Entry (W5-P-N01)
   menu(cmd) {
+    if (screens.sharing) return;
     if (screens.current === 'entry') { if (screens.entryPad) screens.entryPad(cmd); return; }
     if (cmd === 'back') this.action('pause', true, performance.now(), 'pad');
     else screens.navigate(cmd);
   },
-  menuScroll(dy) { if (screens.scrollMenu) screens.scrollMenu(dy); },
+  menuScroll(dy) { if (!screens.sharing && screens.scrollMenu) screens.scrollMenu(dy); },
   buttonAction() {
     const act = document.activeElement;
     if (act && act.tagName === 'BUTTON') return act === launchBtn && !screens.current ? 'plunge' : 'native';
   },
   wantsKeys(a) {
+    if (screens.sharing) return false;
     if (a === 'mute') {
       if (screens.current === 'entry' || screens.capturingKey) return false;
       const act = document.activeElement;
@@ -720,9 +722,10 @@ const input = createInput(tableEl, {
     if (screens.current === 'entry') return a === 'flipL' || a === 'flipR' || a === 'pause';
     return !screens.current || a === 'pause';
   },
-  touchActive() { return !screens.current && !paused; },
+  touchActive() { return !screens.current && !paused && !screens.sharing; },
   wingsActive() { return !touchChip(); },   // the cabinet panels stand beside the table, not over it
   action(a, down, ts, src) {
+    if (screens.sharing) return;
     unlock();
     if (src === 'key' || src === 'touch' || src === 'pad') coach.setKind(src);
     if (a === 'tips') { if (down) coach.skip(); return; }
@@ -789,6 +792,8 @@ window.addEventListener('blur', () => { launchPtr = null; });
 muteBtn.addEventListener('click', () => { unlock(); app.toggleMute(); tableEl.focus({ preventScroll: true }); });
 $('#b-menu').addEventListener('click', () => { unlock(); if (demo) screens.title(); else pause(); });
 
+app.onPortalOpen = () => { input.releaseAll('blur'); cancelHeldPlunger(); pauseAudio(); };
+app.onPortalClose = () => { input.releaseAll(); input.syncPad(); };
 const screens = createScreens($('#screens'), app);
 
 // ------------------------------------------------------------------------------------------------- first-game tips (S2-01)
@@ -1103,6 +1108,7 @@ function gameOverFlow(c) {
   const res = recordGame(c);
   // W6-S6-04: a qualifying score is kept as a pending entry until its initials are in, so a reload, a closed tab or a crash during the card delay or the entry does not lose the row
   const p = G.settings.practice ? null : finishRecord(c.score, c.difficulty, c.balls, G.daily || null);
+  const finished = p ? Object.freeze({ score: p.score, difficulty: p.difficulty, balls: p.balls, daily: p.daily, runId: p.runId }) : null;
   const entered = p && qualifies(p.score, loadScores(p.balls, p.difficulty));
   let storing = !!entered, requested = false;
   if (c.won || (res && res.newBest)) sfx('celebrateTag');
@@ -1115,7 +1121,7 @@ function gameOverFlow(c) {
     // a practice game (an endless ball save) is not ranked: no entry on the table, and the game-over card says so
     if (entered) {
       enterScore(p, 'over', res, did, next, c.match);
-    } else screens.over(c.score, c.match, c.won, res, G.settings.practice, did, next);
+    } else screens.over(c.score, c.match, c.won, res, G.settings.practice, did, next, finished);
   };
   overShow = open;
   overReadyAt = now() + Math.min(delay, 650) / 1000;
@@ -1149,7 +1155,7 @@ function offerPending() {
 function enterScore(p, back, res, did, next, match) {
   if (p.unsaved) hideSaveNotice();
   let active;
-  const recovered = back === 'title' && !p.legacy ? p : null;
+  const shareable = !p.legacy ? Object.freeze({ score: p.score, difficulty: p.difficulty, balls: p.balls, daily: p.daily, runId: p.runId }) : null;
   screens.entry(p.score, (ini, retry) => {
     const submit = locked => {
       if (!active.isConnected) return;
@@ -1157,10 +1163,10 @@ function enterScore(p, back, res, did, next, match) {
       if (i === -2) { hideSaveNotice(); retry(); return; }
       if (ini === null && !p.unsaved && (!locked || !clearPending(p))) pendingUnavailable();
       overEntry = null;
-      screens.scores(back, i, p.balls, p.difficulty, did, next, match, recovered);
+      screens.scores(back, i, p.balls, p.difficulty, did, next, match, shareable);
     };
     saveLock('pending', () => submit(true), () => submit(false));
-  }, res, did, p.unsaved, recovered);
+  }, res, did, p.unsaved, shareable);
   active = $('#b-ok');
 }
 
@@ -1455,7 +1461,7 @@ function frame(ts) {
   const resting = demoResting(ts);
   const ready = readyLeft > 0 && !paused;   // W6-S5-03: the resume beat holds the table still; it ends by itself after READY_SEC
   if (ready) readyLeft = Math.max(0, readyLeft - dt);
-  const running = !paused && !resting && !ready && !(TEST && window.__game.paused);
+  const running = !paused && !resting && !ready && !screens.sharing && !(TEST && window.__game.paused);
   if (running) {
     // W4-S2-03: pause-safe visual relief countdown with smooth 180 ms ease-out; physics & autoLaunch stay at 1.0x (CD-WF4-01)
     if (slowLeft > 0) {

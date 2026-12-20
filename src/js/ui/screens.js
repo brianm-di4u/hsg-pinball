@@ -1,6 +1,6 @@
 // Menus and overlays as DOM (title, settings, help, high scores, pause, game over, initials entry). Keyboard,
 // touch and gamepad reachable: every control is a real button; focus moves into each dialog.
-import { MODES, LADDER, COMBO_MAX, EB_CAP } from '../sim/rules.js';
+import { MODES, LADDER, COMBO_MAX, EB_CAP, DIFFICULTIES } from '../sim/rules.js';
 import { BATHHOUSES } from '../sim/table-spa-city.js';
 import { FACTS, FACT_WHERE } from '../sim/facts.js';
 import { GOALS, RANKS, MODE_NAMES, shiftDay } from '../progress.js';
@@ -73,51 +73,123 @@ const matchStamp = (score, won, practice) => (won && !practice ? `<p class="matc
 const matchFoot = (match) => (match == null ? '' : `<p class="small match-foot" id="o-match">Match: a score that ends in ${String(match).padStart(2, '0')} is a match, and is stamped in your records.</p>`);
 const DAILY_BTN = '<button type="button" id="b-daily" class="btn">Play today\'s Daily table</button>';
 
-// A recovered offer is attributable only when its original ID and final
-// rules survived. Never derive an online division from Settings or local tabs.
-function recoveredShare(root, app, onClean) {
+// Optional public High Scores and Share Score via same-origin /play/pinball/ parent (SCORES.md, boards/pinball.json).
+// Never derive an online division from Settings or local tabs; never make network calls or persist public data.
+const VALID_DATE = /^\d{4}-\d{2}-\d{2}$/;
+function isCalendarDate(d) {
+  if (typeof d !== 'string' || !VALID_DATE.test(d)) return false;
+  const [y, m, day] = d.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, day));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === day;
+}
+function shareSpec(p) {
+  if (!p || typeof p !== 'object' || p.legacy || !p.runId || typeof p.runId !== 'string') return null;
+  const value = p.score;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 999999999) return null;
+  if (p.daily != null) {
+    if (!isCalendarDate(p.daily) || p.balls !== 3 || p.difficulty !== 'standard') return null;
+    return { board: 'daily', dimensions: { date: p.daily }, value, runId: p.runId };
+  }
+  if ((p.balls !== 3 && p.balls !== 5) || !DIFFICULTIES.includes(p.difficulty)) return null;
+  return { board: 'table', dimensions: { balls: String(p.balls), difficulty: p.difficulty }, value, runId: p.runId };
+}
+function openSpec(ctx) {
+  if (!ctx) return {};
+  if (ctx.daily && isCalendarDate(ctx.daily)) return { board: 'daily', dimensions: { date: ctx.daily } };
+  if ((ctx.balls === 3 || ctx.balls === 5) && DIFFICULTIES.includes(ctx.difficulty)) {
+    return { board: 'table', dimensions: { balls: String(ctx.balls), difficulty: ctx.difficulty } };
+  }
+  return {};
+}
+function createPortalScores(root, app, onClean) {
   const w = root.ownerDocument.defaultView;
-  if (!/^https?:$/.test(w.location.protocol) || w.parent === w) return () => {};
-  const origin = w.location.origin, channel = 'hsg-scores-v1', game = 'pinball';
-  const send = (type, fields) => w.parent.postMessage({ channel, game, type, ...fields }, origin);
-  let ready = false, trigger, mount;
-  w.addEventListener('message', ({ source, origin: from, data }) => {
-    if (source !== w.parent || from !== origin || !data || Array.isArray(data) ||
-        data.channel !== channel || data.game !== game) return;
-    if (data.type === 'ready' && !ready) {
-      ready = true;
-      if (mount) mount();
-    } else if (data.type === 'closed' && trigger) {
-      root.inert = false;
-      trigger.focus();
-      trigger = null;
-    }
-  });
-  w.addEventListener('keydown', e => {
-    if (trigger) { e.preventDefault(); e.stopImmediatePropagation(); }
-  }, true);
-  send('hello');
-  return (p, busy) => {
-    if (!p || !p.runId || p.legacy || p.score > 999999999) return;
-    const { daily, difficulty, balls, runId, score: value } = p;
-    if (daily && (!Number.isFinite(Date.parse(daily)) || new Date(daily).toISOString().slice(0, 10) !== daily)) return;
-    const board = daily ? 'daily' : 'table';
-    const dimensions = daily ? { date: daily } : { balls: String(balls), difficulty };
-    mount = () => {
-      const b = w.document.createElement('button');
-      b.type = 'button'; b.id = 'b-share-score'; b.className = 'btn';
-      b.textContent = 'Share Score';
-      b.onclick = () => {
-        if (trigger || !root.contains(b) || busy?.()) return;
-        trigger = b;
-        root.inert = true;
-        app.sfx('ui');
-        send('share', { board, dimensions, value, runId });
+  const http = /^https?:$/.test(w.location.protocol);
+  const embedded = http && w.parent !== w;
+  const direct = http && w.parent === w && w.location.hostname === 'www.hsargames.com' && /^\/g\/pinball(?:\/(?:index\.html)?)?$/.test(w.location.pathname);
+  const channel = 'hsg-scores-v1', game = 'pinball';
+  let ready = false, open = false, trigger = null, triggerId = null, mount = null;
+  const send = (type, fields = {}) => w.parent.postMessage({ channel, game, type, ...fields }, w.location.origin);
+  if (embedded) {
+    const origin = w.location.origin;
+    w.addEventListener('message', ({ source, origin: from, data }) => {
+      if (source !== w.parent || from !== origin || !data || typeof data !== 'object' || Array.isArray(data) ||
+          data.channel !== channel || data.game !== game || typeof data.type !== 'string') return;
+      if (data.type === 'ready' && !ready) {
+        ready = true;
+        if (mount) mount();
+      } else if (data.type === 'closed' && open) {
+        open = false;
+        root.inert = false;
+        app.onPortalClose?.();
+        const el = trigger && trigger.isConnected ? trigger : triggerId ? root.querySelector('#' + triggerId) : null;
+        trigger = triggerId = null;
+        if (el) el.focus({ preventScroll: true });
+      }
+    });
+    const blockKey = (e) => { if (open) { e.preventDefault(); e.stopImmediatePropagation(); } };
+    w.addEventListener('keydown', blockKey, true);
+    w.addEventListener('keyup', blockKey, true);
+    w.addEventListener('keypress', blockKey, true);
+    send('hello');
+  }
+  return {
+    get open() { return open; },
+    reset() { open = false; trigger = triggerId = mount = null; root.inert = false; },
+    mountView(getCtx) {
+      if (direct) {
+        const menu = root.querySelector('.menu');
+        if (!menu || menu.querySelector('#b-high-scores')) return;
+        const a = w.document.createElement('a');
+        a.id = 'b-high-scores'; a.className = 'btn'; a.href = '/scores/?game=pinball';
+        a.textContent = 'Public High Scores';
+        menu.append(a);
+        return;
+      }
+      if (!embedded) return;
+      mount = () => {
+        const menu = root.querySelector('.menu');
+        if (!menu || menu.querySelector('#b-high-scores')) return;
+        const b = w.document.createElement('button');
+        b.type = 'button'; b.id = 'b-high-scores'; b.className = 'btn';
+        b.textContent = 'Public High Scores';
+        b.onclick = () => {
+          if (open || !root.contains(b)) return;
+          open = true; trigger = b; triggerId = b.id;
+          root.inert = true;
+          app.sfx('ui');
+          app.onPortalOpen?.();
+          send('open', openSpec(getCtx ? getCtx() : null));
+        };
+        menu.append(b);
+        if (open && triggerId === b.id) { trigger = b; root.inert = true; }
       };
-      root.querySelector('.menu').append(b);
-    };
-    onClean(() => { mount = trigger = null; root.inert = false; });
-    if (ready) mount();
+      onClean(() => { mount = null; });
+      if (ready) mount();
+    },
+    mountShare(p, busy) {
+      if (!embedded) return;
+      const spec = shareSpec(p);
+      if (!spec) return;
+      mount = () => {
+        const menu = root.querySelector('.menu');
+        if (!menu || menu.querySelector('#b-share-score')) return;
+        const b = w.document.createElement('button');
+        b.type = 'button'; b.id = 'b-share-score'; b.className = 'btn';
+        b.textContent = 'Share Score';
+        b.onclick = () => {
+          if (open || !root.contains(b) || busy?.()) return;
+          open = true; trigger = b; triggerId = b.id;
+          root.inert = true;
+          app.sfx('ui');
+          app.onPortalOpen?.();
+          send('share', spec);
+        };
+        menu.append(b);
+        if (open && triggerId === b.id) { trigger = b; root.inert = true; }
+      };
+      onClean(() => { mount = null; });
+      if (ready) mount();
+    },
   };
 }
 
@@ -137,7 +209,7 @@ export function createScreens(root, app) {
   let unbind = null;   // set while Settings waits for a key to bind: takes the listener off again
   const cleanups = [];   // observers/listeners torn down whenever a screen closes or switches
   const onClean = (fn) => cleanups.push(fn);
-  const share = recoveredShare(root, app, onClean);
+  const portal = createPortalScores(root, app, onClean);
   const focusStack = [];   // trigger-focus restore stack across modal/submenu transitions (W5-S3-12)
   const FOCUSABLE = 'button:not([disabled]), select:not([disabled]), input:not([disabled]), summary, [href], [tabindex]:not([tabindex="-1"])';
   const isVisible = (n) => !!(n && !n.disabled && !n.closest('[hidden], [inert]') && n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
@@ -199,6 +271,7 @@ export function createScreens(root, app) {
       if (back && back.el && back.el.isConnected && isVisible(back.el)) back.el.focus({ preventScroll: true });
       return;
     }
+    if (portal.open) { root.inert = true; return; }
     // W5-S3-12 / CD-WF5-06: restore saved trigger focus when returning to a parent screen; otherwise prioritize visible [autofocus] before first visible focusable
     const restored = opts.restoreId ? root.querySelector('#' + CSS.escape(opts.restoreId)) : null;
     const f = (restored && isVisible(restored) ? restored : null)
@@ -280,10 +353,10 @@ export function createScreens(root, app) {
 
   const hapticsHint = () => (app.reducedMotion && app.reducedMotion() ? 'Off while Motion is Reduced.' : '');
   const S = {
-    get sharing() { return root.inert; },
+    get sharing() { return portal.open; },
     get current() { return current; },
     get capturingKey() { return !!unbind; },
-    close() { current = null; el(''); },
+    close() { portal.reset(); current = null; el(''); },
     title() {
       const prev = current;
       const restore = prev && prev !== 'title' && prev !== 'pause' && prev !== 'over' && prev !== 'entry' ? popTrigger('title') : null;
@@ -343,6 +416,7 @@ export function createScreens(root, app) {
       on('#b-help', () => S.help('title'));
       on('#b-scores', () => S.scores('title'));
       on('#b-settings', () => S.settings('title'));
+      portal.mountView(() => (app.settings.practice ? null : { balls: app.settings.balls, difficulty: app.settings.difficulty }));
       bindModalMute();
     },
     // who made it and where the facts come from: only what the game's own About text and the research notes already say (S4-04)
@@ -392,6 +466,7 @@ export function createScreens(root, app) {
       on('#b-settings', () => S.settings('pause'));
       confirmOn('#b-restart', () => app.restart(), 'ui', 'Tap again to restart — loses this game');
       confirmOn('#b-quit', () => app.quit(), 'uiBack', quitPrompt);   // the second tap leaves the game: a back sound
+      portal.mountView(() => (r.daily ? { daily: r.dailyKey } : r.practice ? null : { balls: r.balls, difficulty: r.difficulty }));
       bindModalMute();
     },
     settings(back, focusSel = null) {
@@ -680,7 +755,7 @@ export function createScreens(root, app) {
         <div class="menu">${isOver ? `<div class="pair"><button type="button" id="b-again" class="btn primary" autofocus>${x.againLabel}</button><button type="button" id="b-back" class="btn">Title</button></div>${x.dailyOpen ? DAILY_BTN : ''}` : '<button type="button" id="b-back" class="btn primary" autofocus>Back</button>'}</div>
       </section>`);
       if (isOver && x.dailyOpen) on('#b-daily', () => app.startDaily());
-      share(recovered);
+      portal.mountShare(recovered);
       const tbody = root.querySelector('.scores tbody');
       const ballBtns = [...root.querySelectorAll('[data-balls]')];
       const diffBtns = [...root.querySelectorAll('[data-diff]')];
@@ -797,9 +872,13 @@ export function createScreens(root, app) {
         b.addEventListener('focus', () => showDay(b, false));
       }
       fits();
+      portal.mountView(() => {
+        const picked = root.querySelector('.cal-btn[aria-pressed="true"]');
+        return picked ? { daily: picked.dataset.day } : { balls: app.scoresBalls(), difficulty: app.scoresDiff() };
+      });
       on('#b-back', () => (back === 'pause' ? S.pause() : S.title()));
     },
-    over(score, match, won, res, practice, did, next = null) {
+    over(score, match, won, res, practice, did, next = null, finished = null) {
       focusStack.length = 0;
       current = 'over';
       const r = app.runInfo ? app.runInfo() : { balls: 3, daily: false, practice: !!practice, difficulty: (res && res.diff) || 'standard' };
@@ -839,6 +918,7 @@ export function createScreens(root, app) {
           <button type="button" id="b-title" class="btn">Title</button>
         </div>
       </section>`);
+      if (!practice) portal.mountShare(finished);
       on('#b-again', () => app.restart());
       if (dailyOpen) on('#b-daily', () => app.startDaily());
       on('#b-title', () => app.quit());
@@ -886,7 +966,7 @@ export function createScreens(root, app) {
       alert.hidden = !unsaved;
       if (unsaved) alert.textContent = 'This entry may be lost if you close the game.';
       let busy = false;
-      share(recovered, () => busy);
+      portal.mountShare(recovered, () => busy);
       const finish = (drop = false) => {
         if (busy || !ok.isConnected) return;
         busy = true;

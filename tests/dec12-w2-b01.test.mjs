@@ -399,4 +399,426 @@ export const tests = [
       }
     },
   },
+  {
+    name: 'W1-S2-03 hosted portal handshake, untrusted/malformed rejection, Title/Pause/Records open, inert pause & focus return, and all eligible/ineligible Share Score finish paths (desktop & mobile)',
+    url: 'index.html?tier=2d',
+    async run(t) {
+      const p = t.page;
+      const mobile = t.viewport === 'mobile';
+      const gameUrl = p.url();
+      const hostUrl = t.origin + '/play/pinball/';
+      const externalReqs = [];
+      p.on('request', (req) => {
+        const u = req.url();
+        if (/^https?:\/\//i.test(u) && !u.startsWith(t.origin)) externalReqs.push(u);
+        if (/\/scores\b/i.test(u) && req.resourceType() !== 'document') externalReqs.push(u);
+      });
+
+      await p.route(hostUrl, (r) => r.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}iframe{border:0;width:100vw;height:100dvh;display:block}</style>
+<script>
+window.inbox = [];
+addEventListener('message', (e) => {
+  const f = document.querySelector('#g');
+  if (e.source === f.contentWindow && e.origin === location.origin) window.inbox.push({ origin: e.origin, data: e.data });
+});
+</script>
+<iframe id="g" title="Pinball" src="${gameUrl}"></iframe>
+<iframe id="other" title="Other" srcdoc="<script>addEventListener('message',()=>{})</script>" style="display:none"></iframe>`,
+      }));
+      await p.goto(hostUrl);
+      const f = p.frames().find((fr) => fr.url() === gameUrl);
+      await f.waitForFunction(() => window.__game?.isIdle());
+
+      // 1. Exactly one startup hello sent to location.origin; no hosted buttons before ready
+      await p.waitForFunction(() => window.inbox.length >= 1);
+      const hellos = await p.evaluate(() => window.inbox.map((m) => m.data));
+      t.equal(hellos, [{ channel: 'hsg-scores-v1', game: 'pinball', type: 'hello' }], 'exactly one startup hello with exact channel/game');
+      t.equal(await f.locator('#b-high-scores').count(), 0, 'High Scores hidden before ready');
+
+      // 2. Reject malformed, wrong-channel, wrong-game, wrong-source (sibling iframe & self), wrong-origin messages
+      await p.evaluate(() => {
+        const gw = document.querySelector('#g').contentWindow;
+        const bad = [
+          null, 'ready', [], { channel: 'other', game: 'pinball', type: 'ready' },
+          { channel: 'hsg-scores-v1', game: 'trivia', type: 'ready' },
+          { channel: 'hsg-scores-v1', game: 'pinball', type: 'unknown' },
+          { channel: 'hsg-scores-v1', game: 'pinball', type: 'closed' },
+        ];
+        for (const m of bad) gw.postMessage(m, location.origin);
+      });
+      await f.evaluate(() => {
+        window.postMessage({ channel: 'hsg-scores-v1', game: 'pinball', type: 'ready' }, location.origin);
+        window.dispatchEvent(new MessageEvent('message', { data: { channel: 'hsg-scores-v1', game: 'pinball', type: 'ready' }, origin: 'https://evil.example', source: window.parent }));
+      });
+      await t.waitFrames(4);
+      t.equal(await f.locator('#b-high-scores').count(), 0, 'untrusted/malformed/wrong-origin ready ignored');
+
+      // 3. Valid ready sent TWICE -> single #b-high-scores button, no duplicate
+      const sendParent = (type) => p.evaluate((type) => {
+        document.querySelector('#g').contentWindow.postMessage({ channel: 'hsg-scores-v1', game: 'pinball', type }, location.origin);
+      }, type);
+      await sendParent('ready');
+      await sendParent('ready');
+      await f.waitForSelector('#b-high-scores');
+      t.equal(await f.locator('#b-high-scores').count(), 1, 'duplicate ready mounts exactly one High Scores button');
+
+      // 4. Open High Scores from Title -> sends open once, sets inert, blocks duplicate open/keys, ignores wrong closed, valid closed restores exact focus
+      await f.locator('#b-high-scores').click();
+      await p.waitForFunction(() => window.inbox.filter((m) => m.data.type === 'open').length === 1);
+      const open1 = await p.evaluate(() => window.inbox.filter((m) => m.data.type === 'open')[0].data);
+      t.equal(open1, { channel: 'hsg-scores-v1', game: 'pinball', type: 'open', board: 'table', dimensions: { balls: '3', difficulty: 'standard' } }, 'Title open sends exact table dimensions');
+      t.expect(await f.locator('#screens').evaluate((el) => el.inert), 'screens inert while hosted dialog open');
+      // Try keyboard Escape and untrusted closed while open -> stays open & inert
+      await p.keyboard.press('Escape');
+      await f.evaluate(() => {
+        window.dispatchEvent(new MessageEvent('message', { data: { channel: 'hsg-scores-v1', game: 'pinball', type: 'closed' }, origin: 'https://evil.example', source: window.parent }));
+      });
+      t.expect(await f.locator('#screens').evaluate((el) => el.inert), 'untrusted closed and Escape do not dismiss hosted dialog');
+      // Valid closed restores focus to #b-high-scores
+      await sendParent('closed');
+      await f.waitForFunction(() => !document.querySelector('#screens').inert && document.activeElement?.id === 'b-high-scores');
+
+      // 5. Pause & Records also offer High Scores; play stays paused and frozen while open, focus returns on closed
+      await f.evaluate(() => {
+        const g = window.__game;
+        g.applySettings({ tier: '2d', tipsSeen: true, sound: false });
+        g.newGame({ balls: 3, difficulty: 'standard', seed: 1 });
+        g.act('plunge', 0.85);
+        g.step(20);
+        g.scene('pause');
+      });
+      await f.waitForSelector('#b-high-scores');
+      const tickBefore = await f.evaluate(() => window.__game.getState().time);
+      await f.locator('#b-high-scores').click();
+      await p.waitForFunction(() => window.inbox.filter((m) => m.data.type === 'open').length === 2);
+      await p.keyboard.press('KeyZ');
+      await p.keyboard.press('Space');
+      await t.waitFrames(6);
+      const duringOpen = await f.evaluate(() => ({ time: window.__game.getState().time, paused: window.__game.getState().paused, screen: window.__game.getState().screen }));
+      t.equal(duringOpen.time, tickBefore, 'paused game clock stays frozen while hosted board is open');
+      t.expect(duringOpen.paused && duringOpen.screen === 'pause', 'game stays paused behind hosted dialog');
+      await sendParent('closed');
+      await f.waitForFunction(() => !document.querySelector('#screens').inert && document.activeElement?.id === 'b-high-scores');
+      t.expect((await f.evaluate(() => window.__game.getState().paused)), 'closing hosted dialog keeps game paused without resuming');
+
+      // 5b. Records also offers High Scores and returns focus on closed
+      await f.evaluate(() => window.__game.scene('title'));
+      await f.waitForSelector('#b-records');
+      await f.locator('#b-records').click();
+      await f.waitForSelector('#r-h');
+      await f.waitForSelector('#b-high-scores');
+      await f.locator('#b-high-scores').click();
+      await p.waitForFunction(() => window.inbox.filter((m) => m.data.type === 'open').length === 3);
+      await sendParent('closed');
+      await f.waitForFunction(() => !document.querySelector('#screens').inert && document.activeElement?.id === 'b-high-scores');
+      t.equal(await f.locator('#b-share-score').count(), 0, 'demo/menu never offers Share Score');
+
+      // 6. Eligible ordinary non-qualifier (including 0-point boundary!) & 999,999,999 & out-of-bounds & Practice exclusions
+      const finishRun = async ({ balls = 3, difficulty = 'standard', score = 12345, practice = false, daily = null, finishDay = null, tilted = false }) => {
+        await f.evaluate(({ balls, difficulty, score, practice, daily, finishDay, tilted }) => {
+          const g = window.__game;
+          g.applySettings({ tier: '2d', tipsSeen: true, sound: false, practice, balls, difficulty });
+          if (daily) { g.setToday(daily); g.startDaily(); }
+          else g.newGame({ balls, difficulty, practice, seed: 1 });
+          g.pause(); g.step(20); g.overDelay = 0;
+          g.setState({ player: { ball: balls, ballsPerGame: balls, score, tilted }, ball: { saveUntil: 0 } });
+          if (finishDay) g.setToday(finishDay);
+          g.act('placeBall', 242, 60, 0, -1500); g.step(400);
+        }, { balls, difficulty, score, practice, daily, finishDay, tilted });
+      };
+
+      // 6a. Practice game -> NEVER offers Share Score (tilted bypasses endless practice ball-save to reach Game Over)
+      await finishRun({ balls: 3, difficulty: 'standard', score: 500000, practice: true, tilted: true });
+      await f.waitForSelector('#o-h');
+      t.equal(await f.locator('#b-share-score').count(), 0, 'Practice finish never offers Share Score');
+
+      // 6b. 0-point ranked non-qualifier -> eligible (min=0 in boards/pinball.json)
+      await finishRun({ balls: 3, difficulty: 'easy', score: 0 });
+      await f.waitForSelector('#o-h');
+      await f.waitForSelector('#b-share-score');
+      await f.locator('#b-share-score').click();
+      await p.waitForFunction(() => window.inbox.filter((m) => m.data.type === 'share').length === 1);
+      const share0 = await p.evaluate(() => window.inbox.filter((m) => m.data.type === 'share')[0].data);
+      t.equal(Object.keys(share0).sort(), ['board', 'channel', 'dimensions', 'game', 'runId', 'type', 'value'], 'share packet contains exact allowlisted keys only');
+      t.equal(share0, { channel: 'hsg-scores-v1', game: 'pinball', type: 'share', board: 'table', dimensions: { balls: '3', difficulty: 'easy' }, value: 0, runId: share0.runId }, '0-point easy 3-ball ordinary finish shares accurately');
+      await sendParent('closed');
+      await f.waitForFunction(() => !document.querySelector('#screens').inert && document.activeElement?.id === 'b-share-score');
+      // Change Settings mid-card, retry Share Score -> SAME runId and ORIGINAL rules (easy, 3 balls)!
+      await f.evaluate(() => window.__game.applySettings({ balls: 5, difficulty: 'expert' }));
+      await f.locator('#b-share-score').click();
+      await p.waitForFunction(() => window.inbox.filter((m) => m.data.type === 'share').length === 2);
+      const share0Retry = await p.evaluate(() => window.inbox.filter((m) => m.data.type === 'share')[1].data);
+      t.equal(share0Retry, share0, 'retry after Settings change reuses exact runId and original division');
+      await sendParent('closed');
+      await f.waitForFunction(() => !document.querySelector('#screens').inert);
+
+      // 6c. New game with IDENTICAL score (0) -> DISTINCT runId!
+      await finishRun({ balls: 3, difficulty: 'easy', score: 0 });
+      await f.waitForSelector('#b-share-score');
+      await f.locator('#b-share-score').click();
+      await p.waitForFunction(() => window.inbox.filter((m) => m.data.type === 'share').length === 3);
+      const share0New = await p.evaluate(() => window.inbox.filter((m) => m.data.type === 'share')[2].data);
+      t.expect(share0New.runId !== share0.runId, 'distinct finish with equal score gets distinct runId');
+      await sendParent('closed');
+      await f.waitForFunction(() => !document.querySelector('#screens').inert);
+
+      // 6d. Remaining table divisions (3/5 x easy/standard/expert) all emit exact string dimensions
+      let shareCount = 3;
+      for (const [balls, difficulty] of [[3, 'standard'], [3, 'expert'], [5, 'easy'], [5, 'standard']]) {
+        await finishRun({ balls, difficulty, score: 1200 });
+        await f.waitForSelector('#o-h');
+        await f.waitForSelector('#b-share-score');
+        await f.locator('#b-share-score').click();
+        shareCount++;
+        await p.waitForFunction((n) => window.inbox.filter((m) => m.data.type === 'share').length === n, shareCount);
+        const s = await p.evaluate((n) => window.inbox.filter((m) => m.data.type === 'share')[n - 1].data, shareCount);
+        t.equal(s.dimensions, { balls: String(balls), difficulty }, `${balls}-ball ${difficulty} emits exact string dimensions`);
+        await sendParent('closed');
+        await f.waitForFunction(() => !document.querySelector('#screens').inert);
+      }
+
+      // 6e. 5-ball Expert qualifier (999,999,999 max bound) -> Entry + Scores share same runId across local tab switches
+      await finishRun({ balls: 5, difficulty: 'expert', score: 999999999 });
+      await f.waitForSelector('#b-ok');
+      await f.waitForSelector('#b-share-score');
+      await f.locator('#b-share-score').click();
+      shareCount++;
+      await p.waitForFunction((n) => window.inbox.filter((m) => m.data.type === 'share').length === n, shareCount);
+      const shareMax = await p.evaluate((n) => window.inbox.filter((m) => m.data.type === 'share')[n - 1].data, shareCount);
+      t.equal(shareMax, { channel: 'hsg-scores-v1', game: 'pinball', type: 'share', board: 'table', dimensions: { balls: '5', difficulty: 'expert' }, value: 999999999, runId: shareMax.runId }, '999,999,999 max bound 5-ball expert shares on Entry');
+      await sendParent('closed');
+      await f.waitForFunction(() => !document.querySelector('#screens').inert);
+      await f.locator('#b-ok').click();
+      await f.waitForSelector('#hs-h');
+      await f.locator('[data-balls="3"]').click();
+      await f.locator('[data-diff="easy"]').click();
+      await f.locator('#b-share-score').click();
+      shareCount++;
+      await p.waitForFunction((n) => window.inbox.filter((m) => m.data.type === 'share').length === n, shareCount);
+      const shareMaxAfterTabs = await p.evaluate((n) => window.inbox.filter((m) => m.data.type === 'share')[n - 1].data, shareCount);
+      t.equal(shareMaxAfterTabs, shareMax, 'switching local score tabs after initials preserves exact final board and runId');
+      await sendParent('closed');
+      await f.waitForFunction(() => !document.querySelector('#screens').inert);
+
+      // 6f. Out-of-range (>999,999,999), negative (-1), and non-integer (123.5) scores rejected (Share Score hidden)
+      for (const badScore of [1000000000, -1, 123.5]) {
+        await finishRun({ balls: 3, difficulty: 'standard', score: badScore });
+        await f.waitForSelector('#o-h, #b-ok');
+        t.equal(await f.locator('#b-share-score').count(), 0, `invalid score ${badScore} hides Share Score`);
+        if (await f.locator('#b-skip-entry').count()) {
+          await f.locator('#b-skip-entry').click();
+          await f.waitForSelector('#hs-h');
+          t.equal(await f.locator('#b-share-score').count(), 0, `invalid score ${badScore} stays hidden on Scores`);
+        }
+      }
+
+      // 6g. Overnight Daily (dealt 2026-12-12, finished 2026-12-13) -> sends ONLY { date: '2026-12-12' }
+      await finishRun({ balls: 3, difficulty: 'standard', score: 42000, daily: '2026-12-12', finishDay: '2026-12-13' });
+      await f.waitForSelector('#o-h, #b-ok');
+      await f.waitForSelector('#b-share-score');
+      await f.locator('#b-share-score').click();
+      shareCount++;
+      await p.waitForFunction((n) => window.inbox.filter((m) => m.data.type === 'share').length === n, shareCount);
+      const shareDaily = await p.evaluate((n) => window.inbox.filter((m) => m.data.type === 'share')[n - 1].data, shareCount);
+      t.equal(shareDaily, { channel: 'hsg-scores-v1', game: 'pinball', type: 'share', board: 'daily', dimensions: { date: '2026-12-12' }, value: 42000, runId: shareDaily.runId }, 'overnight Daily shares original dealt date with no extra dimensions');
+      await sendParent('closed');
+      await f.waitForFunction(() => !document.querySelector('#screens').inert);
+
+      // 7. Zero external network requests from game code
+      t.equal(externalReqs, [], 'zero runtime network calls issued by game code');
+      if (mobile) {
+        const rect = await f.locator('#b-share-score').boundingBox();
+        t.expect(rect && rect.height >= 44 && rect.width >= 44, 'mobile Share Score touch target >= 44x44 CSS px');
+      }
+    },
+  },
+  {
+    name: 'W1-S2-03 late ready on 320px guarded mobile at 130% type, cross-tab storage rebuild while hosted viewer open, and two-tab stale Daily finish',
+    url: 'index.html?tier=2d',
+    reducedMotion: true,
+    async run(t) {
+      const p = t.page, mobile = t.viewport === 'mobile', url = p.url(), host = t.origin + '/play/pinball/';
+      if (mobile) await p.setViewportSize({ width: 320, height: 568 });
+      const msg = { channel: 'hsg-scores-v1', game: 'pinball' };
+      const wire = (type) => p.evaluate((o) => document.querySelector('iframe').contentWindow.postMessage(o, location.origin), { ...msg, type });
+      await p.route(host, (r) => r.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}iframe{border:0;width:100vw;height:100dvh;display:block}</style><script>window.inbox=[];addEventListener('message',e=>{if(e.source===document.querySelector('iframe').contentWindow&&e.origin===location.origin&&e.data?.channel==='hsg-scores-v1')inbox.push(e.data)})</script><iframe title="Pinball" src="${url}"></iframe><dialog><button>Close</button></dialog>`,
+      }));
+      await p.goto(host);
+      const f = p.frames().find((fr) => fr.url() === url);
+      await f.waitForFunction(() => window.__game?.isIdle());
+      const title = '#b-high-scores', share = '#b-share-score';
+      const use = async (sel) => {
+        const btn = f.locator(sel);
+        await btn.scrollIntoViewIfNeeded({ timeout: 3200 });
+        if (mobile) await btn.tap({ timeout: 3200 }); else await btn.press('Enter', { timeout: 3200 });
+      };
+      const peek = async (name, sel) => {
+        const btn = f.locator(sel);
+        await btn.scrollIntoViewIfNeeded({ timeout: 3200 });
+        await t.waitFrames(4);
+        const rect = await btn.boundingBox();
+        const { width, height } = p.viewportSize(), guard = mobile ? 32 : 0;
+        const info = await f.evaluate(() => { const d = document.querySelector('.screen'); return { width: d.clientWidth, content: d.scrollWidth }; });
+        t.expect(rect.x >= guard - 0.5 && rect.x + rect.width <= width - guard + 0.5 && rect.y >= 0 && rect.y + rect.height <= height + 0.5 && rect.width >= 44 && rect.height >= 44, `${name} bounds ${JSON.stringify(rect)}`);
+        t.expect(info.content <= info.width + 1, `${name} zero horizontal overflow ${JSON.stringify(info)}`);
+      };
+      const open = async (sel, n) => {
+        await use(sel);
+        await p.waitForFunction((n) => inbox.length > n, n, { timeout: 3000 });
+        return p.evaluate((n) => { document.querySelector('dialog').showModal(); return inbox[n]; }, n);
+      };
+      const close = async (sel) => {
+        await p.evaluate(() => document.querySelector('dialog').close());
+        await wire('closed');
+        await f.waitForFunction((id) => document.activeElement === document.querySelector(id), sel, { timeout: 3500 });
+        t.expect(!(await f.locator('#screens').evaluate((el) => el.inert)), 'restored input after closed');
+      };
+
+      // 1. Late ready arriving AFTER Entry is visible at 320px Android guard + 130% textScale
+      await f.evaluate((m) => {
+        const g = window.__game;
+        if (m) g.backGuard({ android: true });
+        g.applySettings({ tier: '2d', textScale: m ? 1.3 : 1, tipsSeen: true, practice: false, balls: 5, difficulty: 'expert' });
+        g.newGame({ balls: 5, difficulty: 'expert' }); g.pause(); g.step(20); g.overDelay = 0;
+        g.setState({ player: { ball: 5, score: 8250000 }, ball: { saveUntil: 0 } });
+        g.act('placeBall', 242, 60, 0, -1500); g.step(400);
+      }, mobile);
+      await f.waitForSelector('#b-ok', { timeout: 4200 });
+      t.equal(await f.locator(share).count(), 0, 'no Share Score before late ready');
+      await wire('ready'); await wire('ready');
+      await f.waitForSelector(share, { timeout: 4200 });
+      await peek('late-entry', share);
+      const first = await open(share, 1);
+      const expected = await f.evaluate(() => window.__game.getState().player.score);
+      t.equal(first, { ...msg, type: 'share', board: 'table', dimensions: { balls: '5', difficulty: 'expert' }, value: expected, runId: first.runId }, 'late ready shares dealt rules');
+      await close(share);
+      await use('#b-ok');
+      await f.waitForSelector('#hs-h', { timeout: 4000 });
+      await peek('late-record', share);
+      t.equal(await open(share, 2), first, 'same result and runId after local initials save');
+      await close(share);
+      await use('#b-back');
+      await f.waitForSelector(title, { timeout: 4000 });
+      await peek('late-title', title);
+      t.equal((await open(title, 3)).type, 'open', 'Title opens public boards');
+      // Cross-tab storage update rebuilds Title while hosted viewer is open -> stays inert & restores focus on closed
+      await p.evaluate(() => { const k = 'hsg-pinball:settings'; localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), difficulty: 'easy' })); });
+      await f.waitForSelector('[data-tdiff="easy"][aria-pressed="true"]', { timeout: 5000 });
+      t.expect(await f.locator('#screens').evaluate((el) => el.inert), 'Title stays inert after storage rebuild while hosted dialog open');
+      await close(title);
+      t.equal(await p.evaluate(() => inbox.map((x) => x.type)), ['hello', 'share', 'share', 'open'], 'exact portal message ledger');
+
+      // 2. Two-tab stale Daily finish across midnight (desktop only to keep runtime lean)
+      if (!mobile) {
+        const tabB = await p.context().newPage();
+        try {
+          await tabB.goto(url);
+          await tabB.waitForFunction(() => window.__game?.isIdle());
+          await tabB.evaluate(() => { localStorage.clear(); addEventListener('storage', (e) => e.stopImmediatePropagation(), true); });
+          const startD = (pg) => pg.evaluate(() => { const g = window.__game; g.applySettings({ tier: '2d', tipsSeen: true, sound: false }); g.setToday('2026-12-12'); g.startDaily(); g.pause(); g.step(20); g.overDelay = 0; });
+          await startD(tabB);
+          await startD(f);
+          // Tab A (in portal) finishes higher on 2026-12-12
+          await f.evaluate(() => { const g = window.__game; g.setToday('2026-12-12'); g.setState({ player: { ball: 3, score: 67500 }, ball: { saveUntil: 0 } }); g.act('placeBall', 242, 60, 0, -1500); g.step(400); });
+          await f.waitForSelector('#o-h, #b-ok');
+          const aShare = await open(share, 4);
+          t.equal(aShare, { ...msg, type: 'share', board: 'daily', dimensions: { date: '2026-12-12' }, value: 67500, runId: aShare.runId }, 'Tab A Daily share uses dealt date');
+          await close(share);
+          const aRetry = await open(share, 5);
+          t.equal(aRetry, aShare, 'Tab A retry reuses exact runId');
+          await close(share);
+          // Tab B finishes lower AFTER midnight on 2026-12-13
+          await tabB.evaluate(() => { const g = window.__game; g.setToday('2026-12-13'); g.setState({ player: { ball: 3, score: 12000 }, ball: { saveUntil: 0 } }); g.act('placeBall', 242, 60, 0, -1500); g.step(400); });
+          await tabB.waitForSelector('#o-h', { timeout: 8000 });
+          const resB = await tabB.evaluate(() => {
+            const g = window.__game, pr = g.progress();
+            return { days: pr.daily.days, longest: pr.daily.longest, earned: pr.stats.earned.daily, notice: document.querySelector('#screens').textContent.includes('Daily Soak') };
+          });
+          t.equal(resB.days['2026-12-12'].best, 67500, 'stale tab preserves higher 2026-12-12 best');
+          t.equal(resB.days['2026-12-12'].plays, 2, 'both legitimate finishes count on dealt date');
+          t.expect(!resB.days['2026-12-13'], 'no fabricated 2026-12-13 row');
+          t.equal(resB.longest, 1, 'repeat same-day play does not add streak day');
+          t.equal(resB.earned, '2026-12-12', 'Daily Soak retains first award date');
+          t.expect(!resB.notice, 'stale second finish does not re-award Daily Soak');
+        } finally { await tabB.close(); }
+      }
+    },
+  },
+  {
+    name: 'W1-S2-03 standalone HTTP hides hosted actions while direct www.hsargames.com/g/pinball/ shows user-activated /scores/?game=pinball link only',
+    url: 'index.html?tier=2d',
+    viewports: ['desktop'],
+    async run(t) {
+      const p = t.page;
+      await t.waitIdle(30000);
+      // 1. Standalone localhost HTTP (not embedded, not www.hsargames.com/g/pinball/)
+      t.equal(await p.locator('#b-high-scores').count(), 0, 'standalone localhost hides Public High Scores');
+      t.equal(await p.locator('#b-share-score').count(), 0, 'standalone localhost hides Share Score');
+      await p.evaluate(() => {
+        const g = window.__game;
+        g.applySettings({ tier: '2d', tipsSeen: true, sound: false });
+        g.newGame({ balls: 3, difficulty: 'standard', seed: 1 });
+        g.pause(); g.step(20); g.overDelay = 0;
+        g.setState({ player: { ball: 3, score: 42000 }, ball: { saveUntil: 0 } });
+        g.act('placeBall', 242, 60, 0, -1500); g.step(400);
+      });
+      await p.waitForSelector('#o-h');
+      t.equal(await p.locator('#b-share-score').count(), 0, 'standalone localhost finish hides Share Score');
+
+      // 2. Direct production path https://www.hsargames.com/g/pinball/ (intercepted locally, zero real network)
+      const html = await p.evaluate(() => fetch(location.href).then((r) => r.text()));
+      const artJs = await p.evaluate(() => fetch(new URL('assets/art.js', location.href)).then((r) => r.text()));
+      const directUrl = 'https://www.hsargames.com/g/pinball/?tier=2d';
+      await p.route('https://www.hsargames.com/**', (r) => {
+        const u = new URL(r.request().url());
+        if (u.pathname === '/g/pinball/' || u.pathname === '/g/pinball/index.html') return r.fulfill({ contentType: 'text/html; charset=utf-8', body: html });
+        if (u.pathname.endsWith('/assets/art.js')) return r.fulfill({ contentType: 'text/javascript', body: artJs });
+        return r.abort();
+      });
+      await p.goto(directUrl);
+      await p.waitForFunction(() => window.__game?.isIdle());
+      const link = p.locator('a#b-high-scores');
+      t.equal(await link.count(), 1, 'direct www.hsargames.com/g/pinball/ renders user-activated Public High Scores link');
+      t.equal(await link.getAttribute('href'), '/scores/?game=pinball', 'direct link points to /scores/?game=pinball');
+      // Finish a game on direct path -> NO Share Score (sharing is hosted-player-only)
+      await p.evaluate(() => {
+        const g = window.__game;
+        g.applySettings({ tier: '2d', tipsSeen: true, sound: false });
+        g.newGame({ balls: 3, difficulty: 'standard', seed: 1 });
+        g.pause(); g.step(20); g.overDelay = 0;
+        g.setState({ player: { ball: 3, score: 42000 }, ball: { saveUntil: 0 } });
+        g.act('placeBall', 242, 60, 0, -1500); g.step(400);
+      });
+      await p.waitForSelector('#o-h');
+      t.equal(await p.locator('#b-share-score').count(), 0, 'direct hosted path without player hides Share Score');
+    },
+  },
+  {
+    name: 'W1-S2-03 offline file:// hides hosted controls and keeps local play and scoring intact',
+    url: 'index.html?tier=2d',
+    fileUrl: true,
+    viewports: ['desktop'],
+    async run(t) {
+      const p = t.page;
+      await t.waitIdle(30000);
+      t.expect(p.url().startsWith('file:'), 'loaded over file:// protocol: ' + p.url());
+      t.equal(await p.locator('#b-high-scores').count(), 0, 'file:// hides Public High Scores');
+      t.equal(await p.locator('#b-share-score').count(), 0, 'file:// hides Share Score');
+      await p.evaluate(() => {
+        const g = window.__game;
+        g.applySettings({ tier: '2d', tipsSeen: true, sound: false });
+        g.newGame({ balls: 3, difficulty: 'standard', seed: 1 });
+        g.pause(); g.step(20); g.overDelay = 0;
+        g.setState({ player: { ball: 3, score: 50000 }, ball: { saveUntil: 0 } });
+        g.act('placeBall', 242, 60, 0, -1500); g.step(400);
+      });
+      await p.waitForSelector('#o-h');
+      t.equal(await p.locator('#b-share-score').count(), 0, 'file:// finish hides Share Score');
+      t.expect(await p.locator('.big-score').textContent() === '50,000', 'file:// local Game Over score renders cleanly');
+    },
+  },
 ];
