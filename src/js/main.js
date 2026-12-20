@@ -16,7 +16,7 @@ import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity,
 import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, finishRecord, commitPending, saveLock, loadResume, saveResume, storageWritable, claimResume, newId, loadStats, saveStats, loadDaily, commitFinish, reconcileFinishes, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, isFinKey, recoverPending, savePending, clearPending } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, setToday, bestWinsOf } from './progress.js';
 import { createView2D, plungerCancelPull } from './gfx/view2d.js';
-import { createView3D, probeGL } from './gfx/view3d.js';
+import { createView3D, probeGL, requiredModels } from './gfx/view3d.js';
 
 const $ = (s) => document.querySelector(s);
 const qs = new URLSearchParams(location.search);
@@ -153,7 +153,12 @@ app.reducedMotion = reducedMotion;
 const motionWatch = matchMedia('(prefers-reduced-motion: reduce)');   // only listened to: Chromium drops the change event of a list whose `matches` was read since the change
 motionWatch.addEventListener('change', motionClasses);
 
-function loadScript(src) { return new Promise((res) => { const s = document.createElement('script'); s.src = src; s.onload = () => res(true); s.onerror = () => res(false); document.head.appendChild(s); }); }
+const load3d = { attempts: {}, parsed: 0, placed: 0, fail: null };
+function loadScript(src) {
+  const k = src.split('/').pop();
+  load3d.attempts[k] = (load3d.attempts[k] || 0) + 1;
+  return new Promise((res) => { const s = document.createElement('script'); s.src = src; s.onload = () => res(true); s.onerror = () => res(false); document.head.appendChild(s); });
+}
 
 // The first view is the flat 2D table: it needs no asset pack, so the title is up at once. The 3D table is built behind it
 // (packs and three.js download in parallel, the build yields to the page between steps) and swapped in when it is ready.
@@ -161,19 +166,31 @@ const BOOT_PACKS = 3;   // asset pack scripts plus three.js, counted for the pro
 let bootLoaded = 0, boot3d = 0;
 function bootProgress() { $('#boot-strip').style.setProperty('--p', Math.round((0.5 * bootLoaded / BOOT_PACKS + 0.5 * boot3d) * 100) + '%'); }
 const PACKS_3D = ['models.js'];   // the flat table never reads them: a page on it does not download them until the player picks a 3D tier (W3-S5-03)
-let packsP = null, modelsP = null, threeP = null, upgrading = false;
+let packsP = null, threeP = null, upgrading = false, retry3dWant = false;
+const pack3dP = new Map();
+function drop3dPack(f) {
+  if (f === 'models.js') { pack3dP.delete(f); window.__PB_MODELS = null; }
+  else if (f === 'art') {
+    const d = PACKS_3D.filter((p) => p !== 'models.js');
+    if (d.length) { d.forEach((p) => pack3dP.delete(p)); if ('__PB_ART3D' in window) window.__PB_ART3D = null; } else packsP = null;
+  } else { pack3dP.delete(f); if (f === 'art3d.js' && '__PB_ART3D' in window) window.__PB_ART3D = null; }
+}
 function startLoads() {
   const want = qs.get('tier') || app.settings.tier;
   const one = (p) => p.then((ok) => { bootLoaded++; bootProgress(); return ok; });
   const packs = typeof PB_ASSETS !== 'undefined' ? PB_ASSETS : [];
   if (!packsP) {
-    packsP = Promise.all(packs.filter((f) => !PACKS_3D.includes(f)).map((f) => one(loadScript('assets/' + f).then((ok) => { if (ok && f === 'art.js' && window.__PB_ART && window.__PB_ART.backglass) { $('.glass-art').style.backgroundImage = `url(${window.__PB_ART.backglass})`; document.documentElement.style.setProperty('--backglass', `url(${window.__PB_ART.backglass})`); } return ok; }))));
+    packsP = Promise.all(packs.filter((f) => !PACKS_3D.includes(f)).map((f) => one(loadScript('assets/' + f).then((ok) => { if (ok && f === 'art.js' && window.__PB_ART && window.__PB_ART.backglass) { $('.glass-art').style.backgroundImage = `url(${window.__PB_ART.backglass})`; document.documentElement.style.setProperty('--backglass', `url(${window.__PB_ART.backglass})`); } return ok; })))).then((oks) => { const ok = oks.every(Boolean); if (!ok) packsP = null; return ok; });
   }
-  if (want !== '2d') {   // a download that failed is tried again the next time a 3D tier is picked
-    if (!modelsP) modelsP = Promise.all(packs.filter((f) => PACKS_3D.includes(f)).map((f) => one(loadScript('assets/' + f)))).then((ok) => { if (!ok.every(Boolean)) modelsP = null; });
-    if (!threeP) threeP = window.THREE ? Promise.resolve(true) : one(loadScript('vendor/three-r186.min.js')).then((ok) => { if (!ok) threeP = null; });
+  const lazy = packs.filter((f) => PACKS_3D.includes(f));
+  let lazyP = Promise.resolve({}), tP = Promise.resolve(false);
+  if (want !== '2d') {   // a download that failed is tried again the next time a 3D tier is picked (W3-P-N02)
+    for (const f of lazy) if (!pack3dP.has(f)) pack3dP.set(f, one(loadScript('assets/' + f)).then((ok) => { if (!ok) drop3dPack(f); return ok; }));
+    lazyP = Promise.all(lazy.map((f) => pack3dP.get(f).then((ok) => [f, ok]))).then(Object.fromEntries);
+    if (!threeP) threeP = window.THREE ? Promise.resolve(true) : one(loadScript('vendor/three-r186.min.js')).then((ok) => { const has = ok && !!window.THREE; if (!has) threeP = null; return has; });
+    tP = threeP;
   }
-  return Promise.all([packsP, modelsP, threeP]);
+  return Promise.all([packsP, lazyP, tP]).then(([eagerOk, packs3d, threeOk]) => ({ eagerOk: !!eagerOk, packs3d, threeOk: !!threeOk, lazy }));
 }
 
 function initView2D() {
@@ -192,13 +209,15 @@ async function upgradeTo3D() {
   if (want === '2d') return;
   if (gl.lost) { gl.back = true; return; }   // it is built when the context comes back
   if (view3d) { show3D(); return; }
-  gl.back = false;   // W6-S6-02: this build pays any rebuild owed; a loss while it runs owes one again (the lost handler, buildAndSwap's catch and bail-out)
+  gl.back = false; retry3dWant = false;   // W6-S6-02: this build pays any rebuild owed; a loss while it runs owes one again (the lost handler, buildAndSwap's catch and bail-out)
   upgrading = true; bootLoaded = 0; boot3d = 0; $('#boot-strip').hidden = false;
   let again = null;
   try { await buildAndSwap(want, startLoads()); } finally {
     upgrading = false; $('#boot-strip').hidden = true;
     // W6-S6-02: a restore that came while this was building was turned away (backTo3D waits for `upgrading`): a rebuild owed with the context back starts now
     if (gl.back && view !== view3d) again = backTo3D();
+    else if (retry3dWant && !view3d && view === view2d && (qs.get('tier') || app.settings.tier) !== '2d') { retry3dWant = false; again = upgradeTo3D(); }
+    else retry3dWant = false;
   }
   if (again) await again;
 }
@@ -225,22 +244,36 @@ canvasGL.addEventListener('webglcontextlost', (e) => {
 });
 canvasGL.addEventListener('webglcontextrestored', () => { gl.lost = false; backTo3D(); });
 async function buildAndSwap(want, loads) {
-  await loads;
+  const res = await loads;
   if (gl.lost) { gl.back = true; return; }   // lost while the packs came (a rebuild downloads the models again, W3-S4-04): built when the context is back
+  const bad = res.lazy.filter((f) => !res.packs3d[f]);
+  if (!res.threeOk || !res.eagerOk || bad.length || !res.lazy.includes('models.js')) {
+    bad.forEach(drop3dPack); if (!res.threeOk) threeP = null; if (!res.eagerOk) packsP = null;
+    load3d.parsed = load3d.placed = 0; load3d.fail = 'pack:' + bad.join(',');
+    return;
+  }
+  if (!qs.get('tier') && app.settings.tier === '2d') return;
   if (!probeGL()) return;
   // W6-S6-02 follow-up: a context already lost whose event has not come yet (Chrome may run a finished download's task first) is not built on; three.js
   // would read a null shader precision, log it and fail. Checked in the same task that makes the renderer, so no loss slips in between; built when it is back.
   if (ctxLost()) { gl.back = true; gl.met++; return; }
   let v3 = null; const losses = gl.losses;
-  try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, cap: () => app.settings.tierCap, reducedMotion, gate: whenQuiet, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) {
+  const shouldAbort = () => gl.losses !== losses || ctxLost() || (!qs.get('tier') && app.settings.tier === '2d');
+  try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, cap: () => app.settings.tierCap, reducedMotion, gate: whenQuiet, shouldAbort, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) {
     if (gl.losses !== losses || ctxLost()) { gl.back = true; gl.met++; return; }   // the context went while it was building: expected, built again when it is back (W6-S6-02), not an error
+    if (e && e.failedPacks) e.failedPacks.forEach(drop3dPack);
+    load3d.parsed = e && e.counts ? e.counts.parsed : 0; load3d.placed = e && e.counts ? e.counts.placed : 0; load3d.fail = e && e.message ? e.message : String(e);
     console.error('3D view failed, using 2D', e); return;   // a real failure: an error, so tests catch it
   }
-  finally { if (!window.__PB_MODELS) modelsP = null; }   // a built table lets go of the model pack (W3-S4-04): one built again after a lost context downloads it again
+  finally { if (!window.__PB_MODELS) pack3dP.delete('models.js'); }   // a built table lets go of the model pack (W3-S4-04): one built again after a lost context downloads it again
+  if (!v3) { if (gl.losses !== losses || ctxLost()) { gl.back = true; gl.met++; } return; }
+  const placedN = v3.info && v3.info().toys ? v3.info().toys.models : 0;
+  if (placedN < requiredModels(T).length) { v3.dispose(); drop3dPack('models.js'); load3d.parsed = load3d.placed = placedN; load3d.fail = 'incomplete'; console.error('3D view failed, using 2D', new Error('incomplete')); return; }
   const size = () => { const r = tableEl.getBoundingClientRect(); return [r.width, r.height, Math.min(window.devicePixelRatio || 1, v3.maxRatio())]; }, at = size();
   v3.resize(...at); await v3.warm();
   await whenQuiet();
   if (gl.losses !== losses || ctxLost()) { v3.dispose(); gl.back = true; gl.met++; return; }   // lost while building: built again when the context is back (W6-S6-02)
+  load3d.parsed = load3d.placed = placedN; load3d.fail = null;
   view3d = v3;
   if (!gl.ctx) try { gl.ctx = canvasGL.getContext('webgl2'); } catch { /* none to watch */ }   // the context three.js made on this canvas (not a new one)
   // the governor's last step: software GL still too slow at Low → the flat 2D table
@@ -550,7 +583,7 @@ app.toggleMute = () => {
   announce(muted ? 'Sound off' : 'Sound on');
   return muted;
 };
-function syncSettingsEffects(prev) {
+function syncSettingsEffects(prev, explicitTier = false) {
   const s = app.settings;
   setVolumes({ sound: s.sound, music: s.music, ambience: s.ambience, volume: s.volume, sfxVol: s.sfxVol, musicVol: s.musicVol, ambienceVol: s.ambienceVol });
   document.documentElement.classList.toggle('large-type', s.textScale > 1);
@@ -558,9 +591,9 @@ function syncSettingsEffects(prev) {
   motionClasses();
   if (s.textScale !== prev.textScale) resize();   // the phone header grows with the text: the table and the fitted lines follow
   if (JSON.stringify(s.keys || null) !== JSON.stringify(prev.keys || null)) { applyKeys(s.keys); paintKeyText(); }
-  const tierChanged = s.tier !== prev.tier;
+  const tierChanged = s.tier !== prev.tier, retry3d = explicitTier && s.tier !== '2d' && !view3d;
   if (tierChanged && view && view.kind === '3d') { if (s.tier === '2d') { view.hide(); view = view2d; } else view.setTier(s.tier); }
-  else if (tierChanged && view === view2d && s.tier !== '2d' && !upgrading) upgradeTo3D();
+  else if ((tierChanged || retry3d) && view === view2d && s.tier !== '2d') { if (!upgrading) upgradeTo3D(); else retry3dWant = true; }
   restView = null;
   document.body.dataset.view = view ? view.kind : '2d';
 }
@@ -569,11 +602,11 @@ app.applySettings = (s) => {
   const base = storageFailed() ? { ...prev } : loadSettings();
   const merged = { ...base, ...s };
   if ('keys' in s) { if (s.keys) merged.keys = s.keys; else delete merged.keys; }
-  const tierChanged = 'tier' in s && s.tier !== prev.tier;
+  const tierChanged = 'tier' in s && s.tier !== prev.tier, explicitTier = 'tier' in s && Object.keys(s).length === 1;
   if (tierChanged && s.tier === 'auto') { merged.tierLearned = ''; merged.tierCap = ''; }   // choosing Automatic again starts the learning over, a tier given up included (W6-S6-01)
   app.settings = merged;
   saveSettings(app.settings);
-  syncSettingsEffects(prev);
+  syncSettingsEffects(prev, explicitTier);
 };
 // W4-S4-12: cancel held plunger with instant zero-fire safety, Frame-1 soft spring-relax click (never delayed into unpause or doubled in routeCues), and 90 ms visual return glide cue
 function cancelHeldPlunger() {
@@ -1849,6 +1882,7 @@ window.__game = {
   rescueMarkInfo() { return view && view.rescueMarkInfo ? view.rescueMarkInfo() : null; },
   perfInfo(reset = false) { const r = tableEl.getBoundingClientRect(); return { view: view ? view.kind : null, tier: view && view.tier ? view.tier : null, dpr: window.devicePixelRatio || 1, tableRect: [+r.width.toFixed(2), +r.height.toFixed(2)], ...(view && view.perfInfo ? view.perfInfo(reset) : {}) }; },
   glInfo() { return { lost: gl.lost, losses: gl.losses, back: gl.back, met: gl.met }; },   // tests: the WebGL context's losses and the builds that found it lost (W6-S6-02)
+  loadInfo() { return { upgrading, view3d: !!view3d, packs3d: [...pack3dP.keys()], three: !!threeP, attempts: { ...load3d.attempts }, parsed: load3d.parsed, placed: load3d.placed, houses: view3d ? view3d.houses : 0, fail: load3d.fail }; },
   governor(frames) { return view3d && view3d.governorFeed ? view3d.governorFeed(frames) : null; },   // tests: frames [interval ms, work ms] through the 3D table's governor, and what it knows (W6-S6-01)
   plasticInfo() { return view2d && view2d.plasticInfo ? view2d.plasticInfo() : null; },   // tests: the flat table's unlit insert plastics (W6-S4-04)   // tests: the live Row houses' name tags (W6-S4-03)
   litZones() { return view2d && view2d.litZones ? view2d.litZones() : null; },   // tests: the lit ranges the flat table steps over (W6-S4-04 follow-up)

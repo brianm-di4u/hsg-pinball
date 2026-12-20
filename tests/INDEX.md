@@ -265,4 +265,5 @@ Helper files (not test suites):
 - `tests/dec12-w2-b03.test.mjs` — W2-S4-10 touch upper/lower nudge & flip teaching + proportional Help zone map; W2-S5-01 open-play final 1-2 Row house hint tags; W2-S5-02 Valley collect armed predicate & steady dark-backed scoop contour
 - `tests/dec12-w2-b04.test.mjs` — W2-S4-03 Title Play & Daily resolved rule terms visibly & accessibly before commit; W2-P-N02 multiball rescue lamps & steady arrow marks resolved after ordinary priorities with two-hole countdown
 - `tests/dec12-w2-b05.test.mjs` — W3-S5-02 save legend clearance from 2D/3D bat sweeps; W3-P-N01 single-pixel-basis EffectComposer & explicit bloom sizing; W3-S2-09 final-pixel star occlusion gate & non-forcing 2D/3D perf telemetry; W3-S5-01 live plaque overflow/strip & projection/font cache refit
+- `tests/dec12-w2-b06.test.mjs` — W3-P-N02 (CD-WF3-09) incomplete/missing-house/corrupted-GLB model pack rejection, selective pack invalidation, recovery across flat start/cold auto/context restoration, toggle reuse, and intact `file://` startup
 

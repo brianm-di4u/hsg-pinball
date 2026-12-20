@@ -343,25 +343,50 @@ function softwareGL(renderer) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// asset packs: classic scripts (file:// safe) that set window.__PB_MODELS / window.__PB_ART, loaded by main.js (startLoads).
+// asset packs: classic scripts (file:// safe) that set window.__PB_MODELS / window.__PB_ART (and optional window.__PB_ART3D), loaded by main.js (startLoads).
 // W3-S4-04: once the 3D table is built the page lets go of their text (letGoOfPacks): the model pack whole (main.js downloads it again if the table is
 // built again after a lost context) and every painting but the two the flat table (view2d.js) and the backglass (main.js) read. The paintings this
 // view decoded are kept here, so a rebuild draws them without their text.
 const decodedArt = {};
 const FLAT_ART = ['pf-full', 'backglass'];
+const REQ_NODES = { bumper: ['bumper_skirt'], spinner: ['spinner_plate'], tower: ['tower_mast1', 'tower_mast2', 'tower_mast3', 'tower_deck', 'tower_beacon'] };
+export function requiredModels(T) {
+  const n = ['tower', 'arlington', 'vapors', 'bumper', 'flipper', 'spinner'];
+  if (T && Array.isArray(T.segs)) { for (const s of T.segs) if (s.vis !== 'none' && s.mask === LAYER.FIELD && s.kind === K.TARGET && s.name && s.name.startsWith('bh')) n.push('bh_' + s.name.slice(2).toLowerCase()); }
+  else for (const h of BATHHOUSES) n.push('bh_' + h.toLowerCase());
+  return [...new Set(n)];
+}
+export function requiredModeArt() { return [...new Set(Object.values(MODE_ART.map))]; }
+export function validateModelPack(T, raw) {
+  const required = requiredModels(T), src = raw && typeof raw === 'object' ? raw : {}, missing = required.filter((k) => typeof src[k] !== 'string' || !src[k]);
+  return { ok: !missing.length, required, missing };
+}
+export function validateArtPack(art) {
+  const required = requiredModeArt(), src = art && typeof art === 'object' ? art : {}, missing = required.filter((k) => !src[k]);
+  return { ok: !missing.length, required, missing };
+}
+function disposeObj(root) {
+  if (!root || !root.traverse) return;
+  const geos = new Set(), mats = new Set(), texs = new Set();
+  root.traverse((o) => { if (o.geometry) geos.add(o.geometry); for (const m of [].concat(o.material || [])) if (m) mats.add(m); if (o.isInstancedMesh && o.dispose) o.dispose(); });
+  for (const m of mats) { for (const v of Object.values(m)) if (v && v.isTexture) texs.add(v); if (m.dispose) m.dispose(); }
+  for (const g of geos) if (g.dispose) g.dispose();
+  for (const t of texs) if (t.dispose) t.dispose();
+}
+const fail3d = (packs, msg, parsed = 0, placed = 0) => Object.assign(new Error(msg), { failedPacks: packs, counts: { parsed, placed } });
 async function loadPacks() {
-  const art = {};
-  const src = window.__PB_ART || {};
+  const art = {}, src = Object.assign({}, window.__PB_ART || {}, window.__PB_ART3D || {});
   const decode = (keys) => Promise.all([...new Set(keys)].filter((k) => !art[k] && (decodedArt[k] || src[k])).map((k) => new Promise((res) => {
     if (decodedArt[k]) { art[k] = decodedArt[k]; res(); return; }
     const img = new Image(); img.onload = () => { art[k] = decodedArt[k] = img; res(); }; img.onerror = () => res(); img.src = src[k];
   })));
-  await decode(['pf-full', ...Object.values(MODE_ART.map)]);   // only the paintings this view draws
+  await decode(['pf-full', ...requiredModeArt()]);   // only the paintings this view draws
   if (!art['pf-full']) await decode(['pf-mountain', 'pf-row']);   // the floor painted in zones, if the one painting cannot be read
-  return { art, models: window.__PB_MODELS || {} };
+  return { art, models: window.__PB_MODELS || null };
 }
 function letGoOfPacks() {
   window.__PB_MODELS = null;
+  if ('__PB_ART3D' in window) window.__PB_ART3D = null;
   const art = window.__PB_ART;
   if (art) for (const k of Object.keys(art)) if (!FLAT_ART.includes(k)) delete art[k];
 }
@@ -371,7 +396,7 @@ function parseGLB(THREE, b64) {
     try {
       const bin = atob(b64), buf = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-      (gltf ||= new THREE.GLTFLoader()).parse(buf.buffer, '', (g) => res(g.scene), () => res(null));
+      (gltf ||= new THREE.GLTFLoader()).parse(buf.buffer, '', (g) => res(g && g.scene ? g.scene : null), () => res(null));
     } catch { res(null); }
   });
 }
@@ -380,10 +405,33 @@ function parseGLB(THREE, b64) {
 // Give the page's own work (frames, input, the title) a turn between the heavy build steps, say how far along we are, and let the
 // caller hold the build (gate) while something more important, a ball in play, is going on.
 const yieldUI = () => new Promise((res) => setTimeout(res, 0));
-export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = null, cap = null, reducedMotion = () => false, progress = () => {}, gate = null } = {}) {
+export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = null, cap = null, reducedMotion = () => false, progress = () => {}, gate = null, shouldAbort = null } = {}) {
   const THREE = window.THREE;
   const step = async (p) => { progress(p); await yieldUI(); if (gate) await gate(); };
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!window.__TEST__ });
+  // W3-P-N02 (CD-WF3-09): verify all required mode art and 14 models before allocating WebGL resources
+  const packs = await loadPacks();
+  const artChk = validateArtPack(packs.art);
+  if (!artChk.ok) throw fail3d(['art'], 'missing art: ' + artChk.missing.join(','));
+  const modChk = validateModelPack(T, packs.models);
+  if (!modChk.ok) throw fail3d(['models.js'], 'missing models: ' + modChk.missing.join(','));
+  await step(0.1);
+  if (shouldAbort && shouldAbort()) return null;
+  const models = {}, freeModels = () => { for (const k of Object.keys(models)) { disposeObj(models[k]); delete models[k]; } };
+  let parsedN = 0;
+  for (let i = 0; i < modChk.required.length; i++) {
+    const k = modChk.required[i], parsed = await parseGLB(THREE, packs.models[k]);
+    let hasMesh = false; if (parsed && parsed.traverse) parsed.traverse((n) => { if (n.isMesh) hasMesh = true; });
+    const missNode = parsed ? (REQ_NODES[k] || []).find((nm) => !parsed.getObjectByName(nm)) : null;
+    if (!parsed || !hasMesh || missNode) { disposeObj(parsed); freeModels(); throw fail3d(['models.js'], 'bad model: ' + k, parsedN); }
+    models[k] = parsed; parsedN++;
+    await step(0.1 + 0.35 * (i + 1) / modChk.required.length);
+    if (shouldAbort && shouldAbort()) { freeModels(); return null; }
+  }
+  packs.models = null;   // parsed: this view never reads the pack's text again (W3-S4-04)
+
+  let renderer = null, scene = null, envRT = null;
+  try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!window.__TEST__ });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = LIGHTING_SPEC.exposure;
@@ -416,12 +464,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     return act;
   };
 
-  const packs = await loadPacks();
-  await step(0.1);
-  const scene = new THREE.Scene();
+  scene = new THREE.Scene();
   scene.background = new THREE.Color('#07060c');
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const room = new THREE.RoomEnvironment(), envRT = pmrem.fromScene(room, 0.04);
+  const room = new THREE.RoomEnvironment(); envRT = pmrem.fromScene(room, 0.04);
   room.dispose(); pmrem.dispose();   // baked once: only the picture it made is kept (W3-S5-02)
   scene.environment = envRT.texture;
   scene.environmentIntensity = LIGHTING_SPEC.env;
@@ -580,7 +626,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const cab = new THREE.Mesh(new THREE.BoxGeometry(W + 60, 40, H + 40), M.wood);
   cab.position.set(0, -20.5, 0); scene.add(cab);
 
-  await step(0.3);
+  await step(0.6);
   // ------------------------------------------------------------------------------------------- walls
   const geo = { rollWire: [], amber: [], gold: [], blackRubber: [], flange: [], blade: [], bladeTop: [], rampRibbon: [], rampLip: [], wire: [], railCap: [], wood: [], chrome: [], rubber: [], black: [], target: [], gate: [], ramp: [], rampEdge: [], steel: [], brass: [] };
   const box = (a, b, w, h, y0, bucket, extra = 0) => {
@@ -975,11 +1021,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const rampMesh = addMerged(geo.ramp, M.rampPlastic, false); if (rampMesh) rampMesh.renderOrder = 2;
 
   // ------------------------------------------------------------------------------------------- models
-  await step(0.4);
-  const models = {};
-  const modelPacks = Object.entries(packs.models);
-  for (const [i, [k, b64]] of modelPacks.entries()) { models[k] = await parseGLB(THREE, b64); await step(0.4 + 0.45 * (i + 1) / modelPacks.length); }
-  packs.models = null;   // parsed: this view never reads the pack's text again (W3-S4-04)
+  await step(0.75);
   const glowMats = [];
   // the toys' materials: one of each for the whole table, except those the game lights or paints part by part. Chrome is a finish of its own on each toy.
   const DYNAMIC = /glass_lit|neon|^(bumper_body|bumper_cap|sign_panel|flipper_body|beacon)$/, sharedMats = new Map(), toys = { parts: 0, mats: new Set(), names: new Set() }, toyMats = new Map();
@@ -1116,6 +1158,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // spinner
   const spinner = place('spinner', TOYS.spinner.x, TOYS.spinner.y, 0, 0, TOYS.spinner.scale[0]);
   const spinPlate = spinner ? spinner.getObjectByName('spinner_plate') : null;
+  const unplaced = modChk.required.filter((k) => !toys.names.has(k));
+  if (unplaced.length || houses.length !== BATHHOUSES.length || Object.keys(artPlanes).length !== Object.keys(MODE_ART.map).length) {
+    throw fail3d([unplaced.length || houses.length !== BATHHOUSES.length ? 'models.js' : 'art'], 'incomplete placement', parsedN, toys.names.size);
+  }
   // W3-S4-04: every toy is placed. The parsed models go (their clones share geometry and materials with the scene, which dispose() frees), and so
   // does the packs' text the page still holds
   for (const k of Object.keys(models)) delete models[k];
@@ -1790,6 +1836,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   }
   const view = {
     kind: '3d',
+    houses: houses.length,
     get tier() { return tierName; },
     /** What a test can read of the picture's cost and the flash: point lights in the scene, the glow sprite that stands in for a flasher, and how metal the metals are. */
     info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)), coats: coats.length, coat: Math.max(0, ...coats.map((e) => e.m.clearcoat)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y, color: '#' + r.mesh.material.color.getHexString() })), bloom: bloom ? { strength: bloom.strength, radius: bloom.radius, threshold: bloom.threshold } : null, drawBuf: [canvas.width, canvas.height], post: composer ? { ratio: composer._pixelRatio, draw: [canvas.width, canvas.height], rt1: [composer.renderTarget1.width, composer.renderTarget1.height], rt2: [composer.renderTarget2.width, composer.renderTarget2.height], samples: composer.renderTarget1.samples, bloomScale: Q.bloom, bloom: bloom ? { res: [bloom.resolution.x, bloom.resolution.y], bright: [bloom.renderTargetBright.width, bloom.renderTargetBright.height], mips: bloom.renderTargetsHorizontal.map((t) => [t.width, t.height]) } : null } : null, passCalls: { ...passCalls }, slings: ['L', 'R'].map((s) => +slings[s].material.emissiveIntensity.toFixed(3)), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size, models: toys.names.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
@@ -2608,6 +2655,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     },
   };
   return view;
+  } catch (err) {
+    freeModels(); if (scene) disposeObj(scene); if (envRT) envRT.dispose(); if (renderer) renderer.dispose();
+    throw err;
+  }
 }
 
 function shapeOf(THREE, kind, r) {
