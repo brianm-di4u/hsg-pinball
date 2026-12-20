@@ -787,10 +787,28 @@ select:active:focus-visible, select:hover:active:focus-visible { outline: 3px so
 .screen h2[tabindex="-1"]:focus { outline: none; }
 .screen h2[tabindex="-1"]:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 4px; border-radius: 4px; box-shadow: 0 0 0 2px var(--focus-cutout); }
 
+/* W3-S5-01: passive instrument strip for live Bathhouse Row plaques when a bank overflows TAG_BANDS at >=9 CSS px on small/short viewports */
+.row-strip { position: absolute; z-index: 6; pointer-events: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 3px 5px; font-family: var(--display); font-weight: 700; font-size: 9.5px; line-height: 1.05; }
+.row-strip[hidden] { display: none; }
+.rs-bank { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px; max-width: 100%; }
+.rs-mark { color: var(--gold-2); font-size: 9px; line-height: 1; padding: 0 1px; }
+.rs-tag { display: inline-block; padding: 2px 4px; border-radius: 4px; background: rgba(10, 8, 18, 0.94); border: 1px solid #d4af37; color: #fff3cf; letter-spacing: 0.02em; white-space: nowrap; font-size: 9.5px; line-height: 1.05; }
+.rs-tag.is-hint { background: rgba(16, 13, 28, 0.92); border-color: #a99560; color: #ece0c2; }
+.rs-tag.is-flash { background: #261b08; border-color: #ffe7a0; color: #ffffff; box-shadow: 0 0 6px rgba(255, 216, 119, 0.55); }
+.table > .row-strip { left: 6px; right: 6px; bottom: 4px; }
+@media (max-aspect-ratio: 4 / 5) {
+  .table > .row-strip { top: calc(100% + 4px); top: calc(100cqh + 4px); bottom: auto; left: max(calc(6px + var(--sal)), var(--edge-guard, 0px)); right: max(calc(6px + var(--sar)), var(--edge-guard, 0px)); }
+  body:has(#b-launch.ready) .table > .row-strip { right: calc(var(--rail-end) + 98px); }
+  body.coaching .table > .row-strip { top: calc(100% + 62px); top: calc(100cqh + 62px); }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 4 / 5) {
+  .glass > .row-strip { left: max(6px, var(--sal)); right: 6px; bottom: 8px; top: auto; max-height: 46%; overflow: hidden; }
+}
+
 /* ---------------------------------------------------------------- high-contrast & forced-colors support (W5-S5-03) */
 @media (prefers-contrast: more) {
   :root { --muted: #dcd4e8; --gold: #f0c94d; --gold-2: #ffe58f; --focus-ring: #ffffff; --focus-cutout: #000000; --focus-offset: 3px; --focus-halo: 0 0 0 0 transparent; }
-  .btn, select, .screen, .boot-error, .save-notice, .mode-grid li, .dmd-frame, .bar, .chips li, .cal li, .callout, .toast, .coach, .run-badge, .insert-legend li { border-width: 2px; }
+  .btn, select, .screen, .boot-error, .save-notice, .mode-grid li, .dmd-frame, .bar, .chips li, .cal li, .callout, .toast, .coach, .run-badge, .insert-legend li, .rs-tag { border-width: 2px; }
   .btn, select, .mode-grid li, .bar, .chips li, .cal li, .insert-legend li { border-color: var(--gold-2); }
   .mode-grid li.played { border-color: #d6c4ff; }
   .mode-grid li.on { border-color: #ffffff; }
@@ -799,7 +817,7 @@ select:active:focus-visible, select:hover:active:focus-visible { outline: 3px so
   .btn:focus-visible, .cal-btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .form:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid #ffffff; outline-offset: 3px; box-shadow: 0 0 0 2px #000000; }
 }
 @media (forced-colors: active) {
-  .btn, select, input, .screen, .boot-error, .save-notice, .mode-grid li, .dmd-frame, .bar, .chips li, .cal li, .callout, .toast, .coach, .run-badge, .disclosure-sum, .insert-legend li {
+  .btn, select, input, .screen, .boot-error, .save-notice, .mode-grid li, .dmd-frame, .bar, .chips li, .cal li, .callout, .toast, .coach, .run-badge, .disclosure-sum, .insert-legend li, .rs-tag {
     border: 2px solid ButtonText;
     forced-color-adjust: auto;
   }

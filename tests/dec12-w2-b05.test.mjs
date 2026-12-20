@@ -11,7 +11,7 @@ import { compileTable } from '../src/js/sim/table.js';
 import { spec, CX, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { buildLamps } from '../src/js/sim/lamps.js';
 import { allLabels, labelBox, labelScale, LABEL_MIN_PX, NAME_TAG, TAG_BANDS, nameTagLayout, nameFlashAt } from '../src/js/sim/labels.js';
-import { cameraFor, seenOnFloor } from '../src/js/gfx/camera.js';
+import { cameraFor, seenOnFloor, FOV } from '../src/js/gfx/camera.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const T = compileTable(spec);
@@ -416,6 +416,244 @@ export const tests = [
       t.expect(p3.passCalls.total >= p3.passCalls.main + p3.passCalls.bloom + p3.passCalls.output, '3D total draw calls account for main + bloom + output passes');
       t.expect(gfx3.post && gfx3.post.rt1[0] === gfx3.drawBuf[0] && gfx3.post.rt1[1] === gfx3.drawBuf[1], '3D target sizes match integer drawing buffer');
       await t.game('act', 'clock', null);
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W3-S5-01
+  {
+    name: 'W3-S5-01 nameTagLayout and nameFlashAt detect <9 CSS px overflow across all 255 masks at minimum portrait and short landscape fits, never emitting overlapping/out-of-band on-field rows, and tools/check-layout.mjs guards all 255 masks',
+    node: true,
+    async run(t) {
+      const fits = [
+        ['guarded 320x568 @130%', 320, 396],
+        ['portrait 320x440', 320, 440],
+        ['portrait 360x480', 360, 480],
+        ['phone 390x665', 390, 665],
+        ['short land 568x320', 236, 320],
+        ['short land 844x390', 288, 390],
+        ['short wide 863x256', 220, 256],
+        ['desktop 1280x800', 496, 800],
+      ];
+      const f = 1 / Math.tan((FOV * Math.PI) / 360);
+      const TAG_EM = 0.75;
+      let stripSeen = 0, bandSeen = 0;
+      for (const [label, cw, ch] of fits) {
+        const cam = cameraFor(cw / ch, T.width, T.height);
+        const depth = (y, z = 0) => cam.d - z * Math.cos(cam.pitch) + (y - T.height * 0.47) * Math.sin(cam.pitch);
+        const perMm3d = (y, z = 0) => (f * ch) / (2 * depth(y, z));
+        const perMm2d = () => Math.min(cw / T.width, ch / T.height);
+        for (const [view, perMm] of [['3D', perMm3d], ['flat', perMm2d]]) {
+          for (let mask = 1; mask <= 0xff; mask++) {
+            const tags = nameTagLayout(mask, (i, y) => {
+              const k = perMm(y), px = NAME_TAG.px;
+              return [((BATHHOUSES[i].length * TAG_EM + (2 * Math.round(NAME_TAG.pad * 84) + 12) / 84) * px) / k, (px * NAME_TAG.k) / k];
+            }, { pitch: view === '3D' ? cam.pitch : 0 });
+            const want = [0, 1, 2, 3, 4, 5, 6, 7].filter((i) => (mask >> i) & 1);
+            t.equal(tags.map((q) => q.i), want, `${label} ${view} mask ${mask}: all live houses returned in Row order`);
+            const onField = tags.filter((q) => q.dock !== 'strip');
+            const stripped = tags.filter((q) => q.dock === 'strip');
+            stripSeen += stripped.length;
+            bandSeen += onField.length;
+            for (const q of tags) {
+              t.expect(q.px >= LABEL_MIN_PX, `${label} ${view} mask ${mask} ${BATHHOUSES[q.i]}: px ${q.px} >= ${LABEL_MIN_PX}`);
+              t.expect(q.dock === 'band' || q.dock === 'margin' || q.dock === 'strip', `${label} ${view}: explicit dock (${q.dock})`);
+            }
+            for (const q of onField) {
+              const B = TAG_BANDS[q.i < 4 ? 0 : 1];
+              const x0 = q.x - q.w / 2, x1 = q.x + q.w / 2, y0 = q.y - q.h / 2, y1 = q.y + q.h / 2;
+              const lo = B.hot && y1 > B.hot[0] ? B.hot[1] : B.x[0];
+              if (q.dock === 'band') {
+                t.expect(x0 >= lo - 1e-6 && x1 <= B.x[1] + 1e-6 && y0 >= B.y[0] - 1e-6 && y1 <= B.y[1] + 1e-6,
+                  `${label} ${view} mask ${mask} ${BATHHOUSES[q.i]}: on-field band tag stays strictly inside TAG_BANDS`);
+              }
+            }
+            for (const a of onField) for (const b of onField) if (a.i < b.i) {
+              const sep = Math.abs(a.x - b.x) >= (a.w + b.w) / 2 - 1e-6 || Math.abs(a.y - b.y) >= (a.h + b.h) / 2 - 1e-6;
+              t.expect(sep, `${label} ${view} mask ${mask}: ${BATHHOUSES[a.i]} and ${BATHHOUSES[b.i]} never overlap on field`);
+            }
+          }
+          // Hit flash minimum-px overflow detection
+          const minFlashS = LABEL_MIN_PX / 11;   // NAME_FLASH.px is 11
+          for (let i = 0; i < 8; i++) {
+            const seg = T.segs.find((s) => s.name === 'bh' + BATHHOUSES[i]), my = (seg.ay + seg.by) / 2;
+            const h = Math.max(34, 11 / perMm(my) / 0.55);
+            const w = (h * (BATHHOUSES[i].length * TAG_EM * 84 + 2 * 36 + 12)) / 128;
+            const at = nameFlashAt(i, w, minFlashS, h);
+            if (at.s < minFlashS) {
+              t.equal(at.dock, 'strip', `${label} ${view} ${BATHHOUSES[i]}: overflowing flash routes to strip`);
+              t.equal(at.overflow, true, `${label} ${view} ${BATHHOUSES[i]}: overflowing flash flags overflow`);
+            } else {
+              t.equal(at.overflow, false, `${label} ${view} ${BATHHOUSES[i]}: fitting flash stays in band`);
+            }
+          }
+        }
+      }
+      t.expect(bandSeen > 0 && stripSeen > 0, `exercised both band (${bandSeen}) and strip overflow (${stripSeen}) paths`);
+      const r = spawnSync(process.execPath, ['tools/check-layout.mjs'], { cwd: GAME, encoding: 'utf8' });
+      t.equal(r.status, 0, 'check-layout exits 0: ' + (r.stdout || '').trim().split('\n').slice(-2).join(' | '));
+      t.expect(/255 masks/.test(r.stdout), 'check-layout reports 255-mask minimum-fit verification: ' + r.stdout.trim());
+    },
+  },
+  {
+    name: 'W3-S5-01 browser (desktop & mobile, 2D & 3D): live plaques stay >=9 CSS px and clear at guarded 320x568 @130% & short landscape via passive #row-strip, hit Superior replaces its label, and same-width height/textScale/font-ready changes refit immediately',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'reduced', tipsSeen: true, callouts: false });
+      const meets = (a, b) => a && b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+      const v0 = t.page.viewportSize();
+
+      const inspectPlaques = () => t.page.evaluate(() => {
+        const g = window.__game;
+        g.step(0);
+        const info = g.tagInfo(), nf = g.nameInfo(), st = g.getState();
+        const strip = document.getElementById('row-strip');
+        const stripStyle = strip ? getComputedStyle(strip) : null;
+        const tbl = document.getElementById('table').getBoundingClientRect();
+        const ctrlRects = ['#b-menu', '#b-mute', '#b-launch'].map((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return null;
+          const cs = getComputedStyle(el), r = el.getBoundingClientRect();
+          if (cs.visibility === 'hidden' || cs.display === 'none' || !r.width || !r.height) return null;
+          return { sel, w: +r.width.toFixed(1), h: +r.height.toFixed(1), rel: [r.left - tbl.left, r.top - tbl.top, r.right - tbl.left, r.bottom - tbl.top] };
+        }).filter(Boolean);
+        let clear = info && info.clear;
+        if (info && !clear) {
+          const box = (x0, y0, x1, y1) => { const a = g.viewScreen(x0, y1), b = g.viewScreen(x1, y0); return [a[0], a[1], b[0], b[1]]; };
+          clear = { arlington: box(213, 746, 272, 800), lock: box(224, 600, 262, 662), reserve: box(383, 683, 428, 762) };
+        }
+        return {
+          view: st.view, info, nf, clear, ctrlRects,
+          stripHidden: !strip || strip.hidden,
+          stripPointerEvents: stripStyle ? stripStyle.pointerEvents : null,
+          stripRect: strip && !strip.hidden ? (() => { const r = strip.getBoundingClientRect(); return [r.left - tbl.left, r.top - tbl.top, r.right - tbl.left, r.bottom - tbl.top]; })() : null,
+          stripText: strip && !strip.hidden ? strip.textContent.trim() : '',
+        };
+      });
+
+      const assertAllDistinctClear = (label, res, wantIds) => {
+        t.equal(res.info.tags.map((q) => q.i), wantIds, `${label}: exact tags ${wantIds.join(',')}`);
+        for (const q of res.info.tags) {
+          t.expect(q.visible && q.px >= 9, `${label}: ${q.name} visible at >=9 CSS px (px=${q.px}, dock=${q.dock})`);
+          for (const [k, b] of Object.entries(res.clear || {})) if (b) t.expect(!meets(q.rect, b), `${label}: ${q.name} clear of ${k}`);
+          for (const c of res.ctrlRects) t.expect(!meets(q.rect, c.rel), `${label}: ${q.name} clear of control ${c.sel}`);
+        }
+        for (const a of res.info.tags) for (const b of res.info.tags) if (a.i < b.i) {
+          t.expect(!meets(a.rect, b.rect), `${label}: ${a.name} and ${b.name} do not overlap`);
+        }
+        if (!res.stripHidden) {
+          t.equal(res.stripPointerEvents, 'none', `${label}: #row-strip stays pointer-events: none`);
+        }
+      };
+
+      for (const tierName of ['high', '2d']) {
+        await t.game('act', 'tier', tierName);
+        await t.waitFrames(1);
+        await t.game('newGame', { seed: 77, balls: 3, difficulty: 'standard' });
+        await t.game('pause'); await t.game('step', 120);
+        await t.game('setState', { ball: { inLane: false, saveUntil: 0, skillUntil: 0 } });
+
+        // 1. Ordinary 5/8 (no tags), 6/8 pair, 7/8 single, completion clears
+        await t.game('setState', { features: { row: [1, 1, 1, 1, 1, 0, 0, 0] } });
+        assertAllDistinctClear(`${tierName} 5/8`, await inspectPlaques(), []);
+        await t.game('setState', { features: { row: [0, 1, 1, 1, 1, 1, 1, 0] } });
+        assertAllDistinctClear(`${tierName} 6/8`, await inspectPlaques(), [0, 7]);
+        await t.game('setState', { features: { row: [0, 1, 1, 1, 1, 1, 1, 1] } });
+        assertAllDistinctClear(`${tierName} 7/8`, await inspectPlaques(), [0]);
+        await t.game('act', 'switch', 'bhSuperior'); await t.game('step', 2);
+        assertAllDistinctClear(`${tierName} 8/8 clear`, await inspectPlaques(), []);
+
+        // 2. Grand Soak (all 8 live houses)
+        await t.game('act', 'multiball', 'soak'); await t.game('step', 30); await t.game('act', 'dmdClear');
+        const baseRes = await inspectPlaques();
+        assertAllDistinctClear(`${tierName} base Grand Soak`, baseRes, [0, 1, 2, 3, 4, 5, 6, 7]);
+
+        // Unchanged frame reuses layout without repacking; font-ready invalidation forces immediate refit on next frame
+        const l0 = baseRes.info.layouts;
+        const steady = await inspectPlaques();
+        t.equal(steady.info.layouts, l0, `${tierName}: steady frame reuses cached tag layout (${l0})`);
+        await t.game('bumpFonts');
+        const afterFont = await inspectPlaques();
+        t.expect(afterFont.info.layouts > l0, `${tierName}: font-ready invalidation refits plaques (${l0} -> ${afterFont.info.layouts})`);
+        assertAllDistinctClear(`${tierName} post-font Grand Soak`, afterFont, [0, 1, 2, 3, 4, 5, 6, 7]);
+
+        if (t.viewport === 'mobile') {
+          // 3. Same-width height & textScale refit while paused at 390px and 320px (pb-rig-plaque-refit / w3s1-same-width-refit)
+          await t.page.setViewportSize({ width: 320, height: 568 });
+          await t.page.evaluate(() => { document.documentElement.classList.add('android'); document.documentElement.style.setProperty('--sat', '28px'); document.documentElement.style.setProperty('--sab', '22px'); });
+          await t.game('applySettings', { textScale: 1.0 });
+          await t.waitFrames(2);
+          const at320_100 = await inspectPlaques();
+          assertAllDistinctClear(`${tierName} guarded 320x568 @100%`, at320_100, [0, 1, 2, 3, 4, 5, 6, 7]);
+          const ballsBefore = (await t.state()).physics.balls.length;
+          const layoutsBeforeScale = at320_100.info.layouts;
+          // Change textScale 1.0 -> 1.3 at SAME width 320 while paused -> canvas height shrinks without changing width!
+          await t.game('applySettings', { textScale: 1.3 });
+          await t.waitFrames(2);
+          const at320_130 = await inspectPlaques();
+          t.expect(at320_130.info.canvas[0] === at320_100.info.canvas[0] && at320_130.info.canvas[1] < at320_100.info.canvas[1],
+            `${tierName} 320px textScale 1.0->1.3 changed height (${at320_100.info.canvas[1]} -> ${at320_130.info.canvas[1]}) at same width (${at320_130.info.canvas[0]})`);
+          t.expect(at320_130.info.layouts > layoutsBeforeScale, `${tierName}: same-width height/textScale change refit layout (${layoutsBeforeScale} -> ${at320_130.info.layouts})`);
+          t.equal((await t.state()).physics.balls.length, ballsBefore, `${tierName}: refit spawns no new ball`);
+          assertAllDistinctClear(`${tierName} guarded 320x568 @130%`, at320_130, [0, 1, 2, 3, 4, 5, 6, 7]);
+          t.equal(at320_130.stripHidden, false, `${tierName} guarded 320x568 @130%: overflowing bank routes cleanly to passive #row-strip`);
+
+          // Hit Superior during Grand Soak at guarded 320x568 @130%: flash shows >=9px and replaces Superior's own label
+          if (tierName === 'high') {
+            const flashHit = await t.page.evaluate(() => {
+              const g = window.__game;
+              g.act('clock', 620000); g.act('placeBall', 300, 400, 0, 0); g.act('switch', 'bhSuperior'); g.step(2);
+              g.act('clock', 620300); g.step(0);
+              const n = g.nameInfo(), ti = g.tagInfo();
+              g.act('clock', 621500); g.step(0);
+              const nAfter = g.nameInfo();
+              g.act('clock', null);
+              return { n, ti, nAfter };
+            });
+            t.expect(flashHit.n.visible && flashHit.n.name === 'SUPERIOR', 'guarded 320x568 @130%: Superior hit flash is visible');
+            t.expect(flashHit.n.px == null || flashHit.n.px >= 9, `guarded 320x568 @130%: Superior flash type >=9 CSS px (${flashHit.n.px})`);
+            t.equal(flashHit.nAfter.visible, false, 'Superior flash clears cleanly on recovery');
+          }
+
+          // Compare refitted placement against fresh entry at same guarded 320x568 @130%
+          await t.game('newGame', { seed: 77, balls: 3, difficulty: 'standard' });
+          await t.game('pause'); await t.game('step', 120);
+          await t.game('act', 'multiball', 'soak'); await t.game('step', 30); await t.game('act', 'dmdClear');
+          const fresh320 = await inspectPlaques();
+          t.equal(at320_130.info.tags.map((q) => [q.i, q.dock, q.px]), fresh320.info.tags.map((q) => [q.i, q.dock, q.px]),
+            `${tierName}: same-width refitted plaques match fresh entry placement and type size`);
+
+          // Short landscape 568x320 check + return to portrait 390x844
+          await t.page.setViewportSize({ width: 568, height: 320 });
+          await t.waitFrames(2);
+          const landRes = await inspectPlaques();
+          assertAllDistinctClear(`${tierName} short landscape 568x320`, landRes, [0, 1, 2, 3, 4, 5, 6, 7]);
+          t.equal(landRes.stripHidden, false, `${tierName} short landscape 568x320: uses passive #row-strip`);
+
+          await t.page.evaluate(() => { document.documentElement.classList.remove('android'); document.documentElement.style.removeProperty('--sat'); document.documentElement.style.removeProperty('--sab'); });
+          await t.game('applySettings', { textScale: 1.0 });
+          await t.page.setViewportSize(v0);
+          await t.waitFrames(2);
+          // Same-width height-only change at 390px
+          const at390_a = await inspectPlaques();
+          const l390 = at390_a.info.layouts;
+          await t.page.setViewportSize({ width: 390, height: 640 });
+          await t.waitFrames(2);
+          const at390_b = await inspectPlaques();
+          t.expect(at390_b.info.layouts > l390, `${tierName} 390px same-width height change triggers refit (${l390} -> ${at390_b.info.layouts})`);
+          assertAllDistinctClear(`${tierName} 390x640`, at390_b, [0, 1, 2, 3, 4, 5, 6, 7]);
+          await t.page.setViewportSize(v0);
+          await t.waitFrames(1);
+        } else {
+          // Desktop: same-width height change refit
+          const atD0 = await inspectPlaques();
+          await t.page.setViewportSize({ width: 1280, height: 620 });
+          await t.waitFrames(2);
+          const atD1 = await inspectPlaques();
+          t.expect(atD1.info.layouts > atD0.info.layouts, `${tierName} desktop height change refits (${atD0.info.layouts} -> ${atD1.info.layouts})`);
+          assertAllDistinctClear(`${tierName} desktop 1280x620`, atD1, [0, 1, 2, 3, 4, 5, 6, 7]);
+          await t.page.setViewportSize(v0);
+          await t.waitFrames(1);
+        }
+      }
     },
   },
 ];

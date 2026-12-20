@@ -282,7 +282,7 @@ function resize() {
   view2d.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2));
   sizeDMD();
   FIT.forEach(fitLine);
-  dockCoach(); dockToast();
+  dockCoach(); dockToast(); dockRowStrip();
 }
 window.addEventListener('resize', resize);
 // Browser chrome or an inset may finish changing after the window event.
@@ -1027,6 +1027,51 @@ function dockToast() {
   const home = touchChip() ? tableEl : $('#side .info');
   if (toastEl.parentNode !== home) home.appendChild(toastEl);
 }
+const rowStripEl = $('#row-strip');
+let rowStripKey = '';
+function dockRowStrip() {
+  if (!rowStripEl) return;
+  const shortLand = window.matchMedia && window.matchMedia('(max-height: 520px) and (min-aspect-ratio: 4 / 5)').matches;
+  const home = shortLand ? $('#glass') : tableEl;
+  if (home && rowStripEl.parentNode !== home) home.appendChild(rowStripEl);
+}
+function syncRowStrip() {
+  if (!rowStripEl) return;
+  const st = !demo && view && view.stripState ? view.stripState() : null;
+  const items = st ? st.items : [], fl = st ? st.flash : null;
+  const key = (!items.length && !fl) ? '' : (st.hint ? 'h:' : 'l:') + items.map((q) => q.i + (q.flash ? '!' : '')).join(',') + '|' + (fl ? fl.house + ':' + fl.opacity.toFixed(2) : '');
+  if (key === rowStripKey) return;
+  rowStripKey = key;
+  if (!key) { rowStripEl.hidden = true; rowStripEl.textContent = ''; return; }
+  rowStripEl.textContent = '';
+  for (const side of [0, 1]) {
+    const bankItems = items.filter((q) => q.side === side);
+    const soloFlash = fl && fl.side === side && !bankItems.some((q) => q.i === fl.house) ? fl : null;
+    if (!bankItems.length && !soloFlash) continue;
+    const grp = document.createElement('span'); grp.className = 'rs-bank'; grp.dataset.side = String(side);
+    const mk = document.createElement('span'); mk.className = 'rs-mark'; mk.textContent = side === 0 ? '◀' : '▶';
+    grp.appendChild(mk);
+    for (const q of bankItems) {
+      const sp = document.createElement('span');
+      sp.className = 'rs-tag' + (q.flash ? ' is-flash' : st.hint ? ' is-hint' : '');
+      sp.dataset.house = String(q.i);
+      if (q.flash) sp.dataset.flash = '1';
+      sp.textContent = q.name;
+      grp.appendChild(sp);
+    }
+    if (soloFlash) {
+      const sp = document.createElement('span');
+      sp.className = 'rs-tag is-flash';
+      sp.dataset.house = String(soloFlash.house);
+      sp.dataset.flash = '1';
+      sp.style.opacity = String(soloFlash.opacity);
+      sp.textContent = soloFlash.name;
+      grp.appendChild(sp);
+    }
+    rowStripEl.appendChild(grp);
+  }
+  rowStripEl.hidden = false;
+}
 function earn(ids) {
   const st = storageFailed() ? app.stats : loadStats(), when = todayKey(), added = [];
   for (const id of ids) {
@@ -1583,6 +1628,7 @@ function render(alpha, still = false) {
   if (TEST && !still) drawnSeat = interp.balls.find(b => b.id === G.ball.serveId);
   if (view && !still) drawn++;
   if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, timeScale, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
+  syncRowStrip();
   while (effects.length && t - effects[0].t > 2) effects.shift();
   // Rotate the opening receipt in place without restarting its timer or replacing the first-mode subtitle.
   const openLetter = 'SPA'[G.ball.skillLane];
@@ -1777,8 +1823,28 @@ window.__game = {
   solidPoints(lo, hi) { return view && view.solidPoints ? view.solidPoints(lo, hi) : null; },   // tests: corner points of the 3D table's solid parts inside a box (table mm)
   hardwareInfo() { return view && view.hardwareInfo ? view.hardwareInfo() : null; },
   bumperInfo() { return view && view.bumperInfo ? view.bumperInfo() : null; },
-  nameInfo() { return view && view.nameInfo ? view.nameInfo() : null; },
-  tagInfo() { return view && view.tagInfo ? view.tagInfo() : null; },
+  nameInfo() {
+    syncRowStrip();
+    const info = view && view.nameInfo ? view.nameInfo() : null;
+    if (info && info.dock === 'strip' && rowStripEl && !rowStripEl.hidden) {
+      const tr = tableEl.getBoundingClientRect(), el = rowStripEl.querySelector('[data-flash="1"]');
+      if (el) { const r = el.getBoundingClientRect(); info.rect = [r.left - tr.left, r.top - tr.top, r.right - tr.left, r.bottom - tr.top]; info.px = +parseFloat(getComputedStyle(el).fontSize).toFixed(2); }
+    }
+    return info;
+  },
+  tagInfo() {
+    syncRowStrip();
+    const info = view && view.tagInfo ? view.tagInfo() : null;
+    if (info && rowStripEl && !rowStripEl.hidden) {
+      const tr = tableEl.getBoundingClientRect();
+      for (const q of info.tags) if (q.dock === 'strip') {
+        const el = rowStripEl.querySelector(`[data-house="${q.i}"]`);
+        if (el) { const r = el.getBoundingClientRect(); q.rect = [r.left - tr.left, r.top - tr.top, r.right - tr.left, r.bottom - tr.top]; q.px = +parseFloat(getComputedStyle(el).fontSize).toFixed(2); }
+      }
+    }
+    return info;
+  },
+  bumpFonts() { if (view2d && view2d.bumpFonts) view2d.bumpFonts(); if (view3d && view3d.bumpFonts) view3d.bumpFonts(); return true; },
   collectMarkInfo() { return view && view.collectMarkInfo ? view.collectMarkInfo() : null; },
   rescueMarkInfo() { return view && view.rescueMarkInfo ? view.rescueMarkInfo() : null; },
   perfInfo(reset = false) { const r = tableEl.getBoundingClientRect(); return { view: view ? view.kind : null, tier: view && view.tier ? view.tier : null, dpr: window.devicePixelRatio || 1, tableRect: [+r.width.toFixed(2), +r.height.toFixed(2)], ...(view && view.perfInfo ? view.perfInfo(reset) : {}) }; },

@@ -260,18 +260,19 @@ export function createView2D(canvas, T, lamps) {
   // W6-S4-03: the live houses' name tags, as the 3D table draws them (labels.js NAME_TAG): the flash's plaque, the type NAME_TAG.px CSS pixels tall,
   // laid out again only when the live houses or the size change; drawn under the balls, and only while a house is live. W6-S4-01: in their banks'
   // bands (labels.js TAG_BANDS), the plaque NAME_TAG.k type sizes tall (TAG_H px at the 84 px type, as view3d.js paints it), the type at q.px
-  const tags2d = { key: '', list: [] }, TAG_K = NAME_TAG.k, TAG_H = Math.round(NAME_TAG.k * 84);
-  let tagsShown = [], tagsLiveMask = 0, tagsHintMask = 0;
+  const tags2d = { key: '', layouts: 0, list: [] }, TAG_K = NAME_TAG.k, TAG_H = Math.round(NAME_TAG.k * 84);
+  let tagsShown = [], tagsLiveMask = 0, tagsHintMask = 0, fontRev = 0;
   const drawTags = (mask, X, Y, isHint = false) => {
-    const fpx = NAME_TAG.px * dpr, key = mask + ':' + s + ':' + dpr;
+    const fpx = NAME_TAG.px * dpr, key = mask + ':' + s + ':' + dpr + ':' + W + 'x' + H + ':' + fontRev + ':' + (isHint ? 1 : 0);
     ctx.save();
     ctx.font = `700 ${fpx}px ${DISPLAY_FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (key !== tags2d.key) {
-      tags2d.key = key;
+      tags2d.key = key; tags2d.layouts++;
       tags2d.list = nameTagLayout(mask, (i) => [(ctx.measureText(BATHHOUSES[i].toUpperCase()).width + ((2 * Math.round(NAME_TAG.pad * 84) + 12) * fpx) / 84) / s, (fpx * TAG_K) / s]);
     }
     const st = isHint ? ROW_HINT_TAG : null;
     for (const q of tags2d.list) {
+      if (q.dock === 'strip') continue;
       const w = q.w * s, h = q.h * s, x = X(q.x) - w / 2, y = Y(q.y) - h / 2, m = (h * 6) / TAG_H;
       ctx.fillStyle = st ? st.fill : 'rgba(10,8,18,0.86)'; ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(x + m, y + m, w - 2 * m, h - 2 * m, (h * 26) / 128); else ctx.rect(x + m, y + m, w - 2 * m, h - 2 * m);
@@ -282,8 +283,10 @@ export function createView2D(canvas, T, lamps) {
     ctx.restore();
   };
   let labels = null, labelsFor = '', floorGrad = null;
-  if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(() => { labelsFor = ''; }, () => {});   // W5-S2-02: once Rokkitt is in, the lettering is painted again (into the same canvas, ensureLabels)
+  const bumpFontRev2d = () => { labelsFor = ''; fontRev++; };
+  if (typeof document !== 'undefined' && document.fonts) {
+    if (document.fonts.ready) document.fonts.ready.then(bumpFontRev2d, () => {});   // W5-S2-02 / W3-S5-01: repaint labels & re-measure tags once Rokkitt is in
+    if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', bumpFontRev2d);
   }
   let lastHl = { rims: 0, ghosts: 0, floorDark: 0, rimColors: [], rimOpacity: [], trailPts: [] };
   const shooterExit = T.triggers.find(q => q.name === 'shooterLane');
@@ -784,13 +787,20 @@ export function createView2D(canvas, T, lamps) {
     /** For tests (W3-S1-03): the landmarks' marks drawn in the last frame, and each one's footprint's box [x0, y0, x1, y1] (table mm). */
     /** W6-S4-01: the Row houses (indices into BATHHOUSES) whose rest pad and gold under-ring the last frame drew. */
     rowPadInfo() { return { drawn: [...padsDrawn], visible: padsDrawn.length > 0, pad: ROW_PAD.pad, ring: ROW_PAD.ring, gold: ROW_PAD.gold }; },
-    /** W6-S4-03: the live houses' tags the last frame drew: name, centre (table mm), type height (CSS px) and box (CSS px [x0, y0, x1, y1]). */
+    /** W6-S4-03 / W3-S5-01: the live houses' tags the last frame drew: name, centre (table mm), type height (CSS px), dock and box (CSS px [x0, y0, x1, y1]). */
     tagInfo() {
-      return { mask: tagsShown.reduce((m, q) => m | (1 << q.i), 0), liveMask: tagsLiveMask, hintMask: tagsHintMask, canvas: [W, H], tags: tagsShown.map((q) => {
+      return { mask: tagsShown.reduce((m, q) => m | (1 << q.i), 0), liveMask: tagsLiveMask, hintMask: tagsHintMask, layouts: tags2d.layouts, fontRev, canvas: [W, H], tags: tagsShown.map((q) => {
+        if (q.dock === 'strip') return { name: BATHHOUSES[q.i].toUpperCase(), i: q.i, x: +q.x.toFixed(1), y: +q.y.toFixed(1), visible: true, px: q.px, kind: tagsHintMask ? 'hint' : 'live', dock: 'strip', side: q.side, rect: [0, 0, 0, 0] };
         const [cx, cy] = this.toScreen(q.x, q.y), hw = (q.w * s) / dpr / 2, hh = (q.h * s) / dpr / 2;
-        return { name: BATHHOUSES[q.i].toUpperCase(), i: q.i, x: +q.x.toFixed(1), y: +q.y.toFixed(1), visible: true, px: q.px, kind: tagsHintMask ? 'hint' : 'live', rect: [cx - hw, cy - hh, cx + hw, cy + hh] };
+        return { name: BATHHOUSES[q.i].toUpperCase(), i: q.i, x: +q.x.toFixed(1), y: +q.y.toFixed(1), visible: true, px: q.px, kind: tagsHintMask ? 'hint' : 'live', dock: q.dock || 'band', side: q.side, rect: [cx - hw, cy - hh, cx + hw, cy + hh] };
       }) };
     },
+    stripState() {
+      const items = [];
+      for (const q of tagsShown) if (q.dock === 'strip') items.push({ i: q.i, name: BATHHOUSES[q.i].toUpperCase(), side: q.side, flash: false });
+      return { hint: !!tagsHintMask, items, flash: null };
+    },
+    bumpFonts() { bumpFontRev2d(); },
     collectMarkInfo() {
       const V = VALLEY_COLLECT_RING, r = vapHole ? vapHole.r + (V.rMid + V.rMid2) / 2 : 0;
       return { armed: collectDrawn, visible: collectDrawn, x: vapHole ? vapHole.x : 0, y: vapHole ? vapHole.y : 0, screen: vapHole ? this.toScreen(vapHole.x, vapHole.y) : [0, 0], rPx: vapHole ? +((r * s) / dpr).toFixed(2) : 0 };

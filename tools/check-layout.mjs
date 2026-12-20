@@ -193,5 +193,51 @@ for (const [screen, [cw, ch]] of Object.entries(TAG_SCREENS)) {
     keepOff(what, b);
   }
 }
+// W3-S5-01: inspect all 255 nonempty live-house masks and every hit flash at minimum guarded portrait, short landscape and standard fits (3D & flat).
+// On-field tags must stay >= LABEL_MIN_PX, inside their band, clear of TAG_KEEP_OFF and each other; overflowing banks/flashes must route cleanly to dock: 'strip'.
+const MIN_FIT_SCREENS = {
+  'guarded 320x568 @130%': [320, 396], 'portrait 320x440': [320, 440], 'portrait 360x480': [360, 480],
+  'phone 390x665': [390, 665], 'short land 568x320': [236, 320], 'short land 844x390': [288, 390],
+  'short wide 863x256': [220, 256], 'desktop 1280x800': [496, 800],
+};
+let minTagsChecked = 0, minFlashesChecked = 0, minStripRouted = 0;
+for (const [screen, [cw, ch]] of Object.entries(MIN_FIT_SCREENS)) {
+  const cam = cameraFor(cw / ch, T.width, T.height), f = 1 / Math.tan((FOV * Math.PI) / 360);
+  const depth = (y, z = 0) => cam.d - z * Math.cos(cam.pitch) + (y - T.height * 0.47) * Math.sin(cam.pitch);
+  const perMm3d = (y, z = 0) => (f * ch) / (2 * depth(y, z)), perMm2d = () => Math.min(cw / T.width, ch / T.height);
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  for (const [view, perMm] of [['3D', perMm3d], ['flat', perMm2d]]) {
+    for (let mask = 1; mask <= 0xff; mask++) {
+      const tags = nameTagLayout(mask, (i, y) => { const k = perMm(y), px = NAME_TAG.px; return [((BATHHOUSES[i].length * TAG_EM + (2 * Math.round(NAME_TAG.pad * 84) + 12) / 84) * px) / k, (px * NAME_TAG.k) / k]; }, { pitch: view === '3D' ? cam.pitch : 0 });
+      const onField = [];
+      for (const q of tags) {
+        minTagsChecked++;
+        if (!(q.px >= LABEL_MIN_PX)) problems.push(`${screen} ${view} mask ${mask}: ${BATHHOUSES[q.i]} px ${q.px} < ${LABEL_MIN_PX}`);
+        if (q.dock === 'strip') { minStripRouted++; continue; }
+        const z = view === '3D' ? NAME_TAG.lift : 0;
+        const seen = view === '3D' ? [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => seenOnFloor([q.x + (a * q.w) / 2, q.y + (b * q.h * cp) / 2, z + (b * q.h * sp) / 2], cam)) : [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [q.x + (a * q.w) / 2, q.y + (b * q.h) / 2]);
+        const b = aabb(seen), at = [q.x - q.w / 2, q.y - q.h / 2, q.x + q.w / 2, q.y + q.h / 2];
+        const B = TAG_BANDS[q.i < 4 ? 0 : 1], lo = B.hot && at[3] > B.hot[0] ? B.hot[1] : B.x[0];
+        if (b[0] < TAG_FIELD[0] || b[2] > TAG_FIELD[1]) problems.push(`${screen} ${view} mask ${mask}: ${BATHHOUSES[q.i]} leaves field`);
+        if (at[0] < lo - 1e-6 || at[2] > B.x[1] + 1e-6 || at[1] < B.y[0] - 1e-6 || at[3] > B.y[1] + 1e-6) problems.push(`${screen} ${view} mask ${mask}: ${BATHHOUSES[q.i]} leaves band`);
+        keepOff(`${screen} ${view} mask ${mask}: ${BATHHOUSES[q.i]}`, b);
+        onField.push({ name: BATHHOUSES[q.i], b });
+      }
+      for (const a of onField) for (const o of onField) if (o.name < a.name && a.b[0] < o.b[2] && o.b[0] < a.b[2] && a.b[1] < o.b[3] && o.b[1] < a.b[3]) problems.push(`${screen} ${view} mask ${mask}: ${a.name} overlaps ${o.name}`);
+    }
+  }
+  for (let i = 0; i < 8; i++) {
+    const seg = T.segs.find((s) => s.name === 'bh' + BATHHOUSES[i]), my = (seg.ay + seg.by) / 2, N = NAME_FLASH;
+    const h = Math.max(34, N.px / perMm3d(my) / 0.55), w = (h * (BATHHOUSES[i].length * TAG_EM * 84 + 2 * N.pad + 12)) / 128;
+    const at = nameFlashAt(i, w, LABEL_MIN_PX / N.px, h);
+    minFlashesChecked++;
+    if (at.dock === 'strip') continue;
+    const pts = [N.lift, N.lift + N.rise].flatMap((z) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => seenOnFloor([at.x + (a * w * at.s) / 2, at.y + (b * h * at.s * cp) / 2, z + (b * h * at.s * sp) / 2], cam)));
+    const b = aabb(pts), what = `${screen} 3D: ${BATHHOUSES[i]} flash`;
+    if (!(N.px * at.s >= LABEL_MIN_PX)) problems.push(`${what} type ${(N.px * at.s).toFixed(2)} < ${LABEL_MIN_PX}`);
+    if (b[0] < TAG_FIELD[0] || b[2] > TAG_FIELD[1]) problems.push(`${what} leaves field`);
+    keepOff(what, b);
+  }
+}
 const uniq = [...new Set(problems)];
-if (uniq.length) { console.log(uniq.join('\n')); process.exitCode = 1; } else console.log(`check-layout: ${LABELS.length} labels, at printed size and fully grown, clear of inserts, walls, posts and holes, and of the spinner, the tower, the Vapors and the ramp from the play camera; ${tagsChecked} name tags on a phone and a desktop, 3D and flat, at ${LABEL_MIN_PX} px or more and clear of the Arlington, its lock, Reserve Street and each other, inside their banks' bands and off the orbit lane, four plates, the thermometer and the bumpers; ${flashesChecked} hit flashes the same`);
+if (uniq.length) { console.log(uniq.join('\n')); process.exitCode = 1; } else console.log(`check-layout: ${LABELS.length} labels, at printed size and fully grown, clear of inserts, walls, posts and holes, and of the spinner, the tower, the Vapors and the ramp from the play camera; ${tagsChecked} name tags on a phone and a desktop, 3D and flat, at ${LABEL_MIN_PX} px or more and clear of the Arlington, its lock, Reserve Street and each other, inside their banks' bands and off the orbit lane, four plates, the thermometer and the bumpers; ${flashesChecked} hit flashes the same; 255 masks across ${Object.keys(MIN_FIT_SCREENS).length} minimum/standard fits (${minTagsChecked} tags, ${minStripRouted} strip-routed, ${minFlashesChecked} flashes) clear`);

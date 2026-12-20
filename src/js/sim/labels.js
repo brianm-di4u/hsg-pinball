@@ -79,53 +79,74 @@ export function allLabels(lamps) {
 // flash off the orbit lane, the feature plates, the thermometer, the bumpers, the Arlington, its lock and Reserve Street on a phone and a desktop.
 export const NAME_TAG = { px: 10, pad: 0.2, k: 100 / 84, gap: 2, lift: 0 };
 export const TAG_BANDS = [
-  { x: [86, 200], y: [711, 790], hot: [784, 98], flash: 735, flashX: [90, 212] },   // the left bank (Superior..Fordyce); `hot`: above y 784 it starts at x 98
+  { x: [86, 200], y: [711, 790], hot: [784, 98], flash: 735, flashX: [92, 212] },   // the left bank (Superior..Fordyce); `hot`: above y 784 it starts at x 98; flashX starts at 92 so raised flash parallax stays clear of THERMAL SPRINGS at all camera pitches
   { x: [292.5, 472], y: [470, 612], flash: 600 },                 // the right bank (Quapaw..Lamar)
 ];
 /** Where house i stands along its bank (table mm, x): the middle of its target, as table-spa-city.js lays the bank out. */
 export const houseX = (i) => { const [a, b, first] = BANKS[i < 4 ? 0 : 1]; return a[0] + ((b[0] - a[0]) * (i - first + 0.5)) / 4; };
 /** Where the live houses' tags stand, for the houses set in `mask` (bit i: BATHHOUSES[i]); `size(i, y)` is a tag's [width, height] in table mm
- * at NAME_TAG.px type on its row at table y. Returns [{ i, x, y, w, h, px }] (centres and sizes in table mm, the type's CSS px), in Row order. */
-export function nameTagLayout(mask, size) {
+ * at NAME_TAG.px type on its row at table y. Returns [{ i, x, y, w, h, px, dock, side, overflow }] in Row order.
+ * W3-S5-01: if a bank still overflows its band at LABEL_MIN_PX, try any measured clear margin (`opts.margins[side]`), otherwise route the bank
+ * cleanly to reserved passive strip space (`dock: 'strip'`, `overflow: true`) instead of returning overlapping or out-of-band on-field rows. */
+export function nameTagLayout(mask, size, opts = null) {
   const N = NAME_TAG, out = [];
+  // In 3D a camera-facing sprite tilted by `pitch` projects taller on the floor (~1/cos(pitch)); pad row spacing so projected boxes stay apart.
+  const projMul = opts && opts.pitch > 0 ? 1 / Math.cos(opts.pitch) : 1;
+  const packIn = (live, B, s) => {
+    const rows = []; let top = B.y[1], row = [], used = 0, lo = B.x[0];
+    const close = () => {
+      if (!row.length) return;
+      const h = Math.max(...row.map((q) => q.h));
+      const pad = h * (projMul - 1);
+      rows.push({ row, used, lo, top, h });
+      top -= h + Math.max(N.gap, pad + 0.6);
+      row = []; used = 0;
+    };
+    for (const i of live) {
+      if (!row.length) lo = B.hot && top > B.hot[0] ? B.hot[1] : B.x[0];
+      let [w, h] = size(i, top).map((v) => v * s);
+      if (row.length && used + N.gap + w > B.x[1] - lo) { close(); lo = B.hot && top > B.hot[0] ? B.hot[1] : B.x[0]; [w, h] = size(i, top).map((v) => v * s); }
+      used += (row.length ? N.gap : 0) + w; row.push({ i, w, h });
+    }
+    close();
+    return rows;
+  };
+  const fitsIn = (rows, B) => {
+    const bot = rows.length ? rows[rows.length - 1].top - rows[rows.length - 1].h : B.y[1];
+    return bot >= B.y[0] - 1e-9 && rows.every((q) => q.used <= B.x[1] - q.lo + 1e-9);
+  };
+  const tryFit = (live, B) => {
+    let s = 1, rows = packIn(live, B, 1);
+    while (!fitsIn(rows, B) && s > LABEL_MIN_PX / N.px + 1e-9) { s = Math.max(LABEL_MIN_PX / N.px, s - 0.01); rows = packIn(live, B, s); }
+    return fitsIn(rows, B) ? { rows, s } : null;
+  };
   BANKS.forEach(([, , first], side) => {
     const B = TAG_BANDS[side], live = [0, 1, 2, 3].map((j) => first + j).filter((i) => (mask >> i) & 1);
-    const pack = (s) => {
-      const rows = []; let top = B.y[1], row = [], used = 0, lo = B.x[0];
-      const close = () => { if (!row.length) return; const h = Math.max(...row.map((q) => q.h)); rows.push({ row, used, lo, top, h }); top -= h + N.gap; row = []; used = 0; };
-      for (const i of live) {
-        if (!row.length) lo = B.hot && top > B.hot[0] ? B.hot[1] : B.x[0];
-        let [w, h] = size(i, top).map((v) => v * s);
-        if (row.length && used + N.gap + w > B.x[1] - lo) { close(); lo = B.hot && top > B.hot[0] ? B.hot[1] : B.x[0]; [w, h] = size(i, top).map((v) => v * s); }
-        used += (row.length ? N.gap : 0) + w; row.push({ i, w, h });
-      }
-      close();
-      return rows;
-    };
-    let s = 1, rows = pack(1);
-    const bottom = (r) => (r.length ? r[r.length - 1].top - r[r.length - 1].h : B.y[1]);
-    const fits = (r) => bottom(r) >= B.y[0] - 1e-9 && r.every((q) => q.used <= B.x[1] - q.lo + 1e-9);   // no row below the band, none (one long name) wider than it
-    while (!fits(rows) && s > LABEL_MIN_PX / N.px + 1e-9) { s = Math.max(LABEL_MIN_PX / N.px, s - 0.01); rows = pack(s); }
-    // W2-S5-01: on tiny 320px flat screens a >=9 CSS px left-bank name can exceed TAG_BANDS[0]'s 114 mm width;
-    // seating an overflowing left row below the Arlington's y=746 edge (while staying above the lock at y=662 and x>=86) avoids overlap.
-    if (side === 0 && rows.some((q) => q.used > B.x[1] - q.lo + 1e-9)) {
-      let t = 745;
-      for (const q of rows) { if (q.used > B.x[1] - q.lo + 1e-9 && q.top > t) { q.top = t; } t = q.top - q.h - N.gap; }
+    if (!live.length) return;
+    let fitted = tryFit(live, B), box = B, dock = 'band';
+    const margin = !fitted && opts && opts.margins && opts.margins[side];
+    if (margin) { fitted = tryFit(live, margin); if (fitted) { box = margin; dock = 'margin'; } }
+    if (!fitted) {
+      for (const i of live) out.push({ i, x: houseX(i), y: B.flash, w: 0, h: 0, px: LABEL_MIN_PX, dock: 'strip', side, overflow: true });
+      return;
     }
-    for (const { row, used, lo, top, h } of rows) {
+    for (const { row, used, lo, top, h } of fitted.rows) {
       const mid = row.reduce((a, q) => a + houseX(q.i), 0) / row.length;
-      let x = Math.max(lo, Math.min(B.x[1] - used, mid - used / 2));
-      for (const q of row) { out.push({ i: q.i, x: x + q.w / 2, y: top - h / 2, w: q.w, h: q.h, px: +(N.px * s).toFixed(2) }); x += q.w + N.gap; }
+      let x = Math.max(lo, Math.min(box.x[1] - used, mid - used / 2));
+      for (const q of row) { out.push({ i: q.i, x: x + q.w / 2, y: top - h / 2, w: q.w, h: q.h, px: +(N.px * fitted.s).toFixed(2), dock, side, overflow: false }); x += q.w + N.gap; }
     }
   });
   return out.sort((p, q) => p.i - q.i);
 }
 /** Where the hit flash of house i stands (W6-S4-01): on its band's flash line, centred on the house where the band lets it (`flashX`: the
  * flash floats 30-44 mm up, so the camera sees its edge a few mm further out than it stands), and made smaller (by
- * `s`) where it is wider than the band (tools/check-layout.mjs holds its type at LABEL_MIN_PX or more). `w` is the flash's width (table mm) at full size. */
-export function nameFlashAt(i, w) {
-  const B = TAG_BANDS[i < 4 ? 0 : 1], [x0, x1] = B.flashX || B.x, s = Math.min(1, (x1 - x0) / w), hw = (w * s) / 2;
-  return { x: Math.max(x0 + hw, Math.min(x1 - hw, houseX(i))), y: B.flash, s };
+ * `s`) where it is wider than the band. When `minScale > 0` and fitting would shrink below `minScale`, flags `overflow: true, dock: 'strip'` (W3-S5-01). */
+export function nameFlashAt(i, w, minScale = 0, h = 0) {
+  const B = TAG_BANDS[i < 4 ? 0 : 1], [x0, x1] = B.flashX || B.x;
+  const maxH = B.hot ? 44 : B.y[1] - B.y[0];
+  const s = Math.min(1, (x1 - x0) / w, h > 0 ? maxH / h : 1), hw = (w * s) / 2;
+  const overflow = minScale > 0 && s < minScale;
+  return { x: Math.max(x0 + hw, Math.min(x1 - hw, houseX(i))), y: B.flash, s, overflow, dock: overflow ? 'strip' : 'band' };
 }
 
 /** Where a label's centre is once it is enlarged by `scale`: it grows away from `grow`'s opposite side (see allLabels). */
