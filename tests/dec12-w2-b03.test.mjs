@@ -8,6 +8,7 @@ import * as INPUT from '../src/js/ui/input.js';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, MODES } from '../src/js/sim/rules.js';
+import * as RULES from '../src/js/sim/rules.js';
 import * as LAMPS from '../src/js/sim/lamps.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -470,6 +471,221 @@ export const tests = [
         }
         await t.page.setViewportSize({ width: 390, height: 844 });
         await t.waitFrames(4);
+      }
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W2-S5-02
+  {
+    name: 'W2-S5-02 single valleyCollectArmed predicate covers 5-shot, 6-shot, early Super Collect, ordinary & doubled payout once, timeout, cooldown, 5 lamp shapes, and <=3 Hz flashes',
+    node: true,
+    async run(t) {
+      t.expect(typeof RULES.valleyCollectArmed === 'function', 'rules.js exports valleyCollectArmed');
+      t.expect(LAMPS.VALLEY_COLLECT_RING && LAMPS.VALLEY_COLLECT_RING.light && LAMPS.VALLEY_COLLECT_RING.dark, 'lamps.js exports VALLEY_COLLECT_RING');
+      const T = compileTable(spec), L = LAMPS.buildLamps();
+      const shapes = [...new Set(L.map((l) => l.shape))].sort();
+      t.equal(shapes, ['arrow', 'circle', 'rect', 'star', 'triangle'], 'all five playfield lamp shapes preserved');
+
+      const mk = (seed = 61) => {
+        const G = createGame(T, { seed }); newGame(G, { balls: 3, seed });
+        Object.assign(G.w.balls[0], { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: 0 } });
+        Object.assign(G.ball, { inLane: false, launched: true, saveUntil: 0, skillUntil: 0 });
+        return G;
+      };
+      const holdAll = (G) => { for (const b of G.w.balls) Object.assign(b, { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: G.t } }); };
+      const hit = (G, name, kind = 'hit') => { G.w.events.push({ t: kind, sw: T.sw[name], speed: 1200, dir: 1, ball: G.w.balls[0].id, x: 240, y: 500 }); tick(G); };
+      const sink = (G, hole) => { const h = T.holes.find((q) => q.name === hole), b = G.w.balls[0]; b.held = { sw: h.sw, since: G.t }; b.x = h.x; b.y = h.y; G.w.events.push({ t: 'hole', sw: h.sw, ball: b.id, speed: 300 }); tick(G); };
+      const TIMES = Array.from({ length: 480 }, (_, i) => i / 120);
+
+      // 1. 5-shot Valley (without Super): unarmed, all routes contribute
+      const G = mk(61);
+      api.startValley(G); tick(G); holdAll(G); G.lampShow = null;
+      for (let i = 0; i < 5; i++) hit(G, 'orbitTop');
+      t.equal([G.mb.shots, G.mb.superCollect, RULES.valleyCollectArmed(G)], [5, false, false], '5 shots without Super: unarmed');
+      const s5 = LAMPS.lampStates(G, L, 0.1, true);
+      t.equal([s5.arrowRamp, s5.arrowOrbit, s5.arrowReserve, s5.arrowLock, s5.arrowVapors], [1, 1, 1, 1, 1], '5 shots: all 5 routes contribute at full');
+
+      // 2. 6-shot Valley: armed, other routes stay visible, flash rate <= 3 Hz, payout pays 1x pot once and clears
+      hit(G, 'orbitTop');
+      t.equal([G.mb.shots, RULES.valleyCollectArmed(G)], [6, true], '6 shots: valleyCollectArmed is true');
+      for (const showName of [null, 'wizard']) {
+        G.lampShow = showName ? { name: showName, until: G.t + 5 } : null;
+        let ups = 0, prev = false;
+        for (const tt of TIMES) {
+          const st = LAMPS.lampStates(G, L, tt, false);
+          for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowLock']) t.expect(st[n] >= 0.12, `armed ${showName || 'plain'} t=${tt.toFixed(2)}: ${n} stays visible (${st[n]})`);
+          const hi = st.arrowVapors > 0.5;
+          if (!prev && hi) ups++;
+          prev = hi;
+        }
+        t.expect(ups <= 13, `armed ${showName || 'plain'}: arrowVapors flash rate <= 3 Hz over 4 s (${ups} rises)`);
+      }
+      G.lampShow = null; G.ball.combo = 0; G.ball.lastMajor = { t: -10, side: '' };
+      const pot1 = G.mb.total, scBefore1 = G.player.score;
+      sink(G, 'vapors');
+      t.equal(G.player.score - scBefore1, 5000 + pot1, '6-shot ordinary collect pays 1x pot + 5,000 scoop');
+      t.equal([RULES.valleyCollectArmed(G), G.mb.total, G.mb.shots], [false, 0, 0], 'ordinary collect clears armed state and pot');
+      // Repeat scoop entry right after does not pay pot again
+      const scRepeat = G.player.score;
+      sink(G, 'vapors');
+      t.expect(G.player.score - scRepeat <= 5000 + RULES.WIZARD.shot * 8, 'repeat Vapors entry after payout feeds new pot instead of re-paying old pot');
+
+      // 3. Early Super Collect through Bathhouse Row (< 6 shots before Row completes) -> armed immediately -> 2x payout once -> clears
+      const S = mk(62);
+      S.f.row = [1, 1, 1, 1, 1, 1, 1, 0];
+      api.startValley(S); tick(S); holdAll(S); S.lampShow = null;
+      hit(S, 'bhLamar', 'target');
+      t.equal([S.mb.superCollect, RULES.valleyCollectArmed(S)], [true, true], 'early Row Super Collect arms valleyCollectArmed immediately');
+      S.mb.shots = 2; t.equal(RULES.valleyCollectArmed(S), true, 'superCollect alone arms valleyCollectArmed even if shots < 6');
+      S.ball.combo = 0; S.ball.lastMajor = { t: -10, side: '' };
+      const pot2 = S.mb.total, scBefore2 = S.player.score;
+      sink(S, 'vapors');
+      t.equal(S.player.score - scBefore2, 5000 + pot2 * 2, 'Super Collect pays 2x pot + 5,000 scoop');
+      t.equal([RULES.valleyCollectArmed(S), S.mb.superCollect, S.mb.total], [false, false, 0], 'Super Collect clears armed state and flag');
+
+      // 4. Cooldown and expiry (timeout) clear valleyCollectArmed
+      S.mb.shots = 6;
+      t.equal(RULES.valleyCollectArmed(S), true, 're-armed at 6 shots');
+      S.mb.cooldown = true;
+      t.equal(RULES.valleyCollectArmed(S), false, 'cooldown clears valleyCollectArmed');
+      S.mb.cooldown = false; S.mb.end = S.t - 1;
+      tick(S);
+      t.equal(RULES.valleyCollectArmed(S), false, 'timeout clears valleyCollectArmed');
+    },
+  },
+  {
+    name: 'W2-S5-02 live browser (3D & 2D, desktop & mobile, rim off/on, full/reduced): steady dark-backed scoop contour stays readable in grayscale across 4s blink/show phases, clears on payout/cooldown/expiry',
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, callouts: false, motion: 'full', litRim: false });
+
+      // Sample actual rendered grayscale & color pixels around the Vapors scoop ring on the active canvas
+      const sampleScoopGray = async (is3d) => {
+        const buf = await t.page.locator(is3d ? '#gl' : '#c2d').screenshot();
+        const meta = await t.page.evaluate((use3d) => {
+          const g = window.__game; g.step(0);
+          const info = g.collectMarkInfo();
+          const el = document.getElementById(use3d ? 'gl' : 'c2d');
+          const r = el.getBoundingClientRect();
+          return { info, w: r.width, h: r.height, dpr: window.devicePixelRatio || 1 };
+        }, is3d);
+        // Decode PNG in browser canvas to measure exact rendered grayscale luminance on the ring vs dark backing & baseline
+        return t.page.evaluate(([b64, m]) => new Promise((res, rej) => {
+          const img = new Image();
+          img.onload = () => {
+            const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+            const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+            const d = ctx.getImageData(0, 0, c.width, c.height).data;
+            const sx = c.width / m.w, sy = c.height / m.h;
+            const grayAt = (px, py) => {
+              const x = Math.max(0, Math.min(c.width - 1, Math.round(px * sx)));
+              const y = Math.max(0, Math.min(c.height - 1, Math.round(py * sy)));
+              const i = (y * c.width + x) * 4;
+              return 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+            };
+            const [cx, cy] = m.info.screen, r = m.info.rPx;
+            // Sample front open arc of the scoop (16 angles around the full ring; take top-quartile bright pixels so hood occlusion on the back arc doesn't mask the open front arc)
+            const ringVals = [], outerVals = [];
+            for (let k = 0; k < 24; k++) {
+              const a = (k / 24) * Math.PI * 2;
+              ringVals.push(grayAt(cx + Math.cos(a) * r, cy + Math.sin(a) * r));
+              outerVals.push(grayAt(cx + Math.cos(a) * (r + 4), cy + Math.sin(a) * (r + 4)));
+            }
+            ringVals.sort((a, b) => b - a);
+            const top6 = ringVals.slice(0, 6).reduce((s, v) => s + v, 0) / 6;
+            const minOuter = Math.min(...outerVals);
+            res({ info: m.info, top6Gray: +top6.toFixed(1), minOuterGray: +minOuter.toFixed(1) });
+          };
+          img.onerror = rej;
+          img.src = 'data:image/png;base64,' + b64;
+        }), [buf.toString('base64'), meta]);
+      };
+
+      for (const tier of ['3d', '2d']) {
+        if (tier === '2d') { await t.game('applySettings', { tier: '2d' }); await t.waitFrames(4); }
+        const is3d = (await t.state()).view === '3d';
+        if (tier === '3d' && !is3d) { t.log('skipping 3d (view=' + (await t.state()).view + ')'); continue; }
+
+        await t.game('applySettings', { motion: 'full', litRim: false });
+        await t.game('newGame', { balls: 3, seed: 71 });
+        await t.game('pause'); await t.game('step', 241);
+        await t.game('act', 'multiball', 'valley'); await t.game('step', 2);
+        // Hold all balls still so Valley stays alive across phases
+        await t.page.evaluate(() => { const g = window.__game, p = g.getState().physics; g.setState({ physics: { ...p, balls: p.balls.map((b) => ({ ...b, vx: 0, vy: 0, held: { sw: -2, since: 0 } })) } }); g.step(1); });
+
+        // 5 real orbit shots (unarmed): mark hidden
+        for (let i = 0; i < 5; i++) { await t.game('act', 'switch', 'orbitTop'); await t.game('step', 1); }
+        await t.game('act', 'clock', 10000); await t.game('step', 1); await t.waitFrames(2);
+        const st5 = await t.state();
+        const base5 = await sampleScoopGray(is3d);
+        t.equal([st5.mb.shots, base5.info.armed, base5.info.visible], [5, false, false], `${tier} 5-shot: collect mark hidden`);
+
+        // 6th real orbit shot (armed, litRim OFF): sample during active wizard show AND across 4 s blink phases (including 0.15 trough)
+        await t.game('act', 'switch', 'orbitTop'); await t.game('step', 1);
+        const showPhase = await sampleScoopGray(is3d);
+        t.equal([showPhase.info.armed, showPhase.info.visible], [true, true], `${tier} 6-shot wizard-show (rim off): collect mark visible`);
+        t.expect(showPhase.top6Gray >= 170 && showPhase.top6Gray > base5.top6Gray + 25, `${tier} 6-shot wizard-show grayscale ring bright (${showPhase.top6Gray} vs 5-shot ${base5.top6Gray})`);
+        // Let the 0.7 s wizard show finish, then sample arrowVapors high & trough phases across 4 s
+        await t.game('step', 120);
+        const phases = [
+          ['trough-0s', 10000],  // floor(10*6)=60 even -> arrowVapors trough (0.15)
+          ['high-0.2s', 10200],  // floor(10.2*6)=61 odd -> arrowVapors high (1.0)
+          ['trough-2s', 12000],  // +2s trough
+          ['trough-3.8s', 13800], // +3.8s trough
+        ];
+        for (const [label, ms] of phases) {
+          await t.game('act', 'clock', ms); await t.game('step', 1); await t.waitFrames(2);
+          const s = await sampleScoopGray(is3d);
+          t.equal([s.info.armed, s.info.visible], [true, true], `${tier} 6-shot ${label} (rim off): collect mark visible`);
+          t.expect(s.top6Gray >= 170 && s.top6Gray > base5.top6Gray + 25, `${tier} 6-shot ${label} grayscale ring bright (${s.top6Gray} vs 5-shot ${base5.top6Gray})`);
+        }
+
+        // Reduced motion & litRim ON keep steady visible mark
+        await t.game('applySettings', { motion: 'reduced', litRim: true });
+        await t.game('act', 'clock', 14000); await t.game('step', 1); await t.waitFrames(2);
+        const redRim = await sampleScoopGray(is3d);
+        t.equal([redRim.info.armed, redRim.info.visible], [true, true], `${tier} reduced + rim ON: collect mark visible`);
+        t.expect(redRim.top6Gray >= 170, `${tier} reduced + rim ON grayscale ring bright (${redRim.top6Gray})`);
+        await t.game('applySettings', { motion: 'full', litRim: false });
+
+        // Sink Vapors on 6-shot collect -> pays out and clears mark & shots
+        await t.game('act', 'switch', 'vapors', 'hole');
+        await t.game('step', 2); await t.waitFrames(2);
+        const after6Pay = await t.state();
+        const markAfter6 = await t.page.evaluate(() => window.__game.collectMarkInfo());
+        t.equal([after6Pay.mb.shots, markAfter6.armed, markAfter6.visible], [0, false, false], `${tier} 6-shot payout clears shots and scoop collect mark`);
+
+        // Early Super Collect via Row completion (0 shots before Row complete) -> armed -> Vapors scoop pays 2x pot once and clears mark
+        await t.game('setState', { features: { row: [1, 1, 1, 1, 1, 1, 1, 0] }, ball: { combo: 0, lastMajor: { t: -10, side: '' } } });
+        await t.game('step', 1);
+        t.equal((await t.page.evaluate(() => window.__game.collectMarkInfo())).visible, false, `${tier} before Row complete: mark hidden`);
+        await t.game('act', 'switch', 'bhLamar');
+        await t.game('step', 2); await t.waitFrames(2);
+        const supState = await t.state();
+        const supMark = await sampleScoopGray(is3d);
+        t.equal([supState.mb.superCollect, supMark.info.visible], [true, true], `${tier} early Row Super Collect arms steady mark`);
+        t.expect(supMark.top6Gray >= 170, `${tier} early Super grayscale ring bright (${supMark.top6Gray})`);
+
+        // Sink Vapors -> pays 2x pot + 5,000 once and clears mark
+        const potBefore = supState.mb.total, scoreBefore = supState.player.score;
+        await t.game('act', 'switch', 'vapors', 'hole');
+        await t.game('step', 2); await t.waitFrames(2);
+        const afterPay = await t.state();
+        const payMark = await t.page.evaluate(() => window.__game.collectMarkInfo());
+        t.equal(afterPay.player.score - scoreBefore, 5000 + potBefore * 2, `${tier} Vapors Super Collect pays 2x pot (${potBefore * 2}) + 5,000`);
+        t.equal([payMark.armed, payMark.visible], [false, false], `${tier} Super Collect payout clears scoop collect mark`);
+
+        // Re-arm with 6 real shots, then let Valley expire into cooldown (62s) -> clears mark
+        for (let i = 0; i < 6; i++) { await t.game('act', 'switch', 'orbitTop'); await t.game('step', 1); }
+        await t.page.evaluate(() => { const g = window.__game, p = g.getState().physics; g.setState({ physics: { ...p, balls: p.balls.map((b) => ({ ...b, vx: 0, vy: 0, held: { sw: -2, since: 0 } })) } }); g.step(1); });
+        await t.waitFrames(2);
+        t.equal((await t.page.evaluate(() => window.__game.collectMarkInfo())).visible, true, `${tier} re-armed before cooldown`);
+        await t.game('step', 7600); await t.waitFrames(2);
+        const cdState = await t.state();
+        const cdMark = await t.page.evaluate(() => window.__game.collectMarkInfo());
+        t.expect(!cdState.mb || cdState.mb.cooldown, `${tier} Valley reached cooldown/end`);
+        t.equal([cdMark.armed, cdMark.visible], [false, false], `${tier} cooldown/expiry clears scoop collect mark`);
+        t.log(`${tier}: 5-shot gray=${base5.top6Gray}, 6-shot show gray=${showPhase.top6Gray}, reduced+rim gray=${redRim.top6Gray}, super gray=${supMark.top6Gray}`);
+        await t.game('act', 'clock', null);
       }
     },
   },

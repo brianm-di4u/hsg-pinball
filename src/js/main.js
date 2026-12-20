@@ -3,7 +3,7 @@
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, BALL_R, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
-import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, isBoiling, WIZARD } from './sim/rules.js';
+import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, isBoiling, WIZARD, valleyCollectArmed } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
@@ -1336,12 +1336,12 @@ function dmdBase(d) {
 }
 // the Valley: the score, the clock and multiplier, and the shots toward the collect (VAPORS! once it is lit) with the pot it pays
 function valleyScreen(d, s) {
-  const mb = G.mb, pot = 'POT ' + fmt(mb.total), eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1));
-  const tag = mb.superCollect ? 'SUPER! ' : mb.shots >= 6 ? 'VAPORS! ' : mb.shots + '/6 · ';
+  const mb = G.mb, armed = valleyCollectArmed(G), pot = 'POT ' + fmt(mb.total), eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1));
+  const tag = mb.superCollect ? 'SUPER! ' : armed ? 'VAPORS! ' : mb.shots + '/6 · ';
   d.center(s, 0, 1, 3);
   d.center('VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 'S · ' + eff + 'X', 11, 1, 3);
   const last = tag + pot;
-  d.center(last.length <= 21 ? last : (mb.superCollect ? 'SUPER! ' : mb.shots >= 6 ? 'VAPORS! ' : '') + fmt(mb.total), 22, 1, mb.shots >= 6 || mb.superCollect ? 3 : 2);
+  d.center(last.length <= 21 ? last : (mb.superCollect ? 'SUPER! ' : armed ? 'VAPORS! ' : '') + fmt(mb.total), 22, 1, armed ? 3 : 2);
 }
 // Derby Day: the score and your place on top, the four horses on their track, and the mode line under them. A rival in its surge runs
 // bright with a trail behind it; nothing blinks
@@ -1438,7 +1438,7 @@ function modeStatus(m) {
 }
 function mbStatus(mb) {
   if (mb.cooldown) return 'THE VAPORS CLEAR';
-  if (mb.kind === 'valley') { const eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return 'VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + (mb.superCollect ? 'SUPER!' : mb.shots >= 6 ? 'VAPORS!' : eff + 'X · ' + mb.shots + '/6'); }
+  if (mb.kind === 'valley') { const eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return 'VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + (mb.superCollect ? 'SUPER!' : valleyCollectArmed(G) ? 'VAPORS!' : eff + 'X · ' + mb.shots + '/6'); }
   if (mb.kind === 'arlington') return mb.jackpotLit ? 'RAMP JP LIT' : 'ORBIT LIGHTS JP';
   if (mb.kind === 'soak') return mb.superLit ? 'SUPER AT VAPORS' : 'GRAND SOAK ' + mb.hit.filter(Boolean).length + '/8';
   return MB_LINE[mb.kind];
@@ -1446,7 +1446,7 @@ function mbStatus(mb) {
 // the side line's words for the same (W5-S1-04: desktop surfaces Arlington jackpot readiness and stacked mode+MB state; portrait stays compact)
 function mbWords(mb, short) {
   if (mb.cooldown) return 'The Vapors Clear';
-  if (mb.kind === 'valley') { const compact = short || !!G.mode, eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return (compact ? 'Valley ' : 'Valley of the Vapors · ') + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + eff + 'x · ' + (mb.superCollect ? 'Super Vapors!' : mb.shots >= 6 ? 'Vapors!' : mb.shots + '/6') + (!compact && mb.total ? ' · pot ' + fmt(mb.total) : ''); }
+  if (mb.kind === 'valley') { const compact = short || !!G.mode, eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return (compact ? 'Valley ' : 'Valley of the Vapors · ') + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + eff + 'x · ' + (mb.superCollect ? 'Super Vapors!' : valleyCollectArmed(G) ? 'Vapors!' : mb.shots + '/6') + (!compact && mb.total ? ' · pot ' + fmt(mb.total) : ''); }
   if (short) {
     if (G.mode) return MB_SHORT[mb.kind];
     if (mb.kind === 'soak') return 'Grand Soak Multiball · ' + (mb.superLit ? 'super at the Vapors' : mb.hit.filter(Boolean).length + '/8');
@@ -1778,6 +1778,7 @@ window.__game = {
   bumperInfo() { return view && view.bumperInfo ? view.bumperInfo() : null; },
   nameInfo() { return view && view.nameInfo ? view.nameInfo() : null; },
   tagInfo() { return view && view.tagInfo ? view.tagInfo() : null; },
+  collectMarkInfo() { return view && view.collectMarkInfo ? view.collectMarkInfo() : null; },
   glInfo() { return { lost: gl.lost, losses: gl.losses, back: gl.back, met: gl.met }; },   // tests: the WebGL context's losses and the builds that found it lost (W6-S6-02)
   governor(frames) { return view3d && view3d.governorFeed ? view3d.governorFeed(frames) : null; },   // tests: frames [interval ms, work ms] through the 3D table's governor, and what it knows (W6-S6-01)
   plasticInfo() { return view2d && view2d.plasticInfo ? view2d.plasticInfo() : null; },   // tests: the flat table's unlit insert plastics (W6-S4-04)   // tests: the live Row houses' name tags (W6-S4-03)

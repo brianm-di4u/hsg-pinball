@@ -1,7 +1,8 @@
 // 2D canvas renderer: the fallback when WebGL is missing or too slow (tier '2d'), and the `?debug=physics` overlay.
 // Draws the same sim and lamp states as the 3D view, top-down.
 import { K, BALL_R, LAYER } from '../sim/physics.js';
-import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, IDLE_ARROW } from '../sim/lamps.js';
+import { valleyCollectArmed } from '../sim/rules.js';
+import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, IDLE_ARROW } from '../sim/lamps.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
 import { shape, paintLabels, paintPlayfield, paintInsert, DISPLAY_FONT } from './playfield.js';
 import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, drainDropZ } from './hardware.js';
@@ -300,6 +301,8 @@ export function createView2D(canvas, T, lamps) {
   const bumpers2d = T.circles.filter((c) => c.kind === K.BUMPER);
   const kickers2d = kickerAt(T);
   const holeByName = Object.fromEntries(T.holes.map((h) => [h.name, h]));
+  const vapHole = holeByName.vapors || null;
+  let collectDrawn = false;
   const targetMid = {};
   const slingSegByName = {}, segSlingSide = new Map();
   for (let i = 0; i < T.segs.length; i++) {
@@ -748,8 +751,12 @@ export function createView2D(canvas, T, lamps) {
         return { name: BATHHOUSES[q.i].toUpperCase(), i: q.i, x: +q.x.toFixed(1), y: +q.y.toFixed(1), visible: true, px: q.px, kind: tagsHintMask ? 'hint' : 'live', rect: [cx - hw, cy - hh, cx + hw, cy + hh] };
       }) };
     },
+    collectMarkInfo() {
+      const V = VALLEY_COLLECT_RING, r = vapHole ? vapHole.r + (V.rMid + V.rMid2) / 2 : 0;
+      return { armed: collectDrawn, visible: collectDrawn, x: vapHole ? vapHole.x : 0, y: vapHole ? vapHole.y : 0, screen: vapHole ? this.toScreen(vapHole.x, vapHole.y) : [0, 0], rPx: vapHole ? +((r * s) / dpr).toFixed(2) : 0 };
+    },
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
-    resetVisual() { lastVfx = emptyVfx(); trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; },
+    resetVisual() { lastVfx = emptyVfx(); trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; collectDrawn = false; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const X = (x) => ox + x * s, Y = (y) => oy + (T.height - y) * s;
@@ -862,6 +869,18 @@ export function createView2D(canvas, T, lamps) {
       for (const l of lamps) if (l.group === 'kick') drawLamp(l, true);
       ctx.globalAlpha = 1;
       drawToys(X, Y, dyn2d);
+      // W2-S5-02: steady dark-backed scoop throat contour when Valley collect is armed (visible at every blink trough, rim OFF, grayscale, reduced motion)
+      collectDrawn = !opts.demo && !!vapHole && valleyCollectArmed(G);
+      if (collectDrawn) {
+        const V = VALLEY_COLLECT_RING, cx = X(vapHole.x), cy = Y(vapHole.y);
+        ctx.save();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = V.dark; ctx.lineWidth = Math.max(3, (V.rOut - V.rIn) * s);
+        ctx.beginPath(); ctx.arc(cx, cy, (vapHole.r + (V.rIn + V.rOut) / 2) * s, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = V.light; ctx.lineWidth = Math.max(1.6, (V.rMid2 - V.rMid) * s);
+        ctx.beginPath(); ctx.arc(cx, cy, (vapHole.r + (V.rMid + V.rMid2) / 2) * s, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
       // W4-S1-03: the Central Ave spinner turns when it is hit and settles hanging straight (still under reduced motion), as in 3D
       {
         const fx2 = opts.effects || [], tn = opts.t || 0, vdt2 = lastT2d == null ? 0 : Math.min(0.1, Math.max(0, tn - lastT2d)) * (opts.timeScale ?? 1);

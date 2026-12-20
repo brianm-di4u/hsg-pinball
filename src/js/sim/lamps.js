@@ -2,7 +2,7 @@
 // Shape carries meaning as well as colour (colourblind-safe): arrows = shots, circles = progress, stars = awards,
 // rectangles = targets, triangles = multiplier. Pure function of the game state, so tests can read lamp states.
 import { VAP, RAMP, CX, BATHHOUSES, BANKS } from './table-spa-city.js';
-import { MODES, nextModeIndex, kickbacksLeft, SOAK, lockCounts } from './rules.js';
+import { MODES, nextModeIndex, kickbacksLeft, SOAK, lockCounts, valleyCollectArmed } from './rules.js';
 
 const C = { gold: '#ffc94a', red: '#ff4a3d', blue: '#4fc3ff', teal: '#3fe0c5', coral: '#ff7a5c', white: '#fff4dc', green: '#7dde7a', violet: '#c48cff' };
 
@@ -145,6 +145,9 @@ export function lampStates(G, lamps, t, reduced = false, coachStep = null) {
   return out;
 }
 
+// W2-S5-02: steady dark-backed scoop throat contour drawn in both renderers while valleyCollectArmed(G) holds.
+export const VALLEY_COLLECT_RING = { dark: '#0b0a12', light: '#fff4dc', rIn: -0.5, rMid: 0.8, rMid2: 3.4, rOut: 4.6, z: 2.65 };
+
 /** What the rules light. With `hold` (a light show is running) what would blink is steady at full instead. */
 function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
   const f = G.f, paused = G.mode && G.mode.paused != null ? G.mode : null, m = paused ? null : G.mode, mb = G.mb, out = {}, steady = reduced || hold;
@@ -158,10 +161,10 @@ function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
   if (lockCounts(m)) lift('arrowLock', slow);   // W6-S2-05: the Arlington counts in this mode (double in Derby), so its arrow says so, at a lit lock's level
   if (m && m.id === 'coaster') lift('arrowRamp', slow);   // W1-S5-01: Mountain Tower ramp scores a bonus coaster drop
   if (mb && mb.kind === 'arlington') { lift('arrowRamp', mb.jackpotLit ? fast : 0.2); if (!mb.jackpotLit) { lift('arrowOrbit', slow); lift('arrowReserve', slow); } }
+  const valleyArmed = valleyCollectArmed(G);
   if (mb && mb.kind === 'valley' && !mb.cooldown) {
-    // W1-S5-02 / W1-S4-04: once 6 wizard shots or a Row Super Collect arm the Vapors finale collect, elevate arrowVapors above the other 4 arrows
-    const armed = mb.shots >= 6 || !!mb.superCollect;
-    for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowLock']) lift(n, armed ? (reduced ? CALM.next : slow * 0.65) : fast);
+    // W1-S5-02 / W1-S4-04 / W2-S5-02: once 6 wizard shots or a Row Super Collect arm the Vapors finale collect, elevate arrowVapors above the other 4 arrows
+    for (const n of ['arrowRamp', 'arrowOrbit', 'arrowReserve', 'arrowLock']) lift(n, valleyArmed ? (reduced ? CALM.next : slow * 0.65) : fast);
     lift('arrowVapors', fast);
   }
   if (mb && mb.kind === 'soak' && mb.superLit) lift('arrowVapors', fast);
@@ -202,7 +205,7 @@ function liveStates(G, lamps, t, reduced, hold = false, coachStep = null) {
   for (const s of ['L', 'R']) set('kick' + s, !G.player.tilted && kickbacksLeft(G, 'out' + s) > 0 ? KICK : 0);   // a tilted table gives nothing back
   set('shootAgain', G.player.extraBalls > 0 ? 1 : (G.t < G.ball.saveUntil ? slow : 0));
   MODES.forEach((_, i) => set('mode' + i, mb && mb.kind === 'valley' && !mb.cooldown ? (reduced || Math.floor(t * 2.5 + i * 0.5) % 2 ? 1 : 0.3) : m && m.i === i ? fast : paused && paused.i === i ? CALM.next : f.modesWon[i] ? (reduced && m ? CALM.won : 1) : f.modesPlayed[i] ? (reduced ? CALM.done : 0.45) : (!m && !mb && i === nextModeIndex(f)) ? slow * 0.5 : 0));
-  set('wizard', f.wizardLit || (mb && mb.kind === 'valley' && !mb.cooldown && (mb.shots >= 6 || mb.superCollect)) ? fast : (mb && mb.kind === 'valley' && !mb.cooldown) ? 1 : 0);
+  set('wizard', f.wizardLit || valleyArmed ? fast : (mb && mb.kind === 'valley' && !mb.cooldown) ? 1 : 0);
   set('extraBall', f.ebLit ? fast : 0);
   set('grandSoak', f.grandSoakLit ? fast : (mb && mb.kind === 'soak') ? 1 : 0);
   const temp = Math.round(((f.springTemp - 100) / 43) * 5);

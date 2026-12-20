@@ -1319,9 +1319,12 @@ function startValley(G) {
   cue(G, { k: 'mb', kind: 'valley', on: true });
 }
 
+/** W2-S5-02: single armed predicate for Valley of the Vapors scoop collect (6+ shots or Row Super Collect). */
+export const valleyCollectArmed = (G) => !!(G && G.scene === 'game' && G.mb && G.mb.kind === 'valley' && !G.mb.cooldown && (G.mb.shots >= 6 || G.mb.superCollect));
+
 function valleyShot(G, name) {
   const mb = G.mb;
-  if (name === 'vapors' && (mb.shots >= 6 || mb.superCollect)) {
+  if (name === 'vapors' && valleyCollectArmed(G)) {
     const superC = !!mb.superCollect;
     const v = score(G, mb.total * (superC ? 2 : 1)); G.f.jackpots++;
     dmd(G, superC ? 'VALLEY SUPER COLLECT' : 'VALLEY COLLECTED', fmt(v), 3000, 3, 'jackpot'); sound(G, superC ? 'valleySuperCollect' : 'valleyCollect'); show(G, 'wizard', 2500);   // W6-S5-04: the Valley's own collect cues, the top two rungs of the award ladder (audio.js RANK)
