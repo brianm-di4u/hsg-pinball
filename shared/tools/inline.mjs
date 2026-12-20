@@ -172,7 +172,7 @@ function stripJs(code) {
     const c = code[i];
     if (c === '\n') {
       out = out.replace(/[ \t]+$/, '');
-      if (out.length && !out.endsWith('\n')) out += '\n';
+      if (out.length && !/[\n;{,([=?:&|]$/.test(out)) out += '\n';
       lineStart = true; pend = false; i++;
       continue;
     }
@@ -193,7 +193,7 @@ function stripJs(code) {
       i = next;
       if (hasNl) {
         out = out.replace(/[ \t]+$/, '');
-        if (out.length && !out.endsWith('\n')) out += '\n';
+        if (out.length && !/[\n;{,([=?:&|]$/.test(out)) out += '\n';
         lineStart = true; pend = false;
       } else if (!lineStart) pend = true;   // a comment inside a line parts its two sides like a space
       continue;
@@ -363,19 +363,19 @@ function bundleModules(entryFile) {
       const out = [];
       what = what.trim();
       const ns = what.match(/^\*\s+as\s+([\w$]+)$/);
-      if (ns) return `const ${ns[1]} = ${dep};`;
+      if (ns) return `const ${ns[1]}=${dep};`;
       const def = what.match(/^([\w$]+)\s*(?:,\s*(\{[\s\S]*\}))?$/);
       let named = what.startsWith('{') ? what : null;
-      if (def) { out.push(`const ${def[1]} = ${dep}.default;`); named = def[2] || null; }
+      if (def) { out.push(`const ${def[1]}=${dep}.default;`); named = def[2] || null; }
       if (named) {
         const specs = named.replace(/[{}]/g, '').split(',').map((s) => s.trim()).filter(Boolean)
-          .map((s) => { const [a, b] = s.split(/\s+as\s+/); return b ? `${a.trim()}: ${b.trim()}` : a.trim(); });
-        out.push(`const { ${specs.join(', ')} } = ${dep};`);
+          .map((s) => { const [a, b] = s.split(/\s+as\s+/); return b ? `${a.trim()}:${b.trim()}` : a.trim(); });
+        out.push(`const{${specs.join(',')}}=${dep};`);
       }
-      return out.join(' ');
+      return out.join('');
     });
     code = code.replace(/^\s*import\s+['"]([^'"]+)['"]\s*;?/gm, '');
-    code = code.replace(/^(\s*)export\s+default\s+/m, (m, ws) => { exportsList.push('default: __default'); return `${ws}const __default = `; });
+    code = code.replace(/^(\s*)export\s+default\s+/m, (m, ws) => { exportsList.push('default:__default'); return `${ws}const __default = `; });
     const where = path.relative(srcDir, file);
     code = code.replace(/^(\s*)export\s+(const|let|var)(?=[\s{[])/gm, (m, ws, kw, off, all) => {
       exportsList.push(...declaredNames(all, off + m.length, where));
@@ -385,7 +385,7 @@ function bundleModules(entryFile) {
     code = code.replace(/^\s*export\s*\{([^}]*)\}\s*;?/gm, (m, list) => {
       for (const s of list.split(',').map((x) => x.trim()).filter(Boolean)) {
         const [a, b] = s.split(/\s+as\s+/);
-        exportsList.push(b ? `${b.trim()}: ${a.trim()}` : a.trim());
+        exportsList.push(b ? `${b.trim()}:${a.trim()}` : a.trim());
       }
       return '';
     });
@@ -394,9 +394,10 @@ function bundleModules(entryFile) {
       const line = code.slice(0, stray.index).split('\n').length;
       throw new Error(`unsupported export form in ${where} (bundled line ${line}): ${stray[0].trim().slice(0, 80)}`);
     }
-    parts.push(`const ${id} = (() => {\n${stripJs(code)}\nreturn { ${exportsList.join(', ')} };\n})();`);
+    const body = stripJs(code);
+    parts.push(`const ${id}=(()=>{${body}${body.endsWith(';') ? '' : '\n'}return{${exportsList.join(',')}};})();`);
   }
-  const bundled = parts.join('\n');
+  const bundled = parts.join('');
   new vm.Script('"use strict";\n' + bundled, { filename: 'index.html' });
   return bundled;
 }
