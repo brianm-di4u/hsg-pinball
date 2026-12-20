@@ -43,7 +43,7 @@ export const tests = [
       t.equal(ROW_AIM, widest, 'ROW_AIM is what shot-map measures (a table change that moves a window fails here until it is measured again)');
       t.equal(ROW_AIM_FLOOR, HOUSE_FLOOR, 'the floor is the WF-1 house floor tools/balance.mjs holds the table to');
       t.equal(ROW_WEIGHT.map((w) => +w.toFixed(3)), BATHHOUSES.map((h) => +Math.min(1, widest[h] / HOUSE_FLOOR).toFixed(3)), 'each weight is its window over the floor, capped at 1: ' + ROW_WEIGHT.map((w, i) => BATHHOUSES[i] + ' ' + w.toFixed(2)).join(', '));
-      t.equal(BATHHOUSES.filter((_, i) => ROW_WEIGHT[i] === 0), ['Superior', 'Ozark'], 'on today\'s table no flipper can aim at Superior or Ozark');
+      t.equal(BATHHOUSES.filter((_, i) => ROW_WEIGHT[i] === 0), ['Superior'], 'on today\'s table no flipper can aim at Superior (W1-S1-09 lifted Ozark to 0.02)');
       t.equal(BATHHOUSES.filter((_, i) => ROW_WEIGHT[i] >= 1), ['Maurice', 'Fordyce', 'Quapaw', 'Buckstaff'], 'four houses reach the floor');
     },
   },
@@ -66,7 +66,7 @@ export const tests = [
       walk([...Array(8).keys()], 1, 3);
       const share = seen.map((n) => n / N);
       t.log('drawn in: ' + BATHHOUSES.map((h, i) => `${h} ${(share[i] * 100).toFixed(1)}% (exact ${(exact[i] * 100).toFixed(1)}%)`).join(', ') + '; a uniform draw is 37.5% each');
-      t.equal(BATHHOUSES.filter((_, i) => seen[i] === 0), ['Superior', 'Ozark'], 'a house no flipper can aim at is never lit');
+      t.equal(BATHHOUSES.filter((_, i) => seen[i] === 0), ['Superior'], 'a house no flipper can aim at is never lit');
       t.expect(share.every((v, i) => Math.abs(v - exact[i]) < 0.03), 'each house is lit as often as its weight gives, within 3 points');
       t.expect(share[1] < share[7] && share[7] < Math.min(share[2], share[3], share[4], share[6]), 'Hale (0.01) less than Lamar (0.02), Lamar less than every house at the floor');
     },
@@ -107,10 +107,10 @@ export const tests = [
       }
       t.log(`${shifts} shifts`);
       t.expect(shifts > 100, 'the targets shifted');
-      t.equal([landed, dup], [0, 0], 'no shift lands on Superior or Ozark, and no two targets share a house');
-      // and from a lit set a saved game might bring back (Ozark lit beside Quapaw), the shift still gives different houses
-      const G = inPlay(7, 1); api.startMode(G, MODE.raid); run(G, 2.4); G.mode.lit = [4, 5, 7]; G.mode.data.nextShift = G.t - 0.01; tick(G);
-      t.equal(G.mode.lit, [6, 7, 1], 'Quapaw to Buckstaff, Ozark on past Buckstaff to Lamar, Lamar round to Hale');
+      t.equal([landed, dup], [0, 0], 'no shift lands on Superior, and no two targets share a house');
+      // and from a lit set a saved game might bring back (Superior lit beside Lamar), the shift skips Superior and still gives different houses
+      const G = inPlay(7, 1); api.startMode(G, MODE.raid); run(G, 2.4); G.mode.lit = [7, 0, 1]; G.mode.data.nextShift = G.t - 0.01; tick(G);
+      t.equal(G.mode.lit, [1, 2, 3], 'Lamar round past Superior to Hale, Superior past Hale to Maurice, Hale on to Fordyce');
     },
   },
   {

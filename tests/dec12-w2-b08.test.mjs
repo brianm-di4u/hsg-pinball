@@ -2,15 +2,19 @@
 // - W1-S4-02 (merged W1-S2-08, W1-S3-06, CD-WF1-11): bound Arlington mode assist to one at a time,
 //   recharge on qualifying native advance, preserve across held drain and Continue, align lockCounts /
 //   arrowLock / wantedShots / Help, and keep physical locks, rescue, Raid Phase 2, and Valley independent.
+// - W1-S1-09 (merged W2-S5-08): restore both Arlington approach windows (lock roll >= 0.06, lock cradle >= 0.06)
+//   without breaking strict shot floors, KEEP list, containment, or balance gates; regenerate bot AIM.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
-import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
+import { spec, BATHHOUSES, ROW_AIM } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, MODES, lockCounts, heldFrom } from '../src/js/sim/rules.js';
 import { buildLamps, lampStates, IDLE_ARROW } from '../src/js/sim/lamps.js';
-import { wantedShots, createBot } from '../src/js/sim/bot.js';
-import { TICK } from '../src/js/sim/physics.js';
+import { wantedShots, createBot, AIM } from '../src/js/sim/bot.js';
+import { createWorld, addBall, step as simStep, TICK } from '../src/js/sim/physics.js';
+import { aimWindows } from '../tools/shot-map.mjs';
+import { validateMakes, windowVerdict } from '../tools/balance.mjs';
 
 const T = compileTable(spec);
 const L = buildLamps();
@@ -353,6 +357,97 @@ export const tests = [
       t.expect(helpText.includes('One assist is ready at a time while its arrow is lit; a shot of the mode\'s own recharges it.'), 'Help states the bounded Arlington assist & native recharge rule');
       await t.checkLayout();
       await t.page.evaluate(() => localStorage.clear());
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W1-S1-09 (merged W2-S5-08)
+  {
+    name: 'W1-S1-09 (W2-S5-08) Arlington lock roll and cradle windows both reach >= 0.06 with clean direct entries, all strict floors and KEEP list preserved, AIM regenerated, and no drop-rest trap in widened flare',
+    node: true,
+    async run(t) {
+      const A = aimWindows();
+      const width = (w) => (w ? +(w[1] - w[0]).toFixed(2) : 0);
+
+      // Both Arlington approach windows reach >= 0.06 widest AND preserve per-side minimums
+      const lockRollL = width(A.roll.L.lock), lockRollR = width(A.roll.R.lock);
+      const lockCradleL = width(A.cradle.L.lock), lockCradleR = width(A.cradle.R.lock);
+      const lockDropL = width(A.drop.L.lock), lockDropR = width(A.drop.R.lock);
+      t.log(`lock windows: roll L=${JSON.stringify(A.roll.L.lock)} (${lockRollL}) R=${JSON.stringify(A.roll.R.lock)} (${lockRollR}); cradle L=${JSON.stringify(A.cradle.L.lock)} (${lockCradleL}) R=${JSON.stringify(A.cradle.R.lock)} (${lockCradleR}); drop L=${lockDropL} R=${lockDropR}`);
+      t.expect(Math.max(lockRollL, lockRollR) >= 0.06, `lock roll widest >= 0.06 (got L=${lockRollL}, R=${lockRollR})`);
+      t.expect(Math.max(lockCradleL, lockCradleR) >= 0.06, `lock cradle widest >= 0.06 (got L=${lockCradleL}, R=${lockCradleR})`);
+      t.expect(lockRollL >= 0.02 && lockRollR >= 0.02, 'both flippers retain >= 0.02 lock roll');
+      t.expect(lockCradleL >= 0.03 && lockCradleR >= 0.03, 'both flippers retain >= 0.03 lock cradle');
+      t.expect(lockDropL >= 0.04 && lockDropR >= 0.04, 'both flippers retain >= 0.04 lock drop');
+
+      // windowVerdict no longer flags lock roll or lock cradle as missed
+      const misses = windowVerdict(A);
+      t.expect(!misses.some((m) => /\block (roll|cradle)\b/.test(m)), 'windowVerdict no longer misses lock roll or lock cradle: ' + misses.join('; '));
+
+      // All other strict floors + KEEP preserved
+      t.expect(width(A.roll.L.ramp) >= 0.06 && width(A.cradle.L.ramp) >= 0.04, `ramp floors preserved (roll=${width(A.roll.L.ramp)}, cradle=${width(A.cradle.L.ramp)})`);
+      t.expect(width(A.roll.L.reserve) >= 0.06 && width(A.cradle.L.reserve) >= 0.06, `reserve floors preserved (roll=${width(A.roll.L.reserve)}, cradle=${width(A.cradle.L.reserve)})`);
+      t.expect(width(A.roll.R.vapors) >= 0.04 && width(A.cradle.R.vapors) >= 0.04, 'Vapors KEEP windows preserved');
+      t.expect(width(A.roll.R.orbit) >= 0.10 && width(A.cradle.R.orbit) >= 0.14, 'Orbit KEEP windows preserved');
+
+      // ROW_AIM matches shot-map, and all previously-floor houses remain >= 0.03 while Ozark improves to >= 0.02
+      const widestBh = Object.fromEntries(BATHHOUSES.map((h) => [h, Math.max(0, ...['roll', 'cradle'].flatMap((m) => ['L', 'R'].map((s) => width(A[m][s]['bh' + h]))))]));
+      t.equal(ROW_AIM, widestBh, 'ROW_AIM matches shot-map widest bathhouse windows');
+      for (const h of ['Maurice', 'Fordyce', 'Quapaw', 'Buckstaff']) t.expect(widestBh[h] >= 0.03, `${h} remains >= 0.03 (got ${widestBh[h]})`);
+      t.expect(widestBh.Ozark >= 0.02, `Ozark gained aim window >= 0.02 (got ${widestBh.Ozark})`);
+
+      // Bot AIM matches exact window midpoints
+      for (const mode of ['roll', 'cradle']) for (const side of ['L', 'R']) {
+        t.equal(AIM[mode][side].lock, +((A[mode][side].lock[0] + A[mode][side].lock[1]) / 2).toFixed(3), `AIM.${mode}.${side}.lock matches shot-map midpoint`);
+      }
+
+      // Named saucer confirmation (validateMakes): every lock & reserve window position makes its real rules switch,
+      // and lock roll R (0.06) + lock cradle R (0.03) are clean direct entries with zero prior bathhouse contact
+      const makes = validateMakes(A);
+      const lockMakes = makes.filter((m) => m.shot === 'lock');
+      const resMakes = makes.filter((m) => m.shot === 'reserve');
+      t.expect(lockMakes.length === 4 && lockMakes.every((m) => m.heard === m.positions), 'all 4 lock windows confirm 100% real saucer makes: ' + JSON.stringify(lockMakes.map((m) => `${m.mode} ${m.side} ${m.heard}/${m.positions}`)));
+      t.expect(resMakes.length >= 2 && resMakes.every((m) => m.heard === m.positions), 'all reserve windows confirm 100% real trigger makes');
+      const rollR = lockMakes.find((m) => m.mode === 'roll' && m.side === 'R');
+      const cradleR = lockMakes.find((m) => m.mode === 'cradle' && m.side === 'R');
+      t.equal(rollR.also, [], 'lock roll R [0.27, 0.33] (0.06 wide) is 100% direct saucer entry with zero prior target rebound');
+      t.equal(cradleR.also, [], 'lock cradle R [0.31, 0.34] is 100% direct saucer entry with zero prior target rebound');
+
+      // Widened flare drop-rest containment: no ball rests >= 3 s anywhere in x=196..300, y=700..750
+      let worst = 0, dropped = 0;
+      for (let x = 196; x <= 300; x += 3.2) for (let y = 700; y <= 750; y += 6.3) for (const vx of [0, 40, -40]) {
+        const w = createWorld(T);
+        if (T.segs.some((s) => { const ux = s.bx - s.ax, uy = s.by - s.ay, L2 = ux * ux + uy * uy, u = Math.max(0, Math.min(1, ((x - s.ax) * ux + (y - s.ay) * uy) / L2)); return Math.hypot(x - s.ax - ux * u, y - s.ay - uy * u) < s.r + 14; }) || T.circles.some((c) => Math.hypot(x - c.x, y - c.y) < c.r + 14)) continue;
+        const b = addBall(w, x, y, vx, 0);
+        for (let k = 0; k < 120 * 4 && !b.held && b.y > 660; k++) { simStep(w); worst = Math.max(worst, b.still); }
+        dropped++;
+      }
+      t.expect(dropped > 150 && worst < 3, `drop-rest containment clear: ${dropped} balls dropped, worst rest ${worst.toFixed(2)} s (< 3 s)`);
+    },
+  },
+  {
+    name: 'W1-S1-09 (W2-S5-08) live browser: widened Arlington mouth keeps gold entry posts, clear lock lane, hotel and right bank alignment on desktop and mobile',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('step', 241);
+      const count = (lo, hi) => t.game('solidPoints', lo, hi);
+      for (const n of ['lockPostL', 'lockPostR']) {
+        const c = T.circles.find((q) => q.name === n);
+        const pts = await count([c.x - 5, c.y - 5, 16], [c.x + 5, c.y + 5, 24]);
+        t.expect(pts > 20, `${n} gold post present at (${c.x}, ${c.y}): ${pts} solid points`);
+      }
+      t.equal(await count([228, 706, -1], [257, 723, 26]), 0, 'lock lane interior stays unobstructed');
+      if (CAP_DIR) {
+        fs.mkdirSync(CAP_DIR, { recursive: true });
+        if (t.viewport === 'desktop') await t.page.screenshot({ path: path.join(CAP_DIR, 'w1-s1-09-play-desktop.png') });
+      }
+      await t.game('act', 'camera', { x: 252, y: 710, dist: 270, pitch: 0.55, yaw: 0 });
+      await t.waitFrames(3);
+      if (CAP_DIR) await t.page.screenshot({ path: path.join(CAP_DIR, `w1-s1-09-lock-entry-${t.viewport}.png`) });
+      await t.game('act', 'camera', null);
+      await t.checkLayout();
     },
   },
 ];
