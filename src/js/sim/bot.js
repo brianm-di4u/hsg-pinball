@@ -13,7 +13,7 @@
 // the bat never got under, so the lock and the low bathhouses were flipped wherever the ball's bob happened to point) and moves under AIM_SPEED;
 // a 'cradle' shot is one let go from a cradle the ball had settled in. A faster ball, a ball dropping onto the bat, or a ball let go from a
 // cradle it never settled in gets the plain flip and is not reported as aimed. To aim at a fast ball the bot catches it in the cradle first.
-import { flipper, nudge, rampsForLock } from './rules.js';
+import { flipper, nudge, rampsForLock, lockCounts } from './rules.js';
 import { autoPlunge, BALL_R, TICK } from './physics.js';
 import { BATHHOUSES } from './table-spa-city.js';
 
@@ -43,14 +43,16 @@ export function wantedShots(G) {
     if (mb.kind === 'soak') return mb.superLit ? ['vapors'] : bh(mb.hit.map((h, i) => (h ? -1 : i)).filter((i) => i >= 0));
   }
   if (m && G.t >= m.t0) {
+    let base = null;
     switch (m.id) {
-      case 'soak': return bh(m.lit);
-      case 'derby': return ['ramp', 'orbit', 'reserve'];
-      case 'raid': return m.phase === 1 ? bh(m.lit) : ['vapors'];
-      case 'tower': return ['ramp'];
-      case 'tub': return m.data.want === 'L' ? ['orbit'] : m.data.want === 'R' ? ['ramp', 'reserve'] : ['ramp', 'orbit'];
-      case 'coaster': return ['orbit'];
+      case 'soak': base = bh(m.lit); break;
+      case 'derby': base = ['ramp', 'orbit', 'reserve']; break;
+      case 'raid': base = m.phase === 1 ? bh(m.lit) : ['vapors']; break;
+      case 'tower': base = ['ramp']; break;
+      case 'tub': base = m.data.want === 'L' ? ['orbit'] : m.data.want === 'R' ? ['ramp', 'reserve'] : ['ramp', 'orbit']; break;
+      case 'coaster': base = ['orbit']; break;
     }
+    if (base) return lockCounts(m) ? [...base, 'lock'] : base;
   }
   if (m) return ['ramp', 'orbit'];
   if (f.locksLit > 0) return ['lock', 'vapors'];
@@ -63,7 +65,7 @@ export function wantedShots(G) {
 
 /** onFlip({ side, shot, from, speed, along }) is called when the bot presses a flipper with a shot in mind (tools/balance.mjs counts how often it lands):
  * always a ball rolling on the bat under AIM_SPEED, from a roll or a settled cradle ('from'). */
-export function createBot(G, { skill = 0.8, seed = 7, onFlip } = {}) {
+export function createBot(G, { skill = 0.8, seed = 7, onFlip, wantsFor } = {}) {
   let s = seed >>> 0;
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   const st = { L: { until: 0, cool: 0, cradle: 0 }, R: { until: 0, cool: 0, cradle: 0 }, plungeAt: 0, nudgeAt: 0 };
@@ -128,7 +130,7 @@ export function createBot(G, { skill = 0.8, seed = 7, onFlip } = {}) {
         // down the bat and flip at the aiming point. Otherwise a slow ball is sometimes cradled for no reason but the pause.
         if (!S.released && !S.cradle && speed < 1800 && (tHit < 0.22 || (speed < 650 && across < 30))) {
           if (S.catch === undefined) {
-            wants ||= wantedShots(G);
+            wants ||= (wantsFor || wantedShots)(G);
             const makeable = wants.some((w) => AIM.cradle[side][w] != null || (AIM.cradle[side].bh && AIM.cradle[side].bh[w] != null));
             S.catch = (makeable && rnd() < skill) || (speed < 650 && across < 30 && rnd() < 0.3 * skill);
           }
@@ -137,7 +139,7 @@ export function createBot(G, { skill = 0.8, seed = 7, onFlip } = {}) {
         if (S.cradle) { flipper(G, side, true); break; }
         if (tHit > 0.035 && !slow && !(S.target != null && rolling)) continue;
         // the shot to make from here, chosen once per approach, when the ball is first rolling slowly on the bat
-        if (S.target === undefined && slow) { wants ||= wantedShots(G); S.target = aimFor(S, side, wants, S.released ? 'cradle' : 'roll'); }
+        if (S.target === undefined && slow) { wants ||= (wantsFor || wantedShots)(G); S.target = aimFor(S, side, wants, S.released ? 'cradle' : 'roll'); }
         const aiming = S.target != null && rolling;
         if (aiming) {
           if (along < S.target) continue;   // let it roll to the aiming point

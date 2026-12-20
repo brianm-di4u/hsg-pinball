@@ -14,10 +14,9 @@ export const MODES = [
   { id: 'tub', name: 'TUB RACE', short: 'TUBS', goal: 'ALTERNATE LEFT AND RIGHT', cue: 'LEFT, RIGHT...', dur: 40 },
   { id: 'coaster', name: 'COASTER HILL', short: 'COASTER', goal: 'RIDE THE ORBIT 4 LAPS OR RAMP FOR BONUS DROPS', cue: 'ORBIT 4 LAPS', dur: 40 },
 ];
-// W6-S2-05: the modes whose goal the Arlington lock advances (modeEvent's 'lock' cases: a bath in Soak, double in Derby, a lead in the Raid
-// while its targets are lit, a ramp in Tower, a wild leg in Tub, an express lap on Coaster). lamps.js lights arrowLock from this, so the lamps,
-// the words (Help) and the scoring agree; a test checks it against modeEvent.
-export const lockCounts = (m) => !!m && (m.id === 'raid' ? m.phase === 1 && m.lit.length > 0 : true);
+// W6-S2-05 / W1-S4-02 (CD-WF1-11): the modes whose goal the Arlington lock currently advances (one assist at a time, recharged by a qualifying native shot).
+// lamps.js lights arrowLock, bot.js wantedShots and Help all read this same eligibility.
+export const lockCounts = (m) => !!m && m.paused == null && !(m.data && m.data.lockAssist === false) && (m.id === 'raid' ? m.phase === 1 && m.lit.length > 0 : true);
 // The table's tuning, in one place (S3-03, S1-17). STANDARD is the game as tuned with tools/balance.mjs; to reverse a retune
 // put the old value back (the number in the comment) and run `npm run balance` to see what it does. Easy and Expert are
 // the other two table settings; the player picks one in Settings and each score is stored with it.
@@ -904,7 +903,8 @@ function lockHole(G, e) {
   const f = G.f, h = G.T.holes.find((q) => q.name === 'lock');
   sound(G, 'saucer');
   comboShot(G, 'lock', { cash: true });
-  if (G.mode) modeEvent(G, 'lock');
+  const hadMode = !!G.mode;
+  const assisted = hadMode ? modeEvent(G, 'lock') : false;
   // W1-S5-02: Valley of the Vapors flashes arrowLock during ALL SHOTS LIT, so Arlington lock hole scores a wizard shot too
   if (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) {
     valleyShot(G, 'lock');
@@ -926,10 +926,12 @@ function lockHole(G, e) {
     return;
   }
   score(G, 2500);
-  if (!G.mode) {
+  if (!hadMode) {
     const idx = f.arlingtonChecks || 0;
     f.arlingtonChecks = idx + 1;
     dmd(G, 'ARLINGTON CHECK-IN', fact(ARLINGTON_FACTS[idx % ARLINGTON_FACTS.length]), 1600, 1);
+  } else if (!assisted && G.mode && G.t >= G.mode.t0 && G.mode.paused == null) {
+    dmd(G, 'THE ARLINGTON', '2,500', 900, 0);
   }
   holdThen(G, e.ball, 0.6, h.kickAngle, h.kickSpeed);
 }
@@ -940,7 +942,7 @@ function startMode(G, forceIdx) {
   const f = G.f;
   const i = forceIdx ?? nextModeIndex(f);
   const M = MODES[i];
-  G.mode = { i, id: M.id, t0: G.t + 2.2, end: G.t + 2.2 + M.dur + ROUND.time * roundOf(G), progress: 0, need: 0, phase: 1, lit: [], data: {} };
+  G.mode = { i, id: M.id, t0: G.t + 2.2, end: G.t + 2.2 + M.dur + ROUND.time * roundOf(G), progress: 0, need: 0, phase: 1, lit: [], data: { lockAssist: true } };
   const m = G.mode, rx = roundRemix(G);
   if (M.id === 'soak') {
     const dwell = (rx && rx.soakDwell) || SOAK.dwell;
@@ -974,7 +976,7 @@ function startMode(G, forceIdx) {
 function holdMode(G) {
   const m = G.mode, f = G.f;
   if (!m || G.player.tilted || !(m.progress > 0)) return false;
-  f.held = { i: m.i, progress: m.progress, phase: m.phase, horses: m.data.horses ? [...m.data.horses] : null, want: m.data.want || '', spins: m.data.spins || 0 };
+  f.held = { i: m.i, progress: m.progress, phase: m.phase, horses: m.data.horses ? [...m.data.horses] : null, want: m.data.want || '', spins: m.data.spins || 0, lockAssist: m.data.lockAssist !== false };
   f.nextMode = m.i;
   G.mode = null;
   cue(G, { k: 'mode', id: m.id, on: false, won: false, held: true });
@@ -985,12 +987,13 @@ export function heldFrom(h) {
   const num = (v, max) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : 0);
   if (!h || typeof h !== 'object' || !Number.isInteger(h.i) || h.i < 0 || h.i > 5 || !(num(h.progress, 100) > 0)) return null;
   return { i: h.i, progress: num(h.progress, 100), phase: h.phase === 2 ? 2 : 1, horses: Array.isArray(h.horses) && h.horses.length === 4 ? h.horses.map((v) => num(v, 99)) : null,
-    want: h.want === 'L' || h.want === 'R' ? h.want : '', spins: num(h.spins, 1000) };
+    want: h.want === 'L' || h.want === 'R' ? h.want : '', spins: num(h.spins, 1000), lockAssist: h.lockAssist !== false };
 }
 function takeHeld(G, m) {
   const h = G.f.held;
   G.f.held = null;
   m.progress = Math.min(h.progress, m.need);
+  m.data.lockAssist = h.lockAssist !== false;
   if (m.id === 'derby' && h.horses) { m.data.horses = h.horses.map((v) => Math.min(99, v)); m.progress = m.data.horses[0]; m.data.rank = m.data.horses.slice(1).filter((x) => x > m.data.horses[0]).length; }
   if (m.id === 'raid') {
     if (m.progress >= m.need) { m.phase = 2; m.lit = []; m.data.nextTick = m.t0; }
@@ -1051,10 +1054,12 @@ function boilSustain(G, rx) {
 
 function modeEvent(G, kind, arg, ballId) {
   const m = G.mode;
-  if (!m || G.t < m.t0 || m.paused != null) return;
-  const M = MODES[m.i], rx = roundRemix(G);
-  if (M.id === 'soak' && ((kind === 'bh' && m.lit.includes(arg)) || kind === 'lock')) {
+  if (!m || G.t < m.t0 || m.paused != null) return false;
+  const M = MODES[m.i], rx = roundRemix(G), canLock = kind === 'lock' && lockCounts(m);
+  let handled = false;
+  if (M.id === 'soak' && ((kind === 'bh' && m.lit.includes(arg)) || canLock)) {
     const isLock = kind === 'lock';
+    m.data.lockAssist = !isLock; handled = isLock;
     m.progress++; G.f.bathsTotal++;
     const v = score(G, modeWorth(G, isLock ? 25000 : 15000, true)); boilSustain(G, rx);
     dmd(G, isLock ? 'ARLINGTON SOAK' : 'BATH ' + m.progress + ' OF ' + m.need, isLock ? 'BATH ' + m.progress + ' OF ' + m.need + ' · ' + fmt(v) : BATHHOUSES[arg].toUpperCase(), 1000, 2); modeHit(G, m.progress);
@@ -1064,16 +1069,18 @@ function modeEvent(G, kind, arg, ballId) {
       m.data.at = soakAimed(dir > 0 ? (arg + 1 > max ? 0 : arg + 1) : (arg - SOAK.lit < 0 ? max : arg - SOAK.lit), dir);   // OQ-WF6-R3-02 interim: past a pair with no aimable house
       m.lit = soakPair(m.data.at); m.data.nextMove = G.t + (m.data.dwell || SOAK.dwell);
     }
-  } else if (M.id === 'derby' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve' || kind === 'lock')) {
+  } else if (M.id === 'derby' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve' || canLock)) {
     const isLock = kind === 'lock';
+    m.data.lockAssist = !isLock; handled = isLock;
     const baseStep = rx && rx.derbyBoilBoost && isBoiling(G) ? rx.derbyBoilBoost : 18;
     const step = isLock ? baseStep * 2 : baseStep;   // W1-S4-06: Arlington center shot awards double race advance
     m.data.horses[0] = Math.min(100, m.data.horses[0] + step); m.progress = m.data.horses[0];
     score(G, modeWorth(G, isLock ? 45000 : 25000, true)); boilSustain(G, rx); modeHit(G, Math.round(m.progress / 12.5));
     dmd(G, isLock ? 'DERBY SURGE' : 'DERBY DAY', 'YOU ' + placeOf(m) + ' · ' + Math.round(m.progress) + '%', 900, 2, { kind: 'derby', horses: [...m.data.horses] });
   } else if (M.id === 'raid') {
-    if (m.phase === 1 && ((kind === 'bh' && m.lit.includes(arg)) || (kind === 'lock' && m.lit.length > 0))) {
+    if (m.phase === 1 && ((kind === 'bh' && m.lit.includes(arg)) || canLock)) {
       const isLock = kind === 'lock';
+      m.data.lockAssist = !isLock; handled = isLock;
       const target = isLock ? m.lit[0] : arg;
       m.lit = m.lit.filter((q) => q !== target); m.progress++;
       score(G, modeWorth(G, isLock ? 30000 : 20000, true)); boilSustain(G, rx); modeHit(G, m.progress);
@@ -1086,6 +1093,7 @@ function modeEvent(G, kind, arg, ballId) {
         after(G, 1.8, () => { if (G.mode && G.mode.id === 'raid' && G.mode.phase === 2) dmd(G, 'THE RAID', fact('raid'), 1500, 1); });   // W6-S2-03
       }
     } else if (m.phase === 2 && kind === 'lock') {
+      handled = true;
       const v = score(G, modeWorth(G, 25000, true)); boilSustain(G, rx); modeHit(G, m.need);
       dmd(G, 'ARLINGTON BONUS', fmt(v), 1000, 2);
     } else if (m.phase === 2 && kind === 'vapors') {
@@ -1097,15 +1105,17 @@ function modeEvent(G, kind, arg, ballId) {
       after(G, 2.4, () => dmd(G, 'AFTER THE RAID', slots, 1800, 1));
       endMode(G, true);
     }
-  } else if (M.id === 'tower' && (kind === 'rampMade' || kind === 'lock')) {
+  } else if (M.id === 'tower' && (kind === 'rampMade' || canLock)) {
     const isLock = kind === 'lock';
+    m.data.lockAssist = !isLock; handled = isLock;
     m.progress++;
     if (rx && rx.towerHeat) addSpringHeat(G, rx.towerHeat);   // W1-S4-04 Round 3+: Hot Tower ramps warm the springs
     const v = score(G, modeWorth(G, (isLock ? 50000 : 40000) * m.progress, true)); boilSustain(G, rx);
     dmd(G, ['WOOLMAN TOWER', 'RIX TOWER', 'MOUNTAIN TOWER'][Math.min(2, m.progress - 1)], (isLock ? 'LOCK · ' : '') + fmt(v), 1500, 2, 'tower'); sound(G, 'towerUp');
     if (m.progress >= m.need) { score(G, modeWorth(G, 100000, false)); dmd(G, 'TOP OF THE TOWER', fact('tower'), 2200, 3); endMode(G, true); }
-  } else if (M.id === 'tub' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve' || kind === 'lock')) {
+  } else if (M.id === 'tub' && (kind === 'rampMade' || kind === 'orbitTop' || kind === 'reserve' || canLock)) {
     if (kind === 'lock') {
+      m.data.lockAssist = false; handled = true;
       m.progress++;
       const extra = rx && rx.tubBoilBonus && isBoiling(G) ? 1 + rx.tubBoilBonus : 1;
       score(G, Math.round(modeWorth(G, 40000, true) * extra)); boilSustain(G, rx); modeHit(G, m.progress);
@@ -1114,6 +1124,7 @@ function modeEvent(G, kind, arg, ballId) {
     } else {
       const side = MAJOR[kind];
       if (!m.data.want || side === m.data.want) {
+        m.data.lockAssist = true;
         m.progress++; m.data.want = side === 'L' ? 'R' : 'L';
         const extra = rx && rx.tubBoilBonus && isBoiling(G) ? 1 + rx.tubBoilBonus : 1;
         score(G, Math.round(modeWorth(G, 30000, true) * extra)); boilSustain(G, rx); modeHit(G, m.progress);
@@ -1121,20 +1132,21 @@ function modeEvent(G, kind, arg, ballId) {
         if (m.progress >= m.need) { dmd(G, 'TUB RACE WON', fact('tubs'), 2200, 3); endMode(G, true); }
       } else { dmd(G, 'WRONG SIDE', 'SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 700, 1); sound(G, 'wrongSide'); }
     }
-  } else if (M.id === 'coaster' && (kind === 'orbitTop' || kind === 'spin' || kind === 'rampMade' || kind === 'lock')) {
+  } else if (M.id === 'coaster' && (kind === 'orbitTop' || kind === 'spin' || kind === 'rampMade' || canLock)) {
     const bid = kind === 'spin' ? ballId : kind === 'orbitTop' ? arg : null;
     const pass = bid != null ? (m.data.pass ||= {}) : null;
     const rec = pass ? (pass[bid] ||= { paid: false }) : null;
     if (kind === 'spin') {
-      if (rec && rec.paid) return;
+      if (rec && rec.paid) return false;
       m.data.spins += arg;
-      if (m.data.spins < 25) return;
+      if (m.data.spins < 25) return false;
       m.data.spins = 0;
     } else if (kind === 'orbitTop') {
-      if (rec && rec.paid) return;
+      if (rec && rec.paid) return false;
     }
     if (rec) rec.paid = true;
     const drop = kind === 'rampMade', isLock = kind === 'lock';
+    m.data.lockAssist = !isLock; handled = isLock;
     const gain = (drop || isLock) && rx && rx.coasterBoilDouble && isBoiling(G) ? 2 : 1;
     m.progress = Math.min(m.need, m.progress + gain);
     score(G, modeWorth(G, isLock ? 50000 : drop ? 45000 : 35000, true)); boilSustain(G, rx); modeHit(G, m.progress);
@@ -1142,6 +1154,7 @@ function modeEvent(G, kind, arg, ballId) {
     if (m.progress >= m.need) { dmd(G, 'COASTER HILL DONE', fact('coaster'), 2200, 3); endMode(G, true); }
   }
   if (M.id === 'soak' && m.progress >= m.need) { score(G, modeWorth(G, 50000, false)); dmd(G, 'A FULL COURSE', fact('baths21'), 2200, 3); endMode(G, true); }
+  return handled;
 }
 
 // a hit that moves a mode on: the voice is the mode's own and climbs a step with each one

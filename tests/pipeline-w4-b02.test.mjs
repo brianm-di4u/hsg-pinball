@@ -1,7 +1,7 @@
 // Pipeline wave 4, batch W4-B02: WF-1 core_loop_rules
 // (W1-S2-05 Ramp->Vapors/Lock combo cash-ins & cross-table side bonus; W1-S4-06 Fifth Season overflow & modeEvent lock hook; W1-S1-04 verified already_done in ebbf92e).
 import { compileTable } from '../src/js/sim/table.js';
-import { spec } from '../src/js/sim/table-spa-city.js';
+import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, MAJOR, COMBO_MAX, COMBO_CROSS_BONUS, HEAT, MODES, EB_CAP, FIFTH_BONUS } from '../src/js/sim/rules.js';
 import { buildLamps, lampStates } from '../src/js/sim/lamps.js';
 
@@ -181,8 +181,13 @@ export const tests = [
       t.equal([R.mode.progress, R.mode.lit.length], [1, lit0 - 1], 'Raid Phase 1 lock spots an instant lead');
       t.equal(R.player.score - sR, 30000 + 2500, 'Raid Phase 1 lock pays 30,000 (+2,500 saucer)');
       t.expect(R.cues.some((c) => c.k === 'dmd' && c.text === 'ARLINGTON LEAD'), 'DMD announces ARLINGTON LEAD');
-      sink(R, 'lock'); sink(R, 'lock');
-      t.equal(R.mode.phase, 2, '3rd Raid lead via lock transitions into Phase 2 Hurry Up');
+      // W1-S4-02 (CD-WF1-11): a second consecutive Arlington hit cannot advance Raid until a native lit target recharges the assist
+      sink(R, 'lock');
+      t.equal([R.mode.progress, R.mode.phase], [1, 1], '2nd consecutive lock does not advance Raid Phase 1');
+      hit(R, 'bh' + BATHHOUSES[R.mode.lit[0]]);
+      t.equal([R.mode.progress, R.mode.data.lockAssist], [2, true], 'native lit Row hit advances Raid to 2 and recharges assist');
+      sink(R, 'lock');
+      t.equal(R.mode.phase, 2, 'recharged lock takes 3rd Raid lead into Phase 2 Hurry Up');
       const val0 = R.mode.data.value, end0 = R.mode.end, sR2 = R.player.score;
       R.cues.length = 0;
       sink(R, 'lock');
