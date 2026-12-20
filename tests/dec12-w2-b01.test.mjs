@@ -2,10 +2,11 @@
 //   W1-S1-04 opening skill-lane banner/announcement synchronization across early flips (including pre-route & reversals)
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
-import { createGame, newGame, laneChange, tick } from '../src/js/sim/rules.js';
-import { SKILL_LANES } from '../src/js/sim/physics.js';
+import { createGame, newGame, laneChange, tick, api } from '../src/js/sim/rules.js';
+import { SKILL_LANES, addBall, LAYER } from '../src/js/sim/physics.js';
 import { buildLamps, lampStates } from '../src/js/sim/lamps.js';
 import * as Progress from '../src/js/progress.js';
+const { startMode } = api;
 
 const T = compileTable(spec);
 const LAMPS = buildLamps();
@@ -301,6 +302,100 @@ export const tests = [
         t.expect(!gapRes.earned.streak3, 'genuine gap earns no streak3 goal');
       } finally {
         await tab2.close();
+      }
+    },
+  },
+  {
+    name: 'W1-S2-01 Coaster Hill awards exactly one lap per physical orbit passage per ball (45,300 pts on 28-spin climb), preserves spinner-only reversals, concurrent balls, fresh climbs and Boil ramp drops',
+    node: true,
+    async run(t) {
+      const setupCoaster = (seed = 1, round = 0) => {
+        const G = createGame(T, { seed });
+        newGame(G, { balls: 3, difficulty: 'standard', seed });
+        G.ball.inLane = false;
+        G.f.round = round;
+        startMode(G, 5); // Coaster Hill
+        G.mode.t0 = G.t;
+        G.w.balls.length = 0;
+        G.player.score = 0;
+        G.f.spins = 0; G.f.fifth = 0; G.f.orbits = 0;
+        G.cues.length = 0;
+        return G;
+      };
+      const runBall = (G, x, y, vx, vy, ticks = 40) => {
+        const b = addBall(G.w, x, y, vx, vy);
+        for (let i = 0; i < ticks; i++) tick(G);
+        return b;
+      };
+
+      // 1. Fast climb: ball at (36, 685) vy=2000 -> 28 spins + orbitTop -> exactly 1 lap, 45,300 pts
+      {
+        const G = setupCoaster(1);
+        runBall(G, 36, 685, 0, 2000, 30);
+        t.equal(G.f.spins, 28, 'fast pass counts 28 raw spins');
+        t.equal(G.f.fifth, 28, 'Fifth Season retains all 28 spins');
+        t.equal(G.f.orbits, 1, 'fast pass counts 1 physical orbit');
+        t.equal(G.mode.progress, 1, 'fast pass awards exactly 1 Coaster lap (not 2)');
+        t.equal(G.player.score, 45300, 'fast pass pays 2800 + 7500 + 35000 = 45,300 points');
+        const lapCues = G.cues.filter((c) => c.k === 'dmd' && /^COASTER LAP /.test(c.text));
+        t.equal(lapCues.length, 1, 'fast pass emits exactly one COASTER LAP callout');
+      }
+
+      // 2. Carried 24 spins + slower climb crossing both spinner and orbitTop -> 1 lap only, no premature win at 2/4
+      {
+        const G = setupCoaster(1);
+        G.mode.progress = 2;
+        G.mode.data.spins = 24;
+        runBall(G, 36, 660, 0, 1350, 45);
+        t.equal(G.f.orbits, 1, 'slow climb with 24 carried spins reaches orbitTop');
+        t.equal(G.mode.progress, 3, '24 carried spins + complete climb advances strictly by 1 (2 -> 3, no premature win)');
+      }
+
+      // 3. Spinner-only trip with 24 carried spins that reverses BEFORE orbitTop -> 1 lap, 0 orbits, rollback pays spins but no 2nd lap, fresh ascent scores next lap
+      {
+        const G = setupCoaster(1);
+        G.mode.data.spins = 24;
+        const b = addBall(G.w, 36, 660, 0, 420); // crosses spinner (y=700), peaks ~y=758 (below orbitTop y=820), rolls back down across spinner and orbitDown (y=600)
+        for (let i = 0; i < 120; i++) tick(G);
+        t.equal(G.f.orbits, 0, 'reversal below orbitTop adds 0 orbits');
+        t.equal(G.mode.progress, 1, 'qualifying spinner-only reversal earns exactly 1 lap');
+        t.expect(G.f.spins >= 6, 'raw spins credited on reversal: ' + G.f.spins);
+        // Fresh ascent by the same ball after exiting downward scores Lap 2
+        Object.assign(b, { x: 36, y: 685, px: 36, py: 685, vx: 0, vy: 2000, held: null, layer: LAYER.FIELD });
+        for (let i = 0; i < 30; i++) tick(G);
+        t.equal(G.mode.progress, 2, 'fresh ascent by the same ball after leaving orbit lane earns Lap 2');
+      }
+
+      // 4. Partial nonqualifying trip (0 spins, slow poke + rollback) preserves raw spins and carried progress without awarding a lap
+      {
+        const G = setupCoaster(1);
+        addBall(G.w, 36, 675, 0, 360);
+        for (let i = 0; i < 100; i++) tick(G);
+        t.equal(G.f.orbits, 0, 'partial nonqualifying trip adds 0 orbits');
+        t.equal(G.mode.progress, 0, 'partial nonqualifying trip adds 0 laps');
+        t.expect(G.f.spins > 0 && G.f.spins < 25, 'partial trip pays its real spins: ' + G.f.spins);
+        t.equal(G.player.score, G.f.spins * 100, 'partial trip pays exact spin points');
+      }
+
+      // 5. Two concurrent balls climbing Central Avenue simultaneously -> 1 lap EACH (2 laps total, not 4 and not blocked to 1)
+      {
+        const G = setupCoaster(1);
+        addBall(G.w, 36, 685, 0, 2000);
+        for (let i = 0; i < 5; i++) tick(G);
+        addBall(G.w, 36, 650, 0, 2200);
+        for (let i = 0; i < 40; i++) tick(G);
+        t.equal(G.f.orbits, 2, 'two concurrent balls record 2 orbits');
+        t.equal(G.mode.progress, 2, 'two concurrent balls earn exactly 1 lap each (2 total, no global cooldown)');
+      }
+
+      // 6. Later-round Boil ramp drop retains its explicit 2-lap bonus (coasterBoilDouble in Round 3+)
+      {
+        const G = setupCoaster(1, 3);
+        G.f.springTemp = 143; G.f.boilUntil = G.t + 20;
+        const b = addBall(G.w, 200, 500, 0, 0);
+        G.w.events.push({ t: 'roll', sw: T.sw.rampMade, dir: 1, speed: 1200, ball: b.id, x: 200, y: 700 });
+        tick(G);
+        t.equal(G.mode.progress, 2, 'Round 3+ Boil ramp drop preserves explicit 2-lap bonus');
       }
     },
   },

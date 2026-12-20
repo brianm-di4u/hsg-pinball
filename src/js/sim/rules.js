@@ -309,7 +309,10 @@ function autoLaunch(G, delay = 0.7, strength = 0.82, tag) {
   return b;
 }
 
+const inOrbitLane = (b) => !!(b && !b.held && b.layer === LAYER.FIELD && b.x < 68 && b.y >= 595 && b.y <= 885);
+
 function onDrain(G, ballId) {
+  if (G.mode && G.mode.data && G.mode.data.pass) delete G.mode.data.pass[ballId];
   const b = G.w.balls.find((q) => q.id === ballId);
   if (b) removeBall(G.w, b);
   const left = ballsInPlay(G);
@@ -429,7 +432,15 @@ function perTick(G) {
     const sec = Math.ceil(saveLeft);   // W4-S4-03: per-second countdown driven from perTick() so drain/save/tilt cancels remaining pips
     if (sv.saveTickSec !== sec) { sv.saveTickSec = sec; sound(G, 'saveEnd', 1, null, { n: sec }); }
   } else if (sv.saveTickSec && (saveLeft <= 0 || saveLeft > 3)) sv.saveTickSec = 0;
-  if (G.mode) tickMode(G);
+  if (G.mode) {
+    if (G.mode.id === 'coaster' && G.mode.data && G.mode.data.pass) {
+      for (const id of Object.keys(G.mode.data.pass)) {
+        const b = G.w.balls.find((q) => q.id === +id);
+        if (!inOrbitLane(b)) delete G.mode.data.pass[id];
+      }
+    }
+    tickMode(G);
+  }
   if (G.mb) tickMultiball(G);
   if (sv.mbRestart) {
     const mr = sv.mbRestart, left = mr.until - G.t;
@@ -527,14 +538,19 @@ function sw(G, name, e) {
   }
   if (name.startsWith('bh')) return bathhouse(G, BATHHOUSES.indexOf(name.slice(2)), e);
   if (name === 'spinner') return spinner(G, e);
-  if (name === 'orbitTop') return major(G, 'orbitTop');
-  if (name === 'reserve') return major(G, 'reserve');
+  if (name === 'orbitTop') return major(G, 'orbitTop', e);
+  if (name === 'reserve') return major(G, 'reserve', e);
   if (name === 'rampEnter') { sound(G, 'rampEnter'); return; }
-  if (name === 'rampMade') return major(G, 'rampMade');
+  if (name === 'rampMade') return major(G, 'rampMade', e);
   if (name === 'wireDrop') { sound(G, 'wireDrop'); return; }
   if (name === 'vapors') return vapors(G, e);
   if (name === 'lock') return lockHole(G, e);
-  if (name === 'vaporsEnter' || name === 'lockEnter' || name === 'orbitDown') { sound(G, 'switch'); return; }
+  if (name === 'orbitDown') {
+    if (G.mode && G.mode.data && G.mode.data.pass && e && e.ball != null) delete G.mode.data.pass[e.ball];
+    sound(G, 'switch');
+    return;
+  }
+  if (name === 'vaporsEnter' || name === 'lockEnter') { sound(G, 'switch'); return; }
 }
 
 function lane(G, i) {
@@ -667,7 +683,7 @@ function spinner(G, e) {
   score(G, 100 * spins);
   cue(G, { k: 'spin', n: spins, dir: e.dir });
   sound(G, 'spinner', Math.min(1, spins / 20));
-  if (G.mode && G.mode.id === 'coaster') modeEvent(G, 'spin', spins);
+  if (G.mode && G.mode.id === 'coaster') modeEvent(G, 'spin', spins, e && e.ball);
   if (f.fifth >= 300 && !f.ebLit) {
     if (ebOpen(G) && addEbLit(G)) {
       f.fifth = 0;
@@ -722,7 +738,7 @@ function comboShot(G, name, { cash = false } = {}) {
   return awarded;
 }
 
-function major(G, name) {
+function major(G, name, e) {
   const f = G.f;
   comboShot(G, name);
   if (name === 'rampMade') {
@@ -758,7 +774,7 @@ function major(G, name) {
     if (G.mb && G.mb.kind === 'arlington' && !G.mb.jackpotLit) { G.mb.jackpotLit = true; dmd(G, 'JACKPOT IS LIT', 'SHOOT THE RAMP', 1200, 2); sound(G, 'jpLit', 1, null, { n: 0 }); }
     else if (!G.mode && !G.mb && f.reserves++ % 3 === 0) dmd(G, 'RESERVE STREET', fact(f.reserves % 2 ? 'jug' : 'leased'), 1400, 1);   // S4-05: the street has something to say
   }
-  if (G.mode) modeEvent(G, name);
+  if (G.mode) modeEvent(G, name, e && e.ball);
   if (G.mb && G.mb.kind === 'valley' && !G.mb.cooldown) valleyShot(G, name);
 }
 
@@ -933,7 +949,7 @@ function startMode(G, forceIdx) {
   }
   if (M.id === 'tower') m.need = goalFor(G, 'tower', 3);
   if (M.id === 'tub') { m.need = goalFor(G, 'tub', 5); m.data.want = ''; }
-  if (M.id === 'coaster') { m.need = goalFor(G, 'coaster', 4); m.data.spins = 0; }
+  if (M.id === 'coaster') { m.need = goalFor(G, 'coaster', 4); m.data.spins = 0; m.data.pass = {}; }
   const back = f.held && f.held.i === i ? takeHeld(G, m) : f.modeCarry[i] > 0 ? takeCarry(G, m) : null;   // W1-S2-06 held drain / W1-S4-07 lost-mode carryover
   f.nextMode = (i + 1) % 6;
   if (M.id === 'raid') after(G, 3.2, () => { if (G.mode && G.mode.id === 'raid' && G.mode.phase === 1) dmd(G, 'THE CLUBS', fact('ohio'), 1500, 1); });   // S4-05
@@ -1023,7 +1039,7 @@ function boilSustain(G, rx) {
   if (rx && rx.boilExtend && isBoiling(G)) G.f.boilUntil = Math.min(G.t + HEAT.boilSecs, G.f.boilUntil + rx.boilExtend);
 }
 
-function modeEvent(G, kind, arg) {
+function modeEvent(G, kind, arg, ballId) {
   const m = G.mode;
   if (!m || G.t < m.t0 || m.paused != null) return;
   const M = MODES[m.i], rx = roundRemix(G);
@@ -1096,7 +1112,18 @@ function modeEvent(G, kind, arg) {
       } else { dmd(G, 'WRONG SIDE', 'SHOOT ' + (m.data.want === 'L' ? 'LEFT' : 'RIGHT'), 700, 1); sound(G, 'wrongSide'); }
     }
   } else if (M.id === 'coaster' && (kind === 'orbitTop' || kind === 'spin' || kind === 'rampMade' || kind === 'lock')) {
-    if (kind === 'spin') { m.data.spins += arg; if (m.data.spins < 25) return; m.data.spins = 0; }
+    const bid = kind === 'spin' ? ballId : kind === 'orbitTop' ? arg : null;
+    const pass = bid != null ? (m.data.pass ||= {}) : null;
+    const rec = pass ? (pass[bid] ||= { paid: false }) : null;
+    if (kind === 'spin') {
+      if (rec && rec.paid) return;
+      m.data.spins += arg;
+      if (m.data.spins < 25) return;
+      m.data.spins = 0;
+    } else if (kind === 'orbitTop') {
+      if (rec && rec.paid) return;
+    }
+    if (rec) rec.paid = true;
     const drop = kind === 'rampMade', isLock = kind === 'lock';
     const gain = (drop || isLock) && rx && rx.coasterBoilDouble && isBoiling(G) ? 2 : 1;
     m.progress = Math.min(m.need, m.progress + gain);
