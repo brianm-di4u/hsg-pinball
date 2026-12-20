@@ -745,21 +745,21 @@ function major(G, name, e) {
     f.ramps++;
     score(G, 10000 + 5000 * f.towerLevel);
     sound(G, 'rampMade');
+    const towerUp = f.towerLevel < 3 && f.ramps % 3 === 0;
+    if (towerUp) f.towerLevel = Math.min(3, f.towerLevel + 1);
     if (G.mb && G.mb.kind === 'arlington' && G.mb.jackpotLit) {
       const v = score(G, G.mb.jackpot * boilMult(G)); G.mb.jackpot += 25000; G.mb.jackpotLit = false; G.f.jackpots++;
       dmd(G, 'JACKPOT', fmt(v), 1800, 3, 'jackpot'); sound(G, 'jackpot'); show(G, 'jackpot', 1000);
     } else {
-      const towerUp = f.ramps % 3 === 0;
       const litNow = advanceLockRamps(G, true);
       if (towerUp) {
-        f.towerLevel = Math.min(3, f.towerLevel + 1);
         const t = ['woolman', 'rix', 'tower'][Math.min(2, f.towerLevel - 1)];
         dmd(G, 'TOWER LEVEL ' + f.towerLevel, fact(t), 2000, 2, 'tower');
         sound(G, 'towerUp');
         if (litNow) after(G, 2.1, () => { dmd(G, 'LOCK IS LIT', 'SHOOT THE ARLINGTON', 1500, 2); sound(G, 'lit', 1, null, { n: 0 }); });
       } else if (litNow) {
         dmd(G, 'LOCK IS LIT', 'SHOOT THE ARLINGTON', 1500, 2); sound(G, 'lit', 1, null, { n: 0 });
-      } else if (!G.mode) {
+      } else if (!G.mode && f.towerLevel < 3) {
         dmd(G, 'MOUNTAIN TOWER', (3 - (f.ramps % 3)) + ' MORE FOR NEXT LEVEL', 1100, 1);
       }
     }
