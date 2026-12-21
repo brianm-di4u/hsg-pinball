@@ -8,7 +8,7 @@ import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE, DISPLAY_FONT, 
 import { allLabels, labelScale, LABEL_MIN_PX, NAME_TAG, nameTagLayout, nameFlashAt } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, RESCUE_MARK } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
-import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
+import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, KICK_SOCKET, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
 import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull, ROW_PAD, exposedReturn, returnArcs, GLASS_CORNERS, glassCornerLayers, makeNearRails, impactSpec } from './view2d.js';
@@ -1253,6 +1253,19 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler(), tmpS = new THREE.Vector3(), tmpC = new THREE.Color();
   const byShape = {};
   lamps.forEach((l, i) => (byShape[l.shape] ||= []).push(i));
+  // W2-S3-01: dark recessed star socket over each brass kicker plate so armed and spent stars stay framed above brass and below moving steel
+  const kickLamps = lamps.filter((l) => l.group === 'kick');
+  const kickSockets = (() => {
+    if (!kickLamps.length) return null;
+    const g = new THREE.ShapeGeometry(shapeOf(THREE, 'star', KICK_SOCKET.socketScale)); g.rotateX(-Math.PI / 2);
+    const mesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: KICK_SOCKET.keyColor, transparent: true, opacity: 1, blending: THREE.NormalBlending, depthWrite: false, toneMapped: false }), kickLamps.length);
+    kickLamps.forEach((l, k) => {
+      tmpQ.setFromEuler(tmpE.set(0, l.angle, 0)); tmpS.set(l.size, 1, l.size);
+      mesh.setMatrixAt(k, tmpM.compose(P(l.x, l.y, KICK_SOCKET.socketZ), tmpQ, tmpS));
+    });
+    mesh.renderOrder = 0.9; mesh.frustumCulled = false; scene.add(mesh);
+    return mesh;
+  })();
   const lampMeshes = [];
   for (const [shp, idx] of Object.entries(byShape)) {
     const g = new THREE.ShapeGeometry(shapeOf(THREE, shp, 1)); g.rotateX(-Math.PI / 2);
@@ -1262,7 +1275,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     idx.forEach((li, k) => {
       const l = lamps[li];
       tmpQ.setFromEuler(tmpE.set(0, l.angle, 0)); tmpS.set(l.size, 1, l.size);
-      mesh.setMatrixAt(k, tmpM.compose(P(l.x, l.y, 0.35), tmpQ, tmpS));
+      mesh.setMatrixAt(k, tmpM.compose(P(l.x, l.y, l.group === 'kick' ? KICK_SOCKET.fillZ : 0.35), tmpQ, tmpS));
       mesh.setColorAt(k, tmpC.copy(lampBase[li]).multiplyScalar(0.1));
       lampInst[li] = { mesh, k, mi };
     });
@@ -1290,7 +1303,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     idx.forEach((li, k) => {
       const l = lamps[li];
       tmpQ.setFromEuler(tmpE.set(0, l.angle, 0)); tmpS.set(l.size, 1, l.size);
-      rimBase[li] = tmpM.compose(P(l.x, l.y, 0.36), tmpQ, tmpS).clone();
+      rimBase[li] = tmpM.compose(P(l.x, l.y, l.group === 'kick' ? KICK_SOCKET.rimZ : 0.36), tmpQ, tmpS).clone();
       mesh.setMatrixAt(k, ZERO_M);
       mesh.setColorAt(k, tmpC.setRGB(0, 0, 0));
       rimInst[li] = { mesh, k, mi };
@@ -1384,7 +1397,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     const hs = (DENSE_HALO_GROUPS.has(l.group) || DENSE_HALO_NAMES.has(l.name)) ? HALO_SCALE.dense : HALO_SCALE.base;
     haloScaleByName[l.name] = hs;
     tmpS.set(l.size * hs, 1, l.size * hs);
-    halos.setMatrixAt(i, tmpM.compose(P(l.x, l.y, 0.5), tmpQ.identity(), tmpS));
+    halos.setMatrixAt(i, tmpM.compose(P(l.x, l.y, l.group === 'kick' ? KICK_SOCKET.haloZ : 0.5), tmpQ.identity(), tmpS));
     halos.setColorAt(i, tmpC.setRGB(0, 0, 0));
   });
   halos.renderOrder = 1; halos.frustumCulled = false; scene.add(halos);
@@ -1978,7 +1991,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     hardwareInfo() { const at = (n) => scene.getObjectByName(n); return { flippers: flipperObjs.map((o) => { let map = null; o.traverse((n) => { if (n.isMesh && n.material.name === 'flipper_body') map = n.material.map; }); return { scale: o.scale.toArray(), decal: map === decals.flipper ? 'L' : map && map === decals.flipperR ? 'R' : null, font: decals.font.used.bat, fontLoaded: decals.font.loaded }; }), gate: flap.rotation.x, parts: ['hole-scoop', 'scoop-hood', 'scoop-glow', 'hole-saucer'].filter(at), cups: ['hole-scoop', 'hole-saucer'].map((n) => !!(at(n) && at(n).material.map)), lockLamps: [lockLamps, lockHalos].map((mesh) => { const c = new THREE.Color(); mesh.getColorAt(1, c); return Math.max(c.r, c.g, c.b); }), colors: Object.fromEntries([['wire', M.wireChrome], ['gold', M.gold], ['amber', M.amberLip]].map(([n, m]) => [n, m.color.getHSL({})])),
       plunger: (() => { scene.updateMatrixWorld(); const y = (o) => { const b = new THREE.Box3().setFromObject(o); return [+(oz - b.max.z).toFixed(2), +(oz - b.min.z).toFixed(2)]; }; return { rod: y(plungerRod), spring: y(plungerSpring), tip: y(plungerTip), plate: y(plungerPlate), collar: plungerCollar.parent === scene && plungerCollar.visible ? y(plungerCollar) : null, squeeze: +plungerSpring.scale.y.toFixed(2) }; })(),
       kickers: kickers.map((k) => ({ side: k.side, x: k.x, y: k.y, glow: +k.mat.emissiveIntensity.toFixed(3) })),
+      kickSocketZ: (() => { if (!kickSockets) return null; kickSockets.getMatrixAt(0, tmpM); return +tmpM.elements[13].toFixed(3); })(),
       kickStarZ: (() => { const i = lamps.findIndex((l) => l.name === 'kickL'); if (i < 0) return null; lampInst[i].mesh.getMatrixAt(lampInst[i].k, tmpM); return +tmpM.elements[13].toFixed(3); })(),
+      kickHaloZ: (() => { const i = lamps.findIndex((l) => l.name === 'kickL'); if (i < 0) return null; halos.getMatrixAt(i, tmpM); return +tmpM.elements[13].toFixed(3); })(),
+      kickRimZ: (() => { const i = lamps.findIndex((l) => l.name === 'kickL'); return i < 0 || !rimBase[i] ? null : +rimBase[i].elements[13].toFixed(3); })(),
       kickerH: KICKER.h,
       finish: Object.fromEntries([...toyMats].map(([k, m]) => [k, { color: m.color.getHexString(), opacity: +m.opacity.toFixed(3), transparent: m.transparent, roughness: +m.roughness.toFixed(3), metalness: +m.metalness.toFixed(3), env: +m.envMapIntensity.toFixed(3), emissive: m.emissive ? m.emissive.getHexString() : null, map: !!m.map }])),   // W3-S3-16: each toy's parts as drawn
       fonts: { ready: fontsReady, loaded: decals.font.loaded, used: { ...decals.font.used } },
@@ -2303,7 +2319,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         // floor's glow (`floor`) is a lamp's from its first light, so the Row's plastics (playfield.js INSERT_ART.rowTint) carry its unlit contrast
         // against the room-lit painting round it. Low has no room light and its painting is dark: there the Row keeps the 0.28 plastic and the LDR
         // floor (`ldr[0]`) it had, which already stood 1.6:1 apart (a pale plastic over that glow crowded the houses a mode wants, W6-S4-01)
-        const gain = v <= 0 && l.group === 'row' && !ldr ? 0 : ldr ? LG.ldr[0] + v * (LG.ldr[1] - LG.ldr[0]) : LG.floor + v * (l.group === 'row' ? LG.row : l.name === 'wizard' ? LG.wizard : l.shape === 'arrow' ? LG.shot * arrowK : LG.shot);   // target inserts sit under their name plates: kept below bloom clip
+        const gain = v <= 0 && l.group === 'kick' ? 0 : v <= 0 && l.group === 'row' && !ldr ? 0 : ldr ? LG.ldr[0] + v * (LG.ldr[1] - LG.ldr[0]) : LG.floor + v * (l.group === 'row' ? LG.row : l.name === 'wizard' ? LG.wizard : l.shape === 'arrow' ? LG.shot * arrowK : LG.shot);   // target inserts sit under their name plates: kept below bloom clip
         if (Math.abs(gain - lampGainCache[i]) > 1e-5) {
           lampGainCache[i] = gain;
           li.mesh.setColorAt(li.k, tmpC.copy(lampBase[i]).multiplyScalar(gain));

@@ -222,6 +222,15 @@ export function plungerSpan(pl, pull = pl.pull) {
 // over it as over a rollover wire), and the flash of its solenoid when it gives a ball back: the kicker glows for `flashS` and a flasher fires there.
 export const KICKER = { y: 262, len: 20, w: 12, h: 0.6, flashS: 0.3 };
 export const kickerAt = (T) => chevronX(T).map((x, i) => ({ side: i ? 'R' : 'L', x, y: KICKER.y }));
+// W2-S3-01: raised kickback star socket and layer z-heights anchored to KICKER.h, above brass and well below moving steel
+export const KICK_SOCKET = {
+  socketZ: +(KICKER.h + 0.06).toFixed(2),
+  fillZ: +(KICKER.h + 0.12).toFixed(2),
+  haloZ: +(KICKER.h + 0.16).toFixed(2),
+  rimZ: +(KICKER.h + 0.2).toFixed(2),
+  socketScale: 1.24,
+  keyColor: '#0b0a12',
+};
 
 // W3-S3-01: Bathhouse Row stands on a stone curb, one along each bank under its four houses, `h` high, from just behind the targets' faces (`front`
 // from the bank's line) to past the backs of the houses (`back`); each house stands on it, unstretched (toys.py draws them tall), its front `house`
