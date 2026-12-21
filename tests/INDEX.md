@@ -166,6 +166,7 @@ Helper files (not test suites):
 - `tests/pipeline-w4-b07.test.mjs` — W3-S1-03 flat 2D top-down landmark markers
 - `tests/pipeline-w4-b15.test.mjs` — W4-S2-05 flat 2D directional recoil shake & kinetic parity
 - `tests/pipeline-w7-b03.test.mjs` — W6-S6-03 offscreen `willReadFrequently` band canvas (zero Canvas2D readback warning)
+- `tests/dec12-w2-b11.test.mjs` — W2-S2-02 flat Tower ramp tapered mouth bevels/flap/lip, height-tapered wire underside, drop collars, pivoted gate (`gateOpen`) & crossing ball precedence
 
 ## Input: keyboard, touch, mouse & gamepad
 - `tests/m2.test.mjs` — AC28 keyboard & touch input
