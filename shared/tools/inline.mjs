@@ -97,6 +97,7 @@ function stripCss(css) {
       if (paren === 0 && !cdef && (/[>+~]/.test(prev) || /[>+~]/.test(nxt))) { i++; continue; }
       if (nxt === '(' && /@media$/.test(out)) { i++; continue; }
       if (paren > 0 && !inCalc() && !cdef && ((prev === '/' && /\d/.test(nxt)) || (nxt === '/' && /\d/.test(prev)))) { i++; continue; }
+      if (paren > 0 && !inCalc() && !cdef && (/[<>=]/.test(prev) || /[<>=]/.test(nxt))) { i++; continue; }
       out += ' '; i++; lineStart = false;
       continue;
     }
@@ -106,8 +107,11 @@ function stripCss(css) {
       i++; lineStart = false;
       continue;
     }
-    if (c === '0' && /^0px(?![\w-])/i.test(css.slice(i, i + 4)) && !/[0-9.]/.test(out[out.length - 1] || '') && !inCalc() && !inCustomDef(i)) {
-      out += '0'; i += 3; lineStart = false;
+    const zeroUnit = c === '0' && !/[0-9.]/.test(out[out.length - 1] || '') && !inCalc() && !inCustomDef(i)
+      ? /^0(?:px|em|rem|vw|vh|dvh|vmin|vmax|pt|ch|ex)(?![\w-])/i.exec(css.slice(i, i + 6))
+      : null;
+    if (zeroUnit) {
+      out += '0'; i += zeroUnit[0].length; lineStart = false;
       continue;
     }
     if (c === '#' && /^#([0-9a-fA-F])\1([0-9a-fA-F])\2([0-9a-fA-F])\3(?![0-9a-fA-F])/.test(css.slice(i, i + 8))) {
@@ -271,6 +275,7 @@ const REGEX_KW = new Set(['return', 'case', 'throw', 'in', 'instanceof', 'typeof
 const CTRL_KW = new Set(['if', 'while', 'for', 'with']);
 const STMT_PAREN_KW = new Set(['if', 'while', 'for', 'with', 'switch', 'catch']);
 const STMT_BLOCK_KW = new Set(['else', 'try', 'finally', 'do', 'catch']);
+const DECL_OR_STMT_KW = new Set(['const', 'let', 'var', 'function', 'class', 'export', 'import', 'default', 'switch', 'try', 'catch', 'finally', 'if', 'while', 'for', 'with', 'break', 'continue', 'debugger']);
 const ID_START = /[A-Za-z_$]/;
 const ID_CONT = /[A-Za-z0-9_$]/;
 const WORDISH = /[A-Za-z0-9_$\\\u0080-\uffff]/;
@@ -279,7 +284,7 @@ const keepSpace = (p, c, endedRegex = false) => (WORDISH.test(p) && (WORDISH.tes
 
 function stripJs(code) {
   let out = '', lineStart = true, regexOk = true, afterDot = false, lastWord = '', pend = false, pendNl = false, endedRegex = false;
-  let emptyStmtTarget = false, stmtStart = true, expectFnName = false, fnDeclHead = false, afterStmtParen = false, lastBraceKind = '', bracketDepth = 0;
+  let emptyStmtTarget = false, stmtStart = true, expectFnName = false, fnDeclHead = false, afterStmtParen = false, lastBraceKind = '', bracketDepth = 0, memberOk = false;
   const parenStack = [], braceStack = [], nestStack = [];
   const blockStack = [{ decl: '', parenBase: 0, bracketBase: 0 }];
   const topBlock = () => blockStack[blockStack.length - 1];
@@ -409,11 +414,11 @@ function stripJs(code) {
     if (c === '"' || c === "'") {
       const end = skipQuoted(code, i);
       out += code.slice(i, end); i = end;
-      lineStart = false; regexOk = false; afterDot = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = ''; endedRegex = false;
+      lineStart = false; regexOk = false; afterDot = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = ''; endedRegex = false; memberOk = false;
       continue;
     }
     if (c === '`') {
-      i = copyTemplate(i, false);
+      i = copyTemplate(i, false); memberOk = false;
       continue;
     }
     if (c === '/' && regexOk) {
@@ -430,7 +435,7 @@ function stripJs(code) {
       const flagStart = j;
       while (j < code.length && /[a-zA-Z]/.test(code[j])) j++;
       out += code.slice(i, j); i = j;
-      lineStart = false; regexOk = false; afterDot = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = '';
+      lineStart = false; regexOk = false; afterDot = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = ''; memberOk = false;
       endedRegex = j === flagStart;
       continue;
     }
@@ -447,7 +452,7 @@ function stripJs(code) {
         if (!isObjKey && !isPowLhs) {
           if (pend) { if (keepSpace(prev, '!', endedRegex)) out += ' '; pend = false; }
           out += word === 'true' ? '!0' : '!1'; i = j;
-          lineStart = false; regexOk = false; afterDot = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = ''; endedRegex = false;
+          lineStart = false; regexOk = false; afterDot = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = ''; endedRegex = false; memberOk = false;
           continue;
         }
       }
@@ -460,7 +465,7 @@ function stripJs(code) {
         if (!isObjKey && !isPowLhs && !isAssign && !isDecl) {
           if (pend) { if (keepSpace(prev, 'v', endedRegex)) out += ' '; pend = false; }
           out += 'void 0'; i = j;
-          lineStart = false; regexOk = false; afterDot = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = ''; endedRegex = false;
+          lineStart = false; regexOk = false; afterDot = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = ''; endedRegex = false; memberOk = false;
           continue;
         }
       }
@@ -471,14 +476,20 @@ function stripJs(code) {
           continue;
         }
       }
-      if (pend) { if (keepSpace(prev, c, endedRegex)) out += ' '; pend = false; }
-      out += word; i = j;
+      let emitWord = word;
+      if (word === 'const' && !afterDot) {
+        const nIdx = skipWsComments(j), nc = code[nIdx] || '';
+        const isObjKey = inObjLit && (prev === '{' || prev === ',') && nc === ':';
+        if (!isObjKey && (ID_START.test(nc) || nc === '{' || nc === '[')) emitWord = 'let';
+      }
+      if (pend) { if (keepSpace(prev, emitWord[0], endedRegex)) out += ' '; pend = false; }
+      out += emitWord; i = j;
       lineStart = false; lastBraceKind = ''; afterStmtParen = false; endedRegex = false;
       if (afterDot) {
-        regexOk = false; lastWord = ''; afterDot = false; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false;
+        regexOk = false; lastWord = ''; afterDot = false; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; memberOk = true;
       } else {
         const tb = topBlock();
-        if (stmtStart && (word === 'const' || word === 'let') && parenStack.length === tb.parenBase && bracketDepth === tb.bracketBase) tb.decl = word;
+        if (stmtStart && (word === 'const' || word === 'let') && parenStack.length === tb.parenBase && bracketDepth === tb.bracketBase) tb.decl = 'let';
         else if (stmtStart) tb.decl = '';
         regexOk = REGEX_KW.has(word);
         const wasStmtStart = stmtStart;
@@ -489,6 +500,7 @@ function stripJs(code) {
         if (word === 'function' && wasExpectFn) { expectFnName = true; fnDeclHead = false; }
         stmtStart = word === 'else' || word === 'do';
         lastWord = word;
+        memberOk = !REGEX_KW.has(word) && !DECL_OR_STMT_KW.has(word);
       }
       continue;
     }
@@ -522,46 +534,46 @@ function stripJs(code) {
         }
       }
       out += num; i = j;
-      lineStart = false; regexOk = false; afterDot = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = ''; endedRegex = false;
+      lineStart = false; regexOk = false; afterDot = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; lastBraceKind = ''; endedRegex = false; memberOk = false;
       continue;
     }
     lineStart = false; lastBraceKind = ''; endedRegex = false;
     if (c === '.') {
       out += c; i++;
-      afterDot = true; regexOk = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+      afterDot = true; regexOk = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = false;
       continue;
     }
     afterDot = false;
     if (c === ',') {
       const nxt = peekNext(i + 1), prev = out[out.length - 1] || '';
       if (nxt === '}' || (nxt === ']' && prev !== ',' && prev !== '[')) {
-        i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+        i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = false;
         continue;
       }
     }
     if (c === ';') {
       const tb = topBlock();
       const atBlockStmt = parenStack.length === tb.parenBase && bracketDepth === tb.bracketBase;
-      if (atBlockStmt && !emptyStmtTarget && (tb.decl === 'const' || tb.decl === 'let')) {
+      if (atBlockStmt && !emptyStmtTarget && tb.decl === 'let') {
         const nw = peekWordAt(i + 1);
-        if (nw && nw.word === tb.decl) {
+        if (nw && (nw.word === 'const' || nw.word === 'let')) {
           const afterKw = skipWsComments(nw.end);
           const chAfter = code[afterKw] || '';
           if (ID_START.test(chAfter) || chAfter === '{' || chAfter === '[') {
             out += ',';
             i = afterKw;
-            regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+            regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = false;
             continue;
           }
         }
       }
       if (atBlockStmt) tb.decl = '';
       if (!emptyStmtTarget && peekNext(i + 1) === '}') {
-        i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = true; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+        i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = true; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = false;
         continue;
       }
       out += c; i++;
-      regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = true; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+      regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = true; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = false;
       continue;
     }
     if (c === '(') {
@@ -575,7 +587,7 @@ function stripJs(code) {
             if (pend || keepSpace(prev, w.word[0])) { if (keepSpace(prev, w.word[0])) out += ' '; pend = false; }
             out += w.word + '=>';
             i = arrAt + 2;
-            regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+            regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = false;
             continue;
           }
         }
@@ -584,7 +596,7 @@ function stripJs(code) {
       const pKind = fnDeclHead ? 'fnDecl' : CTRL_KW.has(lastWord) ? 'ctrl' : STMT_PAREN_KW.has(lastWord) ? 'stmtParen' : 'expr';
       parenStack.push(pKind);
       nestStack.push('(');
-      out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+      out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = false;
       continue;
     }
     if (c === ')') {
@@ -594,47 +606,237 @@ function stripJs(code) {
       emptyStmtTarget = pKind === 'ctrl';
       afterStmtParen = pKind === 'ctrl' || pKind === 'stmtParen' || pKind === 'fnDecl';
       stmtStart = pKind === 'ctrl';
-      out += c; i++; lastWord = ''; expectFnName = false; fnDeclHead = false;
+      out += c; i++; lastWord = ''; expectFnName = false; fnDeclHead = false; memberOk = pKind === 'expr';
       continue;
     }
-    if (c === '[') { bracketDepth++; nestStack.push('['); out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; continue; }
+    if (c === '[') {
+      if (memberOk) {
+        const qAt = skipWsComments(i + 1);
+        if (code[qAt] === '"' || code[qAt] === "'") {
+          const qEnd = skipQuoted(code, qAt);
+          const cl = skipWsComments(qEnd);
+          if (code[cl] === ']') {
+            const inner = code.slice(qAt + 1, qEnd - 1);
+            if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(inner)) {
+              out += '.' + inner;
+              i = cl + 1;
+              regexOk = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = true;
+              continue;
+            }
+          }
+        }
+      }
+      bracketDepth++; nestStack.push('['); out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = false; continue;
+    }
     if (c === '{') {
       const isStmt = afterStmtParen || STMT_BLOCK_KW.has(lastWord) || out.endsWith('=>');
       braceStack.push(isStmt ? 'stmt' : 'expr');
       nestStack.push(isStmt ? '{' : 'obj');
       blockStack.push({ decl: '', parenBase: parenStack.length, bracketBase: bracketDepth });
-      out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = isStmt; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+      out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = isStmt; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = false;
       continue;
     }
     if (c === '}') {
       const kind = braceStack.pop() || 'expr';
       if (nestStack.length) nestStack.pop();
       if (blockStack.length > 1) blockStack.pop();
-      if (kind === 'tmpl' || kind === 'tmplHtml' || kind === 'tmplTag') { i = copyTemplate(i, kind !== 'tmpl', kind === 'tmplTag'); continue; }
-      out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = kind === 'stmt'; lastBraceKind = kind; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+      if (kind === 'tmpl' || kind === 'tmplHtml' || kind === 'tmplTag') { i = copyTemplate(i, kind !== 'tmpl', kind === 'tmplTag'); memberOk = false; continue; }
+      out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = kind === 'stmt'; lastBraceKind = kind; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = false;
       continue;
     }
     if (c === ']') {
       if (bracketDepth > 0) bracketDepth--;
       if (nestStack.length) nestStack.pop();
-      out += c; i++; regexOk = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+      out += c; i++; regexOk = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = true;
       continue;
     }
     if ((c === '+' && code[i + 1] === '+') || (c === '-' && code[i + 1] === '-')) {
-      out += code.slice(i, i + 2); i += 2; regexOk = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+      out += code.slice(i, i + 2); i += 2; regexOk = false; lastWord = ''; emptyStmtTarget = false; stmtStart = false; expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = false;
       continue;
     }
     if (c === '*' && expectFnName) {
-      out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; afterStmtParen = false;
+      out += c; i++; regexOk = true; lastWord = ''; emptyStmtTarget = false; stmtStart = false; afterStmtParen = false; memberOk = false;
       continue;
     }
     out += c; i++;
     regexOk = true; lastWord = '';
     emptyStmtTarget = c === ':';
     stmtStart = c === ';';
-    expectFnName = false; fnDeclHead = false; afterStmtParen = false;
+    expectFnName = false; fnDeclHead = false; afterStmtParen = false; memberOk = false;
   }
-  return out.replace(/[ \t\n]+$/, '');
+  return elideBlocks(out.replace(/[ \t\n]+$/, ''));
+}
+
+// Lexer-safe block-brace elision for single-statement and pure expression-statement blocks after if(...), for(...), while(...), and else.
+// Never touches blocks containing nested braces, newlines, declarations, control keywords, arrows at depth 0, or labels.
+const BLOCK_FORBID_KW = new Set(['const', 'let', 'var', 'function', 'class', 'if', 'else', 'for', 'while', 'do', 'switch', 'try', 'catch', 'finally', 'import', 'export', 'with', 'debugger', 'yield', 'await']);
+const BLOCK_JUMP_KW = new Set(['return', 'break', 'continue', 'throw']);
+function skipRegexLit(code, i) {
+  let j = i + 1, inClass = false;
+  while (j < code.length) {
+    const ch = code[j];
+    if (ch === '\\') { j += 2; continue; }
+    if (ch === '[') { inClass = true; j++; continue; }
+    if (ch === ']') { inClass = false; j++; continue; }
+    if (ch === '/' && !inClass) { j++; break; }
+    if (ch === '\n') break;
+    j++;
+  }
+  while (j < code.length && /[a-zA-Z]/.test(code[j])) j++;
+  return j;
+}
+function tryCompactBlockBody(body) {
+  let p = 0, b = 0, semi = [], hasJump = false, regexOk = true, afterDot = false, stmtStart = true;
+  for (let i = 0; i < body.length;) {
+    const c = body[i];
+    if (c === '"' || c === "'" || c === '`') { i = skipQuoted(body, i); regexOk = false; afterDot = false; stmtStart = false; continue; }
+    if (c === '/' && regexOk) { i = skipRegexLit(body, i); regexOk = false; afterDot = false; stmtStart = false; continue; }
+    if (c === '{' || c === '}' || c === '\n') return null;
+    if (ID_START.test(c)) {
+      let j = i + 1;
+      while (j < body.length && ID_CONT.test(body[j])) j++;
+      const w = body.slice(i, j);
+      if (!afterDot) {
+        if (BLOCK_FORBID_KW.has(w)) return null;
+        if (BLOCK_JUMP_KW.has(w)) {
+          if (p !== 0 || b !== 0 || !stmtStart) return null;
+          hasJump = true;
+        }
+        if (stmtStart && p === 0 && b === 0 && body[j] === ':') return null;
+        regexOk = REGEX_KW.has(w);
+      } else { regexOk = false; }
+      afterDot = false; stmtStart = false; i = j; continue;
+    }
+    if (/[0-9]/.test(c)) {
+      let j = i + 1;
+      while (j < body.length && /[0-9a-zA-Z_.]/.test(body[j])) {
+        if ((body[j] === 'e' || body[j] === 'E') && (body[j + 1] === '+' || body[j + 1] === '-')) j += 2;
+        else j++;
+      }
+      regexOk = false; afterDot = false; stmtStart = false; i = j; continue;
+    }
+    if (c === '.') { afterDot = true; regexOk = false; stmtStart = false; i++; continue; }
+    afterDot = false;
+    if (c === '(') { p++; regexOk = true; stmtStart = false; i++; continue; }
+    if (c === ')') { p--; regexOk = false; stmtStart = false; i++; continue; }
+    if (c === '[') { b++; regexOk = true; stmtStart = false; i++; continue; }
+    if (c === ']') { b--; regexOk = false; stmtStart = false; i++; continue; }
+    if (c === '=' && body[i + 1] === '>') { if (p === 0 && b === 0) return null; regexOk = true; stmtStart = false; i += 2; continue; }
+    if (c === ';' && p === 0 && b === 0) {
+      if (i + 1 < body.length) semi.push(i);
+      regexOk = true; stmtStart = true; i++; continue;
+    }
+    regexOk = c !== '+' && c !== '-' ? true : body[i + 1] !== c;
+    if ((c === '+' || c === '-') && body[i + 1] === c) i += 2; else i++;
+    stmtStart = false;
+  }
+  if (p !== 0 || b !== 0) return null;
+  if (!body.length) return ';';
+  if (hasJump) return semi.length === 0 ? body : null;
+  if (!semi.length) return body;
+  let joined = '', prev = 0;
+  for (const s of semi) { joined += body.slice(prev, s) + ','; prev = s + 1; }
+  return joined + body.slice(prev);
+}
+function elideBlocks(code) {
+  let out = '', regexOk = true, afterDot = false, lastWord = '';
+  const parenKinds = [];
+  for (let i = 0; i < code.length;) {
+    const c = code[i];
+    if (c === '"' || c === "'" || c === '`') {
+      const end = skipQuoted(code, i);
+      out += code.slice(i, end); i = end; regexOk = false; afterDot = false; lastWord = '';
+      continue;
+    }
+    if (c === '/' && regexOk) {
+      const end = skipRegexLit(code, i);
+      out += code.slice(i, end); i = end; regexOk = false; afterDot = false; lastWord = '';
+      continue;
+    }
+    if (ID_START.test(c)) {
+      let j = i + 1;
+      while (j < code.length && ID_CONT.test(code[j])) j++;
+      const w = code.slice(i, j);
+      if (!afterDot && w === 'else' && code[j] === '{') {
+        const end = findBlockBraceEnd(code, j);
+        if (end > j) {
+          const compact = tryCompactBlockBody(code.slice(j + 1, end - 1));
+          if (compact !== null) {
+            const nxt = code[end] || '';
+            const needSemi = compact !== ';' && nxt !== '' && nxt !== '}' && nxt !== ';' && nxt !== ')';
+            const needSp = compact !== ';' && WORDISH.test(compact[0]);
+            const rep = 'else' + (needSp ? ' ' : '') + compact + (needSemi ? ';' : '');
+            if (rep.length < end - i) {
+              out += rep; i = end; regexOk = true; afterDot = false; lastWord = '';
+              continue;
+            }
+          }
+        }
+      }
+      out += w; i = j;
+      if (afterDot) { regexOk = false; afterDot = false; lastWord = ''; }
+      else { regexOk = REGEX_KW.has(w); lastWord = w; }
+      continue;
+    }
+    if (/[0-9]/.test(c)) {
+      let j = i + 1;
+      while (j < code.length && /[0-9a-zA-Z_.]/.test(code[j])) {
+        if ((code[j] === 'e' || code[j] === 'E') && (code[j + 1] === '+' || code[j + 1] === '-')) j += 2;
+        else j++;
+      }
+      out += code.slice(i, j); i = j; regexOk = false; afterDot = false; lastWord = '';
+      continue;
+    }
+    if (c === '.') { out += c; i++; afterDot = true; regexOk = false; lastWord = ''; continue; }
+    afterDot = false;
+    if (c === '(') {
+      parenKinds.push(CTRL_KW.has(lastWord) ? 'ctrl' : 'expr');
+      out += c; i++; regexOk = true; lastWord = '';
+      continue;
+    }
+    if (c === ')') {
+      const pk = parenKinds.pop() || 'expr';
+      out += c; i++; lastWord = '';
+      if (pk === 'ctrl' && code[i] === '{') {
+        const end = findBlockBraceEnd(code, i);
+        if (end > i) {
+          const compact = tryCompactBlockBody(code.slice(i + 1, end - 1));
+          if (compact !== null) {
+            const nxt = code[end] || '';
+            const needSemi = compact !== ';' && nxt !== '' && nxt !== '}' && nxt !== ';' && nxt !== ')';
+            const rep = compact + (needSemi ? ';' : '');
+            if (rep.length < end - i) {
+              out += rep; i = end; regexOk = true;
+              continue;
+            }
+          }
+        }
+      }
+      regexOk = pk === 'ctrl';
+      continue;
+    }
+    if ((c === '+' || c === '-') && code[i + 1] === c) { out += code.slice(i, i + 2); i += 2; regexOk = false; lastWord = ''; continue; }
+    out += c; i++;
+    regexOk = c !== ']'; lastWord = '';
+  }
+  return out;
+}
+function findBlockBraceEnd(code, openAt) {
+  let d = 0, regexOk = true;
+  for (let i = openAt; i < code.length;) {
+    const c = code[i];
+    if (c === '"' || c === "'" || c === '`') { i = skipQuoted(code, i); regexOk = false; continue; }
+    if (c === '/' && regexOk) { i = skipRegexLit(code, i); regexOk = false; continue; }
+    if (c === '{') { d++; i++; regexOk = true; continue; }
+    if (c === '}') { d--; i++; regexOk = true; if (d === 0) return i; continue; }
+    if (ID_START.test(c)) {
+      let j = i + 1; while (j < code.length && ID_CONT.test(code[j])) j++;
+      regexOk = REGEX_KW.has(code.slice(i, j)); i = j; continue;
+    }
+    regexOk = !/[0-9)\]]/.test(c);
+    i++;
+  }
+  return -1;
 }
 
 // Names bound by the declarators of `export const|let|var …` starting at code[i]:
@@ -854,9 +1056,9 @@ function bundleModules(entryFile) {
       if (canHoistExp) {
         for (const n of expNames) hoistedNames.add(n);
         hoistedExports.set(file, new Set(expNames));
-        parts.push(`const{${expNames.join(',')}}=(()=>{${body}${sep}return{${liveExports.join(',')}}})();`);
+        parts.push(`let{${expNames.join(',')}}=(()=>{${body}${sep}return{${liveExports.join(',')}}})();`);
       } else {
-        parts.push(`const ${id}=(()=>{${body}${sep}return{${liveExports.join(',')}}})();`);
+        parts.push(`let ${id}=(()=>{${body}${sep}return{${liveExports.join(',')}}})();`);
       }
     }
   }
