@@ -5,7 +5,7 @@ import { valleyCollectArmed, multiballRescueActive } from '../sim/rules.js';
 import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, RESCUE_MARK, IDLE_ARROW } from '../sim/lamps.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
 import { shape, shapePath, paintLabels, paintPlayfield, paintInsert, DISPLAY_FONT } from './playfield.js';
-import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, drainDropZ, rampMouth, rampFloorStrip, wireTies, GATE, LIP, pathZ, gateOpen } from './hardware.js';
+import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, drainDropZ, rampMouth, rampFloorStrip, wireTies, GATE, LIP, pathZ, gateOpen, switchCenters } from './hardware.js';
 import { CX, VAP, BATHHOUSES } from '../sim/table-spa-city.js';
 
 export { shape };
@@ -25,11 +25,11 @@ export function glassCornerLayers() {
   }
   return [[GC.shadowZ, GC.shadowW, 1.5, '#04030a7a', [0.016, 0.012, 0.039, 0.44], sh], [GC.z, GC.width, 1.1, '#e2eeff57', [0.886, 0.933, 1, 0.34], ba], [GC.z + 0.15, 0.9, 0.7, '#fffcf475', [1, 0.99, 0.96, 0.46], hi]];
 }
-// W1-S5-03: shared impact duration/color lookup & cached nearest static metal rails for localized 2D/3D hardware spill
+// W1-S5-03 / W3-S2-04: shared impact duration/color lookup & cached nearest static metal rails for localized 2D/3D hardware spill
 export function impactSpec(e, th) {
   const k = e.k, n = e.name || '';
-  if (e.heldLight || (e.still && k === 'flash' && /^bumper/.test(n))) return null;
-  if (k === 'climax' || k === 'burst') return [0.26, '#ffd877', 1];
+  if (e.heldLight || e.coalesced || (e.still && k === 'flash' && /^bumper/.test(n))) return null;
+  if (k === 'climax' || k === 'burst') return [0.26, n === 'boil' ? th.glow : n === 'wizard' ? '#d4a6ff' : n === 'extraBall' ? '#7dde7a' : '#ffd877', 1];
   if (k === 'kickback') return [0.3, '#7dde7a', 2];
   return k === 'flash' ? [n[0] === 'b' && n[1] === 'h' ? 0.25 : n[0] === 'b' ? 0.18 : 0.2, n.startsWith('bumper') ? th.glow : n === 'slingL' ? '#ff7a5c' : n === 'slingR' ? '#3fe0c5' : '#ffd877', 0] : null;
 }
@@ -48,7 +48,7 @@ export function makeNearRails(T, lim = 3) {
         const mx = s.ax + m.dx * u, my = s.ay + m.dy * u, d = Math.hypot(x - mx, y - my);
         if (d < 98) {
           const half = Math.min(0.5, 18 / m.len), u0 = Math.max(0, u - half), u1 = Math.min(1, u + half);
-          sc.push([d, { sg: s, mx, my, ax: s.ax + m.dx * u0, ay: s.ay + m.dy * u0, bx: s.ax + m.dx * u1, by: s.ay + m.dy * u1, len: m.len * (u1 - u0), ang: m.ang, z: m.z }]);
+          sc.push([d, { sg: s, mx, my, ax: s.ax + m.dx * u0, ay: s.ay + m.dy * u0, bx: s.ax + m.dx * u1, by: s.ay + m.dy * u1, len: m.len * (u1 - u0), ang: m.ang, z: m.z, d }]);
         }
       }
       sc.sort((a, b) => a[0] - b[0]);
@@ -401,28 +401,27 @@ export function createView2D(canvas, T, lamps) {
       }
     }
   }
-  const slingAt = { slingL: { x: 118, y: 260 }, slingR: { x: 367, y: 260 } };
-  const laneAt = [{ x: 356, y: 935 }, { x: 396, y: 935 }, { x: 436, y: 935 }];
+  const swAt = switchCenters(T);
   const payoffAt = {
-    boil: { x: 264, y: 880 }, lock: { x: 242.5, y: 745 }, superJackpot: holeByName.vapors || { x: 138, y: 585 },
-    valleyCollect: holeByName.vapors || { x: 138, y: 585 }, valleySuperCollect: holeByName.vapors || { x: 138, y: 585 },
-    wizard: holeByName.vapors || { x: 138, y: 585 }, extraBall: holeByName.vapors || { x: 138, y: 585 },
-    jackpot: { x: 440, y: 720 }, multiball: { x: 242.5, y: 745 }, complete: { x: 242.5, y: 672 }, combo: { x: 242.5, y: 680 },
+    boil: swAt.bumper2 || { x: 252, y: 878 }, lock: swAt.lock || { x: 242.5, y: 740 },
+    superJackpot: swAt.vapors || { x: 138, y: 585 }, valleyCollect: swAt.vapors || { x: 138, y: 585 },
+    valleySuperCollect: swAt.vapors || { x: 138, y: 585 }, wizard: swAt.vapors || { x: 138, y: 585 },
+    extraBall: swAt.vapors || { x: 138, y: 585 }, jackpot: swAt.rampMade || { x: 497.5, y: 800 },
+    multiball: swAt.lock || { x: 242.5, y: 740 }, complete: swAt.bhFordyce || { x: 242.5, y: 672 },
+    combo: { x: 242.5, y: 680 },
   };
   const effectPos = (e) => {
     if (e.x != null && e.y != null) return e;
+    if (e.sw && swAt[e.sw]) return swAt[e.sw];
     if (e.hole && holeByName[e.hole]) return holeByName[e.hole];
     if (e.k === 'kickback') return kickers2d.find((k) => k.side === e.side) || kickers2d[0];
     if (e.k === 'climax' || e.k === 'burst') {
-      if (e.name === 'skill') return laneAt[e.lane >= 0 && e.lane < 3 ? e.lane : 1];
-      if (e.name === 'multiball' && e.kind === 'soak') return holeByName.vapors || payoffAt.multiball;
+      if (e.name === 'skill') return swAt['lane' + 'SPA'[e.lane >= 0 && e.lane < 3 ? e.lane : 1]] || swAt.laneP;
+      if (e.name === 'multiball' && e.kind === 'soak') return swAt.vapors || payoffAt.multiball;
       if (e.name === 'combo' && e.x != null) return { x: e.x, y: 680 };
       return payoffAt[e.name] || payoffAt.combo;
     }
-    if (e.name && e.name.startsWith('bumper')) return bumpers2d[+e.name[6] - 1] || null;
-    if (e.name && slingAt[e.name]) return slingAt[e.name];
-    if (e.name && targetMid[e.name]) return targetMid[e.name];
-    if (e.name && holeByName[e.name]) return holeByName[e.name];
+    if (e.name && swAt[e.name]) return swAt[e.name];
     return null;
   };
   const lastFx2d = (fx, fn) => { for (let i = fx.length - 1; i >= 0; i--) if (fn(fx[i])) return fx[i]; return null; };
@@ -486,7 +485,7 @@ export function createView2D(canvas, T, lamps) {
   // marks, bumpers, posts, holes). `d`: the frame's motion (sling bows, target recoil, kickback glow, bumper pulses, reduced), the drop targets
   // down and the springs' colour; post-wave-6 H1 draws them at rest too (drawOver).
   // W1-S5-03 / W2-S2-02: cached ramp mouth, raised bevels, elevation-tapered wire underside, drop collars, gate pivot, glass corners, and nearby metal rails (zero per-frame allocs)
-  const rg = flatRampGeom(T), nearRailsAt = makeNearRails(T, 3), spills2d = [];
+  const rg = flatRampGeom(T), nearRailsAt = makeNearRails(T, 3), spills2d = [], seenSw2d = [], spillRails2d = [];
   const gcLayers = glassCornerLayers();
   let lastSpillCount = 0, gateAng = 0;
   const gateFall = { at: -1, from: 0 };
@@ -911,7 +910,7 @@ export function createView2D(canvas, T, lamps) {
     labelInfo() { const cssPerMm = s / dpr; return labelList.map((l) => { const sc = labelScale(cssPerMm, l.size, l.cap); return { text: l.text, size: l.size, scale: sc, px: l.size * sc * cssPerMm }; }); },
     highlightInfo() { return { ...lastHl }; },
     vfxInfo() { return { ...lastVfx }; },
-    materialInfo() { return { view: '2d', glass: GLASS_CORNERS, rampTaper: rg.rPoly.length > 0, rampFlap: !!rg.rFlap, wireDrop: rg.wDrop.length === 2, wireTies: rg.wTies.length, gate: +gateAng.toFixed(3), steelHorizon: true, spillActive: lastSpillCount }; },
+    materialInfo() { return { view: '2d', glass: GLASS_CORNERS, rampTaper: rg.rPoly.length > 0, rampFlap: !!rg.rFlap, wireDrop: rg.wDrop.length === 2, wireTies: rg.wTies.length, gate: +gateAng.toFixed(3), steelHorizon: true, spillActive: lastSpillCount, spills: spillRails2d.slice() }; },
     /** For tests (W3-S1-03): the landmarks' marks drawn in the last frame, and each one's footprint's box [x0, y0, x1, y1] (table mm). */
     /** W6-S4-01: the Row houses (indices into BATHHOUSES) whose rest pad and gold under-ring the last frame drew. */
     rowPadInfo() { return { drawn: [...padsDrawn], visible: padsDrawn.length > 0, pad: ROW_PAD.pad, ring: ROW_PAD.ring, gold: ROW_PAD.gold }; },
@@ -941,7 +940,7 @@ export function createView2D(canvas, T, lamps) {
       };
     },
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
-    resetVisual() { lastVfx = emptyVfx(); trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; gateAng = 0; gateFall.at = -1; collectDrawn = false; rescueDrawn = false; },
+    resetVisual() { lastVfx = emptyVfx(); spills2d.length = 0; spillRails2d.length = 0; lastSpillCount = 0; trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; gateAng = 0; gateFall.at = -1; collectDrawn = false; rescueDrawn = false; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const drawT0 = performance.now();
@@ -1154,33 +1153,39 @@ export function createView2D(canvas, T, lamps) {
       // W4-S3-02: mirror crisp snap-out rings and hit flashes from opts.effects in 2D fallback
       // W1-S5-03: reflect localized impact light onto adjacent static metal rails and nearby steel balls (clipped to metal edges, settled with source)
       let vfxActive = 0, vfxRings = 0, vfxAt = null;
-      spills2d.length = 0;
+      spills2d.length = 0; seenSw2d.length = 0; spillRails2d.length = 0;
       if (fx.length) {
         ctx.save();
         for (let i = fx.length - 1; i >= 0; i--) {
           const e = fx[i], age = tNow - e.t, sp = age >= 0 && impactSpec(e, th);
-          if (!sp || age >= sp[0]) continue;
+          if (!sp || age >= sp[0] || (e.sw && seenSw2d.includes(e.sw))) continue;
           const [dur, col, kind] = sp, isClimax = kind === 1, isKb = kind === 2, isFlash = kind === 0;
           const pos = effectPos(e);
           if (!pos) continue;
+          if (e.sw) seenSw2d.push(e.sw);
           const u = age / dur, k = snapFade(u), ex = snapOut(u);
           vfxActive++;
           if (!vfxAt) vfxAt = [+pos.x.toFixed(1), +pos.y.toFixed(1)];
           if (spills2d.length < 6) {
-            spills2d.push({ x: pos.x, y: pos.y, col, k });
+            spills2d.push({ x: pos.x, y: pos.y, col, k, sw: e.sw || e.name || null });
             const near = nearRailsAt(pos.x, pos.y);
             if (near.length) {
               ctx.lineCap = 'round';
-              for (const m of near) {
+              const d0 = near[0].d || 0;
+              for (let ni = 0; ni < near.length; ni++) {
+                const m = near[ni], att = ni === 0 || m.d - d0 <= 2 ? 1 : Math.max(0.45, 0.72 - (m.d - d0) / 140);
+                const a1 = (reduced ? 0.26 : 0.38) * k * att, a2 = (reduced ? 0.18 : 0.28) * k * att;
                 ctx.beginPath(); ctx.moveTo(X(m.ax), Y(m.ay)); ctx.lineTo(X(m.bx), Y(m.by));
-                ctx.strokeStyle = col; ctx.globalAlpha = (reduced ? 0.26 : 0.38) * k; ctx.lineWidth = Math.max(1.2, (m.sg.r * 2 + 1.8) * s); ctx.stroke();
-                ctx.strokeStyle = '#fff8e6'; ctx.globalAlpha = (reduced ? 0.18 : 0.28) * k; ctx.lineWidth = Math.max(0.8, 1.1 * s); ctx.stroke();
+                ctx.strokeStyle = col; ctx.globalAlpha = a1; ctx.lineWidth = Math.max(1.2, (m.sg.r * 2 + 1.8) * s); ctx.stroke();
+                ctx.strokeStyle = '#fff8e6'; ctx.globalAlpha = a2; ctx.lineWidth = Math.max(0.8, 1.1 * s); ctx.stroke();
+                spillRails2d.push([+m.mx.toFixed(1), +m.my.toFixed(1), +a1.toFixed(3)]);
               }
             }
           }
           // Segment flare for targets (with recoiled core) and slingshots (following bowed rubber curve)
-          if (isFlash && e.name && targetMid[e.name]) {
-            const sg = targetMid[e.name].seg, rec = reduced ? 0 : 2.2 * k, nx = sg.ny < 0 ? -sg.nx : sg.nx, ny = sg.ny < 0 ? -sg.ny : sg.ny;
+          const tgName = isFlash ? e.name : e.sw;
+          if (tgName && targetMid[tgName]) {
+            const sg = targetMid[tgName].seg, rec = reduced ? 0 : 2.2 * k, nx = sg.ny < 0 ? -sg.nx : sg.nx, ny = sg.ny < 0 ? -sg.ny : sg.ny;
             const x0 = X(sg.ax + nx * rec), y0 = Y(sg.ay + ny * rec), x1 = X(sg.bx + nx * rec), y1 = Y(sg.by + ny * rec);
             ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
             ctx.strokeStyle = col; ctx.globalAlpha = 0.92 * k; ctx.lineWidth = Math.max(2.5, (sg.r * 2 + 5) * s); ctx.stroke();
@@ -1212,6 +1217,7 @@ export function createView2D(canvas, T, lamps) {
       lastSpillCount = spills2d.length;
       lastVfx = {
         active: vfxActive, rings: vfxRings, lastAt: vfxAt,
+        peaks: spills2d.map((p) => [+p.x.toFixed(1), +p.y.toFixed(1), +p.k.toFixed(3), p.sw]),
         spin: { angle: +spin2d.angle.toFixed(4), vel: +spin2d.vel.toFixed(4) },
         plungerVisPull: +lastPlungerVis.toFixed(2),
         shake: [+shx.toFixed(3), +shy.toFixed(3)],

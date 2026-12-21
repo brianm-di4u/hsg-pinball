@@ -17,11 +17,15 @@ import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualif
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, setToday, bestWinsOf } from './progress.js';
 import { createView2D, plungerCancelPull } from './gfx/view2d.js';
 import { createView3D, probeGL, requiredModels } from './gfx/view3d.js';
+import { switchCenters, kickerAt } from './gfx/hardware.js';
 
 const $ = (s) => document.querySelector(s);
 const qs = new URLSearchParams(location.search);
 const TEST = !!window.__TEST__;
 const T = compileTable(spec);
+const SW_AT = switchCenters(T);
+const KICK_AT = Object.fromEntries(kickerAt(T).map((k) => [k.side, k]));
+const PEAK_RANK = { flash: 1, kickback: 1, burst: 2, climax: 3 };
 const LAMPS = buildLamps();
 const fmt = (n) => Number(n).toLocaleString('en-US');
 const MAX_DT = 0.1;   // longest real time one frame may simulate (a stall beyond it slows the game instead)
@@ -937,9 +941,10 @@ function routeCues() {
         const kind = c.text === 'TILT' ? 'flush' : c.text === 'DANGER' || c.text === 'LAST WARNING' ? 'urgent' : (c.prio || 0) <= 1 ? 'routine' : 'prio';
         announce(msg, kind);
       } break;
-      case 'sound': if (c.name === 'plungerHit') effects.push({ k: 'plungerHit', t: now() }); if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c), demo: true }); else { const hHint = c.name === 'modeStart' && G.mode ? { scene: 'mode', modeId: G.mode.id } : c.name === 'multiball' && G.mb ? { scene: mbScene(G.mb.kind), modeId: G.mb.kind === 'valley' ? null : G.mb.kind } : null; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, ...hHint, yNorm: depthOf(c) }); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name)) effects.push({ k: 'climax', name: c.name, x: c.x, kind: G.mb ? G.mb.kind : null, t: now() }); else if (BURST_CUES.has(c.name)) effects.push({ k: 'burst', name: c.name, x: c.x, lane: G.ball.skillLane, t: now() }); if (c.name === 'boil' || c.name === 'boilCool') mixState(); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by x, subtle depth attenuation by y; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
-      case 'flash': case 'steam': case 'spin': case 'kick': case 'autoPull': case 'kickPrep': effects.push({ ...c, t: now() }); break;
-      case 'kickback': effects.push({ ...c, t: now() }); if (!demo) { haptic('kickback'); if (coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } } break;   // outlane solenoid flasher, camera kick & haptic (W3-S4-09 / W4-S2-02)
+      case 'sound': if (c.name === 'plungerHit') effects.push({ k: 'plungerHit', t: now() }); if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c), demo: true }); else { const hHint = c.name === 'modeStart' && G.mode ? { scene: 'mode', modeId: G.mode.id } : c.name === 'multiball' && G.mb ? { scene: mbScene(G.mb.kind), modeId: G.mb.kind === 'valley' ? null : G.mb.kind } : null; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, ...hHint, yNorm: depthOf(c) }); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name) || BURST_CUES.has(c.name)) { const sw = c.sw || (c.name === 'skill' ? 'lane' + 'SPA'[G.ball.skillLane] : c.name === 'multiball' && G.mb ? (G.mb.kind === 'soak' ? 'vapors' : 'lock') : null), at = sw ? SW_AT[sw] : null; const fxObj = { k: CLIMAX_CUES.has(c.name) ? 'climax' : 'burst', name: c.name, sw, kind: G.mb ? G.mb.kind : null, lane: G.ball.skillLane, t: now() }; if (at) { fxObj.x = at.x; fxObj.y = at.y; } else if (c.x != null) { fxObj.x = c.x; if (c.y != null) fxObj.y = c.y; } effects.push(fxObj); } if (c.name === 'boil' || c.name === 'boilCool') mixState(); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by x, subtle depth attenuation by y; visual payoff position resolves separately from c.sw via SW_AT (W3-S2-04)
+      case 'flash': { const sw = c.hole || c.name, at = c.x != null && c.y != null ? null : SW_AT[sw]; effects.push({ ...c, sw, ...(at ? { x: at.x, y: at.y } : null), t: now() }); break; }
+      case 'steam': case 'spin': case 'kick': case 'autoPull': case 'kickPrep': effects.push({ ...c, t: now() }); break;
+      case 'kickback': { const at = KICK_AT[c.side]; effects.push({ ...c, sw: c.side === 'L' ? 'outL' : 'outR', ...(at ? { x: at.x, y: at.y } : null), t: now() }); if (!demo) { haptic('kickback'); if (coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } } break; }   // outlane solenoid flasher, camera kick & haptic (W3-S4-09 / W4-S2-02)
       case 'nudge': if (!demo && !reducedMotion()) effects.push({ k: 'shake', dir: NUDGE_DIR[c.dir] || c.dir || 'nudgeU', t: now() }); break;   // W4-S2-02: only live nudges shake the camera (never tilted or bonus)
       case 'search': effects.push({ ...c, t: now() }); if (!demo) haptic('kick'); break;   // W4-S2-02 / W4-S4-03: ball search solenoid twitch + haptic (ballSearch audio emitted from rules.js)
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowLeft = (c.ms || 500) / 1000; if (!demo) slowmoDip(c.ms || 500); } break;
@@ -953,6 +958,23 @@ function routeCues() {
   }
   G.cues.length = 0;
   if (effects.length === start) return;
+  // W3-S2-04 / W3-S4-01 / W4-S4-08: coalesce same-hit peaks per switch (climax > burst > flash) so one strike produces
+  // one leading peak without dropping kinetic recoil/nameFlash, while preserving distinct simultaneous hits and priority.
+  const bestBySw = Object.create(null);
+  for (let i = start; i < effects.length; i++) {
+    const e = effects[i], r = PEAK_RANK[e.k] || 0;
+    if (!r || !e.sw) continue;
+    const prev = bestBySw[e.sw];
+    if (!prev || r >= prev.r) {
+      if (prev) prev.e.coalesced = true;
+      bestBySw[e.sw] = { e, r };
+    } else e.coalesced = true;
+  }
+  if (effects.length - start > 1) {
+    const slice = effects.slice(start);
+    slice.sort((a, b) => (a.coalesced ? 0 : PEAK_RANK[a.k] || 0) - (b.coalesced ? 0 : PEAK_RANK[b.k] || 0));
+    for (let k = 0; k < slice.length; k++) effects[start + k] = slice[k];
+  }
   const still = reducedMotion();
   for (let i = start; i < effects.length; i++) {
     const e = effects[i];

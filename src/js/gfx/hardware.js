@@ -300,3 +300,17 @@ export function rowCurbs(T) {
     return { x: (a[0] + e[0]) / 2 + nx * off, y: (a[1] + e[1]) / 2 + ny * off, len: L, depth: ROW_CURB.back - ROW_CURB.front, angle: Math.atan2(e[1] - a[1], e[0] - a[0]), n: [nx, ny], a, b: e };
   });
 }
+
+/** W3-S2-04 / W3-S4-01: map each scoring/contact switch name (target face, sling, bumper, hole, trigger) to its exact table center { x, y } (mm). */
+export function switchCenters(T) {
+  const m = Object.create(null);
+  for (const s of T.segs) {
+    if (s.kind === K.TARGET && s.name) m[s.name] = { x: (s.ax + s.bx) / 2, y: (s.ay + s.by) / 2 };
+    else if (s.kind === K.SLING && s.sw >= 0 && T.swName[s.sw]) m[T.swName[s.sw]] = { x: (s.ax + s.bx) / 2, y: (s.ay + s.by) / 2 };
+  }
+  for (const c of T.circles) if (c.kind === K.BUMPER && c.name) m[c.name] = { x: c.x, y: c.y };
+  for (const h of T.holes) if (h.name) m[h.name] = { x: h.x, y: h.y };
+  for (const tr of T.triggers) if (tr.name) m[tr.name] = { x: (tr.ax + tr.bx) / 2, y: (tr.ay + tr.by) / 2 };
+  return m;
+}
+
