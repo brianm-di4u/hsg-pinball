@@ -91,7 +91,7 @@ function stripCss(css) {
       while (i + 1 < css.length && (css[i + 1] === ' ' || css[i + 1] === '\t')) i++;
       const nxt = css[i + 1] || '', prev = out[out.length - 1] || '';
       const cdef = inCustomDef(i);
-      if (/[;{]$/.test(out) || ((!cdef || paren > 0) && (prev === ',' || prev === '(' || nxt === '}' || nxt === ')' || nxt === ';'))) { i++; continue; }
+      if (/[;{]$/.test(out) || (!cdef && (prev === ',' || prev === '(' || nxt === '}' || nxt === ')' || nxt === ';'))) { i++; continue; }
       if (nxt === '{' && !/\.boot$/.test(out)) { i++; continue; }
       if (prev === ':' && !inBoot) { i++; continue; }
       if (paren === 0 && !cdef && (/[>+~]/.test(prev) || /[>+~]/.test(nxt))) { i++; continue; }
@@ -103,7 +103,7 @@ function stripCss(css) {
     }
     if (curCustomDef === null) curCustomDef = c === '-' && css[i + 1] === '-';
     if (c === ';' && peekNonWs(i + 1) === '}') { i++; curCustomDef = null; continue; }
-    if (c === '0' && css[i + 1] === '.' && /[0-9]/.test(css[i + 2] || '') && !/[0-9.]/.test(out[out.length - 1] || '')) {
+    if (c === '0' && css[i + 1] === '.' && /[0-9]/.test(css[i + 2] || '') && !/[0-9.]/.test(out[out.length - 1] || '') && !inCustomDef(i)) {
       i++; lineStart = false;
       continue;
     }
@@ -200,7 +200,7 @@ function mergeAdjacentCssRules(css) {
     let body = css.slice(b + 1, j - 1);
     const isAt = hdr.startsWith('@');
     if (isAt && hdr.startsWith('@media')) body = mergeAdjacentCssRules(body);
-    items.push({ hdr, body, isAt, keep: isAt || hdr === '.boot ' || hdr === '.boot' });
+    items.push({ hdr, body, isAt, keep: isAt || hdr === '.boot ' || hdr === '.boot' || /::-(?:webkit|moz)-/i.test(hdr) });
     i = j;
   }
   const merged = [];
@@ -981,6 +981,7 @@ function bundleModules(entryFile) {
     let code = read(file);
     const exportsList = [];
     const localImportNames = new Set();
+    const hoistedAliases = []; // [outerName, localAlias]
     code = code.replace(/^\s*import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (m, what, spec) => {
       const depFile = path.resolve(path.dirname(file), spec);
       const dep = ids.get(depFile);
@@ -998,7 +999,7 @@ function bundleModules(entryFile) {
           const [a0, b0] = s.split(/\s+as\s+/);
           const a = a0.trim(), b = b0 ? b0.trim() : a;
           if (depHoisted && depHoisted.has(a)) {
-            if (b !== a) { localImportNames.add(b); out.push(`const ${b}=${a};`); }
+            if (b !== a) { localImportNames.add(b); hoistedAliases.push([a, b]); }
           } else {
             localImportNames.add(b);
             fromDep.push(b !== a ? `${a}:${b}` : a);
@@ -1042,23 +1043,26 @@ function bundleModules(entryFile) {
     const canHoistBody = file !== entryFile && !keepAll && !hasDefault && !hasAliasExp
       && !/\b(?:eval|with)\b/.test(blankLiterals(code))
       && [...decls].every((n) => !hoistedNames.has(n) && !HOIST_RESERVED.has(n));
+    const aliasParams = hoistedAliases.map(([, b]) => b).join(',');
+    const aliasArgs = hoistedAliases.map(([a]) => a).join(',');
+    const aliasDecl = canHoistBody && hoistedAliases.length ? `let ${hoistedAliases.map(([a, b]) => `${b}=${a}`).join(',')};` : '';
     const body = stripJs(code);
     const sep = !body || /[;}]$/.test(body) ? '' : ';';
     if (canHoistBody) {
       for (const n of decls) hoistedNames.add(n);
       hoistedExports.set(file, new Set(liveExports));
-      parts.push(`${body}${sep}`);
+      parts.push(`${aliasDecl}${body}${sep}`);
     } else if (!liveExports.length) {
-      parts.push(`(()=>{${body}})();`);
+      parts.push(`((${aliasParams})=>{${body}})(${aliasArgs});`);
     } else {
       const expNames = liveExports.map((e) => e.split(':')[0]);
       const canHoistExp = !keepAll && !hasDefault && expNames.every((n) => !hoistedNames.has(n) && !HOIST_RESERVED.has(n));
       if (canHoistExp) {
         for (const n of expNames) hoistedNames.add(n);
         hoistedExports.set(file, new Set(expNames));
-        parts.push(`let{${expNames.join(',')}}=(()=>{${body}${sep}return{${liveExports.join(',')}}})();`);
+        parts.push(`let{${expNames.join(',')}}=((${aliasParams})=>{${body}${sep}return{${liveExports.join(',')}}})(${aliasArgs});`);
       } else {
-        parts.push(`let ${id}=(()=>{${body}${sep}return{${liveExports.join(',')}}})();`);
+        parts.push(`let ${id}=((${aliasParams})=>{${body}${sep}return{${liveExports.join(',')}}})(${aliasArgs});`);
       }
     }
   }
