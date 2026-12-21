@@ -271,6 +271,7 @@ Helper files (not test suites):
 - `tests/dec12-w2-b08.test.mjs` — W1-S4-02 bounded Arlington mode assist, native-shot recharge, held/Continue persistence, and paired bot policy trials; W1-S1-09 restored Arlington approach windows (>= 0.06 roll & cradle)
 - `tests/dec12-w2-b09.test.mjs` — W1-S5-02 spent Arlington lock coach/lamp eligibility revalidation; W1-S5-03 flat raised ramp/wire/steel horizon, stationary exterior glass catches, and local hardware contact light spill
 - `tests/dec12-w2-b10.test.mjs` — W2-P-N03 guarded 320–430 portrait & desktop local High Scores card width, focus, rotation, and hosted Share Score isolation; W2-S3-01 3D kickback raised dark star socket, keyline, optional rim, and halo above brass plate below moving steel
+- `tests/dec12-w2-b12.test.mjs` — W1-S3-10 guarded 320–430 portrait, short landscape & desktop Records tabs, 28-day chronological Daily calendar, >=44×44 visible hit areas, uncut day detail, rotation/storage preservation, and Back focus return
 
 
 

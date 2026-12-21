@@ -1242,7 +1242,7 @@ function gameOverFlow(c) {
           if (!toastNow) pumpToast();
         }
         if (G !== run && screens.current === 'title') screens.title();
-        else if (G !== run && screens.current === 'records') screens.records('title');
+        else if (G !== run && screens.current === 'records') screens.records();
       }
       recording = false;
       settleOpen();
@@ -1341,7 +1341,7 @@ window.addEventListener('storage', (e) => {
     refreshBeat();
   }
   if (screens.current === 'title') screens.title();
-  else if (screens.current === 'records' && (e.key === null || e.key === 'hsg-pinball:stats' || e.key === 'hsg-pinball:daily' || e.key === 'hsg-pinball:resume')) screens.records('title');
+  else if (screens.current === 'records' && (e.key === null || e.key === 'hsg-pinball:stats' || e.key === 'hsg-pinball:daily' || e.key === 'hsg-pinball:resume')) screens.records();
   else if (becameNewer && screens.current === 'settings') screens.settings(paused ? 'pause' : 'title');
 });
 const logOnce = (what, e) => { if (errorsLogged++ === 0) console.error('Spa City Pinball: ' + what, e); };

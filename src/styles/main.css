@@ -270,7 +270,7 @@ input[type=range]:not(:disabled):hover::-webkit-slider-thumb { transform: scale(
 input[type=range]:not(:disabled):hover::-moz-range-thumb { transform: scale(1.1); box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.28), 0 2px 6px rgba(0, 0, 0, 0.65); }
 input[type=range]:not(:disabled):active::-webkit-slider-thumb { transform: scale(0.96); box-shadow: inset 0 1px 2px rgba(255, 243, 207, 0.5), 0 0 0 4px rgba(255, 216, 119, 0.35); transition-duration: 45ms; }
 input[type=range]:not(:disabled):active::-moz-range-thumb { transform: scale(0.96); box-shadow: inset 0 1px 2px rgba(255, 243, 207, 0.5), 0 0 0 4px rgba(255, 216, 119, 0.35); transition-duration: 45ms; }
-.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; }
 /* W5-S5-05: single #hp-b wrapper spans both desktop columns cleanly via display:contents while staying one tabpanel on portrait mobile */
 .help-cols { gap: 0 28px; align-items: start; }
 .help-cols > .hp-a { grid-column: 1; grid-row: 1; }
@@ -500,6 +500,16 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .screen.title .t-diff-cap { font-size: min(0.72em, 13px); }
   .screen.title .t-diff .btn.sm { font-size: min(0.82em, 14px); }
   .screen.title .hint { font-size: min(0.72em, 13px); margin-top: 3px; line-height: 1.18; }
+  .screens:has(> .records-screen) { padding-top: calc(6px + var(--sat)); padding-bottom: calc(6px + var(--sab)); }
+  .screen.dialog.wide.records-screen { padding: 10px 14px; max-height: calc(100dvh - 12px - var(--sat) - var(--sab)); }
+  .screen.dialog.wide.records-screen h2 { font-size: min(1.3em, 22px); margin: 0 0 6px; padding-inline: 0; }
+  .screen.dialog.wide.records-screen h2::after { margin-top: 4px; }
+  .screen.dialog.wide.records-screen .cols { gap: 16px; padding-bottom: 18px !important; scroll-padding-bottom: 20px; }
+  .screen.dialog.wide.records-screen .menu { margin-top: 6px; }
+  .screen.dialog.wide.records-screen .menu::before { margin-bottom: 2px; }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 4 / 5) and (max-width: 640px) {
+  .screen.dialog.wide.records-screen .cols { grid-template-columns: minmax(0, 1fr); }
 }
 /* the shortest phones in landscape (568 x 320): Menu, the speaker and Launch stack in the narrow column, so the gaps close up to keep them on screen */
 @media (max-height: 360px) and (min-aspect-ratio: 4 / 5) {
@@ -523,6 +533,13 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .buttons .launch { grid-column: auto; }
   .info { gap: 4px; }
   .mode-grid { grid-template-columns: repeat(3, 1fr); }
+  .screen.dialog.wide.records-screen { padding: 6px 14px; }
+  .screen.dialog.wide.records-screen h2 { font-size: 1.05em; margin: 0 0 4px; }
+  .screen.dialog.wide.records-screen h2::after { display: none; }
+  .screen.dialog.wide.records-screen .cols { padding-bottom: 8px !important; scroll-padding-top: 42px; scroll-padding-bottom: 8px; -webkit-mask-image: none; mask-image: none; }
+  .screen.dialog.wide.records-screen .menu { margin-top: 4px; }
+  .screen.dialog.wide.records-screen .menu::before { display: none; }
+  .screen.dialog.wide.records-screen .cal-detail { padding: 2px 6px; margin: 0 0 4px; }
 }
 /* Android turns a swipe in from either side edge into Back (24 dp by default, ~32 dp at high sensitivity; a CSS px is a dp there), so a tap that
    drifts inside that strip leaves the game. On Android no button starts inside it: the panels and the table still reach the edge, only the buttons
@@ -551,19 +568,19 @@ body.closeup .table { width: 100vw; }
 .help-tabs, .help-about-link, .rec-tabs { display: none; }
 @media (max-aspect-ratio: 4 / 5) {
   .help-tabs { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; margin: 0 0 10px; }
-  .rec-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 0 10px; }
+  .rec-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
   .help-tabs .btn, .rec-tabs .btn { min-height: 44px; }
-  .rec-tabs .btn { padding: 4px 6px; font-size: 0.86em; }
+  .rec-tabs .btn { flex: 1 0 auto; min-width: 44px; padding: 6px 8px; font-size: 0.86em; white-space: nowrap; }
   .help-about-link { display: block; margin: 0 auto 8px; min-height: 44px; background: none; border: 0; box-shadow: none; color: var(--gold-2); text-decoration: underline; text-underline-offset: 3px; }
   .screen[data-tab="a"] .hp-b, .screen[data-tab="a"] .hp-c, .screen[data-tab="b"] .hp-a, .screen[data-tab="b"] .hp-c, .screen[data-tab="c"] .hp-a, .screen[data-tab="c"] .hp-b,
   .screen[data-tab="a"] .rp-b, .screen[data-tab="a"] .rp-c, .screen[data-tab="b"] .rp-a, .screen[data-tab="b"] .rp-c, .screen[data-tab="c"] .rp-a, .screen[data-tab="c"] .rp-b { display: none; }
-  .screen.dialog.wide .cols { grid-template-columns: 1fr; }
+  .screen.dialog.wide .cols { grid-template-columns: minmax(0, 1fr); }
   .help-cols > .hp-a, .help-cols > .hp-b, .help-cols > .hp-c, .help-cols .hp-b-table, .help-cols .hp-b-modes { grid-column: auto; grid-row: auto; }
   .help-cols > .hp-b { display: block; }
   .screen[data-tab="a"] .help-cols > .hp-b, .screen[data-tab="c"] .help-cols > .hp-b { display: none; }
 }
 /* long dialogs (Help, Records, Settings): the body is its own scroll area, ending above the pinned footer button */
-.screen.dialog.wide, .screen.dialog.scroll-dialog { overflow: hidden; display: flex; flex-direction: column; }
+.screen.dialog.wide, .screen.dialog.scroll-dialog { overflow: hidden; overflow: clip; display: flex; flex-direction: column; }
 .screen.dialog.wide .cols, .screen.dialog.scroll-dialog .form { padding-bottom: 40px !important; -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); overflow-y: auto; min-height: 0; flex: 1; margin-right: -8px; padding-right: 8px; }
 .screen.dialog.fits .cols, .screen.dialog.fits .form, .screen.dialog.at-end .cols, .screen.dialog.at-end .form { -webkit-mask-image: none; mask-image: none; }
 .screen.dialog.wide .menu::before, .screen.dialog.scroll-dialog .menu::before { content: 'Scroll for more ▾'; display: block; text-align: center; font-size: 0.78em; color: var(--muted); margin-bottom: 6px; }
@@ -586,29 +603,35 @@ body.closeup .table { width: 100vw; }
 body:not(.reduced) .bar i { animation: bar-fill 250ms var(--ease-settle); }
 @keyframes bar-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .rank-name { margin: 2px 0; font-size: 1.15em; }
-.chips { list-style: none; padding: 0 !important; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.records-screen .cols { scroll-padding-top: 68px; scroll-padding-bottom: 44px; }
+.records-screen .cols > div, .records-screen .rp { min-width: 0; }
+.records-screen p, .records-screen li { overflow-wrap: break-word; }
+.chips { list-style: none; padding: 0 !important; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 92px), 1fr)); gap: 6px; }
 .chips li { background: #231e38; border: 1px solid #3a3358; border-radius: 8px; padding: 2px 8px; font-size: 0.9em; display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; box-shadow: inset 0 1px 0 rgba(212, 175, 55, 0.28); }
 .goals { list-style: none; padding: 0 !important; }
 .goals li { padding: 5px 0 5px 24px; border-bottom: 1px solid #3a3358; position: relative; }
 .goals li > .ico-pip { position: absolute; left: 1px; top: 8px; color: var(--muted); }
 .goals li.got > .ico-pip { color: var(--gold-2); }
 .goals li.todo { color: var(--muted); }
-.records-screen .keys td { text-align: right; font-variant-numeric: tabular-nums; }
+.records-screen .keys { width: 100%; }
+.records-screen .keys th { white-space: normal; overflow-wrap: anywhere; }
+.records-screen .keys td { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .scrapbook { list-style: none; padding: 0 !important; }
 .scrapbook li { padding: 4px 0 4px 22px; border-bottom: 1px solid #3a3358; position: relative; font-size: 0.88em; }
 .scrapbook li > .ico-pip { position: absolute; left: 1px; top: 7px; color: var(--muted); }
 .scrapbook li.got > .ico-pip { color: var(--gold-2); }
 .scrapbook li.todo { color: var(--muted); }
-.cal { list-style: none; padding: 0 !important; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; max-width: 336px; }
-@media (max-aspect-ratio: 4 / 5) { .cal { gap: 2px; } }
-.cal li { aspect-ratio: 1; min-height: 44px; border-radius: 6px; background: #231e38; border: 1px solid #3a3358; display: flex; align-items: center; justify-content: center; font-size: 0.78em; color: var(--muted); line-height: 1; font-variant-numeric: tabular-nums; }
+/* W1-S3-10 / CD-WF5-08: reflow 28 chronological Daily cells into 4-7 columns so every played target keeps >=44x44 visible CSS px with room for the dual-ring focus outline and zero horizontal panning */
+.cal-wrap { position: relative; }
+.cal { list-style: none; padding: 5px !important; margin: 2px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 4px; width: 100%; max-width: 364px; }
+.cal li { aspect-ratio: 1; min-width: 46px; min-height: 46px; border-radius: 6px; background: #231e38; border: 1px solid #3a3358; display: flex; align-items: center; justify-content: center; font-size: 0.78em; color: var(--muted); line-height: 1; font-variant-numeric: tabular-nums; }
 .cal li.on { background: linear-gradient(#e8c25a, #b8892a); color: #1d1405; border-color: #ffe7a0; font-weight: 700; padding: 0; }
 .cal li.today { outline: 2px solid var(--cream); outline-offset: 1px; }
-.cal-btn { width: 100%; height: 100%; min-height: 44px; padding: 0; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform var(--dur-press) var(--ease-snap), box-shadow var(--dur-ui) var(--ease-settle); }
+.cal-btn { width: 100%; height: 100%; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform var(--dur-press) var(--ease-snap), box-shadow var(--dur-ui) var(--ease-settle); }
 .cal-btn:hover { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5); }
 .cal-btn:active { transform: translateY(1px) scale(0.96); transition-duration: 45ms; }
 .cal-btn[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #1d1405, 0 0 0 2px var(--gold-2); }
-.cal-detail { margin: 6px 0 0; color: var(--cream); min-height: 1.4em; font-variant-numeric: tabular-nums; }
+.cal-detail { position: sticky; top: 0; z-index: 2; margin: 4px 0 4px; padding: 5px 8px; border-radius: 8px; background: #1c182f; border: 1px solid rgba(212, 175, 55, 0.42); color: var(--cream); min-height: 1.4em; max-width: 100%; overflow-wrap: break-word; font-variant-numeric: tabular-nums; }
 .cal-detail:empty { display: none; }
 .toast { position: fixed; z-index: 8; top: calc(10px + var(--sat)); left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); display: flex; gap: 10px; align-items: baseline; padding: 8px 16px;
   background: rgba(22, 19, 36, 0.94); border: 2px solid var(--gold); border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(255, 216, 119, 0.22), 0 6px 24px rgba(0, 0, 0, 0.55); pointer-events: none; font-size: 0.95em; }

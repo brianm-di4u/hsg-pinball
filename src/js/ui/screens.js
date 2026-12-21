@@ -210,6 +210,7 @@ export function createScreens(root, app) {
     return app.storageOk() ? '' : `<p class="hint warn" id="${id}" role="note">Progress cannot be saved in this browser: scores and settings will not be kept.</p>`;
   };
   let unbind = null;   // set while Settings waits for a key to bind: takes the listener off again
+  let recBack = 'title', recState = null;   // W1-S3-10 / CD-WF5-09 / CD-WF6-32: preserve Records opener, tab, selected date & scroll across rotation/storage refreshes
   const cleanups = [];   // observers/listeners torn down whenever a screen closes or switches
   const onClean = (fn) => cleanups.push(fn);
   const portal = createPortalScores(root, app, onClean);
@@ -275,6 +276,7 @@ export function createScreens(root, app) {
       return;
     }
     if (portal.open) { root.inert = true; return; }
+    if (opts.noFocus) return;
     // W5-S3-12 / CD-WF5-06: restore saved trigger focus when returning to a parent screen; otherwise prioritize visible [autofocus] before first visible focusable
     const restored = opts.restoreId ? root.querySelector('#' + CSS.escape(opts.restoreId)) : null;
     const f = (restored && isVisible(restored) ? restored : null)
@@ -477,7 +479,7 @@ export function createScreens(root, app) {
     // note: a line under the run's details (the Android Back guard's 'Go back again to leave the table.')
     pause(note = '') {
       const prev = current;
-      const restore = prev === 'settings' || prev === 'help' || prev === 'credits' ? popTrigger('pause') : null;
+      const restore = prev === 'settings' || prev === 'help' || prev === 'credits' || prev === 'records' ? popTrigger('pause') : null;
       if (!prev) pushTrigger(null);
       current = 'pause';
       const r = app.runInfo ? app.runInfo() : { ball: 1, balls: 3, daily: false, practice: false, difficulty: 'standard', score: 0 };
@@ -812,7 +814,28 @@ export function createScreens(root, app) {
       on('#b-back', () => (back === 'over' ? app.quit() : S.title()), back === 'over' ? 'ui' : 'uiBack');
     },
     records(back) {
-      if (current === 'title' || current === 'pause') pushTrigger(current);
+      const refresh = current === 'records';
+      let prevFocus = null;
+      if (!refresh) {
+        if (current === 'title' || current === 'pause') pushTrigger(current);
+        recBack = back || 'title';
+        recState = { tab: 'a', day: null, scrollTop: 0 };
+      } else {
+        if (back) recBack = back;
+        if (!recState) recState = { tab: 'a', day: null, scrollTop: 0 };
+        const prevSec = root.querySelector('.records-screen'), prevBody = root.querySelector('.records-screen .cols');
+        if (prevSec && prevSec.dataset.tab) recState.tab = prevSec.dataset.tab;
+        const prevPressed = root.querySelector('.cal-btn[aria-pressed="true"]');
+        if (prevPressed) recState.day = prevPressed.dataset.day;
+        if (prevBody) recState.scrollTop = prevBody.scrollTop;
+        const act = document.activeElement;
+        if (act && root.contains(act)) {
+          if (act.matches('.cal-btn[data-day]')) prevFocus = { kind: 'day', day: act.dataset.day };
+          else if (act.matches('.rec-tabs [role=tab]')) prevFocus = { kind: 'tab', tab: act.dataset.tab };
+          else if (act.id) prevFocus = { kind: 'id', id: act.id };
+          else if (act.classList.contains('cols')) prevFocus = { kind: 'cols' };
+        }
+      }
       current = 'records';
       const P = app.recordsProgress ? app.recordsProgress() : app.progress(), st = P.stats, r = P.rank, d = P.daily;
       const have = (id) => st.earned[id];
@@ -837,12 +860,17 @@ export function createScreens(root, app) {
       const todayRec = d.days[P.today];
       const mq = matchMedia('(max-aspect-ratio: 4 / 5)');
       const portrait = mq.matches;
-      el(`<section class="screen dialog wide records-screen"${portrait ? ' data-tab="a"' : ''} role="dialog" aria-modal="true" aria-labelledby="r-h">
+      const activeTab = recState && ['a', 'b', 'c'].includes(recState.tab) ? recState.tab : 'a';
+      const tabBtn = (id, label) => {
+        const onTab = activeTab === id;
+        return `<button type="button" role="tab" id="rt-${id}" class="btn sm tab${onTab ? ' active' : ''}" data-tab="${id}" aria-selected="${onTab}" aria-controls="rp-${id}"${onTab ? '' : ' tabindex="-1"'}>${label}</button>`;
+      };
+      el(`<section class="screen dialog wide records-screen"${portrait ? ` data-tab="${activeTab}"` : ''} role="dialog" aria-modal="true" aria-labelledby="r-h">
         <h2 id="r-h">Records</h2>
         ${portrait ? `<div class="rec-tabs" role="tablist" aria-label="Records sections">
-          <button type="button" role="tab" id="rt-a" class="btn sm tab active" data-tab="a" aria-selected="true" aria-controls="rp-a">Overview</button>
-          <button type="button" role="tab" id="rt-b" class="btn sm tab" data-tab="b" aria-selected="false" aria-controls="rp-b" tabindex="-1">Goals</button>
-          <button type="button" role="tab" id="rt-c" class="btn sm tab" data-tab="c" aria-selected="false" aria-controls="rp-c" tabindex="-1">Scrapbook</button>
+          ${tabBtn('a', 'Overview')}
+          ${tabBtn('b', 'Goals')}
+          ${tabBtn('c', 'Scrapbook')}
         </div>` : ''}
         <div class="cols" tabindex="0" role="region" aria-label="Records">
           <div>
@@ -860,8 +888,10 @@ export function createScreens(root, app) {
             <ul class="chips">${MODE_NAMES.map((n, i) => `<li>${n} <b>${st.modeWins[i]}</b></li>`).join('')}</ul>
             <h3>Daily table</h3>
             <p class="small">${todayRec ? 'Today: best ' + fmt(todayRec.best) + ' in ' + todayRec.plays + (todayRec.plays === 1 ? ' game' : ' games') : 'Not played today.'} · ${P.streak} ${P.streak === 1 ? 'day' : 'days'} running · longest ${d.longest}</p>
-            <ol class="cal" aria-label="The last 28 days of the daily table">${cells.join('')}</ol>
-            <p class="small cal-detail" id="r-cal-detail" aria-live="polite">${anyPlayed ? 'Select a highlighted day to see its plays and best score.' : ''}</p>
+            <div class="cal-wrap">
+              <p class="small cal-detail" id="r-cal-detail" aria-live="polite">${anyPlayed ? 'Select a highlighted day to see its plays and best score.' : ''}</p>
+              <ol class="cal" aria-label="The last 28 days of the daily table">${cells.join('')}</ol>
+            </div>
             </div>
           </div>
           <div>
@@ -878,18 +908,19 @@ export function createScreens(root, app) {
           </div>
         </div>
         <div class="menu"><button type="button" id="b-back" class="btn primary" autofocus>Back</button></div>
-      </section>`);
+      </section>`, { noFocus: refresh });
       const sec = root.querySelector('.screen'), body = root.querySelector('.cols');
       const fits = bindScrollCue(sec, body);
-      const onMq = () => { if (current === 'records') S.records(back); };
+      const onMq = () => { if (current === 'records') S.records(); };
       mq.addEventListener('change', onMq);
       onClean(() => mq.removeEventListener('change', onMq));
       if (portrait) {
         const tabs = [...root.querySelectorAll('.rec-tabs [role=tab]')];
         const showTab = (id, focus = false) => {
+          recState.tab = id;
           sec.dataset.tab = id;
           for (const b of tabs) { const active = b.dataset.tab === id; b.setAttribute('aria-selected', String(active)); b.tabIndex = active ? 0 : -1; b.classList.toggle('active', active); if (active && focus) b.focus(); }
-          body.scrollTop = 0; fits();
+          body.scrollTop = 0; recState.scrollTop = 0; fits();
         };
         for (const b of tabs) b.addEventListener('click', () => { app.sfx('ui'); showTab(b.dataset.tab); });
         root.querySelector('.rec-tabs').addEventListener('keydown', (e) => {
@@ -898,25 +929,72 @@ export function createScreens(root, app) {
           e.preventDefault(); showTab(tabs[(tabs.findIndex((b) => b.dataset.tab === sec.dataset.tab) + k + tabs.length) % tabs.length].dataset.tab, true);
         });
       }
+      const cal = root.querySelector('.cal');
       const calDetail = root.querySelector('#r-cal-detail');
       const calBtns = [...root.querySelectorAll('.cal-btn')];
       const showDay = (btn, select) => {
         const k = btn.dataset.day, rec = d.days[k];
         if (!rec || !calDetail) return;
         calDetail.textContent = `${niceDate(k)}: ${rec.plays} ${rec.plays === 1 ? 'game' : 'games'} · best ${fmt(rec.best)}`;
-        if (select) for (const q of calBtns) q.setAttribute('aria-pressed', String(q === btn));
+        if (select) {
+          recState.day = k;
+          for (const q of calBtns) q.setAttribute('aria-pressed', String(q === btn));
+        }
         fits();
       };
       for (const b of calBtns) {
         b.addEventListener('click', () => { app.sfx('uiStep'); showDay(b, true); });
         b.addEventListener('focus', () => showDay(b, false));
       }
+      if (cal && calBtns.length > 1) {
+        cal.addEventListener('keydown', (e) => {
+          const cur = document.activeElement, idx = calBtns.indexOf(cur);
+          if (idx < 0) return;
+          let next = -1;
+          if (e.key === 'ArrowRight') next = Math.min(calBtns.length - 1, idx + 1);
+          else if (e.key === 'ArrowLeft') next = Math.max(0, idx - 1);
+          else if (e.key === 'Home') next = 0;
+          else if (e.key === 'End') next = calBtns.length - 1;
+          else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            const cols = Math.max(1, getComputedStyle(cal).gridTemplateColumns.split(/\s+/).filter(Boolean).length);
+            const step = e.key === 'ArrowDown' ? cols : -cols;
+            next = Math.max(0, Math.min(calBtns.length - 1, idx + step));
+          }
+          if (next < 0) return;
+          e.preventDefault();
+          const target = calBtns[next];
+          target.focus();
+          target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        });
+      }
+      if (recState && recState.day) {
+        const selBtn = calBtns.find((b) => b.dataset.day === recState.day);
+        if (selBtn) showDay(selBtn, true);
+        else recState.day = null;
+      }
+      if (refresh) {
+        if (recState && recState.scrollTop > 0) body.scrollTop = Math.min(recState.scrollTop, Math.max(0, body.scrollHeight - body.clientHeight));
+        if (!portal.open) {
+          let f = null;
+          if (prevFocus) {
+            if (prevFocus.kind === 'day') f = calBtns.find((b) => b.dataset.day === prevFocus.day);
+            else if (prevFocus.kind === 'tab') f = portrait ? root.querySelector(`#rt-${prevFocus.tab}`) : body;
+            else if (prevFocus.kind === 'id') f = root.querySelector('#' + CSS.escape(prevFocus.id));
+            else if (prevFocus.kind === 'cols') f = body;
+          }
+          if (!f || !isVisible(f)) f = (recState && recState.day ? calBtns.find((b) => b.dataset.day === recState.day && isVisible(b)) : null) || root.querySelector('#b-back');
+          if (f && isVisible(f)) {
+            f.focus({ preventScroll: true });
+            if (f.classList && f.classList.contains('cal-btn')) f.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          }
+        }
+      }
       fits();
       portal.mountView(() => {
         const picked = root.querySelector('.cal-btn[aria-pressed="true"]');
         return picked ? { daily: picked.dataset.day } : { balls: app.scoresBalls(), difficulty: app.scoresDiff() };
       });
-      on('#b-back', () => (back === 'pause' ? S.pause() : S.title()));
+      on('#b-back', () => (recBack === 'pause' ? S.pause() : S.title()));
     },
     over(score, match, won, res, practice, did, next = null, finished = null) {
       focusStack.length = 0;
