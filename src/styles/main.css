@@ -303,9 +303,16 @@ input[type=range]:not(:disabled):active::-moz-range-thumb { transform: scale(0.9
 .seg { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin: 0 auto 8px; max-width: 340px; }
 .seg.seg3 { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 12px; }
 .seg .btn.sm { padding: 4px 6px; font-size: 0.92em; }
-.scores { margin: 0 auto; border-collapse: collapse; min-width: min(260px, 100%); font-variant-numeric: tabular-nums; }
-.scores td { padding: 5px 12px; border-bottom: 1px solid #3a3358; }
-.scores td.num { text-align: right; color: var(--gold-2); font-weight: 700; }
+.scores-screen { width: min(440px, 100%); }
+.scores-screen .seg { width: 100%; }
+.scores-screen .seg .btn.sm, .scores-screen .menu .btn { min-width: 0; }
+.scores-screen .menu .pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.scores-screen .menu #b-share-score { margin-top: 6px; border-color: rgba(79, 195, 255, 0.62); background: linear-gradient(#232b48, #191d34); }
+.scores { margin: 0 auto; border-collapse: collapse; width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+.scores td { padding: 5px 10px; border-bottom: 1px solid #3a3358; white-space: nowrap; }
+.scores td:first-child { text-align: right; width: 2.2em; padding-left: 4px; padding-right: 6px; }
+.scores td:nth-child(2) { text-align: left; padding-inline: 6px; }
+.scores td.num { text-align: right; color: var(--gold-2); font-weight: 700; padding-left: 6px; padding-right: 4px; }
 .scores td.diff { color: var(--muted); font-size: 0.8em; min-width: 4.5em; }
 .scores tr.hl td { background: rgba(212, 175, 55, 0.2); }
 .big-score { font: 700 2.2em var(--display); color: var(--gold-2); margin: 6px 0; font-variant-numeric: tabular-nums; }
@@ -404,6 +411,11 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .side .mode-grid { min-width: 0; }
   .cols { grid-template-columns: 1fr; gap: 6px; }
   .screen { padding: 18px 16px; }
+  .screen.dialog:not(.title) .menu { margin: 14px -16px -18px; padding: 10px 16px 16px; }
+  .scores-screen .seg { max-width: 100%; gap: 6px; }
+  .scores-screen .seg .btn.sm { padding: 4px 4px; font-size: min(0.86em, 3.9vw); line-height: 1.15; }
+  .scores-screen .scores td { padding: 4px 5px; font-size: min(0.96em, 4.7vw); }
+  .scores-screen .menu .btn { padding: 8px 8px; font-size: min(0.92em, 4.4vw); }
 }
 /* the painted backglass is the cabinet's art on a desktop and a phone in landscape; on a phone in portrait it is the header of the title, game-over and initials cards (S4-03) */
 .title-art { display: none; }

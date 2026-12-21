@@ -784,7 +784,7 @@ export function createScreens(root, app) {
       let curBalls = balls, curDiff = diff;
       const isOver = back === 'over';
       const x = isOver ? overHook(next) : null;
-      el(`<section class="screen dialog" role="dialog" aria-modal="true" aria-labelledby="hs-h">
+      el(`<section class="screen dialog scores-screen" role="dialog" aria-modal="true" aria-labelledby="hs-h">
         <h2 id="hs-h">High scores</h2>
         ${app.newerSave() ? noSave('hs-nosave') : ''}
         ${isOver ? didLine(did) : ''}

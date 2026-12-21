@@ -269,6 +269,7 @@ Helper files (not test suites):
 - `tests/dec12-w2-b07.test.mjs` — W1-P-N05 Vapors Mystery real-benefit eligibility & fallback sound/label sync; W1-S2-09 Continue Boil window rebase & legacy hot-save cooling; W1-S4-03 multiball restart over lit Valley verification; W1-S5-05 Arlington jackpot ramp Tower progression & cap suppression
 - `tests/dec12-w2-b08.test.mjs` — W1-S4-02 bounded Arlington mode assist, native-shot recharge, held/Continue persistence, and paired bot policy trials; W1-S1-09 restored Arlington approach windows (>= 0.06 roll & cradle)
 - `tests/dec12-w2-b09.test.mjs` — W1-S5-02 spent Arlington lock coach/lamp eligibility revalidation; W1-S5-03 flat raised ramp/wire/steel horizon, stationary exterior glass catches, and local hardware contact light spill
+- `tests/dec12-w2-b10.test.mjs` — W2-P-N03 guarded 320–430 portrait & desktop local High Scores card width, focus, rotation, and hosted Share Score isolation; W2-S3-01 3D kickback raised dark star socket, keyline, optional rim, and halo above brass plate below moving steel
 
 
 
