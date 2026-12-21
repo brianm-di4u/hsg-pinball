@@ -5,10 +5,58 @@ import { valleyCollectArmed, multiballRescueActive } from '../sim/rules.js';
 import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, RESCUE_MARK, IDLE_ARROW } from '../sim/lamps.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
 import { shape, shapePath, paintLabels, paintPlayfield, paintInsert, DISPLAY_FONT } from './playfield.js';
-import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, drainDropZ } from './hardware.js';
+import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, drainDropZ, rampMouth, rampFloorStrip, wireTies, GATE } from './hardware.js';
 import { CX, VAP, BATHHOUSES } from '../sim/table-spa-city.js';
 
 export { shape };
+// W1-S5-03 / CD-WF2-10: two short separated exterior corner glass catches + displaced shadow edge,
+// wholly outside the swept playfield (arch r=254 around (264,830) and shooter inner wall x=514).
+export const GLASS_CORNERS = {
+  z: 42, shadowZ: 35.8, width: 2.2, shadowW: 2.6,
+  ul: { segs: [[[12, 976], [34, 1030]], [[44, 1044], [68, 1064]]], off: [3.2, -3.2] },
+  lr: { segs: [[[519.4, 24], [519.4, 84]], [[519.4, 102], [519.4, 136]]], off: [-2.0, -2.6] },
+};
+export function glassCornerLayers() {
+  const GC = GLASS_CORNERS, sh = [], ba = [], hi = [];
+  for (const c of [GC.ul, GC.lr]) for (const [a, b] of c.segs) {
+    sh.push([[a[0] + c.off[0], a[1] + c.off[1]], [b[0] + c.off[0], b[1] + c.off[1]]]);
+    ba.push([a, b]);
+    hi.push([[a[0] + (b[0] - a[0]) * 0.22, a[1] + (b[1] - a[1]) * 0.22], [a[0] + (b[0] - a[0]) * 0.78, a[1] + (b[1] - a[1]) * 0.78]]);
+  }
+  return [[GC.shadowZ, GC.shadowW, 1.5, '#04030a7a', [0.016, 0.012, 0.039, 0.44], sh], [GC.z, GC.width, 1.1, '#e2eeff57', [0.886, 0.933, 1, 0.34], ba], [GC.z + 0.15, 0.9, 0.7, '#fffcf475', [1, 0.99, 0.96, 0.46], hi]];
+}
+// W1-S5-03: shared impact duration/color lookup & cached nearest static metal rails for localized 2D/3D hardware spill
+export function impactSpec(e, th) {
+  const k = e.k, n = e.name || '';
+  if (e.heldLight || (e.still && k === 'flash' && /^bumper/.test(n))) return null;
+  if (k === 'climax' || k === 'burst') return [0.26, '#ffd877', 1];
+  if (k === 'kickback') return [0.3, '#7dde7a', 2];
+  return k === 'flash' ? [n[0] === 'b' && n[1] === 'h' ? 0.25 : n[0] === 'b' ? 0.18 : 0.2, n.startsWith('bumper') ? th.glow : n === 'slingL' ? '#ff7a5c' : n === 'slingR' ? '#3fe0c5' : '#ffd877', 0] : null;
+}
+export function makeNearRails(T, lim = 3) {
+  const ms = T.segs.filter((s) => s.vis !== 'none' && s.kind === K.WALL && s.group !== 'rail' && (s.mask & 7)).map((sg) => {
+    const dx = sg.bx - sg.ax, dy = sg.by - sg.ay, len = Math.hypot(dx, dy) || 1;
+    return { sg, dx, dy, len, ang: Math.atan2(dy, dx), z: sg.mask === 4 ? 46 : (sg.mask & 2) ? 26 : 14 };
+  }), ca = new Map();
+  return (x, y) => {
+    const k = Math.round(x / 6) * 997 + Math.round(y / 6);
+    let h = ca.get(k);
+    if (!h) {
+      const sc = [];
+      for (const m of ms) {
+        const s = m.sg, u = Math.max(0, Math.min(1, ((x - s.ax) * m.dx + (y - s.ay) * m.dy) / (m.len * m.len)));
+        const mx = s.ax + m.dx * u, my = s.ay + m.dy * u, d = Math.hypot(x - mx, y - my);
+        if (d < 98) {
+          const half = Math.min(0.5, 18 / m.len), u0 = Math.max(0, u - half), u1 = Math.min(1, u + half);
+          sc.push([d, { sg: s, mx, my, ax: s.ax + m.dx * u0, ay: s.ay + m.dy * u0, bx: s.ax + m.dx * u1, by: s.ay + m.dy * u1, len: m.len * (u1 - u0), ang: m.ang, z: m.z }]);
+        }
+      }
+      sc.sort((a, b) => a[0] - b[0]);
+      ca.set(k, h = sc.slice(0, lim).map((q) => q[1]));
+    }
+    return h;
+  };
+}
 
 // W4-S3-02: shared non-linear impact curves (G07-P04) — rapid 25-35 ms snap-out to 90% peak (first 16% of duration),
 // followed by a cubic decelerating hang-settle to 1.0; snapFade gives instant Frame-1 peak with smooth power decay.
@@ -405,45 +453,77 @@ export function createView2D(canvas, T, lamps) {
   // The frame's hardware over the floor, the lamps and the lettering (the ramps' beds, the walls, the kicker plates), and the toys over that (the
   // marks, bumpers, posts, holes). `d`: the frame's motion (sling bows, target recoil, kickback glow, bumper pulses, reduced), the drop targets
   // down and the springs' colour; post-wave-6 H1 draws them at rest too (drawOver).
+  // W1-S5-03: precomputed raised ramp strip, cast shadows, wire cross-ties, gate break, glass corners, and nearby metal rails (zero per-frame allocs)
+  const rS = rampFloorStrip(T), rMo = rS.length ? rampMouth(T) : null;
+  const rEL = rS.length ? [[...rS[0].L0, rS[0].z0], ...rS.map((q) => [...q.L1, q.z1])] : [];
+  const rER = rS.length ? [[...rS[0].R0, rS[0].z0], ...rS.map((q) => [...q.R1, q.z1])] : [];
+  const rPoly = [...rEL, ...rER.slice().reverse()], rShad = rPoly.map(([x, y, z]) => [x + 2 + z * 0.08, y - 2 - z * 0.08]);
+  const rMoBars = rMo ? (() => { const [ax, ay] = rMo.at, [dx, dy] = rMo.dir, nx = -dy * rMo.width * 0.44, ny = dx * rMo.width * 0.44; return [[[ax - nx, ay - ny], [ax + nx, ay + ny]], [[ax - nx + dx * 2, ay - ny + dy * 2], [ax + nx + dx * 2, ay + ny + dy * 2]]]; })() : null;
+  const wRamp = T.ramps.find((r) => r.layer === 4), wShad = wRamp ? wRamp.pts.map(([x, y, z]) => [x + z * 0.1, y - z * 0.08]) : [];
+  const wTies = wireTies(T), nearRailsAt = makeNearRails(T, 3), spills2d = [];
+  const gPts = [GATE.a, GATE.b], gMid = [0.22, 0.78].map((u) => [GATE.a[0] + (GATE.b[0] - GATE.a[0]) * u, GATE.a[1] + (GATE.b[1] - GATE.a[1]) * u]);
+  const gcLayers = glassCornerLayers();
+  let lastSpillCount = 0;
+  const drawPoly = (X, Y, pts, cl) => {
+    const g = ctx; g.beginPath();
+    for (let i = 0; i < pts.length; i++) i ? g.lineTo(X(pts[i][0]), Y(pts[i][1])) : g.moveTo(X(pts[i][0]), Y(pts[i][1]));
+    if (cl) g.closePath();
+  };
+  const drawGlassCorners = (X, Y) => {
+    const g = ctx; g.save(); g.lineCap = 'round';
+    for (const [, w, mn, col, , segs] of gcLayers) {
+      g.strokeStyle = col; g.lineWidth = Math.max(mn, w * s); g.beginPath();
+      for (const [a, b] of segs) { g.moveTo(X(a[0]), Y(a[1])); g.lineTo(X(b[0]), Y(b[1])); }
+      g.stroke();
+    }
+    g.restore();
+  };
   const dyn2d = {};
   const drawRails = (X, Y, d) => {
-    // ramps (translucent, muted brass/slate — W2-S1-05)
-    for (const r of T.ramps) {
-      ctx.strokeStyle = r.layer === 2 ? PALETTE_2D.rampBed : PALETTE_2D.wireBed;
-      ctx.lineWidth = (r.layer === 2 ? 36 : 30) * s; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      ctx.beginPath(); r.pts.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1])))); ctx.stroke();
+    // W1-S5-03: raised Mountain Tower ramp (cast shadow, tapered smoked-amber bed, bevelled edges & entrance flap) and elevated wire return over shooter
+    const g = ctx, M = Math.max;
+    const fl = (c, pts) => { g.fillStyle = c; drawPoly(X, Y, pts, 1); g.fill(); };
+    const st = (c, lw, pts) => { g.strokeStyle = c; g.lineWidth = lw; drawPoly(X, Y, pts); g.stroke(); };
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    if (rPoly.length) {
+      fl('#04030a57', rShad); fl(PALETTE_2D.rampBed, rPoly);
+      st('#f4da9e70', M(1, 1.3 * s), rEL); st('#0c09128f', M(1.2, 1.8 * s), rER);
+      if (rMoBars) { st('#0e0b14ad', M(1.5, 2.8 * s), rMoBars[0]); st('#e8d09a85', M(1, 1.2 * s), rMoBars[1]); }
+    }
+    if (wRamp) {
+      st('#04030a66', 12 * s, wShad); st(PALETTE_2D.wireBed, 30 * s, wRamp.pts);
+      g.strokeStyle = '#c4b28a75'; g.lineWidth = M(1, 1.3 * s); g.beginPath();
+      for (const rd of wTies) { g.moveTo(X(rd.a[0]), Y(rd.a[1])); g.lineTo(X(rd.b[0]), Y(rd.b[1])); }
+      g.stroke();
     }
     // walls (W2-S1-05: muted brass/slate strokes so only the ball and lit inserts claim peak luminance; W4-S2-05: slingshot rubber flex & standup recoil)
-    ctx.lineCap = 'round';
     for (let i = 0; i < T.segs.length; i++) {
       const sg = T.segs[i];
       if (sg.vis === 'none' || d.drops[i]) continue;   // W1-S5-03 / W2-S1-05: skip invisible collision walls (arlingtonBlock)
       const col = sg.mask === 1 ? ({ [K.RUBBER]: PALETTE_2D.rubber, [K.SLING]: PALETTE_2D.sling, [K.TARGET]: PALETTE_2D.target, [K.GATE]: PALETTE_2D.gate }[sg.kind] || PALETTE_2D.wall)
-        : sg.mask === 2 ? PALETTE_2D.rampRailUpper
-        : (sg.mask & 2) ? PALETTE_2D.rampRail
-        : sg.mask === 4 ? PALETTE_2D.wireRail
-        : PALETTE_2D.wall;
-      ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, sg.r * 2 * s);
+        : sg.mask === 2 ? PALETTE_2D.rampRailUpper : (sg.mask & 2) ? PALETTE_2D.rampRail : sg.mask === 4 ? PALETTE_2D.wireRail : PALETTE_2D.wall;
+      g.strokeStyle = col; g.lineWidth = M(1, sg.r * 2 * s);
       const slSide = segSlingSide.get(i), bow = slSide ? d.slingBow[slSide] : 0;
       if (bow > 0.05) {
-        const mx = (sg.ax + sg.bx) / 2 + sg.nx * bow * 2, my = (sg.ay + sg.by) / 2 + sg.ny * bow * 2;
-        ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.quadraticCurveTo(X(mx), Y(my), X(sg.bx), Y(sg.by)); ctx.stroke();
+        g.beginPath(); g.moveTo(X(sg.ax), Y(sg.ay)); g.quadraticCurveTo(X((sg.ax + sg.bx) / 2 + sg.nx * bow * 2), Y((sg.ay + sg.by) / 2 + sg.ny * bow * 2), X(sg.bx), Y(sg.by)); g.stroke();
       } else if (sg.kind === K.TARGET && sg.name && d.targetHitK[sg.name] && !d.reduced) {
         const rec = 2.2 * d.targetHitK[sg.name], nx = sg.ny < 0 ? -sg.nx : sg.nx, ny = sg.ny < 0 ? -sg.ny : sg.ny;
-        ctx.beginPath(); ctx.moveTo(X(sg.ax + nx * rec), Y(sg.ay + ny * rec)); ctx.lineTo(X(sg.bx + nx * rec), Y(sg.by + ny * rec)); ctx.stroke();
+        g.beginPath(); g.moveTo(X(sg.ax + nx * rec), Y(sg.ay + ny * rec)); g.lineTo(X(sg.bx + nx * rec), Y(sg.by + ny * rec)); g.stroke();
       } else {
-        ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay)); ctx.lineTo(X(sg.bx), Y(sg.by)); ctx.stroke();
+        g.beginPath(); g.moveTo(X(sg.ax), Y(sg.ay)); g.lineTo(X(sg.bx), Y(sg.by)); g.stroke();
+        if (sg.mask === 4) { g.strokeStyle = '#f5e8c670'; g.lineWidth = M(0.8, 0.95 * s); g.stroke(); }
       }
     }
+    // W1-S5-03: one-way shooter gate pivot collars and crisp break mark
+    g.fillStyle = PALETTE_2D.post;
+    for (const pt of gPts) { g.beginPath(); g.arc(X(pt[0]), Y(pt[1]), M(1.5, 2.3 * s), 0, Math.PI * 2); g.fill(); }
+    st('#ecdcb085', M(0.9, 1.1 * s), gMid);
     // W4-S2-05: outlane brass kicker plates (matching 3D hardware.js KICKER), glowing on kickback or ball search
     for (const k of kickers2d) {
-      const g = d.kbGlow[k.side] || 0;
-      ctx.fillStyle = g > 0.05 ? '#7dde7a' : PALETTE_2D.post;
-      ctx.fillRect(X(k.x - KICKER.w / 2), Y(k.y + KICKER.len / 2), KICKER.w * s, KICKER.len * s);
-      if (g > 0.05) {
-        ctx.strokeStyle = '#ffd877'; ctx.lineWidth = Math.max(1.2, 2 * s);
-        ctx.strokeRect(X(k.x - KICKER.w / 2), Y(k.y + KICKER.len / 2), KICKER.w * s, KICKER.len * s);
-      }
+      const lv = d.kbGlow[k.side] || 0;
+      g.fillStyle = lv > 0.05 ? '#7dde7a' : PALETTE_2D.post;
+      g.fillRect(X(k.x - KICKER.w / 2), Y(k.y + KICKER.len / 2), KICKER.w * s, KICKER.len * s);
+      if (lv > 0.05) { g.strokeStyle = '#ffd877'; g.lineWidth = M(1.2, 2 * s); g.strokeRect(X(k.x - KICKER.w / 2), Y(k.y + KICKER.len / 2), KICKER.w * s, KICKER.len * s); }
     }
   };
   const drawToys = (X, Y, d) => {
@@ -784,6 +864,7 @@ export function createView2D(canvas, T, lamps) {
     labelInfo() { const cssPerMm = s / dpr; return labelList.map((l) => { const sc = labelScale(cssPerMm, l.size, l.cap); return { text: l.text, size: l.size, scale: sc, px: l.size * sc * cssPerMm }; }); },
     highlightInfo() { return { ...lastHl }; },
     vfxInfo() { return { ...lastVfx }; },
+    materialInfo() { return { view: '2d', glass: GLASS_CORNERS, rampTaper: rPoly.length > 0, wireTies: wTies.length, steelHorizon: true, spillActive: lastSpillCount }; },
     /** For tests (W3-S1-03): the landmarks' marks drawn in the last frame, and each one's footprint's box [x0, y0, x1, y1] (table mm). */
     /** W6-S4-01: the Row houses (indices into BATHHOUSES) whose rest pad and gold under-ring the last frame drew. */
     rowPadInfo() { return { drawn: [...padsDrawn], visible: padsDrawn.length > 0, pad: ROW_PAD.pad, ring: ROW_PAD.ring, gold: ROW_PAD.gold }; },
@@ -1024,44 +1105,46 @@ export function createView2D(canvas, T, lamps) {
         outline(-FLIPPER_2D.inset - 1.6); ctx.strokeStyle = FLIPPER_2D.gold; ctx.lineWidth = Math.max(1, 0.9 * s); ctx.stroke();
       }
       // W4-S3-02: mirror crisp snap-out rings and hit flashes from opts.effects in 2D fallback
+      // W1-S5-03: reflect localized impact light onto adjacent static metal rails and nearby steel balls (clipped to metal edges, settled with source)
       let vfxActive = 0, vfxRings = 0, vfxAt = null;
+      spills2d.length = 0;
       if (fx.length) {
         ctx.save();
         for (let i = fx.length - 1; i >= 0; i--) {
-          const e = fx[i], age = tNow - e.t;
-          if (age < 0) continue;
-          const isClimax = e.k === 'climax' || e.k === 'burst';
-          const isKb = e.k === 'kickback';
-          const isFlash = e.k === 'flash';
-          if (!isClimax && !isKb && !isFlash) continue;
-          if (e.heldLight || (e.still && isFlash && /^bumper/.test(e.name))) continue;
-          const dur = isClimax ? 0.26 : isKb ? 0.3 : (e.name && e.name.startsWith('bh') ? 0.25 : e.name && e.name.startsWith('bumper') ? 0.18 : 0.2);
-          if (age >= dur) continue;
+          const e = fx[i], age = tNow - e.t, sp = age >= 0 && impactSpec(e, th);
+          if (!sp || age >= sp[0]) continue;
+          const [dur, col, kind] = sp, isClimax = kind === 1, isKb = kind === 2, isFlash = kind === 0;
           const pos = effectPos(e);
           if (!pos) continue;
           const u = age / dur, k = snapFade(u), ex = snapOut(u);
           vfxActive++;
           if (!vfxAt) vfxAt = [+pos.x.toFixed(1), +pos.y.toFixed(1)];
-          const col = isClimax ? '#ffd877' : isKb ? '#7dde7a' : e.name && e.name.startsWith('bumper') ? th.glow : e.name === 'slingL' ? '#ff7a5c' : e.name === 'slingR' ? '#3fe0c5' : '#ffd877';
+          if (spills2d.length < 6) {
+            spills2d.push({ x: pos.x, y: pos.y, col, k });
+            const near = nearRailsAt(pos.x, pos.y);
+            if (near.length) {
+              ctx.lineCap = 'round';
+              for (const m of near) {
+                ctx.beginPath(); ctx.moveTo(X(m.ax), Y(m.ay)); ctx.lineTo(X(m.bx), Y(m.by));
+                ctx.strokeStyle = col; ctx.globalAlpha = (reduced ? 0.26 : 0.38) * k; ctx.lineWidth = Math.max(1.2, (m.sg.r * 2 + 1.8) * s); ctx.stroke();
+                ctx.strokeStyle = '#fff8e6'; ctx.globalAlpha = (reduced ? 0.18 : 0.28) * k; ctx.lineWidth = Math.max(0.8, 1.1 * s); ctx.stroke();
+              }
+            }
+          }
           // Segment flare for targets (with recoiled core) and slingshots (following bowed rubber curve)
           if (isFlash && e.name && targetMid[e.name]) {
             const sg = targetMid[e.name].seg, rec = reduced ? 0 : 2.2 * k, nx = sg.ny < 0 ? -sg.nx : sg.nx, ny = sg.ny < 0 ? -sg.ny : sg.ny;
             const x0 = X(sg.ax + nx * rec), y0 = Y(sg.ay + ny * rec), x1 = X(sg.bx + nx * rec), y1 = Y(sg.by + ny * rec);
-            ctx.strokeStyle = col; ctx.globalAlpha = 0.92 * k; ctx.lineWidth = Math.max(2.5, (sg.r * 2 + 5) * s);
-            ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-            ctx.strokeStyle = '#fff8e0'; ctx.globalAlpha = 0.85 * k; ctx.lineWidth = Math.max(1.2, 2.2 * s);
-            ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+            ctx.strokeStyle = col; ctx.globalAlpha = 0.92 * k; ctx.lineWidth = Math.max(2.5, (sg.r * 2 + 5) * s); ctx.stroke();
+            ctx.strokeStyle = '#fff8e0'; ctx.globalAlpha = 0.85 * k; ctx.lineWidth = Math.max(1.2, 2.2 * s); ctx.stroke();
           } else if (isFlash && e.name && slingSegByName[e.name]) {
             const sl = slingSegByName[e.name], sg = sl.seg, bow = slingBow[sl.side] || 0;
             const mx = sl.mx + sl.nx * bow * 2, my = sl.my + sl.ny * bow * 2;
-            ctx.strokeStyle = col; ctx.globalAlpha = 0.88 * k; ctx.lineWidth = Math.max(2.5, (sg.r * 2 + 5.5) * s);
             ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay));
             if (bow > 0.05) ctx.quadraticCurveTo(X(mx), Y(my), X(sg.bx), Y(sg.by)); else ctx.lineTo(X(sg.bx), Y(sg.by));
-            ctx.stroke();
-            ctx.strokeStyle = '#fff4d2'; ctx.globalAlpha = 0.75 * k; ctx.lineWidth = Math.max(1, 2 * s);
-            ctx.beginPath(); ctx.moveTo(X(sg.ax), Y(sg.ay));
-            if (bow > 0.05) ctx.quadraticCurveTo(X(mx), Y(my), X(sg.bx), Y(sg.by)); else ctx.lineTo(X(sg.bx), Y(sg.by));
-            ctx.stroke();
+            ctx.strokeStyle = col; ctx.globalAlpha = 0.88 * k; ctx.lineWidth = Math.max(2.5, (sg.r * 2 + 5.5) * s); ctx.stroke();
+            ctx.strokeStyle = '#fff4d2'; ctx.globalAlpha = 0.75 * k; ctx.lineWidth = Math.max(1, 2 * s); ctx.stroke();
           } else if (isKb && !reduced) {
             // W4-S2-05: upward outlane solenoid impulse streak on kickback
             ctx.strokeStyle = '#7dde7a'; ctx.globalAlpha = 0.85 * k; ctx.lineWidth = Math.max(2, 4.5 * s);
@@ -1079,6 +1162,7 @@ export function createView2D(canvas, T, lamps) {
         }
         ctx.restore();
       }
+      lastSpillCount = spills2d.length;
       lastVfx = {
         active: vfxActive, rings: vfxRings, lastAt: vfxAt,
         spin: { angle: +spin2d.angle.toFixed(4), vel: +spin2d.vel.toFixed(4) },
@@ -1096,14 +1180,14 @@ export function createView2D(canvas, T, lamps) {
       tagsLiveMask = liveMask; tagsHintMask = hintMask;
       if (tagMask) drawTags(tagMask, X, Y, !liveMask && !!hintMask);
       tagsShown = tagMask ? tags2d.list : [];
-      // balls (W4-S3-03: 6-sample world-position ring-buffer trails + lowest-Y multiball threat rim priority)
+      // balls (W4-S3-03: 6-sample world-position ring-buffer trails + lowest-Y multiball threat rim priority; W1-S5-03: grounded contact shadow + chrome horizon/catch)
       let rims = 0, ghosts = 0;
       const rimColors = [], rimOpacity = [], trailPts = [];
       const threat = opts.highlight && exposedReturn(interp.balls, shooterExit);
       if (threat) returnArcs(ctx, X(threat.x), Y(threat.y), BALL_R * s);
       for (const id of trails2d.keys()) if (!interp.balls.some((q) => q.id === id)) trails2d.delete(id);
       for (const b of interp.balls) {
-        const r = BALL_R * s * (1 + b.z / 400);
+        const r = BALL_R * s * (1 + b.z / 400), bx = X(b.x), by = Y(b.y);
         let tr = trails2d.get(b.id);
         if (!tr) { tr = { x: new Float32Array(TRAIL_RING), y: new Float32Array(TRAIL_RING), head: 0, len: 0 }; trails2d.set(b.id, tr); }
         if (b.held) {
@@ -1132,13 +1216,33 @@ export function createView2D(canvas, T, lamps) {
           const rimCol = interp.balls.length >= 2 && !b.held ? (b === threat ? '#ffd080' : '#cfe4ff') : '#fff1d0';
           rimColors.push(rimCol); rimOpacity.push(RIM_2D);
           ctx.globalAlpha = RIM_2D;
-          ctx.strokeStyle = rimCol; ctx.lineWidth = r * 0.35; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), r * 1.3, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
+          ctx.strokeStyle = rimCol; ctx.lineWidth = r * 0.35; ctx.beginPath(); ctx.arc(bx, by, r * 1.3, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
         }
         trailPts.push(bPts);
-        const gg = ctx.createRadialGradient(X(b.x) - r * 0.35, Y(b.y) - r * 0.35, r * 0.1, X(b.x), Y(b.y), r);
-        gg.addColorStop(0, '#ffffff'); gg.addColorStop(0.5, '#b9c2cc'); gg.addColorStop(1, '#5b6270');
-        ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(X(b.x), Y(b.y), r, 0, Math.PI * 2); ctx.fill();
+        // W1-S5-03: grounded contact shadow matched to layer + clipped chrome steel sphere
+        const g = ctx, T2 = Math.PI * 2, wL = b.layer === 4, rL = b.layer === 2;
+        const sx = wL ? X(b.x + b.z * 0.24) : bx + r * (rL ? 0.16 : 0.12), sy = wL ? Y(b.y - b.z * 0.16) : by + r * (rL ? 0.18 : 0.16);
+        const sa = wL ? Math.max(0.18, 0.52 * (1 - b.z / 110)) : rL ? 0.34 : 0.58, sr = wL ? 0.92 : rL ? 1.02 : 1.06;
+        const el = (c, x0, y0, rx, ry, rot = 0) => { g.fillStyle = c; g.beginPath(); g.ellipse(x0, y0, rx, ry, rot, 0, T2); g.fill(); };
+        el(`rgba(4,3,10,${sa.toFixed(3)})`, sx, sy, r * sr, r * (sr - 0.1));
+        const gg = g.createRadialGradient(bx - r * 0.22, by - r * 0.24, r * 0.08, bx, by, r);
+        gg.addColorStop(0, '#fff'); gg.addColorStop(0.45, '#dde3ec'); gg.addColorStop(0.8, '#7a8394'); gg.addColorStop(1, '#333846');
+        g.fillStyle = gg; g.beginPath(); g.arc(bx, by, r, 0, T2); g.fill();
+        el('#0c0d16bd', bx, by + r * 0.42, r * 0.78, r * 0.2, -0.1);
+        el('#d2b99438', bx + r * 0.04, by + r * 0.72, r * 0.44, r * 0.12);
+        for (const sp of spills2d) {
+          const d = Math.hypot(sp.x - b.x, sp.y - b.y);
+          if (d > 130) continue;
+          const a = Math.atan2(b.y - sp.y, sp.x - b.x);
+          g.strokeStyle = sp.col; g.globalAlpha = 0.55 * (1 - d / 130) * sp.k; g.lineWidth = Math.max(1, r * 0.24);
+          g.beginPath(); g.arc(bx, by, r * 0.78, a - 0.55, a + 0.55); g.stroke();
+        }
+        g.globalAlpha = 1;
+        el('#fff', bx - r * 0.28, by - r * 0.3, r * 0.24, r * 0.16, -0.5);
+        g.strokeStyle = '#0a0912d1'; g.lineWidth = Math.max(0.9, r * 0.12);
+        g.beginPath(); g.arc(bx, by, r, 0, T2); g.stroke();
       }
+      drawGlassCorners(X, Y);
       ctx.restore();
       lastHl = { rims, ghosts, floorDark: opts.highlight ? FLOOR_DARK : 0, rimColors, rimOpacity, trailPts, returnId: threat?.id ?? null };
       const drawDt = performance.now() - drawT0; perf2d.drawMs = drawDt; if (drawDt > perf2d.drawMaxMs) perf2d.drawMaxMs = drawDt;

@@ -1890,6 +1890,7 @@ window.__game = {
   bumpFonts() { if (view2d && view2d.bumpFonts) view2d.bumpFonts(); if (view3d && view3d.bumpFonts) view3d.bumpFonts(); return true; },
   collectMarkInfo() { return view && view.collectMarkInfo ? view.collectMarkInfo() : null; },
   rescueMarkInfo() { return view && view.rescueMarkInfo ? view.rescueMarkInfo() : null; },
+  materialInfo() { return view && view.materialInfo ? view.materialInfo() : null; },
   perfInfo(reset = false) { const r = tableEl.getBoundingClientRect(); return { view: view ? view.kind : null, tier: view && view.tier ? view.tier : null, dpr: window.devicePixelRatio || 1, tableRect: [+r.width.toFixed(2), +r.height.toFixed(2)], ...(view && view.perfInfo ? view.perfInfo(reset) : {}) }; },
   glInfo() { return { lost: gl.lost, losses: gl.losses, back: gl.back, met: gl.met }; },   // tests: the WebGL context's losses and the builds that found it lost (W6-S6-02)
   loadInfo() { return { upgrading, view3d: !!view3d, packs3d: [...pack3dP.keys()], three: !!threeP, attempts: { ...load3d.attempts }, parsed: load3d.parsed, placed: load3d.placed, houses: view3d ? view3d.houses : 0, fail: load3d.fail }; },

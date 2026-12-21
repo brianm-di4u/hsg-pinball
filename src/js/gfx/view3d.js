@@ -11,7 +11,7 @@ import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, trailOutline } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
-import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull, ROW_PAD, exposedReturn, returnArcs } from './view2d.js';
+import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull, ROW_PAD, exposedReturn, returnArcs, GLASS_CORNERS, glassCornerLayers, makeNearRails, impactSpec } from './view2d.js';
 
 export const SPARK_MAX = 48;   // W4-S3-02: pooled single-draw-call burst spark cap (zero per-frame allocations, off under reduced motion)
 
@@ -1565,6 +1565,26 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     }
   };
 
+  // ------------------------------------------------------------------------------------------- W1-S5-03: exterior glass corners (1 draw) & localized rail spill (<=1 draw)
+  const gMesh = (() => {
+    const pos = [], col = [], idx = [];
+    for (const [z, w, , , c4, segs] of glassCornerLayers()) for (const [[ax, ay], [bx, by]] of segs) {
+      const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1, nx = -dy / L * w / 2, ny = dx / L * w / 2, v0 = pos.length / 3;
+      for (const [x, y] of [[ax - nx, ay - ny], [ax + nx, ay + ny], [bx + nx, by + ny], [bx - nx, by - ny]]) { const pt = P(x, y, z); pos.push(pt.x, pt.y, pt.z); col.push(...c4); }
+      idx.push(v0, v0 + 1, v0 + 2, v0, v0 + 2, v0 + 3);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 4));
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: '#fff', vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+    m.renderOrder = 8; m.frustumCulled = false; scene.add(m);
+    return m;
+  })();
+  const nr3 = makeNearRails(T, 2), spMesh = new THREE.InstancedMesh(haloGeo, new THREE.MeshBasicMaterial({ map: soft, color: '#fff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), 6);
+  spMesh.setColorAt(0, tmpC.setRGB(0, 0, 0)); spMesh.count = 0; spMesh.renderOrder = 3; spMesh.frustumCulled = false; spMesh.visible = false; scene.add(spMesh);
+  let spN = 0;
+
   // ------------------------------------------------------------------------------------------- lights
   const hemi = new THREE.HemisphereLight(LS.hemi.sky, LS.hemi.ground, LS.hemi.intensity); scene.add(hemi);
   // key light from the player's side, high: its mirror reflection points away from the near-overhead camera
@@ -1604,26 +1624,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   // pitch off vertical: near-overhead, a little more on a canvas wider than it needs (camera.js)
   let PITCH = 0.32;
   let camMode = 'full', shake = 0, shakeDir = 0, projRev = 0, fontRev = 0;
-  let follow = null;   // {d, yMin, yMax, y} when following
   function fitCamera(aspect) {
     camera.aspect = aspect; camera.updateProjectionMatrix();
     PITCH = pitchFor(aspect);
-    follow = null;
-    if (aspect > 1.2 && false) {   // (follow camera kept for reference; full fit reads better)
-      PITCH = 0.62;
-      const tgt = P(W / 2, 300, 0);
-      let lo = 300, hi = 8000;
-      for (let it = 0; it < 30; it++) {
-        const d = (lo + hi) / 2;
-        camera.position.set(tgt.x, tgt.y + Math.cos(PITCH) * d, tgt.z + Math.sin(PITCH) * d); camera.lookAt(tgt); camera.updateMatrixWorld();
-        const ok = [P(0, 300, 0), P(W, 300, 0), P(0, 120, 0), P(W, 120, 0)].every((c) => Math.abs(c.clone().project(camera).x) < 0.86);
-        if (ok) hi = d; else lo = d;
-      }
-      follow = { d: hi, yMin: 205, yMax: 760, y: 205 };
-      placeFollow(follow.y);
-      projRev++;
-      return;
-    }
     const target = P(W / 2, H * AIM, 0), c = cameraFor(aspect, W, H);   // the whole table, always
     camera.position.copy(P(c.x, c.y, c.z));
     camera.lookAt(target);
@@ -1635,12 +1638,6 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   function placePullScale() {
     const p = T.plunger, at = P((PULL_SCALE.x0 + PULL_SCALE.x1) / 2, p.y - p.maxPull / 2, 0), c = camera.position;
     pullMesh.position.set(at.x, 0.24, at.z + (at.z - c.z) * 14 / Math.max(1, c.y - 14));
-  }
-
-  function placeFollow(y) {
-    const tgt = P(W / 2, y, 0);
-    camera.position.set(tgt.x, tgt.y + Math.cos(PITCH) * follow.d, tgt.z + Math.sin(PITCH) * follow.d);
-    camera.lookAt(tgt); camera.userData.base = camera.position.clone();
   }
 
   // CSS pixels per table mm at a point, for a canvas w CSS pixels wide (the camera must be placed)
@@ -1838,6 +1835,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     kind: '3d',
     houses: houses.length,
     get tier() { return tierName; },
+    materialInfo() { return { view: '3d', tier: tierName, glass: GLASS_CORNERS, cubeSize: cubeRT.width, cubes, extraDraws: (gMesh.visible ? 1 : 0) + (spMesh.visible ? 1 : 0), spillActive: spN }; },
     /** What a test can read of the picture's cost and the flash: point lights in the scene, the glow sprite that stands in for a flasher, and how metal the metals are. */
     info: () => ({ tier: tierName, metal: { count: metals.length, most: Math.max(0, ...metals.map((e) => e.m.metalness)), coats: coats.length, coat: Math.max(0, ...coats.map((e) => e.m.clearcoat)) }, pointLights: scene.children.filter((o) => o.isPointLight).length, glow: glowSprite.visible ? glowSprite.material.opacity : 0, ripple: ripple.map((r) => ({ visible: r.mesh.visible, x: r.tex.offset.x, y: r.tex.offset.y, color: '#' + r.mesh.material.color.getHexString() })), bloom: bloom ? { strength: bloom.strength, radius: bloom.radius, threshold: bloom.threshold } : null, drawBuf: [canvas.width, canvas.height], post: composer ? { ratio: composer._pixelRatio, draw: [canvas.width, canvas.height], rt1: [composer.renderTarget1.width, composer.renderTarget1.height], rt2: [composer.renderTarget2.width, composer.renderTarget2.height], samples: composer.renderTarget1.samples, bloomScale: Q.bloom, bloom: bloom ? { res: [bloom.resolution.x, bloom.resolution.y], bright: [bloom.renderTargetBright.width, bloom.renderTargetBright.height], mips: bloom.renderTargetsHorizontal.map((t) => [t.width, t.height]) } : null } : null, passCalls: { ...passCalls }, slings: ['L', 'R'].map((s) => +slings[s].material.emissiveIntensity.toFixed(3)), steam: { opacity: steam.material.opacity, shown: sGeo.drawRange.count }, buffers: { pf: pfTex.image.width, label: lblTex.image.width, cube: cubeRT.width, shadow: key.shadow.map ? key.shadow.map.width : 0, steam: sPos.length / 3 }, posts, cubes, toys: { parts: toys.parts, mats: toys.mats.size, models: toys.names.size }, memory: { ...renderer.info.memory }, shadows: shadowInfo() }),
     perfInfo(reset = false) {
@@ -2451,6 +2449,26 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         spGeo.setDrawRange(0, out);
         if (out > 0) { spGeo.attributes.position.needsUpdate = true; spGeo.attributes.color.needsUpdate = true; }
       }
+      // W1-S5-03: localized impact specular spill along adjacent static metal rails (hidden when 0 active, clamped below bloom clip)
+      {
+        let sc = 0;
+        const gain = o.reduced ? 0.36 : Q.bloom ? 0.82 : 0.6;
+        for (let i = fx.length - 1; i >= 0 && sc < 6; i--) {
+          const e = fx[i], age = t - e.t, sp = age >= 0 && impactSpec(e, th);
+          if (!sp || age >= sp[0]) continue;
+          const pos = flashAt(e), near = nr3(pos.x, pos.y);
+          if (!near.length) continue;
+          tmpC.set(sp[1]).multiplyScalar(snapFade(age / sp[0]) * gain);
+          for (let ni = 0; ni < near.length && sc < 6; ni++) {
+            const sg = near[ni];
+            spMesh.setMatrixAt(sc, tmpM.compose(P(sg.mx, sg.my, sg.z, tmpA), tmpQ.setFromEuler(tmpE.set(0, sg.ang, 0)), tmpS.set(Math.min(sg.len, 38), 1, 5.5)));
+            spMesh.setColorAt(sc, tmpC);
+            sc++;
+          }
+        }
+        spN = sc; spMesh.count = sc; spMesh.visible = sc > 0;
+        if (sc > 0) { spMesh.instanceMatrix.needsUpdate = true; spMesh.instanceColor.needsUpdate = true; }
+      }
       const shimmer = (m) => (o.reduced ? 0 : Math.sin(t * 3 + m.id));   // the lit windows and neon: steady, at their middle level, under reduced motion
       for (const m of glowMats) if (m.name && /glass_lit|neon|sign/.test(m.name)) m.emissiveIntensity = (/neon/.test(m.name) ? 1.5 : /sign/.test(m.name) ? 0.85 : 0.9) * (0.88 + 0.12 * shimmer(m));
       // spinner (W6-S5-07: pendulum gravity-restoring torque + low-speed flutter damping so plate always settles vertical)
@@ -2591,13 +2609,6 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         houses.forEach((h, i) => roofs.setColorAt(i, tmpC.copy(houseGold).multiplyScalar(LH.glow * (lampOn[h.lamp] || 0))));
         if (houses.length) roofs.instanceColor.needsUpdate = true;
         for (const h of houses) for (const m of h.glass) m.emissiveIntensity = (LH.standby + (LH.lit - LH.standby) * (lampOn[h.lamp] || 0)) * (0.94 + 0.06 * shimmer(m)); }
-      // follow camera: track the lowest ball (the one the player must deal with), eased
-      if (follow && camMode === 'full' && interp.balls.length) {
-        const low = interp.balls.reduce((a, b) => (b.y < a.y ? b : a));
-        const want = Math.max(follow.yMin, Math.min(follow.yMax, low.y - 90));   // keep the flippers in view while the ball is low
-        follow.y += (want - follow.y) * Math.min(1, dt * 4);
-        placeFollow(follow.y);
-      }
       const base = camera.userData.base;
       if (base) {
         camera.position.copy(base);
@@ -2631,11 +2642,16 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         cubeAge = 0;
         for (const B of ballPool) B.m.visible = false;
         steam.visible = false;
+        gMesh.visible = false;
+        const wasSp = spMesh.visible;
+        spMesh.visible = false;
         renderer.info.autoReset = false; renderer.info.reset();
         cubeCam.update(renderer, scene);
         passCalls.cube = passCalls.lastCube = renderer.info.render.calls;
         renderer.info.autoReset = true;
         steam.visible = true;
+        gMesh.visible = true;
+        spMesh.visible = wasSp;
         interp.balls.forEach((b, i) => { ballPool[i].m.visible = true; });
       }
       arcs.visible = !!threat;
