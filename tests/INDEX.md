@@ -272,6 +272,7 @@ Helper files (not test suites):
 - `tests/dec12-w2-b09.test.mjs` — W1-S5-02 spent Arlington lock coach/lamp eligibility revalidation; W1-S5-03 flat raised ramp/wire/steel horizon, stationary exterior glass catches, and local hardware contact light spill
 - `tests/dec12-w2-b10.test.mjs` — W2-P-N03 guarded 320–430 portrait & desktop local High Scores card width, focus, rotation, and hosted Share Score isolation; W2-S3-01 3D kickback raised dark star socket, keyline, optional rim, and halo above brass plate below moving steel
 - `tests/dec12-w2-b12.test.mjs` — W1-S3-10 guarded 320–430 portrait, short landscape & desktop Records tabs, 28-day chronological Daily calendar, >=44×44 visible hit areas, uncut day detail, rotation/storage preservation, and Back focus return
+- `tests/dec12-w2-b13.test.mjs` — W2-P-N01 (CD-WF2-12) landscape coaching across 844×390, 568×320 & 863×256 (tips on/off, Android guards, safe areas, 100/115/130% text, High & flat): keeps 6 modes, fitted live status, score, >=44×44 controls, painted backglass, >=4.5:1 contrast, zero camera refit, busy-toast deferral, and clean rotation & Skip
 
 
 

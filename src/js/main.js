@@ -96,8 +96,9 @@ let returningStroke = null, drawnSeat = null;
 let lastDots = null, lastDmdW = 0;
 const uiCache = {};
 const touchChip = () => matchMedia('(max-aspect-ratio: 4 / 5)').matches;   // the phone-portrait score plate
+const shortWide = () => matchMedia('(max-height: 300px) and (min-aspect-ratio: 2 / 1)').matches;   // W2-P-N01: short wide player frame (e.g. 863x256) fits #modeline on one line
 const setText = (sel, v) => { if (uiCache[sel] === v) return false; uiCache[sel] = v; $(sel).textContent = v; return true; };
-// The phone-portrait score and status line are never cut off (W5-S3-01): a line too long for its place is set smaller, measured when its text or the layout changes.
+// The phone-portrait score and status line (and short wide landscape #modeline) are never cut off (W5-S3-01, W2-P-N01): a line too long for its place is set smaller, measured when its text or the layout changes.
 const FIT = ['#score', '#modeline'];
 // W6-S2-06: a line given a shorter wording (the status pill's 'Mt. Tower') takes it rather than going under LINE_MIN_PX, on the narrowest phones only.
 const LINE_MIN_PX = 11, lineShort = {};
@@ -106,7 +107,7 @@ function fitLine(sel) {
   const el = $(sel);
   el.style.fontSize = '';
   if (lineShort[sel] != null && el.textContent !== uiCache[sel]) el.textContent = uiCache[sel];
-  if (!touchChip()) return;
+  if (!touchChip() && !(sel === '#modeline' && shortWide())) return;
   shrinkLine(el);
   if (lineShort[sel] && parseFloat(el.style.fontSize) < LINE_MIN_PX) { el.textContent = lineShort[sel]; el.style.fontSize = ''; shrinkLine(el); }
 }
@@ -314,8 +315,8 @@ function resize() {
   if (view && view.kind === '3d') view.resize(r.width, r.height, ratio);
   view2d.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2));
   sizeDMD();
-  FIT.forEach(fitLine);
   dockCoach(); dockToast(); dockRowStrip();
+  FIT.forEach(fitLine);
 }
 window.addEventListener('resize', resize);
 // Browser chrome or an inset may finish changing after the window event.
@@ -879,20 +880,20 @@ function coachFrame() {
   }
   if (!coach.active && !coach.armed) return;
   if (demo) { coach.disarm(); return; }
-  // W1-S4-03 / W1-S5-02 / Ruling 45: contextual event triggers across the newcomer's first game; revalidate live single-ball lock availability
-  const inMode = !!G.mode, inLane = G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150), defer = inMode || inLane || !G.w.balls.length;
+  // W1-S4-03 / W1-S5-02 / W2-P-N01 / Ruling 45: contextual event triggers across the newcomer's first game; defer later tips when cabinet space is occupied by a goal toast and revalidate live single-ball lock availability
+  const inMode = !!G.mode, inLane = G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150), occupied = !toastEl.hidden, defer = inMode || inLane || !G.w.balls.length || occupied;
   const liveBalls = G.w.balls.filter((b) => !(b.held && b.held.drained)).length;
   const lockReady = !G.mb && liveBalls <= 1 && (G.f.locksLit > 0 || !!G.f.lockLit);
   if (!coachLastSpa && G.f.spa.some(Boolean)) { coachLastSpa = true; coach.trigger('lane', G.t, defer); }
   if (G.f.bathHits > coachLastBath) { coachLastBath = G.f.bathHits; coach.note('bathhouse'); coach.trigger('row', G.t, defer); }
-  if (G.mode) { coach.note('vapors'); if (!coachLastMode) { coachLastMode = true; if (!coach.active) coach.trigger('mode', G.t, inLane || !G.w.balls.length); } }
+  if (G.mode) { coach.note('vapors'); if (!coachLastMode) { coachLastMode = true; if (!coach.active) coach.trigger('mode', G.t, inLane || !G.w.balls.length || occupied); } }
   else if (coachLastMode) { coachLastMode = false; }
   if (G.f.locks > coachLastLocks) { coachLastLocks = G.f.locks; coach.note('lock', lockReady); }
   if (lockReady) coach.trigger('lock', G.t, defer, lockReady);
   if (!coachOutlaneSeen && G.w.balls.some((b) => !b.held && b.layer === LAYER.FIELD && b.y > 140 && b.y < 320 && (b.x < 75 || b.x > G.T.width - 75) && b.vy < -60)) {
     coachOutlaneSeen = true; coach.trigger('nudge', G.t, defer);
   }
-  coach.poll({ t: G.t, lane: inLane, balls: G.w.balls.length, ball: G.player.ball, inMode, lockReady });
+  coach.poll({ t: G.t, lane: inLane, balls: G.w.balls.length, ball: G.player.ball, inMode, lockReady, busy: occupied });
   const show = coach.active && !paused && !screens.current;
   if (show !== uiCache.coach) { uiCache.coach = show; coachEl.hidden = !show; document.body.classList.toggle('coaching', show); }
 }
@@ -936,9 +937,9 @@ function routeCues() {
         const kind = c.text === 'TILT' ? 'flush' : c.text === 'DANGER' || c.text === 'LAST WARNING' ? 'urgent' : (c.prio || 0) <= 1 ? 'routine' : 'prio';
         announce(msg, kind);
       } break;
-      case 'sound': if (c.name === 'plungerHit') effects.push({ k: 'plungerHit', t: now() }); if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c), demo: true }); else { const hHint = c.name === 'modeStart' && G.mode ? { scene: 'mode', modeId: G.mode.id } : c.name === 'multiball' && G.mb ? { scene: mbScene(G.mb.kind), modeId: G.mb.kind === 'valley' ? null : G.mb.kind } : null; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, ...hHint, yNorm: depthOf(c) }); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name)) effects.push({ k: 'climax', name: c.name, x: c.x, kind: G.mb ? G.mb.kind : null, t: now() }); else if (BURST_CUES.has(c.name)) effects.push({ k: 'burst', name: c.name, x: c.x, lane: G.ball.skillLane, t: now() }); if (c.name === 'boil' || c.name === 'boilCool') mixState(); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by x, subtle depth attenuation by y; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
+      case 'sound': if (c.name === 'plungerHit') effects.push({ k: 'plungerHit', t: now() }); if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c), demo: true }); else { const hHint = c.name === 'modeStart' && G.mode ? { scene: 'mode', modeId: G.mode.id } : c.name === 'multiball' && G.mb ? { scene: mbScene(G.mb.kind), modeId: G.mb.kind === 'valley' ? null : G.mb.kind } : null; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, ...hHint, yNorm: depthOf(c) }); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name)) effects.push({ k: 'climax', name: c.name, x: c.x, kind: G.mb ? G.mb.kind : null, t: now() }); else if (BURST_CUES.has(c.name)) effects.push({ k: 'burst', name: c.name, x: c.x, lane: G.ball.skillLane, t: now() }); if (c.name === 'boil' || c.name === 'boilCool') mixState(); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by x, subtle depth attenuation by y; a flip buzzes the moment the button goes down, in the input handler (the cue carries n and m for ladders and countdowns)
       case 'flash': case 'steam': case 'spin': case 'kick': case 'autoPull': case 'kickPrep': effects.push({ ...c, t: now() }); break;
-      case 'kickback': effects.push({ ...c, t: now() }); if (!demo) { haptic('kickback'); if (coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode); } } break;   // outlane solenoid flasher, camera kick & haptic (W3-S4-09 / W4-S2-02)
+      case 'kickback': effects.push({ ...c, t: now() }); if (!demo) { haptic('kickback'); if (coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } } break;   // outlane solenoid flasher, camera kick & haptic (W3-S4-09 / W4-S2-02)
       case 'nudge': if (!demo && !reducedMotion()) effects.push({ k: 'shake', dir: NUDGE_DIR[c.dir] || c.dir || 'nudgeU', t: now() }); break;   // W4-S2-02: only live nudges shake the camera (never tilted or bonus)
       case 'search': effects.push({ ...c, t: now() }); if (!demo) haptic('kick'); break;   // W4-S2-02 / W4-S4-03: ball search solenoid twitch + haptic (ballSearch audio emitted from rules.js)
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowLeft = (c.ms || 500) / 1000; if (!demo) slowmoDip(c.ms || 500); } break;
@@ -1757,9 +1758,9 @@ function render(alpha, still = false) {
   // the callout banner on the table (P-N01 / W5-P-N05 / W5-S4-04): priority-tiered enter/exit transitions (subtle fade for routine, warm gilded highlight for prio >= 3 climaxes)
   const co = readyOn ? READY_CALLOUT : calloutBanner(dmd.cur, G);
   const canCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden;
-  // W6-S4-02 (CD-WF6-17): the banner is for the display's callouts only. The running mode and multiball stay on #modeline and the display and
+  // W6-S4-02 (CD-WF6-17) / W2-P-N01 (CD-WF2-12): the banner is for the display's callouts only. The running mode and multiball stay on #modeline and the display and
   // ride the banner's third line while a callout is up; they no longer hold a chip over the arch's apex for the whole mode. Every viewport that
-  // can show the banner shows #modeline (a phone in portrait hides the banner; a first-game tip, which hides the line, also stops canCo).
+  // can show the banner keeps #modeline visible (a phone in portrait hides the banner; an active tip pauses canCo while keeping #modeline and #modegrid visible).
   const showCo = canCo && !!co;
   const climax = !!(showCo && co && (co.prio || 0) >= 3);
   const coKey = showCo ? `${co ? co.text || '' : ''}|${climax ? 1 : 0}` : '';

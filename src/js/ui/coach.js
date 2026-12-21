@@ -118,16 +118,16 @@ export function createCoach(host) {
     const ctx = CONTEXT_TIPS[c.stepId];
     if (ctx && what === ctx.clearOn) c.acted = true;
   };
-  c.poll = ({ t, lane, balls, ball, inMode = false, lockReady = true }) => {
+  c.poll = ({ t, lane, balls, ball, inMode = false, lockReady = true, busy = false }) => {
     if (!lockReady) dropPending('lock');
     if (!c.active) {
-      if (c.armed && !c.skipped && c.pending.length && !lane && balls > 0) popNext(t, inMode, lockReady);
+      if (c.armed && !c.skipped && c.pending.length && !lane && balls > 0 && !busy) popNext(t, inMode, lockReady);
       return;
     }
     if (c.step < 0) {
       if (c.stepId === 'lock' && (!lockReady || inMode)) {
         c.stop();
-        if (c.armed && !c.skipped && c.pending.length && !lane && balls > 0) popNext(t, inMode, lockReady);
+        if (c.armed && !c.skipped && c.pending.length && !lane && balls > 0 && !busy) popNext(t, inMode, lockReady);
         return;
       }
       // Contextual event-triggered tip: survives saves, kickbacks and ball drains by pausing dwell while in shooter lane
@@ -136,7 +136,7 @@ export function createCoach(host) {
       const age = t - c.t0, ctx = CONTEXT_TIPS[c.stepId];
       if ((c.acted && age > 0.7) || age > ctx.until) {
         c.stop();
-        if (c.pending.length && balls > 0) popNext(t, inMode, lockReady);
+        if (c.pending.length && balls > 0 && !busy) popNext(t, inMode, lockReady);
       }
       return;
     }
