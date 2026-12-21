@@ -1114,8 +1114,7 @@ const SAFE_MATH_PROPS = new Set([
 ]);
 const SAFE_GLOBALS = [
   'Math', 'document', 'window', 'Object', 'Array', 'Float32Array', 'Uint8Array', 'Uint16Array',
-  'Uint32Array', 'Int16Array', 'performance', 'Number', 'String', 'Promise', 'localStorage',
-  'matchMedia', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame',
+  'Uint32Array', 'Int16Array', 'Number', 'String', 'Promise',
 ];
 const MULTI_OPS = [
   '>>>=', '===', '!==', '>>>', '<<=', '>>=', '**=', '&&=', '||=', '??=', '...',
