@@ -33,7 +33,7 @@ export function buildLamps() {
     for (let i = 0; i < 4; i++) {
       const p0 = pts[i], p1 = pts[i + 1];
       const d = off + i === 0 ? 27 : off + i === 1 ? 21 : 18;
-      const frac = off + i === 1 ? 0.58 : 0.5;
+      const frac = off + i === 1 ? 0.58 : off + i === 3 ? 0.62 : 0.5;
       add('bh' + BATHHOUSES[off + i], p0[0] + (p1[0] - p0[0]) * frac + nx * d, p0[1] + (p1[1] - p0[1]) * frac + ny * d, 'rect', '#ffcf8a', { size: 7, angle: Math.atan2(p1[1] - p0[1], p1[0] - p0[0]), group: 'row' });
     }
   });

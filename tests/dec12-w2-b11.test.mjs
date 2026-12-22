@@ -137,7 +137,7 @@ export const tests = [
     async run(t) {
       await t.waitIdle(25000);
       await t.page.waitForFunction(() => !!(window.__game && window.__game.art2d && window.__game.art2d()), null, { timeout: 20000 });
-      const sample = () => t.page.evaluate(() => {
+      const sample = () => t.page.evaluate(([ex, ey, dx, dy, hw0, hw1]) => {
         const g = window.__game, c = document.querySelector('#c2d'), ctx = c.getContext('2d');
         const r = c.getBoundingClientRect(), dprX = c.width / Math.max(1, r.width), dprY = c.height / Math.max(1, r.height);
         const pxAt = (tx, ty) => {
@@ -149,13 +149,13 @@ export const tests = [
         };
         const left = [], right = [], inside = [];
         for (let u = 12; u <= 60; u += 3) {
-          const hw = 29 - (8 * u) / 70;
-          left.push(pxAt(381 + 0.4772 * u - 0.8788 * hw, 466 + 0.8788 * u + 0.4772 * hw).lum);
-          right.push(pxAt(381 + 0.4772 * u + 0.8788 * hw, 466 + 0.8788 * u - 0.4772 * hw).lum);
-          inside.push(pxAt(381 + 0.4772 * u - 0.8788 * (hw - 8), 466 + 0.8788 * u + 0.4772 * (hw - 8)).lum);
-          inside.push(pxAt(381 + 0.4772 * u + 0.8788 * (hw - 8), 466 + 0.8788 * u - 0.4772 * (hw - 8)).lum);
+          const hw = hw0 - ((hw0 - hw1) * u) / 70;
+          left.push(pxAt(ex + dx * u - dy * hw, ey + dy * u + dx * hw).lum);
+          right.push(pxAt(ex + dx * u + dy * hw, ey + dy * u - dx * hw).lum);
+          inside.push(pxAt(ex + dx * u - dy * (hw - 8), ey + dy * u + dx * (hw - 8)).lum);
+          inside.push(pxAt(ex + dx * u + dy * (hw - 8), ey + dy * u - dx * (hw - 8)).lum);
         }
-        const arrow = pxAt(381 - 0.4772 * 52, 466 - 0.8788 * 52);
+        const arrow = pxAt(ex - dx * 52, ey - dy * 52);
         const climb = pxAt(441, 720);
         const wireL = pxAt(481, 600);
         const shooterMid = pxAt(498.5, 600);
@@ -165,7 +165,7 @@ export const tests = [
           insideMax: Math.max(...inside), insideMean: Math.round(inside.reduce((a, b) => a + b, 0) / inside.length),
           arrow, climb, wireL, shooterMid, mat: g.materialInfo(),
         };
-      });
+      }, [RAMP.E0[0], RAMP.E0[1], RAMP.d[0], RAMP.d[1], RAMP.hw, RAMP.hw1]);
 
       for (const motion of ['full', 'reduced']) {
         await t.game('applySettings', { tier: '2d', motion, highlight: true, sound: false, tipsSeen: true, callouts: false });

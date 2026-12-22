@@ -544,9 +544,9 @@ export function createView2D(canvas, T, lamps) {
         fill(m.pts, k === 'attic' || k === 'coping' ? st.trim : st.roof);
         if (k === 'coping') fill(box(m, -hw + 1.3, hw - 1.3, 1.3, d - 1.3), st.roof);
         else if (k === 'attic') {
-          fill(box(m, -hw + 1.3, hw - 1.3, 2.6, d - 1.3), st.roof);   // the dark deck between pale parapets
-          fill(box(m, -hw * 0.9, hw * 0.9, 0.3, 2.1), st.glass);       // the attic's brass
-          dot(at(m, 0, 1.2), 1.3, st.glass);                         // and its medallion
+          fill(box(m, -hw + 1.3, hw - 1.3, 3.0, d - 1.3), st.roof);   // the dark deck between pale parapets
+          fill(box(m, -hw * 0.9, hw * 0.9, 0.4, 2.8), st.glass);       // the attic's brass
+          dot(at(m, 0, 1.6), 1.6, st.glass);                           // and its medallion
         } else if (k === 'hip') {
           const r0 = at(m, -hw * 0.35, d / 2), r1 = at(m, hw * 0.35, d / 2);
           line(r0, r1, st.trim, 0.7); line(m.pts[0], r0, st.trim, 0.5); line(m.pts[3], r0, st.trim, 0.5); line(m.pts[1], r1, st.trim, 0.5); line(m.pts[2], r1, st.trim, 0.5);
