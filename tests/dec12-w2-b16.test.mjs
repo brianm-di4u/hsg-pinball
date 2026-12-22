@@ -4,9 +4,9 @@
 import fs from 'node:fs';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES, ROW_AIM, VAP } from '../src/js/sim/table-spa-city.js';
-import { createGame, newGame, tick, api, launchReady } from '../src/js/sim/rules.js';
+import { createGame, newGame, tick, api, launchReady, STANDARD } from '../src/js/sim/rules.js';
 import { createBot, AIM } from '../src/js/sim/bot.js';
-import { addBall, removeBall, TICK } from '../src/js/sim/physics.js';
+import { createWorld, addBall, removeBall, step, autoPlunge, setPlunger, queueInput, SKILL_LANES, TICK } from '../src/js/sim/physics.js';
 import { aimWindows } from '../tools/shot-map.mjs';
 import * as BAL from '../tools/balance.mjs';
 
@@ -298,6 +298,55 @@ export const tests = [
       G.w.events.push({ t: 'hole', sw: vHole.sw, ball: G.w.balls[0].id, speed: 500 });
       tick(G);
       t.expect(G.cues.some((c) => c.k === 'dmd' && c.text === 'SUPER JACKPOT'), 'Vapors collects SUPER JACKPOT once all 8 houses are made');
+    },
+  },
+  {
+    name: 'W1-S3-02 (s3-expert-exit-control, pin-vp-loss-profile, return-risk-distribution, pin-s4-orbit-recovery, s5-expert-feeds) orbitGuide exit keeps raw Expert side drains < 35% with 0 saves/kickbacks, Standard 0.8 ball time in 35-90 s, soft/full plunges clear, guards/orbit/spinner intact, and drainRoutes instrumented',
+    node: true,
+    async run(t) {
+      // 1. Structural invariants: guards intact, 1 Standard kickback/side, orbit aperture x 14..58, spinner intact
+      const wallNames = new Set(spec.walls.map((w) => w.name));
+      t.expect(wallNames.has('outGuardL') && wallNames.has('outGuardR'), 'outGuardL and outGuardR remain intact');
+      t.equal(STANDARD.kickbacks, 1, 'Standard retains exactly 1 kickback per side');
+      const sp = spec.triggers.find((tr) => tr.name === 'spinner');
+      t.equal([sp.a[0], sp.b[0]], [14, 58], 'orbit aperture and spinner span x 14..58');
+
+      // 2. Full plunge (1.0), auto-plunge (0.82), and soft/minimum skill-shot held pull (lane A lower bound) all clear shooter lane cleanly (CD-WF0-06)
+      for (const [label, runPull] of [
+        ['soft-A', (w) => { setPlunger(w, true); queueInput(w, w.time + (SKILL_LANES[2][0] * w.plunger.maxPull) / w.plunger.pullRate, (q) => setPlunger(q, false)); }],
+        ['auto-0.82', (w) => autoPlunge(w, 0.82)],
+        ['full-1.0', (w) => autoPlunge(w, 1.0)],
+      ]) {
+        const w = createWorld(T), b = addBall(w, 498.5, 104);
+        for (let i = 0; i < 60; i++) step(w);
+        runPull(w);
+        let cleared = false;
+        for (let i = 0; i < Math.round(5 / TICK); i++) {
+          step(w); w.events.length = 0;
+          if (b.x < 470 && b.y > 200) { cleared = true; break; }
+        }
+        t.expect(cleared, `${label} plunge clears shooter lane cleanly`);
+      }
+
+      // 3. Drain-route instrumentation exports & per-route breakdown on Standard 0.8 (30g) and raw Expert 0.8 & 0.95 (30g quick check; full 100g gated by balance --check)
+      t.expect(typeof BAL.classifyRoute === 'function' && typeof BAL.drainSide === 'function', 'balance.mjs exports classifyRoute and drainSide');
+      t.equal([BAL.classifyRoute('orbitDown'), BAL.classifyRoute('slingL'), BAL.classifyRoute('shooterLane'), BAL.classifyRoute('outL')], ['orbit', 'sling', 'launch', null], 'classifyRoute categorizes path switches and ignores outlanes');
+      const s8 = BAL.simulate({ games: 30, skill: 0.8, seed: 1, rotate: true });
+      const e8 = BAL.simulate({ games: 30, skill: 0.8, seed: 1, difficulty: 'expert', rotate: true });
+      const e95 = BAL.simulate({ games: 30, skill: 0.95, seed: 1, difficulty: 'expert', rotate: true });
+      t.log(`Std 0.8 (30g): ball=${s8.ballAvg.toFixed(1)}s side=${(s8.sideShare * 100).toFixed(1)}% L:${s8.drains.outL} R:${s8.drains.outR} boil=${s8.boilsPerGame.toFixed(2)}`);
+      t.log(`Exp 0.8 (30g): side=${(e8.sideShare * 100).toFixed(1)}% L:${e8.drains.outL} R:${e8.drains.outR} saves=${e8.saves} kb=${e8.kickbacks} routes=${Object.keys(e8.drainRoutes).join(',')}`);
+      t.log(`Exp 0.95 (30g): side=${(e95.sideShare * 100).toFixed(1)}% L:${e95.drains.outL} R:${e95.drains.outR} saves=${e95.saves} kb=${e95.kickbacks}`);
+      t.expect(s8.ballAvg >= 35 && s8.ballAvg <= 90, `Standard 0.8 ball time ${s8.ballAvg.toFixed(1)} s is inside 35-90 s`);
+      t.expect(s8.sideShare < 0.35, `Standard 0.8 side share ${(s8.sideShare * 100).toFixed(1)}% < 35%`);
+      t.equal([e8.saves, e8.kickbacks, e95.saves, e95.kickbacks], [0, 0, 0, 0], 'raw Expert runs have zero saves and zero kickbacks');
+      t.expect(e8.sideShare < 0.35, `raw Expert 0.8 side share ${(e8.sideShare * 100).toFixed(1)}% < 35%`);
+      t.expect(e95.sideShare < 0.35, `raw Expert 0.95 side share ${(e95.sideShare * 100).toFixed(1)}% < 35%`);
+      for (const [lbl, r] of [['Exp 0.8', e8], ['Exp 0.95', e95]]) {
+        const routeSum = Object.values(r.drainRoutes).reduce((a, v) => a + v.total, 0);
+        t.expect(routeSum >= r.drainTotal && Object.keys(r.drainRoutes).length >= 2, `${lbl}: drainRoutes accounts for every drain (${routeSum} >= ${r.drainTotal})`);
+        t.expect(Object.values(r.drainRoutes).every((v) => 'outL' in v && 'outR' in v && 'flipperReach' in v && 'firstIntAvg' in v), `${lbl}: every route row reports side split and first intervention window`);
+      }
     },
   },
   {

@@ -27,11 +27,11 @@ export const FEATURE_LABELS = [
   ['LOCK', CX, 610, 8, '#ff7e70', 0, 700, true],
   ['THE ARLINGTON', CX, 678, 6.5, '#ffb0a8', 0, 700, false],
   ['SHOOT AGAIN', CX, 205, 8, '#ffb0a6', 0, 800, true],   // W3-S5-02: above the red star (y 178) and clear of both raised 54° bat sweeps (max projected y ~171) and 2X-5X labels
-  ['EXTRA BALL', VAP.x + 48, VAP.y - 180, 6.5, '#c8ffc0', 0, 800, true],
+  ['EXTRA BALL', VAP.x + 30, VAP.y - 140, 6.5, '#c8ffc0', 0, 800, true],
   ['THERMAL SPRINGS', 76.5, 648, 7.2, '#ffb08a', Math.PI / 2, 700, true],
   ['VALLEY OF THE VAPORS', CX, 498, 6.5, '#ffffff', 0, 700, true],
   ['FIFTH SEASON', 23, 630, 6, '#9fdcff', Math.PI / 2, 700, true],   // the spinner's meter, beside its three inserts (W2-S2-10)
-  ['143°F BOIL', 92, 944, 6.5, '#ffb08a', 0, 800, true],               // the cap of the thermometer the playfield paints round the heat inserts
+  ['143°F BOIL', 92, 949, 6.5, '#ffb08a', 0, 800, true],               // the cap of the thermometer the playfield paints round the heat inserts
 ];
 
 /**

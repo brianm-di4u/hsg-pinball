@@ -100,21 +100,20 @@ export const tests = [
         return { G, out };
       };
       const a = seq(61), b = seq(62);
-      // OQ-WF6-R3-02 (interim until the WF-1 geometry move lifts every house over 0.03, W6-B04): the pair steps past Superior + Hale, the one pair
-      // with no house at the aim floor, so the sweep runs Hale + Maurice to Buckstaff + Lamar and back (it was '01' first and after Lamar)
-      t.equal(a.out, ['12', '23', '34', '45', '56', '67', '12', '23', '34'], 'Hale and Maurice first, one house south a step, back to the north end after Lamar, past Superior + Hale');
+      // W1-S3-01 lifts all 8 houses >= 0.03, ending the OQ-WF6-R3-02 interim Superior + Hale skip so Soak sweeps all 7 pairs from Superior + Hale ('01')
+      t.equal(a.out, ['01', '12', '23', '34', '45', '56', '67', '01', '12'], 'Superior and Hale first, one house south a step, back to the north end after Lamar');
       t.equal(b.out, a.out, 'and the same in every game: no random jump');
       t.equal(a.G.mode.need, 5, 'round 0 asks 5 baths');
       // a bath moves the pair on past the house hit
-      const G = inPlay(63); api.startMode(G, MODE.soak); run(G, 2.4); run(G, SOAK.dwell);
-      t.equal(G.mode.lit, [2, 3], 'the pair is at Maurice and Fordyce');   // one step in from Hale + Maurice (OQ-WF6-R3-02 interim; it was two steps from Superior + Hale)
+      const G = inPlay(63); api.startMode(G, MODE.soak); run(G, 2.4); run(G, SOAK.dwell * 2);
+      t.equal(G.mode.lit, [2, 3], 'the pair is at Maurice and Fordyce');   // two steps in from Superior + Hale
       hit(G, 'bhFordyce');
       t.equal([G.mode.progress, G.mode.lit], [1, [4, 5]], 'a bath at Fordyce: 1 made, the pair moves on to Quapaw and Ozark');
       t.expect(Math.abs(G.mode.data.nextMove - (G.t + SOAK.dwell)) < 0.01, 'with a fresh 4.75 s');
       hit(G, 'bhSuperior');
       t.equal(G.mode.progress, 1, 'a house that is not lit is no bath');
       hit(G, 'bhOzark'); t.equal(G.mode.lit, [6, 7], 'Ozark moves it to Buckstaff and Lamar');
-      hit(G, 'bhLamar'); t.equal(G.mode.lit, [1, 2], 'and a bath at Lamar starts it again at the north end, past Superior + Hale (OQ-WF6-R3-02 interim; it was [0, 1])');
+      hit(G, 'bhLamar'); t.equal(G.mode.lit, [0, 1], 'and a bath at Lamar starts it again at Superior + Hale (all 8 houses >= 0.03 after W1-S3-01)');
       hit(G, 'bhHale'); t.equal(G.mode.lit, [2, 3], 'a bath at Hale moves it on to Maurice and Fordyce'); hit(G, 'bhFordyce');
       t.expect(!G.mode && G.f.modesWon[MODE.soak] === 1, 'five baths win it');
       // round 2 asks two more, up to the cap

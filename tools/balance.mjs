@@ -85,6 +85,23 @@ function tapWorldEvents(G, onEvent) {
   const evs = G.w.events, origPush = evs.push.bind(evs);
   evs.push = (...items) => { for (const e of items) onEvent(e); return origPush(...items); };
 }
+// W1-S3-02: classify last physical switch route leading into a drain, side bucket, and first intervention window
+export function classifyRoute(swName) {
+  if (!swName || swName === 'outL' || swName === 'outR') return null;
+  if (swName === 'orbitDown' || swName === 'orbitTop' || swName === 'spinner') return 'orbit';
+  if (swName === 'shooterLane') return 'launch';
+  if (swName === 'slingL' || swName === 'slingR') return 'sling';
+  if (swName === 'vapors' || swName === 'vaporsEnter' || swName === 'lock' || swName === 'lockEnter') return 'saucer';
+  if (swName.startsWith('bumper') || /^lane[SPA]$/.test(swName)) return 'bumpers';
+  if (swName.startsWith('bh')) return 'bank';
+  if (swName === 'rampEnter' || swName === 'rampMade' || swName === 'wireDrop') return 'ramp';
+  if (swName === 'reserve') return 'reserve';
+  if (swName === 'inL' || swName === 'inR') return 'inlane';
+  return 'other';
+}
+export function drainSide(x) {
+  return x == null ? 'other' : x < 60 ? 'outL' : x > 425 ? 'outR' : x > 180 && x < 305 ? 'center' : 'other';
+}
 const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(p * (s.length - 1))] : 0; };
 
@@ -103,22 +120,47 @@ export function tallyCue(agg, g, c) {
 
 /** Play `games` full games with a bot of this skill and return the numbers. */
 export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls = 3, rotate = false } = {}) {
-  const agg = { skill, games, difficulty: difficulty || 'standard', drains: { outL: 0, outR: 0, center: 0, other: 0 }, scores: [], ballTimes: [], gameTimes: [], cues: {}, mbs: {}, aim: {}, shots: {}, historicalAim: {}, historicalShots: {}, saves: 0, kickbacks: 0, autoFeeds: 0, outlaneHits: 0, tilts: 0, searches: 0, capped: 0,
+  const agg = { skill, games, difficulty: difficulty || 'standard', drains: { outL: 0, outR: 0, center: 0, other: 0 }, drainRoutes: {}, scores: [], ballTimes: [], gameTimes: [], cues: {}, mbs: {}, aim: {}, shots: {}, historicalAim: {}, historicalShots: {}, saves: 0, kickbacks: 0, autoFeeds: 0, outlaneHits: 0, tilts: 0, searches: 0, capped: 0,
     reach: Object.fromEntries([...MODES.map((m) => m.id), 'arlington', 'soak multiball', 'valley'].map((k) => [k, 0])), ...emptyTally(), winsPerGame: [], boilGames: 0 };
   for (let g = 0; g < games; g++) {
     const G = createGame(T, { seed: seed + g });
     if (difficulty) G.settings.difficulty = difficulty;
     newGame(G, { balls, seed: seed + g, firstMode: rotate ? g % 6 : null });   // the game starts its ladder at a different mode each time (CL-02, rotate); without it every game starts at Soak
-    const aimed = [];
+    const aimed = [], ballTrack = new Map();
+    const trackOf = (id) => { let tr = ballTrack.get(id); if (!tr) { tr = { route: 'other', routeSw: null, routeAt: G.t, firstInt: null, inlane: false }; ballTrack.set(id, tr); } return tr; };
     tapWorldEvents(G, (e) => {
-      if (G.scene !== 'game' || G.player.tilted || e.sw == null || e.sw < 0 || e.ball == null) return;
-      attributeSwitchEvent(aimed, T.swName[e.sw], e.ball, G.w.time);
+      if (G.scene !== 'game' || e.ball == null) return;
+      if (e.t === 'drain') {
+        const tr = trackOf(e.ball), side = drainSide(e.x), key = tr.route || 'other';
+        const row = (agg.drainRoutes[key] ||= { total: 0, outL: 0, outR: 0, center: 0, other: 0, saved: 0, flipperReach: 0, firstIntSum: 0, firstIntCount: 0 });
+        row.total++; row[side]++;
+        if (G.t < G.ball.saveUntil) row.saved++;
+        if (tr.firstInt != null) { row.flipperReach++; row.firstIntSum += tr.firstInt; row.firstIntCount++; }
+        ballTrack.delete(e.ball);
+        return;
+      }
+      if (G.player.tilted || e.sw == null || e.sw < 0) return;
+      const swName = T.swName[e.sw];
+      attributeSwitchEvent(aimed, swName, e.ball, G.w.time);
+      const r = classifyRoute(swName), tr = trackOf(e.ball);
+      if (r === 'inlane') {
+        tr.inlane = true;
+        if (tr.firstInt == null && G.w.time >= tr.routeAt) tr.firstInt = G.w.time - tr.routeAt;
+      } else if (r) {
+        tr.route = r; tr.routeSw = swName; tr.routeAt = G.w.time; tr.firstInt = null; tr.inlane = false;
+      }
     });
     const bot = createBot(G, { skill, seed: 99 + g, onFlip: (f) => recordAttempt(aimed, f, G.t) });
     const gt = gameTally(), seen = gt.seen;
     let ballStart = 0, ticks = 0;
     while (G.scene !== 'over' && ticks < 60 * 60 / TICK) {
       bot(); tick(G); ticks++;
+      for (const b of G.w.balls) {
+        if (!b.held && b.layer === 1 && b.y < 200 && b.y > 70 && b.x > 110 && b.x < 375) {
+          const tr = ballTrack.get(b.id);
+          if (tr && tr.firstInt == null && G.t >= tr.routeAt) tr.firstInt = G.t - tr.routeAt;
+        }
+      }
       for (const c of G.cues) {
         if (c.k === 'dmd') { agg.cues[c.text] = (agg.cues[c.text] || 0) + 1; if (c.text === 'BALL SAVED') agg.saves++; if (c.text === 'TILT') agg.tilts++; }
         if (c.k === 'autoPull') agg.autoFeeds++;
@@ -129,7 +171,7 @@ export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls 
         if (c.k === 'search') agg.searches++;
         if (c.k === 'kickback') { agg.kickbacks++; agg.outlaneHits++; }
         if (c.k === 'sound' && c.name === 'outlane') agg.outlaneHits++;
-        if (c.k === 'sound' && c.name === 'drain') { const x = G.lastDrainX; agg.drains[x == null ? 'other' : x < 60 ? 'outL' : x > 425 ? 'outR' : x > 180 && x < 305 ? 'center' : 'other']++; }
+        if (c.k === 'sound' && c.name === 'drain') { agg.drains[drainSide(G.lastDrainX)]++; }
         if (c.k === 'bonus') { agg.ballTimes.push(G.t - ballStart); ballStart = c.until; }
       }
       G.cues.length = 0;
@@ -147,7 +189,13 @@ export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls 
     for (const k of seen) agg.reach[k]++;
   }
   const d = agg.drains, total = d.outL + d.outR + d.center + d.other;
-  return { ...agg, rotate, drainTotal: total, sideShare: total ? (d.outL + d.outR) / total : 0, ballAvg: avg(agg.ballTimes), ballMedian: pct(agg.ballTimes, 0.5), ballP10: pct(agg.ballTimes, 0.1), ballP90: pct(agg.ballTimes, 0.9),
+  const drainRoutes = Object.fromEntries(Object.entries(agg.drainRoutes).map(([k, v]) => [k, {
+    total: v.total, outL: v.outL, outR: v.outR, center: v.center, other: v.other,
+    sideShare: v.total ? +((v.outL + v.outR) / v.total).toFixed(3) : 0,
+    saved: v.saved, flipperReach: v.flipperReach,
+    firstIntAvg: v.firstIntCount ? +(v.firstIntSum / v.firstIntCount).toFixed(3) : null,
+  }]));
+  return { ...agg, drainRoutes, rotate, drainTotal: total, sideShare: total ? (d.outL + d.outR) / total : 0, ballAvg: avg(agg.ballTimes), ballMedian: pct(agg.ballTimes, 0.5), ballP10: pct(agg.ballTimes, 0.1), ballP90: pct(agg.ballTimes, 0.9),
     scoreAvg: avg(agg.scores), scoreMedian: pct(agg.scores, 0.5), scoreP90: pct(agg.scores, 0.9), gameAvg: avg(agg.gameTimes), reachShare: Object.fromEntries(Object.entries(agg.reach).map(([k, v]) => [k, v / games])),
     winShare: Object.fromEntries(Object.entries(agg.ends).map(([k, e]) => [k, agg.modes[k] ? e.wins / agg.modes[k] : 0])), winsAvg: avg(agg.winsPerGame), boilsPerGame: agg.boils / games,
     superShare: agg.soaks ? agg.soakSupers / agg.soaks : 0, valleyShare: agg.reach.valley / games };
@@ -376,6 +424,10 @@ export function report(r, A = null) {
   out.push(`ball time avg ${r.ballAvg.toFixed(1)} s, median ${r.ballMedian.toFixed(1)}, p10 ${r.ballP10.toFixed(1)}, p90 ${r.ballP90.toFixed(1)}; game length avg ${(r.gameAvg / 60).toFixed(1)} min`);
   out.push(`score avg ${Math.round(r.scoreAvg).toLocaleString()}, median ${Math.round(r.scoreMedian).toLocaleString()}, p90 ${Math.round(r.scoreP90).toLocaleString()}`);
   out.push(`drains ${JSON.stringify(r.drains)}: side ${(r.sideShare * 100).toFixed(0)}% of ${r.drainTotal} (left:right ${r.drains.outL}:${r.drains.outR}${r.drains.outR ? ', ' + (r.drains.outL / r.drains.outR).toFixed(2) + ' to 1' : ''}); outlane entries ${r.outlaneHits} (${r.kickbacks} returned by a kickback); ball saves ${r.saves}; auto-feeds ${r.autoFeeds || 0}; tilts ${r.tilts}`);
+  if (r.drainRoutes && Object.keys(r.drainRoutes).length) {
+    const rows = Object.entries(r.drainRoutes).sort((a, b) => (b[1].outL + b[1].outR) - (a[1].outL + a[1].outR) || b[1].total - a[1].total);
+    out.push('drain routes (W1-S3-02): ' + rows.map(([k, v]) => `${k} ${v.outL}L/${v.outR}R/${v.center}C/${v.other}O (tot ${v.total}, side ${pc(v.sideShare)}, reach ${v.flipperReach}/${v.total}${v.firstIntAvg != null ? `, 1stInt ${v.firstIntAvg.toFixed(2)}s` : ''})`).join('; '));
+  }
   out.push('aimed shots made: ' + Object.entries(r.aim).map(([k, v]) => `${k} ${v.made}/${v.tried}`).join(', '));
   if (r.historicalAim && Object.keys(r.historicalAim).length) {
     const diffs = Object.entries(r.aim).filter(([k, v]) => r.historicalAim[k] && r.historicalAim[k].made !== v.made);
@@ -410,7 +462,7 @@ if (isMain) {
     const all = has('targets'), res = runGates({ seed, rotate });
     const A = aimWindows(), win = windowVerdict(A);   // the shot-window floors (tools/shot-map.mjs --aim) on the table as it is; --tune and --seed do not apply to them
     const makes = validateMakes(A), flagged = res.flatMap(({ gate, r }) => shotTable(r, A).filter((x) => x.flag).map((x) => `${gate.label}: ${shotLine(x)}`));
-    if (has('json')) console.log(JSON.stringify({ gates: res.map(({ gate, r, misses }) => ({ gate: gate.id, misses, ballAvg: r.ballAvg, sideShare: r.sideShare, drains: r.drains, winShare: r.winShare, winsAvg: r.winsAvg, boilsPerGame: r.boilsPerGame, superShare: r.superShare, valleyShare: r.valleyShare, reachShare: r.reachShare, aim: r.aim, shots: shotTable(r, A) })), windows: win, makes }));
+    if (has('json')) console.log(JSON.stringify({ gates: res.map(({ gate, r, misses }) => ({ gate: gate.id, misses, ballAvg: r.ballAvg, sideShare: r.sideShare, drains: r.drains, drainRoutes: r.drainRoutes, winShare: r.winShare, winsAvg: r.winsAvg, boilsPerGame: r.boilsPerGame, superShare: r.superShare, valleyShare: r.valleyShare, reachShare: r.reachShare, aim: r.aim, shots: shotTable(r, A) })), windows: win, makes }));
     else {
       for (const { gate, r, misses } of res) console.log(`\n== ${gate.label}, ${gate.games} games (held to: ${gate.checks.join(', ')})\n` + report(r, A) + (misses.length ? '\n  missed: ' + misses.join('\n  missed: ') : '\n  meets its targets'));
       console.log(`\n== shot-window floors (tools/shot-map.mjs --aim: ${WINDOW_FLOORS.map(([s, f, sides, min]) => `${s} ${f} ${sides} ${min}`).join(', ')}; every bathhouse ${HOUSE_FLOOR})` + (win.length ? '\n  missed: ' + win.join('\n  missed: ') : '\n  meets its floors'));

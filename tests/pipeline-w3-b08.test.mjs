@@ -175,8 +175,8 @@ export const tests = [
       S.cues.length = 0;
       run(S, 5.0);
       const steps = sounds(S, 'soakStep');
-      // W6-B04 (ruling 39): Soak starts at Hale + Maurice (pair 1) under the interim rule (W6-S3-02, OQ-WF6-R3-02), so its first step is to pair 2 (it was 1)
-      t.expect(steps.length >= 1 && steps[0].n === 2, 'Bathhouse Soak step emits soakStep with new pair index: ' + JSON.stringify(steps));
+      // W1-S3-01 lifts all 8 houses >= 0.03, ending the W6-B04 interim Superior + Hale skip so Soak starts at pair 0 and first steps to pair 1
+      t.expect(steps.length >= 1 && steps[0].n === 1, 'Bathhouse Soak step emits soakStep with new pair index: ' + JSON.stringify(steps));
 
       // 3. Boil cool-down sigh
       const B = fresh(16);

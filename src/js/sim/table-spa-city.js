@@ -60,12 +60,12 @@ const flippers = [
 ];
 
 // ---------------------------------------------------------------------------------------------------- upper playfield
-// Central Avenue: the left orbit lane (x 14..58), with a spinner, up into the arch. Below its mouth the orbit guide (W6-S3-01) leaves the
-// outer rail at y 556 on a 167.5 mm arc, bends in 12 degrees and runs on 95 mm straight: a dead (e 0.2) rail that a ball coming down the lane
-// rides into the left inlane (inL). It replaced a rubber blade whose face pointed across the table and fired every full plunge and relaunch
-// at the right sling and outlane. The outlane stays open under its end (the divider post is 90 mm clear).
+// Central Avenue: the left orbit lane (x 14..58), with a spinner, up into the arch. Below its mouth the orbit guide (W6-S3-01, W1-S3-02) leaves the
+// outer rail at y 556 on a 167.5 mm arc, bends in 14.5 degrees (re-aimed from 12 degrees in W1-S3-02 so orbit returns enter the left inlane cleanly
+// without clipping the left sling / outlane divider, cutting raw Expert side drains under 35% at 0.8 and 0.95) and runs on 95 mm straight: a dead
+// (e 0.2) rail. The outlane stays open under its end (the divider post is > 67 mm clear).
 {
-  const b = deg(12), g = arc(177.5, 556, 167.5, Math.PI, Math.PI + b, 8), [x, y] = g[8];
+  const b = deg(14.5), g = arc(177.5, 556, 167.5, Math.PI, Math.PI + b, 8), [x, y] = g[8];
   wall([...g, [x + Math.sin(b) * 95, y - Math.cos(b) * 95]], { r: 4, e: 0.2, name: 'orbitGuide' });
 }
 wall([[62, 560], [62, 880]], { r: 4, e: 0.35, name: 'orbitWall' });
@@ -75,7 +75,7 @@ triggers.push({ a: [14, 820], b: [58, 820], sw: 'orbitTop', oneWay: true, name: 
 triggers.push({ a: [58, 600], b: [14, 600], sw: 'orbitDown', oneWay: true, name: 'orbitDown' });
 
 // The Vapors: a scoop at the end of a short lane aimed at the right flipper.
-// W1-S3-01: moved up-left along the curved right-flipper KEEP ray to (91, 780) with a 38/48 mm mouth, leaving a 53.2 mm bumper-drain channel
+// W1-S3-01: moved up-left along the curved right-flipper KEEP ray to (91, 780) with a symmetric 40 mm mouth, leaving a 51+ mm bumper-drain channel
 // between its right mouth post and Superior (140, 700), staying off PROBES.thermal, and preserving Vapors KEEP (roll R >=0.04 over 0.57, cradle R >=0.04 over 0.55).
 export const VAP = { x: 91, y: 780 };
 {
@@ -84,12 +84,12 @@ export const VAP = { x: 91, y: 780 };
   const px = -uy, py = ux;                                                               // across the lane
   const P = (s, t) => [VAP.x + ux * s + px * t, VAP.y + uy * s + py * t];
   const pBack = P(-36, 0);
-  wall([P(38, 21), P(-12, 21), pBack, P(-12, -21), P(48, -21)], { r: 4, e: 0.25, name: 'vaporsLane' });
-  post(...P(38, 21), 5); post(...P(48, -21), 5);
-  // sloped shed rail closing the narrow pocket between orbitWall and the back-left of Vapors so bumper exits drain right through the 53.2 mm chute
+  wall([P(40, 21), P(-12, 21), pBack, P(-12, -21), P(40, -21)], { r: 4, e: 0.25, name: 'vaporsLane' });
+  post(...P(40, 21), 5); post(...P(40, -21), 5);
+  // sloped shed rail closing the narrow pocket between orbitWall and the back-left of Vapors so bumper exits drain right through the chute
   wall([[62, pBack[1] + 22], [pBack[0] - 2, pBack[1] + 1]], { r: 3, e: 0.3, name: 'vaporsShed' });
   holes.push({ x: VAP.x, y: VAP.y, r: 13, maxSpeed: 2600, sw: 'vapors', name: 'vapors',
-    kickAngle: Math.atan2(300 - VAP.y, 190 - VAP.x), kickSpeed: 1250, vis: 'scoop' });
+    kickAngle: Math.atan2(300 - VAP.y, 203.5 - VAP.x), kickSpeed: 1250, vis: 'scoop' });
   triggers.push({ a: P(30, 19), b: P(30, -19), sw: 'vaporsEnter', name: 'vaporsEnter' });
 }
 
@@ -129,7 +129,7 @@ export const BANKS = [[BANK.a, BANK.b, 0], [BANK_PTS[1][0], BANK_PTS[1][4], 4]];
 const [backL, backR] = BANKS.map(([a, b, i], k) => bank(a, b, BATHHOUSES.slice(i, i + 4), BANK_PTS[k]));
 post(...BANK.a, 5); post(...BANKS[1][1], 5);
 wall([backL[1], [212.4, 717.2]], { r: 3, e: 0.3, name: 'bankJoinL', vis: 'bankBack' });
-wall([backL[0], [212.4, 717.2]], { r: 3, e: 0.65, name: 'bankShedL', vis: 'none' });
+wall([backL[0], [212.4, 717.2]], { r: 3, e: 0.65, name: 'bankShedL', vis: 'bankBack' });
 wall([[278.2, 716], backR[0]], { r: 3, e: 0.3, name: 'bankJoinR', vis: 'bankBack' });
 
 // The Arlington: a centre lane up to the ball lock. Its mouth is flared (W1-S2-03, W1-S1-09): the flare meets the upright lane at y 734
