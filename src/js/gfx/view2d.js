@@ -323,6 +323,20 @@ export function landmarks2D(T) {
   out.push(tw);
   return out;
 }
+// W3-S3-02: compact projection of live hotel locks, open-lane availability, Arlington release, tower steps 0-3 (3/3 crown), and house eaves
+export const LANDMARK_PULSE_HZ = 1.4;
+export function landmarkState2D(G, lampOn = {}, t = 0, reduced = false) {
+  const live = !!(G && G.scene === 'game'), f = (live && G.f) || {};
+  const arlington = !!(live && G.mb && G.mb.kind === 'arlington' && !G.mb.cooldown);
+  const locks = live ? (arlington ? 3 : Math.max(0, Math.min(2, f.locks || 0))) : 0;
+  const locksLit = live && !G.mb ? (f.locksLit != null ? Math.max(0, Math.min(3 - locks, f.locksLit)) : (f.lockLit ? 1 : 0)) : 0;
+  const lockAvail = !!(live && !G.mb && locksLit > 0);
+  const towerLevel = live ? Math.max(0, Math.min(3, f.towerLevel || 0)) : 0;
+  const houses = {};
+  for (const h of BATHHOUSES) houses['bh' + h] = live ? Math.max(0, Math.min(1, lampOn['bh' + h] || 0)) : 0;
+  const pulse = !live || reduced ? 1 : 0.72 + 0.28 * Math.sin(t * 2 * Math.PI * LANDMARK_PULSE_HZ);
+  return { locks, locksLit, lockAvail, arlington, bays: [arlington || locks >= 1, arlington || locks >= 2, arlington], towerLevel, towerCrown: towerLevel >= 3, houses, pulse, hz: LANDMARK_PULSE_HZ };
+}
 
 // W3-S1-01: a flat flipper is the 3D one seen from above: its crimson rubber (toys.py flipper_rubber), the cream body `inset` mm inside it, a gold line
 export const FLIPPER_2D = { rubber: '#c8202a', body: '#f4f1ea', gold: '#c9a050', inset: 1.7 };
@@ -375,7 +389,7 @@ export function createView2D(canvas, T, lamps) {
   const spin2d = { angle: 0, vel: 0 }, spinTrig = T.triggers.find((q) => q.name === 'spinner');   // W4-S1-03
   let lastPlungerVis = 0;   // W4-S4-12
   const marks = landmarks2D(T);   // W3-S1-03
-  let marksDrawn = 0;
+  let marksDrawn = 0, lastMarkSt = landmarkState2D(null);
   let lastT2d = null;
   // W4-S3-03: 6-sample per-ball world-position ring buffer (cleared on spawn, saucer capture, or teleport)
   const TRAIL_GHOSTS = 6, TRAIL_RING = TRAIL_GHOSTS + 1;
@@ -425,15 +439,17 @@ export function createView2D(canvas, T, lamps) {
     return null;
   };
   const lastFx2d = (fx, fn) => { for (let i = fx.length - 1; i >= 0; i--) if (fn(fx[i])) return fx[i]; return null; };
-  // W3-S1-03: the landmarks' marks (LANDMARKS_2D)
-  const drawMarks = (X, Y) => {
+  // W3-S1-03 / W3-S3-02: the landmarks' marks (LANDMARKS_2D) with live hotel, summit and house eave progression
+  const drawMarks = (X, Y, ms) => {
     const L = LANDMARKS_2D, w = (mm) => Math.max(1, mm * s);
     const path = (pts, dx = 0, dy = 0) => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(X(p[0] + dx), Y(p[1] + dy)) : ctx.moveTo(X(p[0] + dx), Y(p[1] + dy)))); ctx.closePath(); };
     const fill = (pts, c) => { path(pts); ctx.fillStyle = c; ctx.fill(); };
     const at = (m, a, b) => [m.at[0] + m.u[0] * a + m.n[0] * b, m.at[1] + m.u[1] * a + m.n[1] * b];   // `a` across and `b` back from its front's middle
     const box = (m, a0, a1, b0, b1) => [at(m, a0, b0), at(m, a1, b0), at(m, a1, b1), at(m, a0, b1)];
+    const rect = (x0, y0, x1, y1, c) => fill([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], c);
     const line = (p, q, c, mm) => { ctx.strokeStyle = c; ctx.lineWidth = w(mm); ctx.beginPath(); ctx.moveTo(X(p[0]), Y(p[1])); ctx.lineTo(X(q[0]), Y(q[1])); ctx.stroke(); };
     const dot = (p, r, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), w(r), 0, Math.PI * 2); ctx.fill(); };
+    const lv = ms ? ms.towerLevel : 0, arlOn = !!(ms && ms.arlington), lkAv = !!(ms && ms.lockAvail), pl = ms ? ms.pulse : 1;
     ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     ctx.fillStyle = L.shadow;   // each stands on the floor: a soft drop toward the player and the right
     for (const m of marks) { path(m.kind === 'tower' ? m.rock[0] : m.pts, L.drop, -L.drop); ctx.fill(); }
@@ -445,13 +461,60 @@ export function createView2D(canvas, T, lamps) {
         fill(m.pts, st.rim);
         const inner = m.pts.map(([x, y]) => [m.at[0] + (x - m.at[0]) * 0.8, m.at[1] + (y - m.at[1]) * 0.8]);
         fill(inner, st.floor);
-        dot(m.at, 2.8, st.beacon);
+        // W3-S3-02: up to 3 short stepped mast tiers strictly inside the summit base; crown cap reserved strictly for 3/3
+        const [tx0, ty0] = m.at;
+        if (lv >= 1) { rect(tx0 - 7.3, ty0 - 8.2, tx0 + 7.3, ty0 - 3.3, '#0b0a12'); rect(tx0 - 6.5, ty0 - 7.5, tx0 + 6.5, ty0 - 4.0, '#e2bf66'); }
+        if (lv >= 2) { rect(tx0 - 5.7, ty0 - 3.1, tx0 + 5.7, ty0 + 1.4, '#0b0a12'); rect(tx0 - 4.9, ty0 - 2.4, tx0 + 4.9, ty0 + 0.7, '#f2d27a'); }
+        if (lv >= 3) {
+          rect(tx0 - 4.1, ty0 + 1.5, tx0 + 4.1, ty0 + 5.2, '#0b0a12'); rect(tx0 - 3.3, ty0 + 2.1, tx0 + 3.3, ty0 + 4.6, '#ffe699');
+          // Distinct 3/3 summit crown cap + subtle warm aura (steady in reduced motion)
+          const cg = ctx.createRadialGradient(X(tx0), Y(ty0 + 6.5), 0, X(tx0), Y(ty0 + 6.5), w(13));
+          cg.addColorStop(0, `rgba(255,224,120,${(0.42 * pl).toFixed(3)})`); cg.addColorStop(1, 'rgba(255,224,120,0)');
+          ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(X(tx0), Y(ty0 + 6.5), w(13), 0, Math.PI * 2); ctx.fill();
+          const cy = ty0 + 7.6;
+          dot([tx0, cy], 4.5, '#0b0a12');
+          fill([[tx0 - 4.0, cy - 1.5], [tx0 - 3.4, cy + 2.1], [tx0 - 1.3, cy + 0.4], [tx0, cy + 3.6], [tx0 + 1.3, cy + 0.4], [tx0 + 3.4, cy + 2.1], [tx0 + 4.0, cy - 1.5]], '#fff7d6');
+        } else if (lv === 0) {
+          dot(m.at, 2.5, st.beacon);
+        }
       } else if (m.kind === 'arlington') {
         fill(m.pts, st.wall);
-        for (const tx of st.towers) {
-          const cap = box(m, tx - st.tw, tx + st.tw, d / 2 - st.tw, d / 2 + st.tw);
+        if (arlOn) {
+          // Arlington multiball roof parapet glow (never covers dark front entrance)
+          ctx.save(); ctx.globalAlpha = 0.72 * pl;
+          fill(box(m, -27.5, 27.5, 17.6, 19.6), '#ffe088');
+          ctx.restore();
+        }
+        // Paired twin tower caps with two sunlit/shaded pyramid facets
+        for (const tx of [-11.5, 11.5]) {
+          const cap = box(m, tx - 5.5, tx + 5.5, 7.2, 18.2), ctr = at(m, tx, 12.7);
           fill(cap, st.cap);
-          line(cap[0], cap[2], st.ridge, 0.6); line(cap[1], cap[3], st.ridge, 0.6);   // its pyramid's hips
+          fill([cap[0], cap[1], ctr], '#561e17');
+          fill([cap[1], cap[2], ctr], '#561e17');
+          line(cap[0], cap[2], st.ridge, 0.6); line(cap[1], cap[3], st.ridge, 0.6);
+        }
+        // Recessed dark hotel entrance facing the lock lane (never hidden or flooded white)
+        const ent = box(m, -5.0, 5.0, 0, 6.8);
+        fill(ent, '#08060e');
+        line(ent[3], ent[2], '#3a2c24', 0.9);
+        // Three steady rectangular window bays for held locks (distinct shape from open-lane chevrons/lanterns)
+        const bays = ms ? ms.bays : [false, false, false];
+        const bayRects = [[-26.0, -18.5, 6.5, 14.0], [-4.0, 4.0, 9.5, 16.5], [18.5, 26.0, 6.5, 14.0]];
+        for (let bi = 0; bi < 3; bi++) {
+          const [a0, a1, b0, b1] = bayRects[bi], on = bays[bi];
+          ctx.save();
+          if (on && arlOn) ctx.globalAlpha = 0.8 + 0.2 * pl;
+          fill(box(m, a0, a1, b0, b1), '#0b0a12');
+          fill(box(m, a0 + 0.8, a1 - 0.8, b0 + 0.8, b1 - 0.8), on ? (arlOn ? '#fff2bc' : '#ffd877') : '#1c1828');
+          if (on) line(at(m, (a0 + a1) / 2, b0 + 0.9), at(m, (a0 + a1) / 2, b1 - 0.9), '#5a3d14', 0.45);
+          ctx.restore();
+        }
+        // Distinct triangular/chevron open-lane guide markers flanking the entrance only while a lock is available
+        if (lkAv) {
+          fill([at(m, -9.2, 1.0), at(m, -5.4, 3.4), at(m, -9.2, 5.8)], '#0b0a12');
+          fill([at(m, -8.5, 1.8), at(m, -6.1, 3.4), at(m, -8.5, 5.0)], '#ffe694');
+          fill([at(m, 9.2, 1.0), at(m, 5.4, 3.4), at(m, 9.2, 5.8)], '#0b0a12');
+          fill([at(m, 8.5, 1.8), at(m, 6.1, 3.4), at(m, 8.5, 5.0)], '#ffe694');
         }
       } else if (m.kind === 'vapors') {
         fill(m.pts, st.stone);
@@ -475,6 +538,14 @@ export function createView2D(canvas, T, lamps) {
           fill(box(m, -hw * 0.22, hw * 0.22, d * 0.3, d * 0.7), st.glass);   // the stained-glass skylight
         } else if (k === 'dome') { dot(at(m, 0, d * 0.5), Math.min(hw, d) * 0.42, st.trim); dot(at(m, 0, d * 0.5), 1.1, st.glass); }
         else if (k === 'towers') { fill(box(m, -hw, -hw * 0.45, 0, d * 0.6), st.trim); fill(box(m, hw * 0.45, hw, 0, d * 0.6), st.trim); }
+        // W3-S3-02: responsive front eave keyed strictly to this house's own insert lamp (zero idle bank-wide light)
+        const hv = ms && ms.houses ? (ms.houses[m.name] || 0) : 0;
+        if (hv > 0.02) {
+          ctx.save(); ctx.globalAlpha = Math.min(1, 0.4 + 0.6 * hv);
+          fill(box(m, -hw + 0.6, hw - 0.6, 0, 2.6), '#0b0a12');
+          fill(box(m, -hw + 1.2, hw - 1.2, 0.4, 2.2), hv >= 0.55 ? '#ffe694' : '#d4a652');
+          ctx.restore();
+        }
       }
       path(m.pts); ctx.strokeStyle = L.edge; ctx.lineWidth = w(0.6); ctx.stroke();
     }
@@ -573,8 +644,8 @@ export function createView2D(canvas, T, lamps) {
     g.restore();
   };
   const drawToys = (X, Y, d) => {
-    drawMarks(X, Y);   // W3-S1-03: over the walls, as the 3D toys stand over their rails; under the bumpers, holes, spinner, flippers and balls
-    const th = d.th;   // W3-S2-02: the springs' colour, teal at 100 F to white-gold at 143 F, as on the 3D table
+    drawMarks(X, Y, d.marks);   // W3-S1-03 / W3-S3-02: over the walls, as the 3D toys stand over their rails; under the bumpers, holes, spinner, flippers and balls
+    const th = d.th, lkAv = !!(d.marks && d.marks.lockAvail);   // W3-S2-02: the springs' colour; W3-S3-02: open-lane post lanterns
     let bumperIdx = 0;
     for (const c of T.circles) {
       const cx = X(c.x), cy = Y(c.y);
@@ -595,6 +666,10 @@ export function createView2D(canvas, T, lamps) {
       } else {
         ctx.fillStyle = PALETTE_2D.post;
         ctx.beginPath(); ctx.arc(cx, cy, c.r * s, 0, Math.PI * 2); ctx.fill();
+        if (c.name === 'lockPostL' || c.name === 'lockPostR') {
+          ctx.fillStyle = '#0b0a12'; ctx.beginPath(); ctx.arc(cx, cy, Math.max(2, 4.4 * s), 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = lkAv ? '#ffe694' : '#6e5c36'; ctx.beginPath(); ctx.arc(cx, cy, Math.max(1.4, (lkAv ? 3.4 : 2.6) * s), 0, Math.PI * 2); ctx.fill();
+        }
       }
     }
     for (const h of T.holes) {
@@ -940,7 +1015,8 @@ export function createView2D(canvas, T, lamps) {
       };
     },
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
-    resetVisual() { lastVfx = emptyVfx(); spills2d.length = 0; spillRails2d.length = 0; lastSpillCount = 0; trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; gateAng = 0; gateFall.at = -1; collectDrawn = false; rescueDrawn = false; },
+    landmarkInfo() { return { view: '2d', arlington: { locks: lastMarkSt.locks, locksLit: lastMarkSt.locksLit, lockAvail: lastMarkSt.lockAvail, active: lastMarkSt.arlington, bays: lastMarkSt.bays.slice() }, tower: { level: lastMarkSt.towerLevel, steps: lastMarkSt.towerLevel, crown: lastMarkSt.towerCrown }, houses: { ...lastMarkSt.houses }, pulse: +lastMarkSt.pulse.toFixed(3), hz: lastMarkSt.hz }; },
+    resetVisual() { lastVfx = emptyVfx(); lastMarkSt = landmarkState2D(null); spills2d.length = 0; spillRails2d.length = 0; lastSpillCount = 0; trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; gateAng = 0; gateFall.at = -1; collectDrawn = false; rescueDrawn = false; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const drawT0 = performance.now();
@@ -1048,7 +1124,8 @@ export function createView2D(canvas, T, lamps) {
       const lbl = ensureLabels();
       if (lbl) ctx.drawImage(lbl, ox, oy);
       const th = thermal(springHeat(G));   // W3-S2-02: the springs' colour, teal at 100 F to white-gold at 143 F, as on the 3D table (the bumpers and their hit rings)
-      Object.assign(dyn2d, { slingBow, targetHitK, kbGlow, bumperPulse, fixedCaps, reduced, drops: G.w.drops, th: th });
+      lastMarkSt = landmarkState2D(opts.demo ? null : G, lampOn, tNow, reduced);
+      Object.assign(dyn2d, { slingBow, targetHitK, kbGlow, bumperPulse, fixedCaps, reduced, drops: G.w.drops, th: th, marks: lastMarkSt });
       drawRails(X, Y, dyn2d);
       // W6-S4-04 follow-up: a kickback's insert sits on its kicker plate, which covered it (the plate's brass read as the insert, 1.4:1 to the floor)
       for (const l of lamps) if (l.group === 'kick') drawLamp(l, true);

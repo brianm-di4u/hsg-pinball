@@ -274,6 +274,7 @@ Helper files (not test suites):
 - `tests/dec12-w2-b12.test.mjs` — W1-S3-10 guarded 320–430 portrait, short landscape & desktop Records tabs, 28-day chronological Daily calendar, >=44×44 visible hit areas, uncut day detail, rotation/storage preservation, and Back focus return
 - `tests/dec12-w2-b13.test.mjs` — W2-P-N01 (CD-WF2-12) landscape coaching across 844×390, 568×320 & 863×256 (tips on/off, Android guards, safe areas, 100/115/130% text, High & flat): keeps 6 modes, fitted live status, score, >=44×44 controls, painted backglass, >=4.5:1 contrast, zero camera refit, busy-toast deferral, and clean rotation & Skip
 - `tests/dec12-w2-b14.test.mjs` — W3-S2-04 (merged W3-S4-01, W4-S4-08, CD-WF3-13) per-switch jackpot & payoff origin anchoring within 13.5 mm (all 8 Bathhouse Row faces + Arlington rampMade + real physics contacts), same-hit peak coalescing without doubling, distinct simultaneous hit preservation, dimmer neighbor rail spill, centered fanfare pan (S5-02), and reduced-motion local steady feedback across 2D and 3D tiers
+- `tests/dec12-w2-b15.test.mjs` — W3-S3-02 flat hotel dark entrance, two-facet caps, held rectangular window bays vs open-lane cue, Arlington release, 3 tower mast steps + 3/3 crown cap & per-house eaves; W3-S3-03 (merged W3-S5-09) flat split apron wings, recessed drain throat, front sill, drainDropZ lip descent, and shared hardware.js plunger/collar/spring parity
 
 
 
