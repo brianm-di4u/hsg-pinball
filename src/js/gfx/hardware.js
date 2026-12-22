@@ -218,6 +218,20 @@ export function plungerSpan(pl, pull = pl.pull) {
   const from = PLUNGER.plate.y + PLUNGER.plate.t, to = pl.y - pull - PLUNGER.tip, rest = pl.y - PLUNGER.tip - from;
   return { from, to, len: to - from, squeeze: (to - from) / rest };
 }
+/** W3-P-N03: shared presentation-only automatic pull pose tied strictly to the seated fed ball ID (0 mm tip-ball gap; null when reduced, displaced, missing, or physics-driven). */
+export function autoPullPose(pl, balls, cue, simT, reduced = false) {
+  if (reduced || !pl || !cue || cue.ball == null || pl.holding || pl.pull > 0 || pl.vel > 0) return null;
+  const b = balls && balls.find((q) => q.id === cue.ball);
+  if (!b || b.held || b.layer !== LAYER.FIELD) return null;
+  if (b.x < pl.x0 - 2 || b.x > pl.x1 + 2 || Math.abs(b.y - (pl.y + SEAT_BALL)) > 3) return null;
+  if (Math.abs(b.vx || 0) >= 40 || (b.vy || 0) > 40 || (b.vy || 0) < -120) return null;
+  const dur = cue.dur > 0 ? cue.dur : 0.18, age = simT - cue.startT;
+  if (age > dur + 0.05) return null;
+  const u = Math.max(0, Math.min(1, age / dur));
+  const pull = Math.max(0, Math.min(pl.maxPull, (cue.strength || 0.82) * pl.maxPull * (1 - (1 - u) * (1 - u))));
+  const tipTop = pl.y - pull;
+  return { ball: b.id, pull, tipTop, ballY: tipTop + SEAT_BALL, u };
+}
 
 // W3-S4-09: the kickback's hardware in each outlane: a brass kicker plate set in the floor below the lane's switch (on the floor, so a ball rolls
 // over it as over a rollover wire), and the flash of its solenoid when it gives a ball back: the kicker glows for `flashS` and a flasher fires there.

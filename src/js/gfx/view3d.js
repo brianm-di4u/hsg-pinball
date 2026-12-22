@@ -2249,8 +2249,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         const dropH = onWire ? b.z : 0;
         B.sh.position.set(p.x + BS.offset[0] + dropH * 0.3, (onRamp ? b.z : 0) + 0.6, p.z + BS.offset[1] + dropH * 0.2);
         B.sh.material.opacity = onWire ? BS.wire.at * Math.max(BS.wire.least, 1 - b.z / BS.wire.fade) : onRamp ? BS.ramp : BS.field * Math.max(0, 1 - drainDrop / 6);
-        // Ring-buffer world-position history: clear on spawn/new ball id, saucer capture, or teleport (> 120 mm)
-        if (b.held) {
+        // Ring-buffer world-position history: clear on spawn/new ball id, saucer capture, seated plunger draw, or teleport (> 120 mm)
+        if (b.held || b.seated) {
           B.trailLen = 0; B.trailHead = 0;
         } else if (!sameBall || B.trailLen === 0) {
           B.trail[0] = p.x; B.trail[1] = p.y - 1; B.trail[2] = p.z;
@@ -2506,22 +2506,13 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (gateOpen(interp.balls)) { flap.rotation.x = GATE.open; gateFall.at = -1; }
       else if (o.reduced || flap.rotation.x === 0) { flap.rotation.x = 0; gateFall.at = -1; }
       else { if (gateFall.at < 0 || t < gateFall.at) { gateFall.at = t; gateFall.from = flap.rotation.x; } flap.rotation.x = gateCloseAngle(gateFall.from, t - gateFall.at); }
-      // plunger (W6-S5-07: compressing coil + autoPull pre-cue + 120 ms release rebound + 90 ms cancel return glide, strictly clamped to [0, maxPull])
+      // plunger (W6-S5-07 / W3-P-N03: shared interp.plungerPull from main.js + 120 ms release rebound, strictly clamped to [0, maxPull])
       const pl = G.w.plunger;
       const hitPl = lastFx(fx, (e) => e.k === 'plungerHit' && t - e.t >= 0 && t - e.t < PLUNGER_ANIM.reboundDur);
-      let visPull = interp.cancelPull || pl.pull;
-      if (pl.pull === 0 && !pl.holding && !o.reduced) {
-        const ap = pl.vel === 0 ? lastFx(fx, (e) => e.k === 'autoPull' && t - e.t >= 0 && t - e.t < (e.dur || PLUNGER_ANIM.autoDur)) : null;
-        if (ap) {
-          const au = (t - ap.t) / (ap.dur || PLUNGER_ANIM.autoDur);
-          visPull = (ap.strength || 0.82) * pl.maxPull * (1 - (1 - au) * (1 - au));
-        } else if (hitPl) {
-          const ha = t - hitPl.t;
-          visPull = PLUNGER_ANIM.reboundAmp * Math.exp(-20 * ha) * Math.abs(Math.sin(ha * 52));
-        } else {
-          const pc = pl.vel === 0 ? lastFx(fx, (e) => e.k === 'plungerCancel' && t - e.t >= 0 && t - e.t < PLUNGER_ANIM.cancelDur) : null;
-          if (pc) visPull = plungerCancelPull(pc.from, t - pc.t, o.reduced);
-        }
+      let visPull = interp.plungerPull != null ? interp.plungerPull : (interp.cancelPull || pl.pull);
+      if (visPull === 0 && pl.pull === 0 && !pl.holding && !o.reduced && hitPl) {
+        const ha = t - hitPl.t;
+        visPull = PLUNGER_ANIM.reboundAmp * Math.exp(-20 * ha) * Math.abs(Math.sin(ha * 52));
       }
       visPull = Math.max(0, Math.min(pl.maxPull, visPull));
       lastPlungerVis = visPull;

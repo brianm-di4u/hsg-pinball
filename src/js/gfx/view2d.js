@@ -576,7 +576,7 @@ export function createView2D(canvas, T, lamps) {
   // W1-S5-03 / W2-S2-02: cached ramp mouth, raised bevels, elevation-tapered wire underside, drop collars, gate pivot, glass corners, and nearby metal rails (zero per-frame allocs)
   const rg = flatRampGeom(T), nearRailsAt = makeNearRails(T, 3), spills2d = [], seenSw2d = [], spillRails2d = [];
   const gcLayers = glassCornerLayers(), apronBoxes = apronParts();
-  let lastSpillCount = 0, gateAng = 0, lastDrainBalls = 0, lastPlungerGeom = flatPlungerGeom(T.plunger, 0, 1);
+  let lastSpillCount = 0, gateAng = 0, lastDrainBalls = 0, lastPlungerGeom = flatPlungerGeom(T.plunger, 0, 1), lastBalls2d = [];
   const gateFall = { at: -1, from: 0 };
   const drawPoly = (X, Y, pts, cl) => {
     const g = ctx; g.beginPath();
@@ -1132,7 +1132,8 @@ export function createView2D(canvas, T, lamps) {
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
     landmarkInfo() { return { view: '2d', arlington: { locks: lastMarkSt.locks, locksLit: lastMarkSt.locksLit, lockAvail: lastMarkSt.lockAvail, active: lastMarkSt.arlington, bays: lastMarkSt.bays.slice() }, tower: { level: lastMarkSt.towerLevel, steps: lastMarkSt.towerLevel, crown: lastMarkSt.towerCrown }, houses: { ...lastMarkSt.houses }, pulse: +lastMarkSt.pulse.toFixed(3), hz: lastMarkSt.hz }; },
     hardwareInfo() { return { view: '2d', apron: { parts: apronBoxes.map((p) => p.kind), lipY: APRON.y1, trough: [APRON.trough.x0, APRON.trough.y0, APRON.trough.x1, APRON.trough.y1], drainBalls: lastDrainBalls }, plunger: { ...lastPlungerGeom } }; },
-    resetVisual() { lastVfx = emptyVfx(); lastMarkSt = landmarkState2D(null); lastDrainBalls = 0; lastPlungerGeom = flatPlungerGeom(T.plunger, 0, s / Math.max(1, dpr) || 1); spills2d.length = 0; spillRails2d.length = 0; lastSpillCount = 0; trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; gateAng = 0; gateFall.at = -1; collectDrawn = false; rescueDrawn = false; },
+    visualInfo() { return { view: '2d', plungerVisPull: +lastPlungerVis.toFixed(2), balls: lastBalls2d.map((b) => ({ ...b })) }; },
+    resetVisual() { lastVfx = emptyVfx(); lastMarkSt = landmarkState2D(null); lastDrainBalls = 0; lastPlungerGeom = flatPlungerGeom(T.plunger, 0, s / Math.max(1, dpr) || 1); lastBalls2d = []; spills2d.length = 0; spillRails2d.length = 0; lastSpillCount = 0; trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; gateAng = 0; gateFall.at = -1; collectDrawn = false; rescueDrawn = false; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const drawT0 = performance.now();
@@ -1291,22 +1292,13 @@ export function createView2D(canvas, T, lamps) {
         }
       }
       if (opts.debug) for (const t of T.triggers) { ctx.strokeStyle = t.layer ? '#fff' : '#2ec4b6'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(X(t.ax), Y(t.ay)); ctx.lineTo(X(t.bx), Y(t.by)); ctx.stroke(); ctx.setLineDash([]); }
-      // plunger (W4-S4-12: 90 ms damped cancel return glide + autoPull / rebound parity with 3D; compressing coil behind tip)
+      // plunger (W4-S4-12 / W3-P-N03: shared interp.plungerPull from main.js + 120 ms release rebound; compressing coil behind tip)
       const p = G.w.plunger;
       const hitPl = lastFx2d(fx, (e) => e.k === 'plungerHit' && tNow - e.t >= 0 && tNow - e.t < PLUNGER_ANIM.reboundDur);
-      let visPull = interp.cancelPull || p.pull;
-      if (p.pull === 0 && !p.holding && !reduced) {
-        const ap = p.vel === 0 ? lastFx2d(fx, (e) => e.k === 'autoPull' && tNow - e.t >= 0 && tNow - e.t < (e.dur || PLUNGER_ANIM.autoDur)) : null;
-        if (ap) {
-          const au = (tNow - ap.t) / (ap.dur || PLUNGER_ANIM.autoDur);
-          visPull = (ap.strength || 0.82) * p.maxPull * (1 - (1 - au) * (1 - au));
-        } else if (hitPl) {
-          const ha = tNow - hitPl.t;
-          visPull = PLUNGER_ANIM.reboundAmp * Math.exp(-20 * ha) * Math.abs(Math.sin(ha * 52));
-        } else {
-          const pc = p.vel === 0 ? lastFx2d(fx, (e) => e.k === 'plungerCancel' && tNow - e.t >= 0 && tNow - e.t < PLUNGER_ANIM.cancelDur) : null;
-          if (pc) visPull = plungerCancelPull(pc.from, tNow - pc.t, reduced);
-        }
+      let visPull = interp.plungerPull != null ? interp.plungerPull : (interp.cancelPull || p.pull);
+      if (visPull === 0 && p.pull === 0 && !p.holding && !reduced && hitPl) {
+        const ha = tNow - hitPl.t;
+        visPull = PLUNGER_ANIM.reboundAmp * Math.exp(-20 * ha) * Math.abs(Math.sin(ha * 52));
       }
       visPull = Math.max(0, Math.min(p.maxPull, visPull));
       lastPlungerVis = visPull;
@@ -1416,6 +1408,7 @@ export function createView2D(canvas, T, lamps) {
       let rims = 0, ghosts = 0;
       lastDrainBalls = 0;
       const nB = interp.balls.length, rimColors = opts.highlight ? new Array(nB) : [], rimOpacity = opts.highlight ? new Array(nB) : [], trailPts = new Array(nB);
+      lastBalls2d = interp.balls.map((b) => ({ id: b.id, held: !!b.held, x: +b.x.toFixed(2), y: +b.y.toFixed(2), z: +(BALL_R + b.z).toFixed(2) }));
       const threat = opts.highlight && exposedReturn(interp.balls, shooterExit);
       for (const id of trails2d.keys()) if (!interp.balls.some((q) => q.id === id)) trails2d.delete(id);
       const drawBall = (b, bi, drop = 0) => {
@@ -1423,7 +1416,7 @@ export function createView2D(canvas, T, lamps) {
         const r = BALL_R * s * (drop > 0 ? 1 - 0.16 * depthU : 1 + b.z / 400), bx = X(b.x), by = Y(b.y);
         let tr = trails2d.get(b.id);
         if (!tr) { tr = { x: new Float32Array(TRAIL_RING), y: new Float32Array(TRAIL_RING), head: 0, len: 0 }; trails2d.set(b.id, tr); }
-        if (b.held) {
+        if (b.held || b.seated) {
           tr.len = 0; tr.head = 0;
         } else if (tr.len === 0) {
           tr.x[0] = b.x; tr.y[0] = b.y; tr.head = 0; tr.len = 1;

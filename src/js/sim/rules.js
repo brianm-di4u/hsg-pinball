@@ -303,7 +303,7 @@ function autoLaunch(G, delay = 0.7, strength = 0.82, tag) {
   const b = addBall(G.w, SHOOTER.x, SHOOTER.y);
   G.ball.fed = true;
   const pullDur = Math.min(0.18, Math.max(0, delay));
-  if (pullDur > 0.02) after(G, Math.max(0, delay - pullDur), () => cue(G, { k: 'autoPull', dur: pullDur, strength }));
+  if (pullDur > 0.02) after(G, Math.max(0, delay - pullDur), () => cue(G, { k: 'autoPull', dur: pullDur, strength, ball: b.id }));
   after(G, delay, () => { autoPlunge(G.w, strength); sound(G, 'plunger', 1, SHOOTER.x, { y: SHOOTER.y }); });
   return b;
 }
