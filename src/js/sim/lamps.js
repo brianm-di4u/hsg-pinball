@@ -1,7 +1,7 @@
 // Playfield inserts (lamps): where each one sits, its shape and colour, and its brightness from the rules state.
 // Shape carries meaning as well as colour (colourblind-safe): arrows = shots, circles = progress, stars = awards,
 // rectangles = targets, triangles = multiplier. Pure function of the game state, so tests can read lamp states.
-import { VAP, RAMP, CX, BATHHOUSES, BANKS } from './table-spa-city.js';
+import { VAP, RAMP, CX, BATHHOUSES, BANKS, BANK_PTS } from './table-spa-city.js';
 import { MODES, nextModeIndex, kickbacksLeft, SOAK, lockCounts, valleyCollectArmed, multiballRescueActive } from './rules.js';
 
 const C = { gold: '#ffc94a', red: '#ff4a3d', blue: '#4fc3ff', teal: '#3fe0c5', coral: '#ff7a5c', white: '#fff4dc', green: '#7dde7a', violet: '#c48cff' };
@@ -20,21 +20,23 @@ export function buildLamps() {
   add('arrowOrbit', 92, 506, 'arrow', 'blue', { angle: Math.atan2(0.85, -0.53), size: 22 });
   add('arrowReserve', 400, 700, 'arrow', 'teal', { angle: Math.atan2(1, 0.1), size: 17 });
   const [ux, uy] = vapAxis();
-  add('arrowVapors', VAP.x + ux * 92, VAP.y + uy * 92, 'arrow', 'coral', { angle: Math.atan2(-uy, -ux), size: 21 });
+  add('arrowVapors', VAP.x + ux * 48, VAP.y + uy * 48, 'arrow', 'coral', { angle: Math.atan2(-uy, -ux), size: 21 });
   add('arrowLock', CX, 652, 'arrow', 'red', { angle: Math.PI / 2, size: 18 });
   // progress lamps beside the arrows
   for (let i = 0; i < 3; i++) add('tower' + i, RAMP.E0[0] - dx * (78 + i * 15) + 14, RAMP.E0[1] - dy * (78 + i * 15) - 6, 'circle', 'gold', { size: 5, group: 'tower' });
   for (let i = 0; i < 3; i++) add('lockLamp' + i, CX - 14 + i * 14, 628, 'circle', 'red', { size: 4.5, group: 'locks' });
   for (let i = 0; i < 3; i++) add('fifth' + i, 36, 612 + i * 18, 'circle', 'blue', { size: 4.5, group: 'fifth' });
-  // bathhouse target inserts: just in front of each target face (the banks as table-spa-city.js builds them)
-  for (const [a, b, off] of BANKS) {
-    const Lb = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    let nx = -(b[1] - a[1]) / Lb, ny = (b[0] - a[0]) / Lb; if (ny > 0) { nx = -nx; ny = -ny; }
+  // bathhouse target inserts: in front of each target face along the bank normal (Superior sits below its foot micro-plate)
+  BANKS.forEach(([a, b, off], k) => {
+    const pts = BANK_PTS[k], Lc = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let nx = -(b[1] - a[1]) / Lc, ny = (b[0] - a[0]) / Lc; if (ny > 0) { nx = -nx; ny = -ny; }
     for (let i = 0; i < 4; i++) {
-      const t = (i + 0.5) / 4;
-      add('bh' + BATHHOUSES[off + i], a[0] + (b[0] - a[0]) * t + nx * 20, a[1] + (b[1] - a[1]) * t + ny * 20, 'rect', '#ffcf8a', { size: 7, angle: Math.atan2(b[1] - a[1], b[0] - a[0]), group: 'row' });
+      const p0 = pts[i], p1 = pts[i + 1];
+      const d = off + i === 0 ? 27 : off + i === 1 ? 21 : 18;
+      const frac = off + i === 1 ? 0.58 : 0.5;
+      add('bh' + BATHHOUSES[off + i], p0[0] + (p1[0] - p0[0]) * frac + nx * d, p0[1] + (p1[1] - p0[1]) * frac + ny * d, 'rect', '#ffcf8a', { size: 7, angle: Math.atan2(p1[1] - p0[1], p1[0] - p0[0]), group: 'row' });
     }
-  }
+  });
   // S·P·A lane lamps
   [['laneS', 356], ['laneP', 396], ['laneA', 436]].forEach(([n, x]) => add(n, x, 935, 'circle', 'gold', { size: 7, group: 'spa' }));
   // bonus multiplier (triangles) and shoot again
@@ -43,10 +45,10 @@ export function buildLamps() {
   // mode lamps: an arc in the middle of the field
   MODES.forEach((m, i) => { const a = Math.PI * (0.16 + 0.68 * (i / 5)); add('mode' + i, CX - Math.cos(a) * 92, 380 + Math.sin(a) * 52, 'circle', 'violet', { size: 9, group: 'modes', label: m.short }); });
   add('wizard', CX, 470, 'star', 'white', { size: 17 });
-  add('extraBall', VAP.x + ux * 126 + 10, VAP.y + uy * 126, 'star', 'green', { size: 8 });
-  add('grandSoak', VAP.x + ux * 122 - 16, VAP.y + uy * 122 + 4, 'circle', 'teal', { size: 6 });
-  // spring temperature: 5 segments rising beside the bumpers
-  for (let i = 0; i < 5; i++) add('temp' + i, 92, 790 + i * 22, 'rect', i < 3 ? 'coral' : 'red', { size: 6, group: 'temp' });
+  add('extraBall', VAP.x + ux * 170 + 10, VAP.y + uy * 170, 'star', 'green', { size: 8 });
+  add('grandSoak', VAP.x + ux * 166 - 16, VAP.y + uy * 166 + 4, 'circle', 'teal', { size: 6 });
+  // spring temperature: 5 segments rising beside the bumpers (clear above moved Vapors marquee)
+  for (let i = 0; i < 5; i++) add('temp' + i, 92, 848 + i * 19, 'rect', i < 3 ? 'coral' : 'red', { size: 6, group: 'temp' });
   // the kickbacks (W2-S3-03): a star in each outlane under its switch, lit while this side still gives the ball back (a star, like Shoot Again)
   [['kickL', 31], ['kickR', 2 * CX - 31]].forEach(([n, x]) => add(n, x, 260, 'star', 'green', { size: 8, group: 'kick' }));
   return L;

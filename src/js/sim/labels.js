@@ -1,6 +1,6 @@
 // The playfield's fixed lettering: text, position (table mm), size, angle and style. Shared by the playfield painter
 // (gfx/playfield.js) and tools/check-layout.mjs, which fails when a label's box hits an insert, a wall or a toy.
-import { CX, VAP, BATHHOUSES, BANKS, RAMP } from './table-spa-city.js';
+import { CX, VAP, BATHHOUSES, BANKS, BANK_PTS, RAMP } from './table-spa-city.js';
 import { MODES } from './rules.js';
 
 // Lettering size for the screen (S4-11). The printed sizes below are in table mm; on a phone the whole table is about 0.7 CSS
@@ -27,11 +27,11 @@ export const FEATURE_LABELS = [
   ['LOCK', CX, 610, 8, '#ff7e70', 0, 700, true],
   ['THE ARLINGTON', CX, 678, 6.5, '#ffb0a8', 0, 700, false],
   ['SHOOT AGAIN', CX, 205, 8, '#ffb0a6', 0, 800, true],   // W3-S5-02: above the red star (y 178) and clear of both raised 54° bat sweeps (max projected y ~171) and 2X-5X labels
-  ['EXTRA BALL', VAP.x + 30, VAP.y - 140, 6.5, '#c8ffc0', 0, 800, true],
-  ['THERMAL SPRINGS', 76.5, 735, 7.2, '#ffb08a', Math.PI / 2, 700, true],
+  ['EXTRA BALL', VAP.x + 48, VAP.y - 180, 6.5, '#c8ffc0', 0, 800, true],
+  ['THERMAL SPRINGS', 76.5, 648, 7.2, '#ffb08a', Math.PI / 2, 700, true],
   ['VALLEY OF THE VAPORS', CX, 498, 6.5, '#ffffff', 0, 700, true],
   ['FIFTH SEASON', 23, 630, 6, '#9fdcff', Math.PI / 2, 700, true],   // the spinner's meter, beside its three inserts (W2-S2-10)
-  ['143°F BOIL', 87, 904, 6.5, '#ffb08a', 0, 800, true],               // the cap of the thermometer the playfield paints round the heat inserts
+  ['143°F BOIL', 92, 944, 6.5, '#ffb08a', 0, 800, true],               // the cap of the thermometer the playfield paints round the heat inserts
 ];
 
 /**
@@ -50,10 +50,13 @@ export function allLabels(lamps) {
     const angle = Math.atan2(b[1] - a[1], b[0] - a[0]);
     for (let i = 0; i < 4; i++) {
       const t = (i + 0.5) / 4;
-      // W3-P-N02 (OQ-WF7-W2-02): the Superior's name stands at the foot of its own target, between it and its insert (9.5 mm out, at its full phone size);
-      // in the row with the others (32 mm out, shifted along) the Vapors' marquee is seen over it from the play camera, now the Vapors stands 15 mm back
-      const o = (off + i === 0 ? 9.5 : 30) + (i % 2 ? BATH_ROW_GAP : 0);
-      out.push({ text: BATHHOUSES[off + i].toUpperCase(), x: a[0] + (b[0] - a[0]) * t + nx * o, y: a[1] + (b[1] - a[1]) * t + ny * o, size: 4.6, color: '#f4ecd8', angle, weight: 800, plate: true, spacing: 0, maxW: 22.5, cap: BATH_MAX_SCALE, grow: [nx, ny] });
+      // W3-P-N02 (OQ-WF7-W2-02): the Superior's name stands at the foot of its own target, between it and its insert (11.6 mm out, at its full phone size),
+      // parallel to the articulated north targets so it stays clear of bhHale and of the Vapors' marquee from the play camera.
+      const sup = off + i === 0;
+      const tUse = sup ? 0.133 : t;
+      const o = (sup ? 11.95 : 35) + (i % 2 ? BATH_ROW_GAP : 0);
+      const aUse = sup ? Math.atan2(BANK_PTS[0][2][1] - BANK_PTS[0][1][1], BANK_PTS[0][2][0] - BANK_PTS[0][1][0]) * 0.95 : angle;
+      out.push({ text: BATHHOUSES[off + i].toUpperCase(), x: a[0] + (b[0] - a[0]) * tUse + nx * o, y: a[1] + (b[1] - a[1]) * tUse + ny * o, size: 4.6, color: '#f4ecd8', angle: aUse, weight: 800, plate: true, spacing: 0, maxW: 22.5, cap: BATH_MAX_SCALE, grow: [nx, ny] });
     }
   }
   MODES.forEach((m, k) => { const l = lamps.find((q) => q.name === 'mode' + k); if (l) out.push({ text: m.short, x: l.x, y: l.y - 18, size: 8.6, color: '#ecd8ff', angle: 0, weight: 800, plate: true, spacing: 0.02, maxW: 34, cap: MODE_MAX_SCALE, grow: [0, -1] }); });

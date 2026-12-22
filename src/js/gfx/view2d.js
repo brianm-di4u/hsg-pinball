@@ -436,9 +436,9 @@ export function createView2D(canvas, T, lamps) {
   const swAt = switchCenters(T);
   const payoffAt = {
     boil: swAt.bumper2 || { x: 252, y: 878 }, lock: swAt.lock || { x: 242.5, y: 740 },
-    superJackpot: swAt.vapors || { x: 138, y: 585 }, valleyCollect: swAt.vapors || { x: 138, y: 585 },
-    valleySuperCollect: swAt.vapors || { x: 138, y: 585 }, wizard: swAt.vapors || { x: 138, y: 585 },
-    extraBall: swAt.vapors || { x: 138, y: 585 }, jackpot: swAt.rampMade || { x: 497.5, y: 800 },
+    superJackpot: swAt.vapors || { x: VAP.x, y: VAP.y }, valleyCollect: swAt.vapors || { x: VAP.x, y: VAP.y },
+    valleySuperCollect: swAt.vapors || { x: VAP.x, y: VAP.y }, wizard: swAt.vapors || { x: VAP.x, y: VAP.y },
+    extraBall: swAt.vapors || { x: VAP.x, y: VAP.y }, jackpot: swAt.rampMade || { x: 497.5, y: 800 },
     multiball: swAt.lock || { x: 242.5, y: 740 }, complete: swAt.bhFordyce || { x: 242.5, y: 672 },
     combo: { x: 242.5, y: 680 },
   };

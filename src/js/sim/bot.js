@@ -22,14 +22,14 @@ export const AIM_SPEED = 400;
 /** mm: a ball this close to the bat's top face is on it (an aim is chosen there); one within ROLLING still rolls down it (it bobs off the face now and then). */
 const ON_BAT = 4, ROLLING = 12;
 
-export const AIM = {   // regenerated from `node tools/shot-map.mjs --aim` (each window's middle); W1-S1-09: Arlington lock flare and right-bank geometry
+export const AIM = {   // regenerated from `node tools/shot-map.mjs --aim` (each window's middle); W1-S3-01: Vapors, Bathhouse Row & Ramp geometry
   roll: {
-    L: { lock: 0.28, reserve: 0.56, ramp: 0.78, orbit: 0.635, bh: { Buckstaff: 0.39, Quapaw: 0.255, Fordyce: 0.305, Ozark: 0.425, Maurice: 0.96 } },
-    R: { lock: 0.3, reserve: 0.99, vapors: 0.57, orbit: 0.9, bh: { Quapaw: 0.135, Maurice: 0.255 } },
+    L: { lock: 0.28, reserve: 0.48, ramp: 0.78, bh: { Buckstaff: 0.165, Ozark: 0.4, Quapaw: 0.255, Fordyce: 0.305, Lamar: 0.57, Superior: 0.61, Maurice: 0.96 } },
+    R: { lock: 0.3, reserve: 0.99, vapors: 0.57, orbit: 0.885, bh: { Hale: 0.4, Superior: 0.49, Quapaw: 0.96 } },
   },
   cradle: {
-    L: { lock: 0.41, reserve: 0.585, ramp: 0.715, bh: { Ozark: 0.12, Fordyce: 0.145, Buckstaff: 0.48, Quapaw: 0.245, Lamar: 0.36, Maurice: 0.67 } },
-    R: { lock: 0.325, vapors: 0.55, orbit: 0.86, bh: { Hale: 0.115, Quapaw: 0.14, Maurice: 0.245, Fordyce: 0.395 } },
+    L: { lock: 0.41, reserve: 0.485, ramp: 0.715, orbit: 0.76, bh: { Ozark: 0.115, Fordyce: 0.14, Buckstaff: 0.55, Quapaw: 0.245, Hale: 0.64 } },
+    R: { lock: 0.325, reserve: 0.36, vapors: 0.55, orbit: 0.86, bh: { Hale: 0.59, Superior: 0.495, Fordyce: 0.395, Maurice: 0.245 } },
   },
 };
 

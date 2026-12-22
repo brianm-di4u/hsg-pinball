@@ -2,6 +2,7 @@
 // what is listed here. A part is a rod {a: [x, y, z], b: [x, y, z], r}. The rule for every one of them (W2-S3-01): below the height of a ball
 // it stands inside a wall's own capsule, so no ball on the playfield can ever roll through it.
 import { LAYER, K } from '../sim/physics.js';
+import { VAP } from '../sim/table-spa-city.js';
 
 /** The height of a ramp's or wire's centre line nearest to (x, y). */
 export function pathZ(r, x, y) {
@@ -91,7 +92,7 @@ export function rampPosts(T) {
 // mast is `sections` of `step` mm, one raised a level from 0 to 3 (W3-S5-01).
 export const TOYS = {
   tower: { x: 458, y: 487, scale: [1000, 1000, 1000], sections: 3, step: 16 },
-  vapors: { x: 138, y: 585, back: 15, scale: [1250, 1250, 1250] },   // W3-P-N02 (OQ-WF7-W2-02): 15 mm behind its scoop's middle (8 before), in the V of its lane, clear of the guides and the hole
+  vapors: { x: VAP.x, y: VAP.y, back: 15, scale: [1250, 1250, 1250] },   // W3-P-N02 (OQ-WF7-W2-02): 15 mm behind its scoop's middle (8 before), in the V of its lane, clear of the guides and the hole
   spinner: { x: 36, y: 700, scale: [1000, 1000, 1000], swing: 14, axle: 28 },   // its pivot over a 27 mm ball (W3-S1-02: it was 18, under a ball's top)
 };
 /** Where the Vapors stands for a table centre `cx` and its scoop `vap`: TOYS.vapors.back mm behind the scoop's middle, its front (fx, fy) looking at
@@ -269,7 +270,7 @@ export const CENTRAL_AVE = { kerbs: [{ x0: 14, x1: 17.2, y0: 500, y1: 880 }, { x
 // W2-S3-13: the spring path. Pale tufa stepping stones painted in the floor of the alley between Central Avenue's wall (x 62) and the Superior
 // end of the Row (x 117), from the alley's mouth up past THERMAL SPRINGS and its thermometer into the three spring bumpers; each stone a little
 // larger and brighter than the last, so the eye is led up to the springs. Flat paint only: no switch, no score, nothing a ball touches (CD-WF2-06).
-export const SPRING_PATH = { pts: [[95, 664], [104, 702], [109, 746], [114, 778], [128, 806], [150, 836]], n: 14, len: 7.2, wid: 4.6, grow: 0.34 };
+export const SPRING_PATH = { pts: [[104, 658], [122, 686], [136, 728], [142, 766], [146, 804], [150, 836]], n: 14, len: 7.2, wid: 4.6, grow: 0.34 };
 /** The spring path's stones: middle (table mm), heading along the path (radians), length and width (mm), and f, 0 at the alley's mouth to 1 at the springs. */
 export function springStones(p = SPRING_PATH) {
   const P = p.pts, seg = P.slice(1).map((q, i) => Math.hypot(q[0] - P[i][0], q[1] - P[i][1])), tot = seg.reduce((a, b) => a + b, 0);

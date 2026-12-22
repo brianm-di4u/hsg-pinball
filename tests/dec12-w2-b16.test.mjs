@@ -1,10 +1,11 @@
 // Dec 12 Wave 2, Batch W2-B16:
 // - W1-P-N04: gate bot manual plunges on launchReady(G) and reset pending delay on lost eligibility or different ball;
 //   leave auto-feeds (lock replacement, ball save, kickback, multiball) to rules.js.
+import fs from 'node:fs';
 import { compileTable } from '../src/js/sim/table.js';
-import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
+import { spec, BATHHOUSES, ROW_AIM, VAP } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, launchReady } from '../src/js/sim/rules.js';
-import { createBot } from '../src/js/sim/bot.js';
+import { createBot, AIM } from '../src/js/sim/bot.js';
 import { addBall, removeBall, TICK } from '../src/js/sim/physics.js';
 import { aimWindows } from '../tools/shot-map.mjs';
 import * as BAL from '../tools/balance.mjs';
@@ -230,6 +231,113 @@ export const tests = [
       t.equal(BAL.reserveCradle(passRun), [5, 20], '5/20 left cradle meets 25% threshold');
       t.equal(BAL.verdict(passRun, ['reserve']), [], '5/20 (25%) passes Reserve gate');
       t.equal(BAL.TARGETS.reserveCradleMin, 0.25, 'Reserve left-cradle threshold stays fixed at 25%');
+    },
+  },
+  {
+    name: 'W1-S3-01 all 8 Bathhouse Row houses reach widest endpoint span >= 0.03 with aimed single-ball live makes, KEEP and W2-B08 lock windows preserved, validateMakes 100%, and 8/8 Grand Soak Super gate intact',
+    node: true,
+    async run(t) {
+      const A = aimWindows();
+      const span = (w) => (w ? +(w[1] - w[0]).toFixed(2) : 0);
+
+      // 1. Every one of the 8 Bathhouse Row houses clears the 0.03 endpoint span floor and matches ROW_AIM
+      const widest = {};
+      const bestFeed = {};
+      for (const h of BATHHOUSES) {
+        const cands = ['roll', 'cradle'].flatMap((m) => ['L', 'R'].map((s) => ({ m, s, w: A[m][s]['bh' + h], sp: span(A[m][s]['bh' + h]) }))).filter((c) => c.w);
+        cands.sort((a, b) => b.sp - a.sp);
+        widest[h] = cands[0] ? cands[0].sp : 0;
+        bestFeed[h] = cands[0] || null;
+        t.expect(widest[h] >= 0.03, `${h}: widest endpoint span ${widest[h].toFixed(2)} >= 0.03 (${cands.map((c) => `${c.m} ${c.s} ${JSON.stringify(c.w)}`).join(', ')})`);
+      }
+      t.equal(ROW_AIM, widest, 'ROW_AIM matches aimWindows() verbatim across all 8 houses');
+      t.equal(BAL.windowVerdict(A), [], 'balance.mjs windowVerdict has ZERO misses (all 6 major floors + all 8 Bathhouse Row houses >= floor)');
+
+      // 2. KEEP list and W2-B08 Arlington lock preservation
+      const has = (w, p) => !!w && w[0] <= p && p <= w[1];
+      t.expect(span(A.roll.R.vapors) >= 0.04 && has(A.roll.R.vapors, 0.57), `vapors roll R ${JSON.stringify(A.roll.R.vapors)} >= 0.04 over 0.57`);
+      t.expect(span(A.cradle.R.vapors) >= 0.04 && has(A.cradle.R.vapors, 0.55), `vapors cradle R ${JSON.stringify(A.cradle.R.vapors)} >= 0.04 over 0.55`);
+      t.expect(span(A.roll.R.orbit) >= 0.08 && has(A.roll.R.orbit, 0.87), `orbit roll R ${JSON.stringify(A.roll.R.orbit)} >= 0.08 over 0.87`);
+      t.expect(span(A.cradle.R.orbit) >= 0.12 && has(A.cradle.R.orbit, 0.84), `orbit cradle R ${JSON.stringify(A.cradle.R.orbit)} >= 0.12 over 0.84`);
+      t.expect(span(A.roll.R.lock) >= 0.06 && span(A.cradle.L.lock) >= 0.06, `W2-B08 lock windows preserved: roll R=${span(A.roll.R.lock)}, cradle L=${span(A.cradle.L.lock)}`);
+      t.expect(span(A.roll.L.ramp) >= 0.06 && span(A.cradle.L.ramp) >= 0.04, `ramp windows preserved: roll L=${span(A.roll.L.ramp)}, cradle L=${span(A.cradle.L.ramp)}`);
+      t.expect(span(A.roll.L.reserve) >= 0.06 && span(A.cradle.L.reserve) >= 0.06, `reserve windows preserved: roll L=${span(A.roll.L.reserve)}, cradle L=${span(A.cradle.L.reserve)}`);
+
+      // 3. validateMakes 100% heard, W2-B08 clean lock direct entries, and aimed live-physics make for every house
+      const makes = BAL.validateMakes(A);
+      t.expect(makes.every((m) => m.heard === m.positions), 'validateMakes hears 100% of window positions');
+      const lockRR = makes.find((m) => m.shot === 'lock' && m.mode === 'roll' && m.side === 'R');
+      const lockCL = makes.find((m) => m.shot === 'lock' && m.mode === 'cradle' && m.side === 'L');
+      t.equal([lockRR.also, lockCL.also], [[], []], 'W2-B08 lock roll R and cradle L remain clean direct entries (also === [])');
+      for (const h of BATHHOUSES) {
+        const bf = bestFeed[h];
+        const mid = +((bf.w[0] + bf.w[1]) / 2).toFixed(2);
+        const tr = BAL.traceShot(bf.s, mid, bf.m);
+        t.expect(tr.flipped && tr.heard.some((x) => x.shot === h && x.ball === tr.ball && x.dt < BAL.MAKE_SECS),
+          `${h}: aimed ${bf.m} ${bf.s} @ ${mid} achieves same-ball live make (${JSON.stringify(tr.heard)})`);
+      }
+
+      // 4. Guards intact (CD-WF1-07) and Vapors scoop moved cleanly behind Superior
+      const wallNames = new Set(spec.walls.map((w) => w.name));
+      t.expect(wallNames.has('outGuardL') && wallNames.has('outGuardR'), 'outGuardL and outGuardR remain intact');
+      t.expect(VAP.y > 700, `Vapors scoop moved north of Bathhouse Row (y=${VAP.y})`);
+
+      // 5. 8/8 Grand Soak Super Jackpot gate (CD-WF6-07): 7 distinct houses do NOT light Super, 8th (Superior) DOES
+      const G = createGame(T, { seed: 55 });
+      newGame(G, { balls: 3, seed: 55 });
+      Object.assign(G.w.balls[0], { x: 250, y: 500, vx: 0, vy: 0, held: { sw: -2, since: 0 } });
+      Object.assign(G.ball, { inLane: false, launched: true, saveUntil: 0 });
+      api.startGrandSoak(G);
+      const hit = (name) => { G.w.events.push({ t: 'hit', sw: T.sw[name], speed: 800, dir: 1, ball: G.w.balls[0].id, x: 250, y: 650 }); tick(G); };
+      for (let i = 1; i < 8; i++) hit('bh' + BATHHOUSES[i]);
+      t.equal(G.mb.superLit, false, '7 of 8 houses hit (Superior missing) does NOT light Grand Soak Super Jackpot');
+      hit('bhSuperior');
+      t.equal(G.mb.superLit, true, 'hitting 8th distinct house (Superior) lights Grand Soak Super Jackpot');
+      const vHole = T.holes.find((h) => h.name === 'vapors');
+      G.cues.length = 0;
+      G.w.events.push({ t: 'hole', sw: vHole.sw, ball: G.w.balls[0].id, speed: 500 });
+      tick(G);
+      t.expect(G.cues.some((c) => c.k === 'dmd' && c.text === 'SUPER JACKPOT'), 'Vapors collects SUPER JACKPOT once all 8 houses are made');
+    },
+  },
+  {
+    name: 'W1-S3-01 browser visual check: Vapors, Bathhouse Row, and Arlington render cleanly in 3D and flat 2D on desktop and mobile with zero console errors',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.game('applySettings', { motion: 'full', tipsSeen: true });
+      const shotDir = process.env.W2_B16_SHOTS_DIR || '';
+      const saveShot = async (name) => {
+        await t.shot(name);
+        if (shotDir) {
+          fs.mkdirSync(shotDir, { recursive: true });
+          await t.page.screenshot({ path: `${shotDir}/${name}-${t.viewport}.png` });
+        }
+      };
+      const initTier = (await t.state()).view;
+      for (const tier of initTier === '3d' ? ['3d-high', '3d-med', '2d'] : ['2d']) {
+        if (tier === '3d-high') {
+          await t.game('act', 'tier', 'high');
+          await t.page.waitForFunction(() => document.body.dataset.view === '3d', null, { timeout: 30000 });
+        } else if (tier === '3d-med') {
+          await t.game('act', 'tier', 'medium');
+          await t.page.waitForFunction(() => document.body.dataset.view === '3d', null, { timeout: 30000 });
+        } else {
+          await t.game('act', 'tier', '2d');
+          await t.page.waitForFunction(() => document.body.dataset.view === '2d', null, { timeout: 30000 });
+        }
+        await t.game('newGame', { balls: 3, seed: 4 });
+        await t.game('pause');
+        await t.game('step', 30);
+        await t.game('act', 'multiball', 'soak');
+        await t.game('step', 45);
+        await t.game('act', 'clock', 32000);
+        await t.game('step', 0);
+        const st = await t.state();
+        t.expect(st.scene === 'game' && st.mb && st.mb.kind === 'soak', `${tier}: Grand Soak active for Bathhouse Row + Vapors visual framing`);
+        await saveShot(`w1-s3-01-${tier}`);
+        await t.game('act', 'clock', null);
+      }
     },
   },
 ];

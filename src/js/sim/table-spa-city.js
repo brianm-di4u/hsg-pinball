@@ -74,52 +74,62 @@ triggers.push({ a: [14, 700], b: [58, 700], sw: 'spinner', spinner: true, name: 
 triggers.push({ a: [14, 820], b: [58, 820], sw: 'orbitTop', oneWay: true, name: 'orbitTop' });
 triggers.push({ a: [58, 600], b: [14, 600], sw: 'orbitDown', oneWay: true, name: 'orbitDown' });
 
-// The Vapors: a scoop at the end of a short lane aimed at the right flipper
-export const VAP = { x: 138, y: 585 };
+// The Vapors: a scoop at the end of a short lane aimed at the right flipper.
+// W1-S3-01: moved up-left along the curved right-flipper KEEP ray to (91, 780) with a 38/48 mm mouth, leaving a 53.2 mm bumper-drain channel
+// between its right mouth post and Superior (140, 700), staying off PROBES.thermal, and preserving Vapors KEEP (roll R >=0.04 over 0.57, cradle R >=0.04 over 0.55).
+export const VAP = { x: 91, y: 780 };
 {
   const fx = mx(147.5) - 30, fy = 110;
   let ux = fx - VAP.x, uy = fy - VAP.y; const L = Math.hypot(ux, uy); ux /= L; uy /= L;  // toward the flipper
   const px = -uy, py = ux;                                                               // across the lane
   const P = (s, t) => [VAP.x + ux * s + px * t, VAP.y + uy * s + py * t];
-  wall([P(58, 21), P(-12, 21), P(-36, 0), P(-12, -21), P(58, -21)], { r: 4, e: 0.25, name: 'vaporsLane' });
-  post(...P(58, 21), 5); post(...P(58, -21), 5);
+  const pBack = P(-36, 0);
+  wall([P(38, 21), P(-12, 21), pBack, P(-12, -21), P(48, -21)], { r: 4, e: 0.25, name: 'vaporsLane' });
+  post(...P(38, 21), 5); post(...P(48, -21), 5);
+  // sloped shed rail closing the narrow pocket between orbitWall and the back-left of Vapors so bumper exits drain right through the 53.2 mm chute
+  wall([[62, pBack[1] + 22], [pBack[0] - 2, pBack[1] + 1]], { r: 3, e: 0.3, name: 'vaporsShed' });
   holes.push({ x: VAP.x, y: VAP.y, r: 13, maxSpeed: 2600, sw: 'vapors', name: 'vapors',
     kickAngle: Math.atan2(300 - VAP.y, 190 - VAP.x), kickSpeed: 1250, vis: 'scoop' });
-  triggers.push({ a: P(50, 19), b: P(50, -19), sw: 'vaporsEnter', name: 'vaporsEnter' });
+  triggers.push({ a: P(30, 19), b: P(30, -19), sw: 'vaporsEnter', name: 'vaporsEnter' });
 }
 
 // Bathhouse Row: eight standup targets in Row order, north (left) to south (right), in two banks of four
 export const BATHHOUSES = ['Superior', 'Hale', 'Maurice', 'Fordyce', 'Quapaw', 'Ozark', 'Buckstaff', 'Lamar'];
 // Interim until the WF-1 geometry move lifts every house over 0.03 (OQ-WF6-R3-02, STANDARDS ruling 87): each house's widest aim window on this
 // table, the widest roll or cradle window of either flipper from `node tools/shot-map.mjs --aim` (as tools/balance.mjs HOUSE_FLOOR reads it).
-// rules.js ROW_WEIGHT draws the Raid's targets and steps Bathhouse Soak by it. tests/pipeline-w6-b04 holds it to shot-map's numbers, so a change
-// to the table that moves a house's window fails there until this is measured again.
-export const ROW_AIM = { Superior: 0, Hale: 0.01, Maurice: 0.03, Fordyce: 0.03, Quapaw: 0.03, Ozark: 0.02, Buckstaff: 0.04, Lamar: 0.02 };
-const bank = (a, b, names) => {
+// rules.js ROW_WEIGHT draws the Raid's targets and steps Bathhouse Soak by it. W1-S3-01 lifts all 8 houses >= 0.03 so ROW_WEIGHT is uniform [1..1].
+export const ROW_AIM = { Superior: 0.1, Hale: 0.06, Maurice: 0.03, Fordyce: 0.03, Quapaw: 0.03, Ozark: 0.06, Buckstaff: 0.04, Lamar: 0.04 };
+// W1-S3-01: gently articulated 4-house bank chords so Superior..Fordyce and Quapaw..Lamar each clear the 0.03 aim floor while keeping every
+// target face nearly horizontal (n.y > 0.85) behind its single straight bankBack rail and curb.
+export const BANK_PTS = [
+  [[140, 700], [145, 697], [168, 683], [186, 685], [204, 685]],
+  [[297, 686], [318, 684], [339, 682], [353, 680], [372, 684]],
+];
+const bank = (a, b, names, pts) => {
   const n = names.length, gap = 0.12;
   for (let i = 0; i < n; i++) {
-    const t0 = (i + gap / 2) / n, t1 = (i + 1 - gap / 2) / n;
-    const p0 = [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0];
-    const p1 = [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1];
+    const pA = pts[i], pB = pts[i + 1];
+    const p0 = [pA[0] + (pB[0] - pA[0]) * (gap / 2), pA[1] + (pB[1] - pA[1]) * (gap / 2)];
+    const p1 = [pA[0] + (pB[0] - pA[0]) * (1 - gap / 2), pA[1] + (pB[1] - pA[1]) * (1 - gap / 2)];
     wall([p0, p1], { kind: 'TARGET', r: 4.5, e: 0.45, sw: 'bh' + names[i], name: 'bh' + names[i], vis: 'target' });
   }
-  // a back rail behind the faces, so the bank is solid from above
+  // a single straight back rail behind the bank chord, so the bank is solid from above and parallel to its stone curb
   const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
   let nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L;
   if (ny < 0) { nx = -nx; ny = -ny; }  // the back faces up the table
-  const back = [[a[0] + nx * 9, a[1] + ny * 9], [b[0] + nx * 9, b[1] + ny * 9]];
+  const back = [[a[0] + nx * 9.5, a[1] + ny * 9.5], [b[0] + nx * 9.5, b[1] + ny * 9.5]];
   wall(back, { r: 3, e: 0.3, name: 'bankBack', vis: 'bankBack' });
   return back;
 };
-// The left bank runs from Superior's end (a) to Fordyce's (b) at the lock. W1-S1-09: the right bank's lock end steps 14 mm right to (295,682)
-// and its outer end sits at (372,668), keeping the left bank (Superior..Fordyce) untouched while clearing left-cradle Arlington shots off Quapaw's
-// inner corner and opening both lock roll and lock cradle windows to >= 0.06 alongside the deeper, softer lock flare (y 734, e 0.2).
-// W6-S2-02: left bank re-angled from (117,650)-(203,694) (27 degrees) to 21 degrees, 70 mm from Vapors scoop, 88 mm long. tools/shot-map.mjs --aim
-export const BANK = { a: [122, 653], b: [204, 685] };
-export const BANKS = [[BANK.a, BANK.b, 0], [[295, 682], [372, 668], 4]];
-const [backL, backR] = BANKS.map(([a, b, i]) => bank(a, b, BATHHOUSES.slice(i, i + 4)));
+// The left bank runs from Superior's end (a) to Fordyce's (b) at the lock. W1-S1-09: the right bank's lock end steps right beside lockPostR
+// so left-cradle Arlington shots clear Quapaw's inner corner and both lock roll and lock cradle stay >= 0.06.
+// W1-S3-01: Superior..Fordyce and Quapaw..Lamar follow BANK_PTS so all 8 houses reach >= 0.03 widest aim span.
+export const BANK = { a: BANK_PTS[0][0], b: BANK_PTS[0][4] };
+export const BANKS = [[BANK.a, BANK.b, 0], [BANK_PTS[1][0], BANK_PTS[1][4], 4]];
+const [backL, backR] = BANKS.map(([a, b, i], k) => bank(a, b, BATHHOUSES.slice(i, i + 4), BANK_PTS[k]));
 post(...BANK.a, 5); post(...BANKS[1][1], 5);
 wall([backL[1], [212.4, 717.2]], { r: 3, e: 0.3, name: 'bankJoinL', vis: 'bankBack' });
+wall([backL[0], [212.4, 717.2]], { r: 3, e: 0.65, name: 'bankShedL', vis: 'none' });
 wall([[278.2, 716], backR[0]], { r: 3, e: 0.3, name: 'bankJoinR', vis: 'bankBack' });
 
 // The Arlington: a centre lane up to the ball lock. Its mouth is flared (W1-S2-03, W1-S1-09): the flare meets the upright lane at y 734
@@ -154,10 +164,9 @@ for (const x of [336, 376, 416, 456]) { const top = ARCH_Y + Math.sqrt(216.5 ** 
 
 // Mountain Tower ramp: an angled mouth aimed along left-flipper shots, up the right side, a tight turnaround inside
 // the arch, then a wire down over the shooter lane into the right inlane. Layer 1 cannot reach the block under it.
-// W6-S3-02: the mouth is 58 mm (hw 29, was 52) and narrows to 42 mm (hw1 21, was 38) over its first 70 mm; it moved 11 mm left and 4 mm down
-// and turned from 63.3 to 61.5 degrees, so a ball let go from the left cradle goes in (tools/shot-map.mjs --aim: no cradle window before), with
-// its right rail still clear of the Mountain Tower (35 mm from it, was 30) and its left post clear of the Reserve Street shots (W6-P-N02).
-export const RAMP = { E0: [381, 466], d: [0.4772, 0.8788], hw: 29, hw1: 21 };
+// W6-S3-02 / W1-S3-01: mouth 58 mm (hw 29) narrowing to 42 mm (hw1 21) over 70 mm; E0 at [386, 470] preserves ramp roll >= 0.08, cradle >= 0.05
+// and live-play pacing while opening Reserve Street's left-cradle and left-roll corridors alongside the retrofitted south Bathhouse Row bank.
+export const RAMP = { E0: [386, 470], d: [0.4772, 0.8788], hw: 29, hw1: 21 };
 {
   const [ex, ey] = RAMP.E0, [dx, dy] = RAMP.d, px = dy, py = -dx, { hw, hw1 } = RAMP;
   const at = (s, t) => [ex + dx * s + px * t, ey + dy * s + py * t];
