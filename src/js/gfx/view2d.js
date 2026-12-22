@@ -5,7 +5,7 @@ import { valleyCollectArmed, multiballRescueActive } from '../sim/rules.js';
 import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, RESCUE_MARK, IDLE_ARROW } from '../sim/lamps.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
 import { shape, shapePath, paintLabels, paintPlayfield, paintInsert, DISPLAY_FONT } from './playfield.js';
-import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, drainDropZ, rampMouth, rampFloorStrip, wireTies, GATE, LIP, pathZ, gateOpen, switchCenters } from './hardware.js';
+import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, APRON, apronParts, drainDropZ, PLUNGER, plungerSpan, rampMouth, rampFloorStrip, wireTies, GATE, LIP, pathZ, gateOpen, switchCenters } from './hardware.js';
 import { CX, VAP, BATHHOUSES } from '../sim/table-spa-city.js';
 
 export { shape };
@@ -88,6 +88,24 @@ export function flatRampGeom(T) {
   const wTies = wireTies(T).map((r) => ({ a: r.a, b: r.b, sa: sh(...r.a), sb: sh(...r.b) }));
   const [ga, gb] = [GATE.a, GATE.b], gL = Math.hypot(gb[0] - ga[0], gb[1] - ga[1]) || 1, gAt = (u) => [ga[0] + (gb[0] - ga[0]) * u, ga[1] + (gb[1] - ga[1]) * u];
   return { mo, rPoly, rShad, rMouthL, rMouthR, rMouthShL, rMouthShR, rFlap, rLip, rLipEdge, wireSegs, rampUpSegs, wDrop, wTies, gate: { a: ga, b: gb, f0: gAt(GATE.from), f1: gAt(GATE.to), n: [(ga[1] - gb[1]) / gL, (gb[0] - ga[0]) / gL] } };
+}
+// W3-S3-03 / W3-S5-09: shared hardware.js plunger geometry (3 mm plate, 5 mm collar, 8 mm tip, 9-turn spring; simplifies coils only when phone-scale compression merges adjacent turns)
+export function flatPlungerGeom(pl, visPull = 0, pxPerMm = 1) {
+  const pull = Math.max(0, Math.min(pl.maxPull, visPull));
+  const sp = plungerSpan(pl, pull), P = PLUNGER, PP = P.plate, PC = P.collar, PS = P.spring;
+  const wirePx = Math.max(0.9, PS.wire * 2 * pxPerMm);
+  const maxTurns = Math.max(3, Math.floor((sp.len * pxPerMm) / (wirePx * 2.1)));
+  return {
+    cx: (pl.x0 + pl.x1) / 2,
+    plate: [PP.y, PP.y + PP.t],
+    collar: [sp.from, sp.from + PC.len],
+    rod: [sp.from, sp.to],
+    spring: [sp.from, sp.to],
+    tip: [sp.to, pl.y - pull],
+    len: sp.len,
+    squeeze: +sp.squeeze.toFixed(3),
+    turns: Math.min(PS.turns, maxTurns),
+  };
 }
 
 // W4-S3-02: shared non-linear impact curves (G07-P04) — rapid 25-35 ms snap-out to 90% peak (first 16% of duration),
@@ -557,8 +575,8 @@ export function createView2D(canvas, T, lamps) {
   // down and the springs' colour; post-wave-6 H1 draws them at rest too (drawOver).
   // W1-S5-03 / W2-S2-02: cached ramp mouth, raised bevels, elevation-tapered wire underside, drop collars, gate pivot, glass corners, and nearby metal rails (zero per-frame allocs)
   const rg = flatRampGeom(T), nearRailsAt = makeNearRails(T, 3), spills2d = [], seenSw2d = [], spillRails2d = [];
-  const gcLayers = glassCornerLayers();
-  let lastSpillCount = 0, gateAng = 0;
+  const gcLayers = glassCornerLayers(), apronBoxes = apronParts();
+  let lastSpillCount = 0, gateAng = 0, lastDrainBalls = 0, lastPlungerGeom = flatPlungerGeom(T.plunger, 0, 1);
   const gateFall = { at: -1, from: 0 };
   const drawPoly = (X, Y, pts, cl) => {
     const g = ctx; g.beginPath();
@@ -572,6 +590,103 @@ export function createView2D(canvas, T, lamps) {
       for (const [a, b] of segs) { g.moveTo(X(a[0]), Y(a[1])); g.lineTo(X(b[0]), Y(b[1])); }
       g.stroke();
     }
+    g.restore();
+  };
+  // W3-S3-03: recessed dark drain throat (under sinking balls) & fitted dark enamel shoulders + front sill + brass edging (over sinking balls, strictly under exposed balls)
+  const drawApronThroat = (X, Y) => {
+    const g = ctx, tr = APRON.trough;
+    const tx = X(tr.x0), ty = Y(tr.y1), tw = (tr.x1 - tr.x0) * s, th = (tr.y1 - tr.y0) * s;
+    g.save();
+    g.fillStyle = '#06050c'; g.fillRect(tx, ty, tw, th);
+    const sh = g.createLinearGradient(0, ty, 0, ty + Math.max(3, 12 * s));
+    sh.addColorStop(0, 'rgba(0,0,0,0.68)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = sh; g.fillRect(tx, ty, tw, Math.max(3, 12 * s));
+    g.fillStyle = 'rgba(0,0,0,0.45)';
+    g.fillRect(tx, ty, Math.max(2, 4.5 * s), th);
+    g.fillRect(tx + tw - Math.max(2, 4.5 * s), ty, Math.max(2, 4.5 * s), th);
+    g.restore();
+  };
+  const drawApronCover = (X, Y) => {
+    const g = ctx, M = Math.max, tr = APRON.trough;
+    g.save();
+    g.lineCap = 'square'; g.lineJoin = 'miter';
+    for (const b of apronBoxes) {
+      if (b.kind === 'trough') continue;
+      const y0 = M(0, b.y0), bx = X(b.x0), by = Y(b.y1), bw = (b.x1 - b.x0) * s, bh = (b.y1 - y0) * s;
+      const eg = g.createLinearGradient(0, by, 0, by + bh);
+      eg.addColorStop(0, '#231f34'); eg.addColorStop(0.28, '#1b1829'); eg.addColorStop(1, '#13101e');
+      g.fillStyle = eg; g.fillRect(bx, by, bw, bh);
+      if (b.kind === 'sill') {
+        const sl = g.createLinearGradient(X(220), 0, X(266), 0);
+        sl.addColorStop(0, 'rgba(214,186,126,0)'); sl.addColorStop(0.5, 'rgba(214,186,126,0.14)'); sl.addColorStop(1, 'rgba(214,186,126,0)');
+        g.fillStyle = sl; g.fillRect(X(220), Y(tr.y0 - 1.2), 46 * s, M(1.5, 5 * s));
+      } else {
+        const pad = 7;
+        g.strokeStyle = '#92753d'; g.lineWidth = M(0.8, 1.0 * s);
+        g.strokeRect(X(b.x0 + pad), Y(b.y1 - pad), (b.x1 - b.x0 - pad * 2) * s, (b.y1 - y0 - pad * 2) * s);
+      }
+    }
+    // Crisp dark-backed antique-brass edging framing the drain throat and top shoulders (strictly <= APRON.y1)
+    g.beginPath();
+    g.moveTo(X(APRON.x0), Y(APRON.y1)); g.lineTo(X(tr.x0), Y(APRON.y1));
+    g.lineTo(X(tr.x0), Y(tr.y0)); g.lineTo(X(tr.x1), Y(tr.y0));
+    g.lineTo(X(tr.x1), Y(APRON.y1)); g.lineTo(X(APRON.x1), Y(APRON.y1));
+    g.strokeStyle = '#08060e'; g.lineWidth = M(2.4, 3.6 * s); g.stroke();
+    g.strokeStyle = '#c49c48'; g.lineWidth = M(1.4, 2.1 * s); g.stroke();
+    g.restore();
+  };
+  // W3-S3-03 / W3-S5-09: machined brass strike plate, turned collar, steel rod, coil spring, 8 mm rubber tip & restrained bearing wear sheen
+  const drawPlunger = (X, Y, pg) => {
+    const g = ctx, M = Math.max, cx = pg.cx, PP = PLUNGER.plate, PC = PLUNGER.collar, PS = PLUNGER.spring;
+    g.save();
+    // Restrained polished wear sheen by the plunger bearing (y = 8..26, leaving walnut ball-rest groove >= 96 untouched)
+    const wg = g.createRadialGradient(X(cx), Y(15), 1, X(cx), Y(15), 11 * s);
+    wg.addColorStop(0, 'rgba(216,190,144,0.16)'); wg.addColorStop(1, 'rgba(216,190,144,0)');
+    g.fillStyle = wg; g.beginPath(); g.ellipse(X(cx), Y(15), 8.5 * s, 11 * s, 0, 0, Math.PI * 2); g.fill();
+    // Centered steel rod inside the coil spring
+    const rodW = M(2, 7.6 * s), rodH = M(1, (pg.rod[1] - pg.rod[0]) * s);
+    const rgd = g.createLinearGradient(X(cx - 3.8), 0, X(cx + 3.8), 0);
+    rgd.addColorStop(0, '#464e5c'); rgd.addColorStop(0.38, '#dce3ee'); rgd.addColorStop(0.65, '#8f99aa'); rgd.addColorStop(1, '#3b4250');
+    g.fillStyle = rgd; g.fillRect(X(cx) - rodW / 2, Y(pg.rod[1]), rodW, rodH);
+    // Helical coil spring (9 turns normally; simplifies turns only when phone-scale compression merges coils)
+    const cw = PS.r, nT = pg.turns, y0 = pg.spring[0], y1 = pg.spring[1], dy = (y1 - y0) / nT;
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    g.beginPath();
+    g.moveTo(X(cx - cw), Y(y0));
+    for (let k = 0; k < nT; k++) {
+      g.lineTo(X(cx + cw), Y(y0 + (k + 0.5) * dy));
+      g.lineTo(X(cx - cw), Y(y0 + (k + 1) * dy));
+    }
+    const wPx = M(1.0, PS.wire * 2 * s);
+    g.strokeStyle = '#0a0912b8'; g.lineWidth = wPx + M(1.0, 1.1 * s); g.stroke();
+    g.strokeStyle = '#d2dbe8'; g.lineWidth = wPx; g.stroke();
+    // 5 mm turned brass collar behind the plate (hides the spring's first turn)
+    const cgd = g.createLinearGradient(X(cx - PC.r0), 0, X(cx + PC.r0), 0);
+    cgd.addColorStop(0, '#785a24'); cgd.addColorStop(0.35, '#e2be68'); cgd.addColorStop(0.68, '#b58d3e'); cgd.addColorStop(1, '#5e451a');
+    g.fillStyle = cgd;
+    g.beginPath();
+    g.moveTo(X(cx - PC.r0), Y(pg.collar[0])); g.lineTo(X(cx + PC.r0), Y(pg.collar[0]));
+    g.lineTo(X(cx + PC.r1), Y(pg.collar[1])); g.lineTo(X(cx - PC.r1), Y(pg.collar[1]));
+    g.closePath(); g.fill();
+    g.strokeStyle = '#0b0a12'; g.lineWidth = M(0.8, 0.9 * s); g.stroke();
+    g.strokeStyle = '#5c4319'; g.lineWidth = M(0.6, 0.7 * s);
+    g.beginPath(); g.moveTo(X(cx - 8.4), Y(pg.collar[0] + PC.len * 0.52)); g.lineTo(X(cx + 8.4), Y(pg.collar[0] + PC.len * 0.52)); g.stroke();
+    // 3 mm front brass strike plate at cabinet front (y=0..3)
+    const pgd = g.createLinearGradient(X(cx - PP.w / 2), 0, X(cx + PP.w / 2), 0);
+    pgd.addColorStop(0, '#7c5f27'); pgd.addColorStop(0.32, '#e4c16c'); pgd.addColorStop(0.7, '#b99040'); pgd.addColorStop(1, '#684e1f');
+    const plH = M(2, (pg.plate[1] - pg.plate[0]) * s);
+    g.fillStyle = pgd; g.fillRect(X(cx - PP.w / 2), Y(pg.plate[1]), PP.w * s, plH);
+    g.strokeStyle = '#0b0a12'; g.lineWidth = M(0.8, 0.9 * s); g.strokeRect(X(cx - PP.w / 2), Y(pg.plate[1]), PP.w * s, plH);
+    g.strokeStyle = '#f5da90'; g.lineWidth = M(0.7, 0.8 * s);
+    g.beginPath(); g.moveTo(X(cx - PP.w / 2 + 1), Y(pg.plate[1] - 0.5)); g.lineTo(X(cx + PP.w / 2 - 1), Y(pg.plate[1] - 0.5)); g.stroke();
+    // 8 mm flat vulcanized rubber tip, top tangent to seated ball bottom
+    const tipW = 18 * s, tipH = M(2, (pg.tip[1] - pg.tip[0]) * s);
+    const tgd = g.createLinearGradient(X(cx - 9), 0, X(cx + 9), 0);
+    tgd.addColorStop(0, '#16141c'); tgd.addColorStop(0.38, '#3d3948'); tgd.addColorStop(0.72, '#24212d'); tgd.addColorStop(1, '#121018');
+    g.fillStyle = tgd; g.fillRect(X(cx) - tipW / 2, Y(pg.tip[1]), tipW, tipH);
+    g.strokeStyle = '#08070d'; g.lineWidth = M(0.9, 1.0 * s); g.strokeRect(X(cx) - tipW / 2, Y(pg.tip[1]), tipW, tipH);
+    g.strokeStyle = '#5c576b'; g.lineWidth = M(0.7, 0.8 * s);
+    g.beginPath(); g.moveTo(X(cx - 8), Y(pg.tip[1] - 0.8)); g.lineTo(X(cx + 8), Y(pg.tip[1] - 0.8)); g.stroke();
     g.restore();
   };
   const dyn2d = {};
@@ -1016,7 +1131,8 @@ export function createView2D(canvas, T, lamps) {
     },
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
     landmarkInfo() { return { view: '2d', arlington: { locks: lastMarkSt.locks, locksLit: lastMarkSt.locksLit, lockAvail: lastMarkSt.lockAvail, active: lastMarkSt.arlington, bays: lastMarkSt.bays.slice() }, tower: { level: lastMarkSt.towerLevel, steps: lastMarkSt.towerLevel, crown: lastMarkSt.towerCrown }, houses: { ...lastMarkSt.houses }, pulse: +lastMarkSt.pulse.toFixed(3), hz: lastMarkSt.hz }; },
-    resetVisual() { lastVfx = emptyVfx(); lastMarkSt = landmarkState2D(null); spills2d.length = 0; spillRails2d.length = 0; lastSpillCount = 0; trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; gateAng = 0; gateFall.at = -1; collectDrawn = false; rescueDrawn = false; },
+    hardwareInfo() { return { view: '2d', apron: { parts: apronBoxes.map((p) => p.kind), lipY: APRON.y1, trough: [APRON.trough.x0, APRON.trough.y0, APRON.trough.x1, APRON.trough.y1], drainBalls: lastDrainBalls }, plunger: { ...lastPlungerGeom } }; },
+    resetVisual() { lastVfx = emptyVfx(); lastMarkSt = landmarkState2D(null); lastDrainBalls = 0; lastPlungerGeom = flatPlungerGeom(T.plunger, 0, s / Math.max(1, dpr) || 1); spills2d.length = 0; spillRails2d.length = 0; lastSpillCount = 0; trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; gateAng = 0; gateFall.at = -1; collectDrawn = false; rescueDrawn = false; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const drawT0 = performance.now();
@@ -1194,22 +1310,8 @@ export function createView2D(canvas, T, lamps) {
       }
       visPull = Math.max(0, Math.min(p.maxPull, visPull));
       lastPlungerVis = visPull;
-      {
-        const pxMid = (p.x0 + p.x1) / 2, tipTop = p.y - visPull, tipBot = Math.max(2, tipTop - 10);
-        // compressing coil spring between front plate (y=2) and tip base
-        ctx.strokeStyle = '#9aa4b4'; ctx.lineWidth = Math.max(1, 1.4 * s);
-        ctx.beginPath();
-        const turns = 7, cw = (p.x1 - p.x0) * 0.34;
-        ctx.moveTo(X(pxMid), Y(2));
-        for (let k = 1; k <= turns; k++) {
-          const yy = 2 + ((tipBot - 2) * (k - 0.5)) / turns;
-          ctx.lineTo(X(pxMid + (k % 2 ? cw : -cw)), Y(yy));
-        }
-        ctx.lineTo(X(pxMid), Y(tipBot));
-        ctx.stroke();
-        ctx.fillStyle = PALETTE_2D.plunger;
-        ctx.fillRect(X(p.x0 + 2), Y(tipTop), (p.x1 - p.x0 - 4) * s, Math.max(2, (tipTop - tipBot) * s));
-      }
+      lastPlungerGeom = flatPlungerGeom(p, visPull, s / Math.max(1, dpr));
+      drawPlunger(X, Y, lastPlungerGeom);
       // flippers (W3-S1-01): the bat the ball meets, tapered from its pivot to its tip, in its crimson rubber, the body inside it with a gold line,
       // as the 3D bats are (they were a capsule as wide at the tip as at the pivot, and wider than the bat)
       for (const f of interp.flippers) {
@@ -1310,14 +1412,15 @@ export function createView2D(canvas, T, lamps) {
       tagsLiveMask = liveMask; tagsHintMask = hintMask;
       if (tagMask) drawTags(tagMask, X, Y, !liveMask && !!hintMask);
       tagsShown = tagMask ? tags2d.list : [];
-      // balls (W4-S3-03: 6-sample world-position ring-buffer trails + lowest-Y multiball threat rim priority; W1-S5-03: grounded contact shadow + chrome horizon/catch; W2-S2-02: elevation-ordered crossing precedence around drawOverpass)
+      // balls & split apron (W3-S3-03: recessed dark drain throat -> sinking balls (y < 63) -> enamel shoulders/front sill/brass lip -> exposed balls (y >= 63) -> overpass -> upper balls)
       let rims = 0, ghosts = 0;
+      lastDrainBalls = 0;
       const nB = interp.balls.length, rimColors = opts.highlight ? new Array(nB) : [], rimOpacity = opts.highlight ? new Array(nB) : [], trailPts = new Array(nB);
       const threat = opts.highlight && exposedReturn(interp.balls, shooterExit);
-      if (threat) returnArcs(ctx, X(threat.x), Y(threat.y), BALL_R * s);
       for (const id of trails2d.keys()) if (!interp.balls.some((q) => q.id === id)) trails2d.delete(id);
-      const drawBall = (b, bi) => {
-        const r = BALL_R * s * (1 + b.z / 400), bx = X(b.x), by = Y(b.y);
+      const drawBall = (b, bi, drop = 0) => {
+        const depthU = drop > 0 ? Math.min(1, drop / APRON.trough.drop) : 0;
+        const r = BALL_R * s * (drop > 0 ? 1 - 0.16 * depthU : 1 + b.z / 400), bx = X(b.x), by = Y(b.y);
         let tr = trails2d.get(b.id);
         if (!tr) { tr = { x: new Float32Array(TRAIL_RING), y: new Float32Array(TRAIL_RING), head: 0, len: 0 }; trails2d.set(b.id, tr); }
         if (b.held) {
@@ -1345,16 +1448,16 @@ export function createView2D(canvas, T, lamps) {
           }
           const rimCol = nB >= 2 && !b.held ? (b === threat ? '#ffd080' : '#cfe4ff') : '#fff1d0';
           rimColors[bi] = rimCol; rimOpacity[bi] = RIM_2D;
-          ctx.globalAlpha = RIM_2D;
+          ctx.globalAlpha = RIM_2D * (1 - 0.6 * depthU);
           ctx.strokeStyle = rimCol; ctx.lineWidth = r * 0.35; ctx.beginPath(); ctx.arc(bx, by, r * 1.3, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
         }
         trailPts[bi] = bPts;
-        // W1-S5-03: grounded contact shadow matched to layer + clipped chrome steel sphere
+        // W1-S5-03 / W3-S3-03: grounded contact shadow matched to layer (fading into recessed drain throat when drop > 0) + clipped chrome steel sphere
         const g = ctx, T2 = Math.PI * 2, wL = b.layer === 4, rL = b.layer === 2;
         const sx = wL ? X(b.x + b.z * 0.24) : bx + r * (rL ? 0.16 : 0.12), sy = wL ? Y(b.y - b.z * 0.16) : by + r * (rL ? 0.18 : 0.16);
-        const sa = wL ? Math.max(0.18, 0.52 * (1 - b.z / 110)) : rL ? 0.34 : 0.58, sr = wL ? 0.92 : rL ? 1.02 : 1.06;
+        const sa = wL ? Math.max(0.18, 0.52 * (1 - b.z / 110)) : rL ? 0.34 : drop > 0 ? 0.58 * Math.max(0, 1 - drop / 6) : 0.58, sr = wL ? 0.92 : rL ? 1.02 : 1.06;
         const el = (c, x0, y0, rx, ry, rot = 0) => { g.fillStyle = c; g.beginPath(); g.ellipse(x0, y0, rx, ry, rot, 0, T2); g.fill(); };
-        el(`rgba(4,3,10,${sa.toFixed(3)})`, sx, sy, r * sr, r * (sr - 0.1));
+        if (sa > 0.01) el(`rgba(4,3,10,${sa.toFixed(3)})`, sx, sy, r * sr, r * (sr - 0.1));
         const gg = g.createRadialGradient(bx - r * 0.22, by - r * 0.24, r * 0.08, bx, by, r);
         gg.addColorStop(0, '#fff'); gg.addColorStop(0.45, '#dde3ec'); gg.addColorStop(0.8, '#7a8394'); gg.addColorStop(1, '#333846');
         g.fillStyle = gg; g.beginPath(); g.arc(bx, by, r, 0, T2); g.fill();
@@ -1369,16 +1472,34 @@ export function createView2D(canvas, T, lamps) {
         }
         g.globalAlpha = 1;
         el('#fff', bx - r * 0.28, by - r * 0.3, r * 0.24, r * 0.16, -0.5);
+        if (depthU > 0) {
+          g.fillStyle = `rgba(6,5,12,${(0.62 * depthU).toFixed(3)})`;
+          g.beginPath(); g.arc(bx, by, r, 0, T2); g.fill();
+        }
         g.strokeStyle = '#0a0912d1'; g.lineWidth = Math.max(0.9, r * 0.12);
         g.beginPath(); g.arc(bx, by, r, 0, T2); g.stroke();
       };
-      const pass = (fn) => { for (let bi = 0; bi < nB; bi++) if (fn(interp.balls[bi].layer)) drawBall(interp.balls[bi], bi); };
-      pass((l) => l === 1);
+      drawApronThroat(X, Y);
+      for (let bi = 0; bi < nB; bi++) {
+        const b = interp.balls[bi];
+        if (b.layer !== 1 || b.held) continue;
+        const drop = drainDropZ(b.x, b.y, T.drainY);
+        if (drop > 0) { lastDrainBalls++; drawBall(b, bi, drop); }
+      }
+      drawApronCover(X, Y);
+      if (threat) returnArcs(ctx, X(threat.x), Y(threat.y), BALL_R * s);
+      for (let bi = 0; bi < nB; bi++) {
+        const b = interp.balls[bi];
+        if (b.layer !== 1) continue;
+        if (!b.held && drainDropZ(b.x, b.y, T.drainY) > 0) continue;
+        drawBall(b, bi, 0);
+      }
       if (gateOpen(interp.balls)) { gateAng = GATE.open; gateFall.at = -1; }
       else if (reduced || !gateAng) { gateAng = 0; gateFall.at = -1; }
       else { if (gateFall.at < 0 || tNow < gateFall.at) { gateFall.at = tNow; gateFall.from = gateAng; } const a = tNow - gateFall.at; gateAng = a >= 0.6 ? 0 : gateFall.from * Math.exp(-GATE.closeRate * a); }
       drawOverpass(X, Y, gateAng);
-      pass((l) => l === 2); pass((l) => l > 2);
+      for (let bi = 0; bi < nB; bi++) if (interp.balls[bi].layer === 2) drawBall(interp.balls[bi], bi, 0);
+      for (let bi = 0; bi < nB; bi++) if (interp.balls[bi].layer > 2) drawBall(interp.balls[bi], bi, 0);
       drawGlassCorners(X, Y);
       ctx.restore();
       lastHl = { rims, ghosts, floorDark: opts.highlight ? FLOOR_DARK : 0, rimColors, rimOpacity, trailPts, returnId: threat?.id ?? null };

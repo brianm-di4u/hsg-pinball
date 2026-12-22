@@ -8,6 +8,8 @@ import { compileTable } from '../src/js/sim/table.js';
 import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, MODES } from '../src/js/sim/rules.js';
 import { buildLamps, lampStates } from '../src/js/sim/lamps.js';
+import { BALL_R } from '../src/js/sim/physics.js';
+import { APRON, apronParts, drainDropZ, PLUNGER, plungerSpan } from '../src/js/gfx/hardware.js';
 import * as V2 from '../src/js/gfx/view2d.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -242,6 +244,226 @@ export const tests = [
       t.equal([afterSw.arlington.locks, afterSw.arlington.lockAvail, afterSw.tower.level, afterSw.tower.crown],
         [beforeSw.arlington.locks, beforeSw.arlington.lockAvail, beforeSw.tower.level, beforeSw.tower.crown],
         'mid-run view switch preserves exact hotel & summit progression');
+      await t.game('act', 'clock', null);
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W3-S3-03 / W3-S5-09 (Node)
+  {
+    name: 'W3-S3-03 / W3-S5-09 flatPlungerGeom reuses hardware.js PLUNGER/plungerSpan, keeps tip-ball tangency & positive spring length, simplifies coils only under phone-scale merging, and apronParts/drainDropZ clear bat sweeps & shooter lane',
+    node: true,
+    async run(t) {
+      t.expect(typeof V2.flatPlungerGeom === 'function', 'view2d exports pure flatPlungerGeom(pl, visPull, pxPerMm)');
+
+      // 1. Plunger rig endpoints match hardware.js PLUNGER & plungerSpan across rest, half, and full draw
+      const pl = T.plunger;
+      for (const pull of [0, 25, 50]) {
+        const g = V2.flatPlungerGeom(pl, pull, 1.5);
+        const sp = plungerSpan(pl, pull);
+        t.equal([g.plate[0], g.plate[1]], [PLUNGER.plate.y, PLUNGER.plate.y + PLUNGER.plate.t], `pull ${pull}: 3 mm strike plate at cabinet front`);
+        t.equal([g.collar[0], g.collar[1]], [sp.from, sp.from + PLUNGER.collar.len], `pull ${pull}: turned brass collar behind plate`);
+        t.equal([g.spring[0], g.spring[1]], [sp.from, sp.to], `pull ${pull}: spring runs strictly inside housing (${sp.from}..${sp.to})`);
+        t.equal([g.tip[0], g.tip[1]], [sp.to, pl.y - pull], `pull ${pull}: 8 mm tip matches PLUNGER.tip`);
+        t.expect(g.len > 20 && g.tip[0] > g.collar[1] + 20 && g.tip[0] > g.plate[1] + 25, `pull ${pull}: positive spring length (${g.len}) and plate/collar clear of tip`);
+        // Seated ball bottom (103.5 - pull - BALL_R) equals tip top (90 - pull)
+        const ballBottom = (pl.y + BALL_R - pull) - BALL_R;
+        t.expect(Math.abs(g.tip[1] - ballBottom) < 1e-9, `pull ${pull}: tip top (${g.tip[1]}) exactly tangent to seated ball bottom (${ballBottom})`);
+      }
+
+      // 2. Deliberate coil simplification ONLY when compressed at small scale where adjacent coils merge
+      const deskRest = V2.flatPlungerGeom(pl, 0, 1.4);
+      const deskFull = V2.flatPlungerGeom(pl, 50, 1.4);
+      const smallFull = V2.flatPlungerGeom(pl, 50, 0.55);
+      t.equal(deskRest.turns, PLUNGER.spring.turns, 'desktop rest uses full 9 coils (PLUNGER.spring.turns)');
+      t.equal(deskFull.turns, PLUNGER.spring.turns, 'desktop full pull keeps 9 coils when pitch clears wire');
+      t.expect(smallFull.turns < PLUNGER.spring.turns && smallFull.turns >= 3,
+        `small phone-scale full pull simplifies coils cleanly (${smallFull.turns} of ${PLUNGER.spring.turns})`);
+
+      // 3. Split apron parts clear both flipper bat sweeps and shooter lane; drainDropZ is 0 above lip (y >= 63) and drops below
+      const parts = apronParts();
+      t.equal(parts.map((p) => p.kind), ['wingL', 'wingR', 'sill', 'trough'], 'all 4 hardware.js apronParts present');
+      for (const f of T.flippers) {
+        const minBatY = f.y + f.len * Math.sin(f.rest) - f.r1;
+        t.expect(minBatY > APRON.y1 + 10, `${f.side} flipper rest bottom (${minBatY.toFixed(1)} mm) clears apron lip (${APRON.y1} mm)`);
+      }
+      t.expect(APRON.x1 < T.shooterLane.x0 - 5, `apron right wing (${APRON.x1}) stays clear of shooter lane (${T.shooterLane.x0})`);
+      t.equal(drainDropZ(242.5, APRON.y1, T.drainY), 0, 'drainDropZ is 0 at playable lip y=63');
+      t.equal(drainDropZ(242.5, 80, T.drainY), 0, 'drainDropZ is 0 above playable lip');
+      t.equal(drainDropZ(498.5, 45, T.drainY), 0, 'drainDropZ is 0 in shooter lane');
+      t.expect(drainDropZ(242.5, 50, T.drainY) > 5 && drainDropZ(242.5, 40, T.drainY) === APRON.trough.drop,
+        'drainDropZ descends smoothly below lip to full drop before drainY');
+
+      // 4. view2d.js imports & uses hardware.js apronParts, APRON, drainDropZ, PLUNGER, plungerSpan
+      const v2Src = fs.readFileSync(path.join(GAME, 'src', 'js', 'gfx', 'view2d.js'), 'utf8');
+      for (const sym of ['apronParts', 'APRON', 'drainDropZ', 'PLUNGER', 'plungerSpan']) {
+        t.expect(v2Src.includes(sym), `view2d.js reuses hardware.js ${sym}`);
+      }
+
+      // 5. Flat download keeps >= 40 KiB reserve and assets/ strictly 3 files
+      const idxB = fs.statSync(path.join(GAME, 'index.html')).size;
+      const artB = fs.statSync(path.join(GAME, 'assets', 'art.js')).size;
+      const freeB = 1536 * 1024 - (idxB + artB);
+      t.expect(freeB >= 40 * 1024, `flat download keeps >= 40 KiB reserve (${(freeB / 1024).toFixed(2)} KiB free)`);
+      t.equal(fs.readdirSync(path.join(GAME, 'assets')).sort(), ['art.js', 'manifest.json', 'models.js'], 'assets/ strictly 3 files');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W3-S3-03 / W3-S5-09 (Browser)
+  {
+    name: 'W3-S3-03 / W3-S5-09 browser (spa-drain-seat & pb-rig-spring): flat split apron wings, recessed dark throat, front sill, lip-gated drain depth, exposed ball precedence, and plunger tangency/housing/cancel/fire on desktop, 390, 320 & short landscape',
+    url: 'index.html?tier=2d',
+    async run(t) {
+      await t.waitIdle(25000);
+      await t.page.waitForFunction(() => !!(window.__game && window.__game.art2d && window.__game.art2d()), null, { timeout: 20000 });
+
+      const pxStats = (x0, y0, x1, y1) => t.page.evaluate(([a, b, c, d]) => {
+        const g = window.__game, cv = document.getElementById('c2d'), ctx = cv.getContext('2d');
+        const r = cv.getBoundingClientRect(), dx = cv.width / Math.max(1, r.width), dy = cv.height / Math.max(1, r.height);
+        const p0 = g.viewScreen(a, d), p1 = g.viewScreen(c, b);
+        const x = Math.max(0, Math.round(Math.min(p0[0], p1[0]) * dx));
+        const y = Math.max(0, Math.round(Math.min(p0[1], p1[1]) * dy));
+        const w = Math.max(1, Math.min(cv.width - x, Math.round(Math.abs(p1[0] - p0[0]) * dx)));
+        const h = Math.max(1, Math.min(cv.height - y, Math.round(Math.abs(p1[1] - p0[1]) * dy)));
+        const data = ctx.getImageData(x, y, w, h).data;
+        let sum = 0, max = 0, brass = 0, n = data.length / 4;
+        for (let i = 0; i < data.length; i += 4) {
+          const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+          sum += lum; if (lum > max) max = lum;
+          if (data[i] > 110 && data[i + 1] > 85 && data[i] > data[i + 2] + 25) brass++;
+        }
+        return { mean: +(sum / n).toFixed(1), max: Math.round(max), brass, n };
+      }, [x0, y0, x1, y1]);
+
+      const checkApronAndPlunger = async (label, motion) => {
+        await t.game('applySettings', { tier: '2d', motion, highlight: false, sound: false, tipsSeen: true, callouts: false });
+        await t.game('newGame', { seed: 1212, balls: 3, difficulty: 'standard' });
+        await t.game('pause');
+        await t.game('act', 'clock', 30000);
+        await t.game('step', 10);
+        await t.waitFrames(2);
+
+        // 1. Hardware telemetry & fitted split apron pixels
+        const hw0 = await t.game('hardwareInfo');
+        t.expect(!!hw0 && hw0.view === '2d' && !!hw0.apron && !!hw0.plunger, `${label} ${motion}: view2d exposes hardwareInfo()`);
+        t.equal(hw0.apron.parts, ['wingL', 'wingR', 'sill', 'trough'], `${label} ${motion}: all 4 apron parts reported`);
+        t.equal(hw0.apron.lipY, APRON.y1, `${label} ${motion}: apron lip matches APRON.y1`);
+        t.equal(hw0.plunger.plate, [0, 3], `${label} ${motion}: 3 mm strike plate at y=0..3`);
+        t.equal(hw0.plunger.collar, [3, 8], `${label} ${motion}: 5 mm turned collar at y=3..8`);
+
+        const troughPx = await pxStats(212, 30, 274, 56);
+        const wingLPx = await pxStats(60, 12, 160, 52);
+        const lipTrimPx = await pxStats(192, 20, 294, 65);
+        const platePx = await pxStats(484, 0.5, 513, 9);
+        t.expect(troughPx.mean < 22, `${label} ${motion}: recessed dark trough stays deep dark (${troughPx.mean})`);
+        t.expect(wingLPx.mean > troughPx.mean + 3 && wingLPx.mean < 65, `${label} ${motion}: enamel left wing reads distinct from recessed throat (${wingLPx.mean} vs ${troughPx.mean})`);
+        t.expect(lipTrimPx.brass >= 12, `${label} ${motion}: brass edging frames the recessed drain throat (${lipTrimPx.brass} brass px)`);
+        t.expect(platePx.brass >= 6, `${label} ${motion}: brass strike plate & collar visible at shooter foot (${platePx.brass} brass px)`);
+
+        // 2. Plunger rest -> half (25 mm) -> full (50 mm) tangency within <= 1 CSS px, then cancel & fire
+        for (const pull of [0, 25, 50]) {
+          const check = await t.page.evaluate((plPull) => {
+            const g = window.__game;
+            const p = g.getState().physics;
+            p.plunger.holding = plPull > 0;
+            p.plunger.pull = plPull;
+            p.balls[0].y = 103.5 - plPull;
+            p.balls[0].py = 103.5 - plPull;
+            p.balls[0].vy = 0;
+            g.setState({ physics: p });
+            g.step(0);
+            const hw = g.hardwareInfo();
+            const b = g.getState().physics.balls[0];
+            const tipScr = g.viewScreen(498.5, hw.plunger.tip[1]);
+            const ballBotScr = g.viewScreen(498.5, b.y - 13.5);
+            return { hw: hw.plunger, gapCssPx: +Math.abs(tipScr[1] - ballBotScr[1]).toFixed(3), bY: b.y };
+          }, pull);
+          t.expect(check.gapCssPx <= 1.0, `${label} ${motion} pull ${pull}: tip & ball tangent within <= 1 CSS px (gap=${check.gapCssPx})`);
+          t.expect(check.hw.spring[0] >= 3 && check.hw.spring[1] > check.hw.collar[1] + 20 && check.hw.tip[0] >= check.hw.plate[1] + 25,
+            `${label} ${motion} pull ${pull}: spring positive inside housing and plate clear of tip: ${JSON.stringify(check.hw)}`);
+        }
+
+        // Release fire clears lane & returns spring to rest
+        await t.page.evaluate(() => {
+          const g = window.__game, p = g.getState().physics;
+          p.plunger.holding = false; p.plunger.pull = 0; p.balls[0].y = 103.5; p.balls[0].py = 103.5;
+          g.setState({ physics: p });
+          g.act('plunge', 0.88);
+          g.step(220);
+        });
+        const afterFire = await t.state();
+        const hwFire = await t.game('hardwareInfo');
+        t.expect(afterFire.ball.launched && !afterFire.ball.inLane && hwFire.plunger.squeeze >= 0.99,
+          `${label} ${motion}: plunger launch clears shooter lane & returns spring to rest (${JSON.stringify(hwFire.plunger)})`);
+
+        // 3. Exposed ball above lip vs sinking ball below lip in center drain trough (and alternating raised bats clear of lip)
+        await t.game('act', 'flip', 'L', true);
+        await t.game('act', 'flip', 'R', false);
+        await t.game('step', 10);
+        await t.game('act', 'flip', 'L', false);
+        await t.game('act', 'flip', 'R', true);
+        await t.game('step', 10);
+        await t.game('act', 'flip', 'R', false);
+        await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 0 } });
+        await t.game('act', 'clearBalls');
+        await t.game('act', 'addBall', 242.5, 76, 0, 0);
+        await t.game('step', 0);
+        const aboveBall = await pxStats(230, 64, 255, 88);
+        const hwAbove = await t.game('hardwareInfo');
+        t.equal(hwAbove.apron.drainBalls, 0, `${label} ${motion}: ball at y=76 above lip has 0 drain depth`);
+        t.expect(aboveBall.max >= 190, `${label} ${motion}: exposed ball above lip retains full chrome brightness (${aboveBall.max})`);
+
+        await t.game('act', 'clearBalls');
+        await t.game('act', 'addBall', 242.5, 42, 0, -100);
+        await t.game('step', 0);
+        const belowBall = await pxStats(230, 30, 255, 54);
+        const hwBelow = await t.game('hardwareInfo');
+        t.equal(hwBelow.apron.drainBalls, 1, `${label} ${motion}: ball at y=42 below lip shows recessed drain depth`);
+        t.expect(belowBall.max < aboveBall.max - 20 && belowBall.max >= 40,
+          `${label} ${motion}: sinking ball in dark throat dims smoothly while remaining recessed (${belowBall.max} vs exposed ${aboveBall.max})`);
+
+        // 4. Protected vs spent side drain preserves unchanged rule trace
+        await t.game('newGame', { seed: 1212, balls: 3, difficulty: 'standard' });
+        await t.game('pause');
+        await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 0 } });
+        await t.game('act', 'clearBalls');
+        await t.game('act', 'addBall', 31, 305, 0, -450);
+        await t.game('step', 35);
+        const afterProt = await t.state();
+        t.expect(afterProt.player.ball === 1 && afterProt.ball.kb.outL === 1 && afterProt.physics.balls.length >= 1,
+          `${label} ${motion}: protected outL kickback saves ball 1 via shooter feed (kb.outL=${afterProt.ball.kb.outL})`);
+
+        // Second outL drop (kickback spent) drains cleanly past drainY into bonus/ball 2
+        await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 0, kb: { outL: 2, outR: 2 } } });
+        await t.game('act', 'clearBalls');
+        await t.game('act', 'addBall', 31, 200, 0, -500);
+        await t.game('step', 360);
+        const afterSpent = await t.state();
+        t.expect(afterSpent.player.ball >= 2 || !!afterSpent.bonus,
+          `${label} ${motion}: spent side drain advances cleanly on unchanged rule timing (ball=${afterSpent.player.ball}, bonus=${!!afterSpent.bonus})`);
+      };
+
+      await checkApronAndPlunger(t.viewport, 'full');
+      await checkApronAndPlunger(t.viewport, 'reduced');
+
+      // Narrow 320x568 and short 568x320 mobile coverage (including coil simplification check)
+      if (t.viewport === 'mobile') {
+        const orig = t.page.viewportSize();
+        await t.page.setViewportSize({ width: 320, height: 568 });
+        await t.waitFrames(4);
+        await checkApronAndPlunger('mobile320', 'reduced');
+        await t.page.setViewportSize({ width: 568, height: 320 });
+        await t.waitFrames(4);
+        await t.game('newGame', { seed: 1212, balls: 3, difficulty: 'standard' });
+        await t.game('pause');
+        const landFull = await t.page.evaluate(() => {
+          const g = window.__game, p = g.getState().physics;
+          p.plunger.holding = true; p.plunger.pull = 50; p.balls[0].y = 53.5; p.balls[0].py = 53.5;
+          g.setState({ physics: p }); g.step(0);
+          return g.hardwareInfo().plunger;
+        });
+        t.expect(landFull.turns >= 3 && landFull.turns <= PLUNGER.spring.turns && landFull.spring[1] > landFull.spring[0],
+          `short landscape 568x320 full pull keeps clean non-merging spring (${JSON.stringify(landFull)})`);
+        if (orig) await t.page.setViewportSize(orig);
+        await t.waitFrames(3);
+      }
       await t.game('act', 'clock', null);
     },
   },
