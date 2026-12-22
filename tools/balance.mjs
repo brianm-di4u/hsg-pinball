@@ -63,7 +63,7 @@ export function tallyCue(agg, g, c) {
 
 /** Play `games` full games with a bot of this skill and return the numbers. */
 export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls = 3, rotate = false } = {}) {
-  const agg = { skill, games, difficulty: difficulty || 'standard', drains: { outL: 0, outR: 0, center: 0, other: 0 }, scores: [], ballTimes: [], gameTimes: [], cues: {}, mbs: {}, aim: {}, shots: {}, saves: 0, kickbacks: 0, outlaneHits: 0, tilts: 0, searches: 0, capped: 0,
+  const agg = { skill, games, difficulty: difficulty || 'standard', drains: { outL: 0, outR: 0, center: 0, other: 0 }, scores: [], ballTimes: [], gameTimes: [], cues: {}, mbs: {}, aim: {}, shots: {}, saves: 0, kickbacks: 0, autoFeeds: 0, outlaneHits: 0, tilts: 0, searches: 0, capped: 0,
     reach: Object.fromEntries([...MODES.map((m) => m.id), 'arlington', 'soak multiball', 'valley'].map((k) => [k, 0])), ...emptyTally(), winsPerGame: [], boilGames: 0 };
   for (let g = 0; g < games; g++) {
     const G = createGame(T, { seed: seed + g });
@@ -77,6 +77,7 @@ export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls 
       bot(); tick(G); ticks++;
       for (const c of G.cues) {
         if (c.k === 'dmd') { agg.cues[c.text] = (agg.cues[c.text] || 0) + 1; if (c.text === 'BALL SAVED') agg.saves++; if (c.text === 'TILT') agg.tilts++; }
+        if (c.k === 'autoPull') agg.autoFeeds++;
         tallyCue(agg, gt, c);
         if (c.k === 'mb' && c.on) { agg.mbs[c.kind] = (agg.mbs[c.kind] || 0) + 1; seen.add(c.kind === 'soak' ? 'soak multiball' : c.kind); }
         for (const a of aimed) if (!a.hit && G.t - a.t < MAKE_SECS && G.t >= a.t && madeBy(a.shot, c)) a.hit = true;
@@ -284,7 +285,7 @@ export function report(r, A = null) {
   out.push(`games ${r.games}, skill ${r.skill}, ${r.capped} hit the 60-minute cap`);
   out.push(`ball time avg ${r.ballAvg.toFixed(1)} s, median ${r.ballMedian.toFixed(1)}, p10 ${r.ballP10.toFixed(1)}, p90 ${r.ballP90.toFixed(1)}; game length avg ${(r.gameAvg / 60).toFixed(1)} min`);
   out.push(`score avg ${Math.round(r.scoreAvg).toLocaleString()}, median ${Math.round(r.scoreMedian).toLocaleString()}, p90 ${Math.round(r.scoreP90).toLocaleString()}`);
-  out.push(`drains ${JSON.stringify(r.drains)}: side ${(r.sideShare * 100).toFixed(0)}% of ${r.drainTotal} (left:right ${r.drains.outL}:${r.drains.outR}${r.drains.outR ? ', ' + (r.drains.outL / r.drains.outR).toFixed(2) + ' to 1' : ''}); outlane entries ${r.outlaneHits} (${r.kickbacks} returned by a kickback); ball saves ${r.saves}; tilts ${r.tilts}`);
+  out.push(`drains ${JSON.stringify(r.drains)}: side ${(r.sideShare * 100).toFixed(0)}% of ${r.drainTotal} (left:right ${r.drains.outL}:${r.drains.outR}${r.drains.outR ? ', ' + (r.drains.outL / r.drains.outR).toFixed(2) + ' to 1' : ''}); outlane entries ${r.outlaneHits} (${r.kickbacks} returned by a kickback); ball saves ${r.saves}; auto-feeds ${r.autoFeeds || 0}; tilts ${r.tilts}`);
   out.push('aimed shots made: ' + Object.entries(r.aim).map(([k, v]) => `${k} ${v.made}/${v.tried}`).join(', '));
   if (A) out.push('aimed shots in play beside their static windows (W6-S3-09; tools/shot-map.mjs --aim):\n    ' + shotTable(r, A).map(shotLine).join('\n    '));
   // a mode ends when its ball drains, or is held for the next ball once something is made in it (rules.js holdMode), so a game of `balls` balls starts about this many modes:

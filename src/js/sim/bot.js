@@ -13,7 +13,7 @@
 // the bat never got under, so the lock and the low bathhouses were flipped wherever the ball's bob happened to point) and moves under AIM_SPEED;
 // a 'cradle' shot is one let go from a cradle the ball had settled in. A faster ball, a ball dropping onto the bat, or a ball let go from a
 // cradle it never settled in gets the plain flip and is not reported as aimed. To aim at a fast ball the bot catches it in the cradle first.
-import { flipper, nudge, rampsForLock, lockCounts } from './rules.js';
+import { flipper, nudge, rampsForLock, lockCounts, launchReady } from './rules.js';
 import { autoPlunge, BALL_R, TICK } from './physics.js';
 import { BATHHOUSES } from './table-spa-city.js';
 
@@ -68,7 +68,7 @@ export function wantedShots(G) {
 export function createBot(G, { skill = 0.8, seed = 7, onFlip, wantsFor } = {}) {
   let s = seed >>> 0;
   const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const st = { L: { until: 0, cool: 0, cradle: 0 }, R: { until: 0, cool: 0, cradle: 0 }, plungeAt: 0, nudgeAt: 0 };
+  const st = { L: { until: 0, cool: 0, cradle: 0 }, R: { until: 0, cool: 0, cradle: 0 }, plungeAt: 0, plungeBall: null, nudgeAt: 0 };
   const aimFor = (S, side, wants, kind) => {
     if (rnd() > skill) return null;                           // a miss-hit: no plan this time
     const a = AIM[kind][side];
@@ -79,12 +79,15 @@ export function createBot(G, { skill = 0.8, seed = 7, onFlip, wantsFor } = {}) {
     return null;
   };
   return function botTick() {
-    if (G.scene !== 'game') return;
+    if (G.scene !== 'game') { st.plungeAt = 0; st.plungeBall = null; return; }
     const t = G.t;
-    const inLane = G.w.balls.find((b) => !b.held && b.x > 480 && b.y < 140 && Math.abs(b.vy) < 30);
+    // W1-P-N04: gate manual bot plunges on launchReady(G) and reset any pending delay on lost eligibility or a different ball; table auto-feeds stay under rules.js
+    const inLane = launchReady(G) ? G.w.balls.find((b) => !b.held && b.x > 480 && b.y < 140 && Math.abs(b.vy) < 30) : null;
     if (inLane && G.w.plunger.vel === 0 && !G.w.plunger.holding) {
-      if (!st.plungeAt) st.plungeAt = t + 0.4 + rnd() * 0.6;
-      else if (t >= st.plungeAt) { autoPlunge(G.w, 0.72 + rnd() * 0.26); st.plungeAt = 0; }
+      if (!st.plungeAt || st.plungeBall !== inLane.id) { st.plungeAt = t + 0.4 + rnd() * 0.6; st.plungeBall = inLane.id; }
+      else if (t >= st.plungeAt) { autoPlunge(G.w, 0.72 + rnd() * 0.26); st.plungeAt = 0; st.plungeBall = null; }
+    } else if (st.plungeAt) {
+      st.plungeAt = 0; st.plungeBall = null;
     }
     // a ball sliding down a side channel toward an outlane: a nudge across the table, spaced so the tilt bob can fall
     if (t >= st.nudgeAt && G.scene === 'game') {
