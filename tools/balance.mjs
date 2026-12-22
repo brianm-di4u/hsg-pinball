@@ -45,6 +45,46 @@ export function madeBy(shot, c) {
   const d = (h) => Math.hypot(c.x - h.x, c.y - h.y), twin = shot === 'vapors' ? 'lock' : 'vapors';
   return c.x != null && c.y != null && d(HOLES[shot]) < d(HOLES[twin]);
 }
+// W1-S3-04: physical switch -> aimed shot attribution bound 1-to-1 to the shooting ball (CD-WF1-15).
+export function switchToShot(swName) {
+  if (!swName) return null;
+  if (swName === 'vapors' || swName === 'lock' || swName === 'reserve') return swName;
+  if (swName === 'rampMade') return 'ramp';
+  if (swName === 'orbitTop') return 'orbit';
+  if (swName.startsWith('bh') && BH.has(swName.slice(2))) return swName.slice(2);
+  return null;
+}
+const REBOUND_SW = /^(bh|bumper|sling|vapors$|lock$|rampMade$|orbitTop$|reserve$|spinner$|lane[SPA]$)/;
+export function recordAttempt(aimed, flip, t) {
+  if (flip.ball != null) {
+    for (const a of aimed) if (!a.hit && !a.superseded && a.ball === flip.ball) a.superseded = true;
+  }
+  const rec = { ...flip, t, hit: false, direct: false, rebound: false, superseded: false, hitAt: null, hitVia: null, legacyHit: false, priorSwitches: [] };
+  aimed.push(rec);
+  return rec;
+}
+export function attributeSwitchEvent(aimed, swName, ballId, t) {
+  if (!swName || ballId == null) return null;
+  const shot = switchToShot(swName);
+  let matched = null;
+  for (let i = aimed.length - 1; i >= 0; i--) {
+    const a = aimed[i];
+    if (a.hit || a.superseded || a.ball !== ballId) continue;
+    if (t < a.t || t - a.t >= MAKE_SECS) continue;
+    if (shot && a.shot === shot) {
+      a.hit = true; a.hitAt = t; a.hitVia = swName;
+      a.rebound = a.priorSwitches.length > 0; a.direct = !a.rebound;
+      matched = a;
+      break;
+    }
+    if (REBOUND_SW.test(swName)) a.priorSwitches.push(swName);
+  }
+  return matched;
+}
+function tapWorldEvents(G, onEvent) {
+  const evs = G.w.events, origPush = evs.push.bind(evs);
+  evs.push = (...items) => { for (const e of items) onEvent(e); return origPush(...items); };
+}
 const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(p * (s.length - 1))] : 0; };
 
@@ -63,14 +103,18 @@ export function tallyCue(agg, g, c) {
 
 /** Play `games` full games with a bot of this skill and return the numbers. */
 export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls = 3, rotate = false } = {}) {
-  const agg = { skill, games, difficulty: difficulty || 'standard', drains: { outL: 0, outR: 0, center: 0, other: 0 }, scores: [], ballTimes: [], gameTimes: [], cues: {}, mbs: {}, aim: {}, shots: {}, saves: 0, kickbacks: 0, autoFeeds: 0, outlaneHits: 0, tilts: 0, searches: 0, capped: 0,
+  const agg = { skill, games, difficulty: difficulty || 'standard', drains: { outL: 0, outR: 0, center: 0, other: 0 }, scores: [], ballTimes: [], gameTimes: [], cues: {}, mbs: {}, aim: {}, shots: {}, historicalAim: {}, historicalShots: {}, saves: 0, kickbacks: 0, autoFeeds: 0, outlaneHits: 0, tilts: 0, searches: 0, capped: 0,
     reach: Object.fromEntries([...MODES.map((m) => m.id), 'arlington', 'soak multiball', 'valley'].map((k) => [k, 0])), ...emptyTally(), winsPerGame: [], boilGames: 0 };
   for (let g = 0; g < games; g++) {
     const G = createGame(T, { seed: seed + g });
     if (difficulty) G.settings.difficulty = difficulty;
     newGame(G, { balls, seed: seed + g, firstMode: rotate ? g % 6 : null });   // the game starts its ladder at a different mode each time (CL-02, rotate); without it every game starts at Soak
     const aimed = [];
-    const bot = createBot(G, { skill, seed: 99 + g, onFlip: (f) => aimed.push({ ...f, t: G.t, hit: false }) });
+    tapWorldEvents(G, (e) => {
+      if (G.scene !== 'game' || G.player.tilted || e.sw == null || e.sw < 0 || e.ball == null) return;
+      attributeSwitchEvent(aimed, T.swName[e.sw], e.ball, G.w.time);
+    });
+    const bot = createBot(G, { skill, seed: 99 + g, onFlip: (f) => recordAttempt(aimed, f, G.t) });
     const gt = gameTally(), seen = gt.seen;
     let ballStart = 0, ticks = 0;
     while (G.scene !== 'over' && ticks < 60 * 60 / TICK) {
@@ -80,7 +124,8 @@ export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls 
         if (c.k === 'autoPull') agg.autoFeeds++;
         tallyCue(agg, gt, c);
         if (c.k === 'mb' && c.on) { agg.mbs[c.kind] = (agg.mbs[c.kind] || 0) + 1; seen.add(c.kind === 'soak' ? 'soak multiball' : c.kind); }
-        for (const a of aimed) if (!a.hit && G.t - a.t < MAKE_SECS && G.t >= a.t && madeBy(a.shot, c)) a.hit = true;
+        // Preserve historical cue-based multi-attempt series beside attributed per-ball 1-to-1 series (W1-S3-04)
+        for (const a of aimed) if (!a.legacyHit && G.t - a.t < MAKE_SECS && G.t >= a.t && madeBy(a.shot, c)) a.legacyHit = true;
         if (c.k === 'search') agg.searches++;
         if (c.k === 'kickback') { agg.kickbacks++; agg.outlaneHits++; }
         if (c.k === 'sound' && c.name === 'outlane') agg.outlaneHits++;
@@ -91,8 +136,12 @@ export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls 
     }
     if (ticks >= 60 * 60 / TICK) agg.capped++;
     for (const a of aimed) {
-      const k = (BH.has(a.shot) ? 'bathhouse' : a.shot) + '/' + a.from + (a.speed < 400 ? '' : '+fast'); const e = (agg.aim[k] ||= { tried: 0, made: 0 }); e.tried++; if (a.hit) e.made++;
-      const s = (agg.shots[a.shot + ' ' + a.from + ' ' + a.side] ||= { tried: 0, made: 0 }); s.tried++; if (a.hit) s.made++;   // W6-S3-09: per shot, feed and flipper
+      const k = (BH.has(a.shot) ? 'bathhouse' : a.shot) + '/' + a.from + (a.speed < 400 ? '' : '+fast');
+      const e = (agg.aim[k] ||= { tried: 0, made: 0, direct: 0, rebound: 0 }); e.tried++; if (a.hit) { e.made++; if (a.rebound) e.rebound++; else e.direct++; }
+      const he = (agg.historicalAim[k] ||= { tried: 0, made: 0 }); he.tried++; if (a.legacyHit) he.made++;
+      const sk = a.shot + ' ' + a.from + ' ' + a.side;
+      const s = (agg.shots[sk] ||= { tried: 0, made: 0, direct: 0, rebound: 0 }); s.tried++; if (a.hit) { s.made++; if (a.rebound) s.rebound++; else s.direct++; }   // W1-S3-04: per shot, feed, flipper, direct/rebound
+      const hs = (agg.historicalShots[sk] ||= { tried: 0, made: 0 }); hs.tried++; if (a.legacyHit) hs.made++;
     }
     agg.scores.push(G.player.score); agg.gameTimes.push(G.t); agg.winsPerGame.push(gt.wins); if (gt.boils) agg.boilGames++;
     for (const k of seen) agg.reach[k]++;
@@ -165,8 +214,15 @@ export const OWNER_TRACKED = [
 export const trackedLine = ({ gate = null, check = null, window = null }) => OWNER_TRACKED.find((o) => (window ? o.window === window : o.gate === gate && o.check === check)) || null;
 const tag = (o, m) => (o ? `owner-tracked (${o.decision}): ${m}` : m);
 const pc = (v) => (v * 100).toFixed(0) + '%';
-// Reserve Street aimed from the left cradle in play (the bot's aimed cradle shots, slow and fast): made, tried
-const reserveCradle = (r) => Object.entries(r.aim || {}).filter(([k]) => /^reserve\/cradle/.test(k)).reduce((s, [, v]) => [s[0] + v.made, s[1] + v.tried], [0, 0]);
+// W1-S3-04 (CD-WF1-15): Reserve Street aimed from the left cradle ONLY (never pooling right cradle or rolls).
+// Falls back to legacy `aim['reserve/cradle*']` only for synthetic fixtures that omit `r.shots`.
+export function reserveCradle(r) {
+  if (r.shots && typeof r.shots === 'object') {
+    const v = r.shots['reserve cradle L'];
+    return v ? [v.made, v.tried] : [0, 0];
+  }
+  return Object.entries(r.aim || {}).filter(([k]) => /^reserve\/cradle/.test(k)).reduce((s, [, v]) => [s[0] + v.made, s[1] + v.tried], [0, 0]);
+}
 const CHECKS = {
   ball: (r) => (r.ballAvg < TARGETS.ballMin || r.ballAvg > TARGETS.ballMax ? [`ball time ${r.ballAvg.toFixed(1)} s is outside ${TARGETS.ballMin}-${TARGETS.ballMax} s`] : []),
   side: (r) => (r.sideShare >= TARGETS.sideMax ? [`side drains ${pc(r.sideShare)} are not under ${TARGETS.sideMax * 100}%`] : []),
@@ -215,21 +271,44 @@ export function predictedRate(win, aim, skill) {
   if (n <= 0) return aim >= a && aim <= b ? 1 : 0;
   return Math.max(0, Math.min(b, aim + n / 2) - Math.max(a, aim - n / 2)) / n;
 }
-/** A run's aimed shots, each with its in-play rate, its window in A (tools/shot-map.mjs --aim), the bot's aim and the rate the window predicts, most tried first. */
+/** A run's aimed shots, each with its in-play rate, its window in A (tools/shot-map.mjs --aim), endpoint span vs sample points, direct/rebound split, historical comparison, and prediction. */
 export function shotTable(r, A) {
   return Object.entries(r.shots || {}).map(([k, v]) => {
     const [shot, from, side] = k.split(' ');
     const win = (A && A[from] && A[from][side] && A[from][side][BH.has(shot) ? 'bh' + shot : shot]) || null;
+    const span = win ? +(win[1] - win[0]).toFixed(2) : 0;
+    const points = win ? Math.round((win[1] - win[0]) / 0.01) + 1 : 0;
     const aim = aimOf(from, side, shot), predicted = predictedRate(win, aim, r.skill), rate = v.tried ? v.made / v.tried : 0;
-    return { shot, from, side, tried: v.tried, made: v.made, rate, window: win, aim: aim ?? null, predicted, flag: v.tried >= MIN_TRIES && rate < predicted / 2 };
+    const direct = v.direct ?? v.made, rebound = v.rebound ?? 0;
+    const hist = r.historicalShots && r.historicalShots[k];
+    return { shot, from, side, tried: v.tried, made: v.made, direct, rebound, historicalMade: hist ? hist.made : null, rate, window: win, span, points, aim: aim ?? null, predicted, flag: v.tried >= MIN_TRIES && rate < predicted / 2 };
   }).sort((x, y) => y.tried - x.tried || (x.shot + x.from + x.side).localeCompare(y.shot + y.from + y.side));
 }
-export const shotLine = (x) => `${x.shot} ${x.from} ${x.side}: made ${x.made}/${x.tried} (${pc(x.rate)}) in play; window ${x.window ? `[${x.window.join(', ')}] (${(x.window[1] - x.window[0] + 0.01).toFixed(2)} wide)` : 'none'}, aim ${x.aim ?? '-'}, predicts ${pc(x.predicted)}`
+export const shotLine = (x) => `${x.shot} ${x.from} ${x.side}: made ${x.made}/${x.tried} (${pc(x.rate)}) in play; window ${x.window ? `[${x.window.join(', ')}] (span ${x.span.toFixed(2)}, ${x.points} pts)` : 'none'}, aim ${x.aim ?? '-'}, predicts ${pc(x.predicted)}`
+  + (x.rebound ? ` [${x.direct} direct, ${x.rebound} rebound]` : '')
+  + (x.historicalMade != null && x.historicalMade !== x.made ? ` [historical ${x.historicalMade}/${x.tried}]` : '')
   + (x.flag ? ' - UNDER HALF its prediction' : x.tried < MIN_TRIES ? ' (too few to judge)' : '');
 
-// W6-S3-09 (2): the make rule checked on headless traces. Each window's every bat position is shot on the real rules (a game in play, the ball fed as
-// shot-map --aim feeds it, the flip through the rules' own flipper()); the physics (shot-map's rollShot) says which shot the flip makes, and the rule must
-// hear that shot within MAKE_SECS of the flip. Anything else it hears in that time, no later than the made shot, is listed too.
+/** Per-house best-cradle in-play makes/attempts beside static cradle endpoint span (W1-S3-04). */
+export function houseCradleTable(r, A) {
+  const spanOf = (w) => (w ? +(w[1] - w[0]).toFixed(2) : 0);
+  const ptsOf = (w) => (w ? Math.round((w[1] - w[0]) / 0.01) + 1 : 0);
+  return BATHHOUSES.map((house) => {
+    const cands = ['L', 'R'].map((side) => {
+      const win = (A && A.cradle && A.cradle[side] && A.cradle[side]['bh' + house]) || null;
+      const v = (r.shots && r.shots[`${house} cradle ${side}`]) || { tried: 0, made: 0, direct: 0, rebound: 0 };
+      const h = (r.historicalShots && r.historicalShots[`${house} cradle ${side}`]) || null;
+      return { side, win, span: spanOf(win), points: ptsOf(win), tried: v.tried, made: v.made, direct: v.direct ?? v.made, rebound: v.rebound ?? 0, historicalMade: h ? h.made : null };
+    }).filter((c) => c.win);
+    cands.sort((a, b) => b.span - a.span || b.tried - a.tried || a.side.localeCompare(b.side));
+    const best = cands[0] || { side: null, win: null, span: 0, points: 0, tried: 0, made: 0, direct: 0, rebound: 0, historicalMade: null };
+    const rate = best.tried ? best.made / best.tried : 0;
+    const status = !best.win ? 'absent' : best.tried < MIN_TRIES ? 'undersampled' : 'measured';
+    return { house, side: best.side, window: best.win, span: best.span, points: best.points, tried: best.tried, made: best.made, direct: best.direct, rebound: best.rebound, historicalMade: best.historicalMade, rate, status };
+  });
+}
+
+// W6-S3-09 (2) + W1-S3-04: the make rule checked on headless traces, bound to the shooting ball's physical switch event.
 const AIMED = ['vapors', 'lock', 'ramp', 'orbit', 'reserve', ...BATHHOUSES];
 export function traceShot(side, trig, mode = 'roll', { seed = 7, secs = 2.2 + MAKE_SECS } = {}) {
   const G = createGame(T, { seed });
@@ -244,16 +323,27 @@ export function traceShot(side, trig, mode = 'roll', { seed = 7, secs = 2.2 + MA
     setFlipper(w, side, false);
   } else put(f.x + ca * 0.02 * f.len - sa * 16 * f.dir, f.y + sa * 0.02 * f.len + ca * 16 * f.dir, 0, 0);
   G.cues.length = 0;
-  let tf = null, release = 0; const heard = [];
+  let tf = null, release = 0; const heard = [], physHits = [];
+  tapWorldEvents(G, (e) => {
+    if (tf == null || e.sw == null || e.sw < 0 || e.ball !== b.id) return;
+    const swName = T.swName[e.sw], shot = switchToShot(swName);
+    if (shot) physHits.push({ shot, sw: swName, ball: e.ball, t: G.w.time });
+  });
   for (let i = 0; i < secs / TICK; i++) {
     const along = ((b.x - f.x) * ca + (b.y - f.y) * sa) / f.len;
     if (tf == null && along >= trig && i < 2.2 / TICK) { flipper(G, side, true); tf = G.t; release = G.t + 0.25; }
     if (release && G.t >= release) { flipper(G, side, false); release = 0; }
     tick(G);
-    if (tf != null) for (const c of G.cues) for (const s of AIMED) if (madeBy(s, c) && !heard.some((h) => h.shot === s)) heard.push({ shot: s, dt: +(G.t - tf).toFixed(3) });
+    if (tf != null) {
+      for (const c of G.cues) for (const s of AIMED) {
+        if (madeBy(s, c) && physHits.some((p) => p.shot === s && p.ball === b.id) && !heard.some((h) => h.shot === s)) {
+          heard.push({ shot: s, ball: b.id, dt: +(G.t - tf).toFixed(3) });
+        }
+      }
+    }
     G.cues.length = 0;
   }
-  return { flipped: tf != null, heard };
+  return { flipped: tf != null, ball: b.id, heard };
 }
 /** Every bat position of every roll and cradle window in A: [{ mode, side, key, shot, window, positions, heard, slowest, missed: [trig], also: [shot] }]. Sound when heard === positions. */
 export function validateMakes(A = aimWindows()) {
@@ -287,7 +377,14 @@ export function report(r, A = null) {
   out.push(`score avg ${Math.round(r.scoreAvg).toLocaleString()}, median ${Math.round(r.scoreMedian).toLocaleString()}, p90 ${Math.round(r.scoreP90).toLocaleString()}`);
   out.push(`drains ${JSON.stringify(r.drains)}: side ${(r.sideShare * 100).toFixed(0)}% of ${r.drainTotal} (left:right ${r.drains.outL}:${r.drains.outR}${r.drains.outR ? ', ' + (r.drains.outL / r.drains.outR).toFixed(2) + ' to 1' : ''}); outlane entries ${r.outlaneHits} (${r.kickbacks} returned by a kickback); ball saves ${r.saves}; auto-feeds ${r.autoFeeds || 0}; tilts ${r.tilts}`);
   out.push('aimed shots made: ' + Object.entries(r.aim).map(([k, v]) => `${k} ${v.made}/${v.tried}`).join(', '));
-  if (A) out.push('aimed shots in play beside their static windows (W6-S3-09; tools/shot-map.mjs --aim):\n    ' + shotTable(r, A).map(shotLine).join('\n    '));
+  if (r.historicalAim && Object.keys(r.historicalAim).length) {
+    const diffs = Object.entries(r.aim).filter(([k, v]) => r.historicalAim[k] && r.historicalAim[k].made !== v.made);
+    if (diffs.length) out.push('historical multi-attempt comparison: ' + diffs.map(([k, v]) => `${k} attr ${v.made}/${v.tried} vs hist ${r.historicalAim[k].made}/${r.historicalAim[k].tried}`).join(', '));
+  }
+  if (A) {
+    out.push('aimed shots in play beside their static windows (W6-S3-09; tools/shot-map.mjs --aim):\n    ' + shotTable(r, A).map(shotLine).join('\n    '));
+    out.push('bathhouse best-cradle in-play makes (W1-S3-04): ' + houseCradleTable(r, A).map((h) => `${h.house}(${h.side || '-'}:span ${h.span.toFixed(2)}) ${h.made}/${h.tried}${h.rebound ? `[${h.direct}d/${h.rebound}r]` : ''}${h.status === 'absent' ? '[absent]' : ''}`).join(', '));
+  }
   // a mode ends when its ball drains, or is held for the next ball once something is made in it (rules.js holdMode), so a game of `balls` balls starts about this many modes:
   // the later modes in the fixed order cannot be reached by a game that starts fewer than their place in the order
   const starts = Object.values(r.modes).reduce((x, y) => x + y, 0);

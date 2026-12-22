@@ -2,10 +2,12 @@
 // - W1-P-N04: gate bot manual plunges on launchReady(G) and reset pending delay on lost eligibility or different ball;
 //   leave auto-feeds (lock replacement, ball save, kickback, multiball) to rules.js.
 import { compileTable } from '../src/js/sim/table.js';
-import { spec } from '../src/js/sim/table-spa-city.js';
+import { spec, BATHHOUSES } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, launchReady } from '../src/js/sim/rules.js';
 import { createBot } from '../src/js/sim/bot.js';
 import { addBall, removeBall, TICK } from '../src/js/sim/physics.js';
+import { aimWindows } from '../tools/shot-map.mjs';
+import * as BAL from '../tools/balance.mjs';
 
 const T = compileTable(spec);
 
@@ -141,6 +143,93 @@ export const tests = [
         tick(B); B.cues.length = 0;
       }
       t.expect(firedAfterSwap != null && firedAfterSwap >= 0.39, `different ball reset pending delay (fired ${firedAfterSwap} s after swap, >= 0.4 s)`);
+    },
+  },
+  {
+    name: 'W1-S3-04 (s3-make-attribution, pin-s4-aim-attribution) bot onFlip carries ball ID, one physical switch credits at most one non-superseded same-ball attempt, unrelated balls credit zero, rebounds are distinguished, endpoint span matches windowVerdict, and per-house best-cradle table covers all 8 houses',
+    node: true,
+    async run(t) {
+      // 1. Bot onFlip always attaches integer ball identity
+      const flips = [];
+      const G = createGame(T, { seed: 11 });
+      newGame(G, { balls: 3, seed: 11 });
+      const bot = createBot(G, { skill: 0.95, seed: 99, onFlip: (f) => flips.push(f) });
+      for (let i = 0; i < Math.round(240 / TICK) && G.scene !== 'over' && flips.length < 15; i++) {
+        bot(); tick(G); G.cues.length = 0;
+      }
+      t.expect(flips.length >= 5, `bot produced aimed flips (${flips.length})`);
+      t.expect(flips.every((f) => Number.isInteger(f.ball) && f.ball > 0), 'every onFlip payload includes positive integer ball ID: ' + JSON.stringify(flips[0]));
+
+      // 2. Controlled attribution: two successive attempts by ball 1 + unrelated hit by ball 2
+      t.expect(typeof BAL.recordAttempt === 'function' && typeof BAL.attributeSwitchEvent === 'function', 'balance.mjs exports recordAttempt and attributeSwitchEvent');
+      const aimed = [];
+      BAL.recordAttempt(aimed, { side: 'L', shot: 'Quapaw', from: 'cradle', speed: 180, along: 0.245, ball: 1 }, 10.0);
+      BAL.recordAttempt(aimed, { side: 'L', shot: 'Quapaw', from: 'cradle', speed: 190, along: 0.245, ball: 1 }, 10.4);
+      // Unrelated ball 2 hits bhQuapaw -> must credit ZERO attempts
+      const wrongBall = BAL.attributeSwitchEvent(aimed, 'bhQuapaw', 2, 10.6);
+      t.equal(wrongBall, null, 'second ball hitting target credits zero attempts');
+      t.equal(aimed.map((a) => a.hit), [false, false], 'both ball-1 attempts remain uncredited after ball-2 hit');
+      // Unrelated switch by ball 1 (bhMaurice) -> credits zero Quapaw attempts and marks prior switch for rebound detection
+      const wrongSw = BAL.attributeSwitchEvent(aimed, 'bhMaurice', 1, 10.7);
+      t.equal(wrongSw, null, 'unrelated switch credits zero attempts');
+      // Ball 1 now hits bhQuapaw -> credits ONLY the latest non-superseded attempt (index 1), marked rebound=true, never earlier superseded attempt (index 0)
+      const credited = BAL.attributeSwitchEvent(aimed, 'bhQuapaw', 1, 10.8);
+      t.expect(credited === aimed[1], 'ball 1 hit credits only the latest non-superseded attempt');
+      t.equal(aimed.map((a) => a.hit), [false, true], 'one eligible physical switch credits at most one attempt (earlier superseded attempt stays false)');
+      t.equal([aimed[1].direct, aimed[1].rebound], [false, true], 'prior bhMaurice contact marks the Quapaw make as rebound, not direct');
+
+      // Direct single-shot attempt without prior switch contact is marked direct=true, rebound=false
+      const directList = [];
+      BAL.recordAttempt(directList, { side: 'R', shot: 'vapors', from: 'cradle', speed: 150, along: 0.55, ball: 3 }, 20.0);
+      const hitDirect = BAL.attributeSwitchEvent(directList, 'vapors', 3, 20.25);
+      t.expect(hitDirect === directList[0] && directList[0].direct && !directList[0].rebound, 'clean single-shot hit is attributed as direct');
+      // Second hit on same switch cannot double-credit the same attempt
+      t.equal(BAL.attributeSwitchEvent(directList, 'vapors', 3, 20.5), null, 'already-credited attempt is not credited twice');
+
+      // 3. shotLine endpoint span matches windowVerdict (no +0.01 inflation) and distinguishes sample point count
+      const A = aimWindows();
+      const row = BAL.shotTable({ skill: 0.95, shots: { 'reserve cradle L': { tried: 10, made: 4, direct: 3, rebound: 1 } } }, A)[0];
+      const expectedSpan = +(A.cradle.L.reserve[1] - A.cradle.L.reserve[0]).toFixed(2);
+      const expectedPts = Math.round(expectedSpan / 0.01) + 1;
+      t.equal([row.span, row.points], [expectedSpan, expectedPts], 'shotTable exposes endpoint span and sample point count separately');
+      const line = BAL.shotLine(row);
+      t.expect(line.includes(`span ${expectedSpan.toFixed(2)}, ${expectedPts} pts`), `shotLine prints endpoint span & point count: ${line}`);
+
+      // 4. validateMakes binds every traced shot to the shooting ball
+      const lw = A.cradle.L.lock;
+      const tr = BAL.traceShot('L', +((lw[0] + lw[1]) / 2).toFixed(2), 'cradle');
+      t.expect(tr.flipped && Number.isInteger(tr.ball) && tr.heard.some((h) => h.shot === 'lock' && h.ball === tr.ball), 'traceShot binds heard switch to shooting ball ID: ' + JSON.stringify(tr));
+
+      // 5. Per-house best-cradle table covers all 8 houses and historical series is preserved beside attributed series
+      t.expect(typeof BAL.houseCradleTable === 'function', 'balance.mjs exports houseCradleTable');
+      const r = BAL.simulate({ games: 3, skill: 0.95, seed: 1, rotate: true });
+      t.expect(r.historicalShots && typeof r.historicalShots === 'object', 'simulate() keeps historicalShots beside attributed shots');
+      const houses = BAL.houseCradleTable(r, A);
+      t.equal(houses.map((h) => h.house), BATHHOUSES, 'houseCradleTable lists all 8 Bathhouse Row houses in order');
+      t.expect(houses.every((h) => 'span' in h && 'tried' in h && 'made' in h && 'direct' in h && 'rebound' in h && 'status' in h), 'every house row reports span, tried, made, direct, rebound, status');
+    },
+  },
+  {
+    name: 'W1-S3-04 (pin-reserve-left-only) Reserve left-cradle gate counts ONLY left-cradle attempts/makes, never right-cradle, rolling, or unrelated balls, with 25% floor unchanged',
+    node: true,
+    async run(t) {
+      t.expect(typeof BAL.reserveCradle === 'function', 'balance.mjs exports reserveCradle');
+      const baseRun = {
+        shots: {
+          'reserve cradle L': { tried: 20, made: 4, direct: 4, rebound: 0 }, // 20% (< 25% -> miss)
+          'reserve cradle R': { tried: 10, made: 10, direct: 10, rebound: 0 }, // right cradle must NOT inflate left-cradle gate!
+          'reserve roll L': { tried: 10, made: 10, direct: 10, rebound: 0 },   // roll must NOT inflate cradle gate!
+          'reserve roll R': { tried: 10, made: 10, direct: 10, rebound: 0 },
+        },
+        aim: { 'reserve/cradle': { tried: 30, made: 14 } }, // pooled aim would falsely look like 47%!
+      };
+      t.equal(BAL.reserveCradle(baseRun), [4, 20], 'reserveCradle reads ONLY left cradle (4/20), ignoring right cradle (10/10) and rolls');
+      const miss = BAL.verdict(baseRun, ['reserve']);
+      t.expect(miss.length === 1 && /made 4 of 20 \(20%\), under 25%/.test(miss[0]), 'left-only 4/20 fails the unchanged 25% gate despite 10/10 right-cradle & roll makes: ' + miss);
+      const passRun = { ...baseRun, shots: { ...baseRun.shots, 'reserve cradle L': { tried: 20, made: 5, direct: 5, rebound: 0 } } };
+      t.equal(BAL.reserveCradle(passRun), [5, 20], '5/20 left cradle meets 25% threshold');
+      t.equal(BAL.verdict(passRun, ['reserve']), [], '5/20 (25%) passes Reserve gate');
+      t.equal(BAL.TARGETS.reserveCradleMin, 0.25, 'Reserve left-cradle threshold stays fixed at 25%');
     },
   },
 ];

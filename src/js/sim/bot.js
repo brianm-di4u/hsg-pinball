@@ -154,7 +154,7 @@ export function createBot(G, { skill = 0.8, seed = 7, onFlip, wantsFor } = {}) {
         if (rnd() > skill) { S.cool = t + 0.25; S.target = undefined; S.catch = undefined; break; }
         // an aimed flip: at the aiming point, not past it (a ball that bobbed over it is flipped, but not as an aimed shot)
         const aimed = aiming && along <= S.target + (speed * TICK) / f.len + 0.01;
-        if (onFlip && aimed) onFlip({ side, shot: S.shot, from: S.released ? 'cradle' : 'roll', speed: Math.round(speed), along: +along.toFixed(3) });
+        if (onFlip && aimed) onFlip({ side, shot: S.shot, from: S.released ? 'cradle' : 'roll', speed: Math.round(speed), along: +along.toFixed(3), ball: b.id });
         flipper(G, side, true);
         S.until = t + 0.12 + rnd() * 0.12;
         break;
