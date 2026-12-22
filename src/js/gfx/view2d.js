@@ -5,10 +5,10 @@ import { valleyCollectArmed, multiballRescueActive } from '../sim/rules.js';
 import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, RESCUE_MARK, IDLE_ARROW } from '../sim/lamps.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
 import { shape, shapePath, paintLabels, paintPlayfield, paintInsert, DISPLAY_FONT } from './playfield.js';
-import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, APRON, apronParts, drainDropZ, PLUNGER, plungerSpan, rampMouth, rampFloorStrip, wireTies, GATE, LIP, pathZ, gateOpen, switchCenters } from './hardware.js';
+import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, APRON, apronParts, drainDropZ, PLUNGER, plungerSpan, rampMouth, rampFloorStrip, wireTies, GATE, LIP, pathZ, gateOpen, CAP_EMBLEMS, CAP_COMPACT_PX, CAP_STYLE, drawCapEmblem, switchCenters } from './hardware.js';
 import { CX, VAP, BATHHOUSES } from '../sim/table-spa-city.js';
 
-export { shape };
+export { shape, CAP_EMBLEMS };
 // W1-S5-03 / CD-WF2-10: two short separated exterior corner glass catches + displaced shadow edge,
 // wholly outside the swept playfield (arch r=254 around (264,830) and shooter inner wall x=514).
 export const GLASS_CORNERS = {
@@ -777,7 +777,9 @@ export function createView2D(canvas, T, lamps) {
         ctx.fillStyle = bg;
         ctx.beginPath(); ctx.arc(cx, cy, cr, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = bp > 0.1 ? '#fff4d2' : PALETTE_2D.bumperBrass; ctx.lineWidth = Math.max(1.5, (2.5 + 1.5 * recoil) * s); ctx.stroke();
-        ctx.fillStyle = bp > 0.2 ? '#fff4d2' : PALETTE_2D.bumperBrass; ctx.beginPath(); ctx.arc(cx, cy, cr * 0.45, 0, Math.PI * 2); ctx.fill();
+        // W3-S5-07 / W3-S1-08: shared dark-backed springs/mountain/bathhouse motif strictly within 0.48*cr so outer thermal enamel stays clear at 0.6*r
+        const capCssPx = (2 * c.r * s) / Math.max(1, dpr);
+        drawCapEmblem(ctx, CAP_EMBLEMS[i % CAP_EMBLEMS.length], cx, cy, cr * 0.44, { compact: capCssPx < CAP_COMPACT_PX, hit: bp > 0.2, mode: '2d' });
       } else {
         ctx.fillStyle = PALETTE_2D.post;
         ctx.beginPath(); ctx.arc(cx, cy, c.r * s, 0, Math.PI * 2); ctx.fill();
@@ -1133,6 +1135,13 @@ export function createView2D(canvas, T, lamps) {
     landmarkInfo() { return { view: '2d', arlington: { locks: lastMarkSt.locks, locksLit: lastMarkSt.locksLit, lockAvail: lastMarkSt.lockAvail, active: lastMarkSt.arlington, bays: lastMarkSt.bays.slice() }, tower: { level: lastMarkSt.towerLevel, steps: lastMarkSt.towerLevel, crown: lastMarkSt.towerCrown }, houses: { ...lastMarkSt.houses }, pulse: +lastMarkSt.pulse.toFixed(3), hz: lastMarkSt.hz }; },
     hardwareInfo() { return { view: '2d', apron: { parts: apronBoxes.map((p) => p.kind), lipY: APRON.y1, trough: [APRON.trough.x0, APRON.trough.y0, APRON.trough.x1, APRON.trough.y1], drainBalls: lastDrainBalls }, plunger: { ...lastPlungerGeom } }; },
     visualInfo() { return { view: '2d', plungerVisPull: +lastPlungerVis.toFixed(2), balls: lastBalls2d.map((b) => ({ ...b })) }; },
+    bumperInfo() {
+      const th = dyn2d.th || thermal(0);
+      return bumpers2d.map((c, i) => {
+        const capCssPx = +((2 * c.r * s) / Math.max(1, dpr)).toFixed(2);
+        return { emblem: CAP_EMBLEMS[i % CAP_EMBLEMS.length], capCompact: capCssPx > 0 && capCssPx < CAP_COMPACT_PX, capCssPx, capSeat: CAP_STYLE.seat, cap: th.glow, body: th.glow, r: c.r, skirt: 0 };
+      });
+    },
     resetVisual() { lastVfx = emptyVfx(); lastMarkSt = landmarkState2D(null); lastDrainBalls = 0; lastPlungerGeom = flatPlungerGeom(T.plunger, 0, s / Math.max(1, dpr) || 1); lastBalls2d = []; spills2d.length = 0; spillRails2d.length = 0; lastSpillCount = 0; trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; gateAng = 0; gateFall.at = -1; collectDrawn = false; rescueDrawn = false; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
@@ -1373,14 +1382,20 @@ export function createView2D(canvas, T, lamps) {
             ctx.strokeStyle = '#7dde7a'; ctx.globalAlpha = 0.85 * k; ctx.lineWidth = Math.max(2, 4.5 * s);
             ctx.beginPath(); ctx.moveTo(X(pos.x), Y(pos.y)); ctx.lineTo(X(pos.x), Y(pos.y + 42 * ex)); ctx.stroke();
           }
-          // Soft flash glow at exact impact site (steady-only under reduced motion)
-          const baseR = isClimax ? 38 : isKb ? 26 : e.name && e.name.startsWith('bumper') ? 26 : 18;
-          ctx.fillStyle = col; ctx.globalAlpha = (isClimax ? 0.45 : 0.35) * k;
-          ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), baseR * (reduced ? 1 : 0.75 + 0.55 * ex) * s, 0, Math.PI * 2); ctx.fill();
+          // Soft flash glow at exact impact site (steady-only under reduced motion); keep bumper flash halo outside cap emblem (W3-S5-07)
+          const isBumpFlash = isFlash && e.name && e.name.startsWith('bumper');
+          const baseR = isClimax ? 38 : isKb ? 26 : isBumpFlash ? 26 : 18;
+          if (isBumpFlash) {
+            ctx.strokeStyle = col; ctx.globalAlpha = 0.42 * k; ctx.lineWidth = Math.max(2, 7.5 * s);
+            ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), baseR * (reduced ? 1.08 : 1.06 + 0.35 * ex) * s, 0, Math.PI * 2); ctx.stroke();
+          } else {
+            ctx.fillStyle = col; ctx.globalAlpha = (isClimax ? 0.45 : 0.35) * k;
+            ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), baseR * (reduced ? 1 : 0.75 + 0.55 * ex) * s, 0, Math.PI * 2); ctx.fill();
+          }
           if (!reduced) {
             vfxRings++;
             ctx.strokeStyle = col; ctx.globalAlpha = (isClimax ? 0.9 : 0.8) * k; ctx.lineWidth = Math.max(1.5, (isClimax ? 3.2 : 2.4) * s);
-            ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), (baseR * 0.7 + baseR * 1.15 * ex) * s, 0, Math.PI * 2); ctx.stroke();
+            ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), (baseR * (isBumpFlash ? 1.02 : 0.7) + baseR * 1.15 * ex) * s, 0, Math.PI * 2); ctx.stroke();
           }
         }
         ctx.restore();

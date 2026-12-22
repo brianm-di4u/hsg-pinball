@@ -273,6 +273,80 @@ export const ARL_TERRACE = { h: 1.8, pts: [[210.5, 757], [274.5, 757], [274.5, 7
 export const BUMPER_COLLAR = { inner: 25.8, step: 28.4, h: 2.2, out: [30.2, 31.2], lobes: 9, low: 1.2 };
 /** A bumper collar's outer edge (mm from the bumper's middle), at an angle. */
 export const collarEdge = (a, k = 0) => BUMPER_COLLAR.out[0] + (BUMPER_COLLAR.out[1] - BUMPER_COLLAR.out[0]) * (0.5 + 0.5 * Math.cos(BUMPER_COLLAR.lobes * a + k * 1.7));
+// W3-S5-07 / W3-S1-08: shared Thermal Springs bumper cap identities, dark-enamel seat palette, compact-size threshold (CSS px), and cached vector emblem paths
+export const CAP_EMBLEMS = ['springs', 'mountain', 'bathhouse'];
+export const CAP_COMPACT_PX = 24;
+export const CAP_STYLE = { seat: '#09070f', seatRim: '#d4af37', glyph: '#fff7e4', hitGlyph: '#ffffff', text: '#ffd877' };
+const CAP_SPRINGS_PLUMES = [-0.52, 0, 0.52].map((dx, j) => Array.from({ length: 11 }, (_, k) => {
+  const u = k / 10;
+  return [dx + Math.sin(u * Math.PI * 2 + j * 1.1) * 0.13, 0.54 - u * 1.12];
+}));
+const CAP_MOUNTAIN_RIDGE = [[-0.88, 0.54], [-0.34, -0.06], [-0.08, 0.16], [0.32, -0.26], [0.88, 0.54]];
+/** Draw one Thermal Springs bumper cap motif (`springs`, `mountain`, `bathhouse`) with dark-enamel separation at (cx, cy) scaled by radius r; zero canvas allocations. */
+export function drawCapEmblem(g, kind, cx, cy, r, opts = {}) {
+  const compact = !!opts.compact, fg = opts.hit ? CAP_STYLE.hitGlyph : CAP_STYLE.glyph, bg = CAP_STYLE.seat;
+  const lwDark = Math.max(2.6, r * (compact ? 0.44 : 0.34));
+  const lwFg = Math.max(1.2, r * (compact ? 0.18 : 0.14));
+  g.save();
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  if (kind === 'springs') {
+    const strokePlumes = (col, lw) => {
+      g.strokeStyle = col; g.lineWidth = lw;
+      for (const pts of CAP_SPRINGS_PLUMES) {
+        g.beginPath();
+        for (let k = 0; k < pts.length; k++) {
+          const px = cx + pts[k][0] * r, py = cy + pts[k][1] * r;
+          if (k === 0) g.moveTo(px, py); else g.lineTo(px, py);
+        }
+        g.stroke();
+      }
+    };
+    strokePlumes(bg, lwDark + lwFg * 0.65);
+    strokePlumes(fg, lwFg);
+  } else if (kind === 'mountain') {
+    const ridge = () => {
+      g.beginPath();
+      for (let k = 0; k < CAP_MOUNTAIN_RIDGE.length; k++) {
+        const px = cx + CAP_MOUNTAIN_RIDGE[k][0] * r, py = cy + CAP_MOUNTAIN_RIDGE[k][1] * r;
+        if (k === 0) g.moveTo(px, py); else g.lineTo(px, py);
+      }
+      g.closePath();
+    };
+    const tx = cx + 0.32 * r, ty0 = cy - 0.24 * r, ty1 = cy - 0.66 * r;
+    const cw = r * (compact ? 0.38 : 0.34), ch = r * (compact ? 0.20 : 0.17);
+    g.strokeStyle = bg; g.lineWidth = lwDark;
+    ridge(); g.stroke();
+    g.beginPath(); g.moveTo(tx, ty0); g.lineTo(tx, ty1); g.stroke();
+    g.lineWidth = lwDark * 0.85; g.strokeRect(tx - cw / 2, ty1 - ch, cw, ch);
+    g.fillStyle = fg; ridge(); g.fill();
+    g.strokeStyle = fg; g.lineWidth = Math.max(1.2, r * (compact ? 0.14 : 0.11));
+    g.beginPath(); g.moveTo(tx, ty0); g.lineTo(tx, ty1); g.stroke();
+    g.fillRect(tx - cw / 2, ty1 - ch, cw, ch);
+  } else {
+    const bw = r * 1.54, bh = r * 0.48, bx = cx - bw / 2, by = cy + 0.06 * r, domeR = r * 0.46;
+    const sw = r * 0.16, sh = r * 0.26, sy = by - domeR - sh * 0.65;
+    const shell = () => {
+      g.beginPath();
+      g.moveTo(bx, by + bh); g.lineTo(bx, by); g.lineTo(cx - domeR, by);
+      g.arc(cx, by, domeR, Math.PI, 0);
+      g.lineTo(bx + bw, by); g.lineTo(bx + bw, by + bh); g.closePath();
+    };
+    g.strokeStyle = bg; g.lineWidth = lwDark;
+    shell(); g.stroke();
+    g.lineWidth = lwDark * 0.8; g.strokeRect(cx - sw / 2, sy, sw, sh);
+    g.fillStyle = fg; shell(); g.fill();
+    g.fillRect(cx - sw / 2, sy, sw, sh);
+    if (!compact) {
+      g.fillStyle = bg;
+      const dr = r * 0.125, dy = by + bh * 0.56;
+      for (const dx of [-0.44, 0, 0.44]) {
+        const ax = cx + dx * r;
+        g.beginPath(); g.arc(ax, dy, dr, Math.PI, 0); g.lineTo(ax + dr, by + bh); g.lineTo(ax - dr, by + bh); g.closePath(); g.fill();
+      }
+    }
+  }
+  g.restore();
+}
 // W3-S3-02, painted in the floor (flat: a ball rolls over all of it). The paving the Arlington's terrace stands in, pointed back where Central
 // Avenue and Fountain Street meet at its Y; Reserve Street's stone kerbs and a brass jug fountain beside its switch (the Administration Building's
 // jug fountains on the sidewalk, research/town-content.md 4.1); Central Avenue's brick kerbs and an iron grate over Hot Springs Creek, which runs

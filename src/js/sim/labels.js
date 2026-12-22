@@ -31,7 +31,7 @@ export const FEATURE_LABELS = [
   ['THERMAL SPRINGS', 76.5, 648, 7.2, '#ffb08a', Math.PI / 2, 700, true],
   ['VALLEY OF THE VAPORS', CX, 498, 6.5, '#ffffff', 0, 700, true],
   ['FIFTH SEASON', 23, 630, 6, '#9fdcff', Math.PI / 2, 700, true],   // the spinner's meter, beside its three inserts (W2-S2-10)
-  ['143°F BOIL', 92, 949, 6.5, '#ffb08a', 0, 800, true],               // the cap of the thermometer the playfield paints round the heat inserts
+  ['143°F BOIL', 92, 949, 6.5, '#fff4e6', 0, 800, true],               // the cap of the thermometer the playfield paints round the heat inserts (W3-S5-07: >=4.5:1 on Low & 320px too)
 ];
 
 /**
