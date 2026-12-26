@@ -53,8 +53,8 @@ export function allLabels(lamps) {
       // W3-P-N02 (OQ-WF7-W2-02): the Superior's name stands at the foot of its own target, between it and its insert (11.6 mm out, at its full phone size),
       // parallel to the articulated north targets so it stays clear of bhHale and of the Vapors' marquee from the play camera.
       const sup = off + i === 0;
-      const tUse = sup ? 0.133 : t;
-      const o = (sup ? 11.95 : 35) + (i % 2 ? BATH_ROW_GAP : 0);
+      const tUse = sup ? 0.08 : t;
+      const o = (sup ? 13.8 : 35) + (i % 2 ? BATH_ROW_GAP : 0);
       const aUse = sup ? Math.atan2(BANK_PTS[0][2][1] - BANK_PTS[0][1][1], BANK_PTS[0][2][0] - BANK_PTS[0][1][0]) * 0.95 : angle;
       out.push({ text: BATHHOUSES[off + i].toUpperCase(), x: a[0] + (b[0] - a[0]) * tUse + nx * o, y: a[1] + (b[1] - a[1]) * tUse + ny * o, size: 4.6, color: '#f4ecd8', angle: aUse, weight: 800, plate: true, spacing: 0, maxW: 22.5, cap: BATH_MAX_SCALE, grow: [nx, ny] });
     }

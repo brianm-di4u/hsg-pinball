@@ -152,11 +152,13 @@ export const tests = [
     async run(t) {
       // 1. Bot onFlip always attaches integer ball identity
       const flips = [];
-      const G = createGame(T, { seed: 11 });
-      newGame(G, { balls: 3, seed: 11 });
-      const bot = createBot(G, { skill: 0.95, seed: 99, onFlip: (f) => flips.push(f) });
-      for (let i = 0; i < Math.round(240 / TICK) && G.scene !== 'over' && flips.length < 15; i++) {
-        bot(); tick(G); G.cues.length = 0;
+      for (let seed = 11; seed < 16 && flips.length < 15; seed++) {
+        const G = createGame(T, { seed });
+        newGame(G, { balls: 3, seed });
+        const bot = createBot(G, { skill: 0.95, seed: 88 + seed, onFlip: (f) => flips.push(f) });
+        for (let i = 0; i < Math.round(240 / TICK) && G.scene !== 'over' && flips.length < 15; i++) {
+          bot(); tick(G); G.cues.length = 0;
+        }
       }
       t.expect(flips.length >= 5, `bot produced aimed flips (${flips.length})`);
       t.expect(flips.every((f) => Number.isInteger(f.ball) && f.ball > 0), 'every onFlip payload includes positive integer ball ID: ' + JSON.stringify(flips[0]));

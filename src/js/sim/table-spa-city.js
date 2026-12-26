@@ -89,7 +89,7 @@ export const VAP = { x: 91, y: 780 };
   // sloped shed rail closing the narrow pocket between orbitWall and the back-left of Vapors so bumper exits drain right through the chute
   wall([[62, pBack[1] + 22], [pBack[0] - 2, pBack[1] + 1]], { r: 3, e: 0.3, name: 'vaporsShed' });
   holes.push({ x: VAP.x, y: VAP.y, r: 13, maxSpeed: 2600, sw: 'vapors', name: 'vapors',
-    kickAngle: Math.atan2(300 - VAP.y, 203.5 - VAP.x), kickSpeed: 1250, vis: 'scoop' });
+    kickAngle: Math.atan2(300 - VAP.y, 195 - VAP.x), kickSpeed: 1180, vis: 'scoop' });
   triggers.push({ a: P(30, 19), b: P(30, -19), sw: 'vaporsEnter', name: 'vaporsEnter' });
 }
 
@@ -98,11 +98,11 @@ export const BATHHOUSES = ['Superior', 'Hale', 'Maurice', 'Fordyce', 'Quapaw', '
 // Interim until the WF-1 geometry move lifts every house over 0.03 (OQ-WF6-R3-02, STANDARDS ruling 87): each house's widest aim window on this
 // table, the widest roll or cradle window of either flipper from `node tools/shot-map.mjs --aim` (as tools/balance.mjs HOUSE_FLOOR reads it).
 // rules.js ROW_WEIGHT draws the Raid's targets and steps Bathhouse Soak by it. W1-S3-01 lifts all 8 houses >= 0.03 so ROW_WEIGHT is uniform [1..1].
-export const ROW_AIM = { Superior: 0.1, Hale: 0.06, Maurice: 0.03, Fordyce: 0.03, Quapaw: 0.03, Ozark: 0.06, Buckstaff: 0.04, Lamar: 0.04 };
+export const ROW_AIM = { Superior: 0.08, Hale: 0.06, Maurice: 0.03, Fordyce: 0.03, Quapaw: 0.03, Ozark: 0.06, Buckstaff: 0.04, Lamar: 0.04 };
 // W1-S3-01: gently articulated 4-house bank chords so Superior..Fordyce and Quapaw..Lamar each clear the 0.03 aim floor while keeping every
-// target face nearly horizontal (n.y > 0.85) behind its single straight bankBack rail and curb.
+// target face nearly horizontal (n.y > 0.85) behind its single straight bankBack rail and curb, and keeping Superior's left post clear of live Vapors cradle shots.
 export const BANK_PTS = [
-  [[140, 700], [145, 697], [168, 683], [186, 685], [204, 685]],
+  [[142.5, 700], [145, 697], [168, 683], [186, 685], [204, 685]],
   [[297, 686], [318, 684], [339, 682], [353, 680], [372, 684]],
 ];
 const bank = (a, b, names, pts) => {
