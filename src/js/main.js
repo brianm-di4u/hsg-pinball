@@ -16,7 +16,8 @@ import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity,
 import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, finishRecord, commitPending, saveLock, loadResume, saveResume, storageWritable, claimResume, newId, loadStats, saveStats, loadDaily, commitFinish, reconcileFinishes, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, isFinKey, recoverPending, savePending, clearPending } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, setToday, bestWinsOf } from './progress.js';
 import { createView2D, plungerCancelPull } from './gfx/view2d.js';
-import { createView3D, probeGL, requiredModels } from './gfx/view3d.js';
+import { createView3D } from './gfx/view3d.js';
+import { probeGL, requiredModels } from './gfx/view3d-meta.js';
 import { switchCenters, kickerAt, autoPullPose } from './gfx/hardware.js';
 
 const $ = (s) => document.querySelector(s);

@@ -12,6 +12,7 @@ import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, ra
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
 import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull, ROW_PAD, exposedReturn, returnArcs, GLASS_CORNERS, glassCornerLayers, makeNearRails, impactSpec } from './view2d.js';
+import { probeGL, requiredModels } from './view3d-meta.js';
 
 export const SPARK_MAX = 48;   // W4-S3-02: pooled single-draw-call burst spark cap (zero per-frame allocations, off under reduced motion)
 
@@ -330,10 +331,7 @@ export const SLING_FLEX = { bow: 5.0, dur: 0.12, tiltRad: 0.065, tiltDur: 0.16 }
 export { SPINNER_PENDULUM, PLUNGER_ANIM, plungerCancelPull };
 export const SAUCER_ANIM = { easeDur: 0.085, drop: 5.5, rattle: 1.1, popDur: 0.07, popZ: 3.5 };
 
-export function probeGL() {
-  if (!window.THREE) return false;
-  try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
-}
+export { probeGL, requiredModels };
 function softwareGL(renderer) {
   try {
     const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -350,12 +348,6 @@ function softwareGL(renderer) {
 const decodedArt = {};
 const FLAT_ART = ['pf-full', 'backglass'];
 const REQ_NODES = { bumper: ['bumper_skirt'], spinner: ['spinner_plate'], tower: ['tower_mast1', 'tower_mast2', 'tower_mast3', 'tower_deck', 'tower_beacon'] };
-export function requiredModels(T) {
-  const n = ['tower', 'arlington', 'vapors', 'bumper', 'flipper', 'spinner'];
-  if (T && Array.isArray(T.segs)) { for (const s of T.segs) if (s.vis !== 'none' && s.mask === LAYER.FIELD && s.kind === K.TARGET && s.name && s.name.startsWith('bh')) n.push('bh_' + s.name.slice(2).toLowerCase()); }
-  else for (const h of BATHHOUSES) n.push('bh_' + h.toLowerCase());
-  return [...new Set(n)];
-}
 export function requiredModeArt() { return [...new Set(Object.values(MODE_ART.map))]; }
 export function validateModelPack(T, raw) {
   const required = requiredModels(T), src = raw && typeof raw === 'object' ? raw : {}, missing = required.filter((k) => typeof src[k] !== 'string' || !src[k]);

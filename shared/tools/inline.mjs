@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 
 const args = process.argv.slice(2);
 const target = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--out');
@@ -971,18 +972,21 @@ function bundleModules(entryFile) {
   visit(entryFile);
 
   // Hoist collision-free modules and non-colliding shared exports directly into the outer strict IIFE
-  // (zero identifier renaming; private collisions keep their own IIFE wrapper).
+  // (zero identifier renaming; private collisions keep their own IIFE wrapper; large async-only
+  // modules are deterministically deflate-raw compressed and inflated once on first call).
   const hoistedNames = new Set();
   const hoistedExports = new Map(); // depFile -> Set of exported names already bound in outer scope
-  const allExportedNames = new Set();
   const parts = [];
+  let needLazyHelper = false;
   for (let idx = 0; idx < order.length; idx++) {
     const file = order[idx];
     const id = ids.get(file);
     let code = read(file);
     const exportsList = [];
+    const asyncExports = new Set();
     const localImportNames = new Set();
     const hoistedAliases = []; // [outerName, localAlias]
+    const extParams = new Map(); // localName -> outerExpr (for lazy-inflated modules)
     code = code.replace(/^\s*import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"]\s*;?/gm, (m, what, spec) => {
       const depFile = path.resolve(path.dirname(file), spec);
       const dep = ids.get(depFile);
@@ -990,18 +994,20 @@ function bundleModules(entryFile) {
       const out = [];
       what = what.trim();
       const ns = what.match(/^\*\s+as\s+([\w$]+)$/);
-      if (ns) { localImportNames.add(ns[1]); return `const ${ns[1]}=${dep};`; }
+      if (ns) { localImportNames.add(ns[1]); extParams.set(dep, dep); return `const ${ns[1]}=${dep};`; }
       const def = what.match(/^([\w$]+)\s*(?:,\s*(\{[\s\S]*\}))?$/);
       let named = what.startsWith('{') ? what : null;
-      if (def) { localImportNames.add(def[1]); out.push(`const ${def[1]}=${dep}.default;`); named = def[2] || null; }
+      if (def) { localImportNames.add(def[1]); extParams.set(dep, dep); out.push(`const ${def[1]}=${dep}.default;`); named = def[2] || null; }
       if (named) {
         const fromDep = [];
         for (const s of named.replace(/[{}]/g, '').split(',').map((x) => x.trim()).filter(Boolean)) {
           const [a0, b0] = s.split(/\s+as\s+/);
           const a = a0.trim(), b = b0 ? b0.trim() : a;
           if (depHoisted && depHoisted.has(a)) {
+            extParams.set(b, a);
             if (b !== a) { localImportNames.add(b); hoistedAliases.push([a, b]); }
           } else {
+            extParams.set(dep, dep);
             localImportNames.add(b);
             fromDep.push(b !== a ? `${a}:${b}` : a);
           }
@@ -1018,7 +1024,11 @@ function bundleModules(entryFile) {
       exportsList.push(...declaredNames(all, off + m.length, where));
       return `${ws}${kw}`;
     });
-    code = code.replace(/^(\s*)export\s+(function\s*\*?|async\s+function\s*\*?|class)\s*([\w$]+)/gm, (m, ws, kw, name) => { exportsList.push(name); return `${ws}${kw.trim()} ${name}`; });
+    code = code.replace(/^(\s*)export\s+(function\s*\*?|async\s+function\s*\*?|class)\s*([\w$]+)/gm, (m, ws, kw, name) => {
+      exportsList.push(name);
+      if (/^async\s+function\b/.test(kw)) asyncExports.add(name);
+      return `${ws}${kw.trim()} ${name}`;
+    });
     code = code.replace(/^\s*export\s*\{([^}]*)\}\s*;?/gm, (m, list) => {
       for (const s of list.split(',').map((x) => x.trim()).filter(Boolean)) {
         const [a, b] = s.split(/\s+as\s+/);
@@ -1031,9 +1041,6 @@ function bundleModules(entryFile) {
       const line = code.slice(0, stray.index).split('\n').length;
       throw new Error(`unsupported export form in ${where} (bundled line ${line}): ${stray[0].trim().slice(0, 80)}`);
     }
-    for (const e of exportsList) {
-      for (const p of e.split(':')) allExportedNames.add(p);
-    }
     const keepAll = usedAll.has(file);
     const need = usedNames.get(file);
     const liveExports = keepAll ? exportsList : need ? exportsList.filter((e) => need.has(e.split(':')[0])) : [];
@@ -1044,14 +1051,31 @@ function bundleModules(entryFile) {
     const decls = topLevelDecls(code, where);
     for (const n of localImportNames) decls.add(n);
     const hasAliasExp = liveExports.some((e) => e.includes(':'));
+    const body = stripJs(code);
+    const sep = !body || /[;}]$/.test(body) ? '' : ';';
+    const canLazyDeflate = file !== entryFile && !keepAll && !hasDefault && !hasAliasExp
+      && liveExports.length > 0 && body.length >= 32768
+      && liveExports.every((e) => asyncExports.has(e) && !hoistedNames.has(e) && !HOIST_RESERVED.has(e));
+    if (canLazyDeflate) {
+      const paramNames = [...extParams.keys()].join(',');
+      const argExprs = [...extParams.values()].join(',');
+      const payload = `window.__hsg_m((${paramNames})=>{"use strict";${body}${sep}return{${liveExports.join(',')}}});`;
+      new vm.Script(payload, { filename: where });
+      const b64 = zlib.deflateRawSync(Buffer.from(payload, 'utf8'), { level: 9 }).toString('base64');
+      needLazyHelper = true;
+      for (const n of liveExports) hoistedNames.add(n);
+      hoistedExports.set(file, new Set(liveExports));
+      const modVar = `__lm${idx}`, promVar = `__lp${idx}`;
+      const fns = liveExports.map((n) => `async function ${n}(...args){if(!${modVar})${modVar}=await(${promVar}||=__hsg_load("${b64}",[${argExprs}]).catch(e=>{${promVar}=null;throw e}));return ${modVar}.${n}(...args)}`).join('');
+      parts.push(`let ${modVar},${promVar};${fns}`);
+      continue;
+    }
     const canHoistBody = file !== entryFile && !keepAll && !hasDefault && !hasAliasExp
       && !/\b(?:eval|with)\b/.test(blankLiterals(code))
       && [...decls].every((n) => !hoistedNames.has(n) && !HOIST_RESERVED.has(n));
     const aliasParams = hoistedAliases.map(([, b]) => b).join(',');
     const aliasArgs = hoistedAliases.map(([a]) => a).join(',');
     const aliasDecl = canHoistBody && hoistedAliases.length ? `let ${hoistedAliases.map(([a, b]) => `${b}=${a}`).join(',')};` : '';
-    const body = stripJs(code);
-    const sep = !body || /[;}]$/.test(body) ? '' : ';';
     if (canHoistBody) {
       for (const n of decls) hoistedNames.add(n);
       hoistedExports.set(file, new Set(liveExports));
@@ -1070,637 +1094,12 @@ function bundleModules(entryFile) {
       }
     }
   }
-  const bundled = `(()=>{"use strict";${compactBundleJs(parts.join(''), allExportedNames)}})();`;
+  const lazyHelper = needLazyHelper
+    ? 'let __hsg_inf=async b=>{let s=atob(b),u=new Uint8Array(s.length),i=0;for(;i<s.length;i++)u[i]=s.charCodeAt(i);let d=new DecompressionStream("deflate-raw"),w=d.writable.getWriter(),wp=w.write(u).then(()=>w.close()),r=d.readable.getReader(),t=new TextDecoder,o="";for(;;){let c=await r.read();if(c.done)break;o+=t.decode(c.value,{stream:!0})}await wp;return o+t.decode()},__hsg_load=(b,a)=>__hsg_inf(b).then(src=>{let f,s=document.createElement("script");window.__hsg_m=x=>{f=x};s.textContent=src;try{document.head.appendChild(s)}finally{s.remove();delete window.__hsg_m}return f(...a)});'
+    : '';
+  const bundled = `(()=>{"use strict";${lazyHelper}${parts.join('')}})();`;
   new vm.Script(bundled, { filename: 'index.html' });
   return bundled;
-}
-
-// ---------------------------------------------------------------------------
-// Lossless bundle JS compactor (Rulings 61/65/70, zero external dependencies):
-// 1. Exact JS tokenizer (strings, nested templates, regex literals, numbers,
-//    identifiers, multi-char operators) with round-trip verification.
-// 2. Builtin aliasing: pure static Math.* methods/constants, unshadowed global
-//    builtins (document, window, Object, Array, typed arrays, etc.), and local
-//    THREE.* constructors/constants inside functions that bind `let THREE=...`.
-// 3. Conservative private identifier shortening: shortens ONLY locally declared,
-//    non-exported, non-global, non-shorthand, non-label identifiers while NEVER
-//    touching exported symbols, property names, object keys/methods, window.__game
-//    hooks, or string/template/regex literals.
-// ---------------------------------------------------------------------------
-const JS_KEYWORDS = new Set([
-  'await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete',
-  'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if', 'import',
-  'in', 'instanceof', 'let', 'new', 'null', 'return', 'super', 'switch', 'this', 'throw', 'true',
-  'try', 'typeof', 'var', 'void', 'while', 'with', 'yield', 'async', 'of', 'from', 'as', 'get',
-  'set', 'static', 'target', 'meta', 'arguments', 'eval', 'undefined', 'NaN', 'Infinity',
-  'constructor', 'prototype',
-]);
-const GLOBAL_RESERVED = new Set([
-  ...HOIST_RESERVED,
-  ...Object.getOwnPropertyNames(globalThis),
-  'Audio', 'AudioParam', 'GainNode', 'OscillatorNode', 'BiquadFilterNode', 'webkitAudioContext',
-  'CanvasRenderingContext2D', 'WebGLRenderingContext', 'WebGL2RenderingContext', 'CSSStyleDeclaration',
-  'Document', 'Element', 'HTMLElement', 'Node', 'Window', 'Navigator', 'Screen', 'History', 'Location',
-  'Storage', 'Crypto', 'SubtleCrypto', 'MediaQueryList', 'DOMException', 'AbortController', 'AbortSignal',
-  'PointerEvent', 'MouseEvent', 'KeyboardEvent', 'TouchEvent', 'FocusEvent', 'UIEvent', 'Gamepad', 'GamepadEvent',
-  'ImageData', 'ImageBitmap', 'Path2D', 'FontFace', 'File', 'URLSearchParams', 'TextEncoder', 'TextDecoder',
-  'BroadcastChannel', 'MessageChannel', 'MessagePort', 'Worker', 'matchMedia', 'outerWidth', 'outerHeight',
-  'scrollX', 'scrollY', 'pageXOffset', 'pageYOffset', 'screenX', 'screenY', 'encodeURI', 'decodeURI',
-  'escape', 'unescape', 'setImmediate', 'clearImmediate', 'reportError', 'DOMMatrix', 'DOMRect',
-]);
-const SAFE_MATH_PROPS = new Set([
-  'max', 'min', 'PI', 'round', 'sin', 'cos', 'hypot', 'floor', 'abs', 'ceil', 'atan2', 'pow',
-  'random', 'sqrt', 'imul', 'sign', 'exp', 'log', 'tan', 'asin', 'acos', 'trunc',
-]);
-const SAFE_GLOBALS = [
-  'Math', 'document', 'window', 'Object', 'Array', 'Float32Array', 'Uint8Array', 'Uint16Array',
-  'Uint32Array', 'Int16Array', 'Number', 'String', 'Promise',
-];
-const MULTI_OPS = [
-  '>>>=', '===', '!==', '>>>', '<<=', '>>=', '**=', '&&=', '||=', '??=', '...',
-  '==', '!=', '<=', '>=', '<<', '>>', '&&', '||', '??', '**', '=>', '++', '--',
-  '?.', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=',
-];
-
-function tokenizeJs(code) {
-  const toks = [];
-  const parenKinds = [];
-  const tmplBraceDepths = [];
-  let braceDepth = 0, regexOk = true, afterDot = false, lastWord = '', ws = '';
-  for (let i = 0; i < code.length;) {
-    const c = code[i];
-    if (c === ' ' || c === '\t') { ws += c; i++; continue; }
-    if (c === '\n') {
-      toks.push({ t: 'nl', v: '\n', ws }); ws = ''; i++;
-      continue;
-    }
-    if (c === '"' || c === "'") {
-      const end = skipQuoted(code, i);
-      toks.push({ t: 'str', v: code.slice(i, end), ws }); ws = ''; i = end;
-      regexOk = false; afterDot = false; lastWord = '';
-      continue;
-    }
-    if (c === '`' || (c === '}' && tmplBraceDepths.length && tmplBraceDepths[tmplBraceDepths.length - 1] === braceDepth)) {
-      const resume = c === '}';
-      if (resume) tmplBraceDepths.pop();
-      let j = i + 1;
-      while (j < code.length) {
-        const ch = code[j];
-        if (ch === '\\') { j += 2; continue; }
-        if (ch === '`') { j++; break; }
-        if (ch === '$' && code[j + 1] === '{') {
-          j += 2;
-          tmplBraceDepths.push(braceDepth);
-          break;
-        }
-        j++;
-      }
-      const v = code.slice(i, j);
-      const opensExpr = v.endsWith('${');
-      toks.push({ t: 'tmpl', v, ws, opensExpr, closesExpr: resume }); ws = ''; i = j;
-      regexOk = opensExpr; afterDot = false; lastWord = '';
-      continue;
-    }
-    if (c === '/' && regexOk) {
-      const end = skipRegexLit(code, i);
-      toks.push({ t: 'regex', v: code.slice(i, end), ws }); ws = ''; i = end;
-      regexOk = false; afterDot = false; lastWord = '';
-      continue;
-    }
-    if (ID_START.test(c)) {
-      let j = i + 1;
-      while (j < code.length && ID_CONT.test(code[j])) j++;
-      const v = code.slice(i, j);
-      toks.push({ t: 'id', v, ws }); ws = ''; i = j;
-      if (afterDot) { regexOk = false; afterDot = false; lastWord = ''; }
-      else { regexOk = REGEX_KW.has(v); lastWord = v; }
-      continue;
-    }
-    if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(code[i + 1] || ''))) {
-      let j = i + 1;
-      while (j < code.length && /[0-9a-zA-Z_.]/.test(code[j])) {
-        if ((code[j] === 'e' || code[j] === 'E') && (code[j + 1] === '+' || code[j + 1] === '-')) j += 2;
-        else j++;
-      }
-      toks.push({ t: 'num', v: code.slice(i, j), ws }); ws = ''; i = j;
-      regexOk = false; afterDot = false; lastWord = '';
-      continue;
-    }
-    let op = c;
-    for (const mo of MULTI_OPS) {
-      if (code.startsWith(mo, i)) { op = mo; break; }
-    }
-    toks.push({ t: 'op', v: op, ws }); ws = ''; i += op.length;
-    if (op === '.' || op === '?.') {
-      // Optional call `?.(` or `?.[` is not property access; `?.id` is property access
-      afterDot = op === '.' || ID_START.test(code[i] || '');
-      regexOk = !afterDot; lastWord = '';
-      continue;
-    }
-    afterDot = false;
-    if (op === '(') {
-      parenKinds.push(CTRL_KW.has(lastWord) ? 'ctrl' : 'expr');
-      regexOk = true; lastWord = '';
-    } else if (op === ')') {
-      const pk = parenKinds.pop() || 'expr';
-      regexOk = pk === 'ctrl'; lastWord = '';
-    } else if (op === '{') {
-      braceDepth++; regexOk = true; lastWord = '';
-    } else if (op === '}') {
-      braceDepth--; regexOk = true; lastWord = '';
-    } else if (op === ']' || op === '++' || op === '--') {
-      regexOk = false; lastWord = '';
-    } else {
-      regexOk = true; lastWord = '';
-    }
-  }
-  if (ws) toks.push({ t: 'ws', v: '', ws });
-  return toks;
-}
-
-function makeShortIdGen(used) {
-  const FIRST = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_';
-  const REST = FIRST + '0123456789';
-  let idx = 0;
-  return () => {
-    for (;;) {
-      let n = idx++, s = FIRST[n % FIRST.length];
-      n = Math.floor(n / FIRST.length);
-      while (n > 0) { n--; s += REST[n % REST.length]; n = Math.floor(n / REST.length); }
-      if (!used.has(s) && !JS_KEYWORDS.has(s) && !GLOBAL_RESERVED.has(s)) { used.add(s); return s; }
-    }
-  };
-}
-
-function compactBundleJs(code, exportedNames) {
-  const toks = tokenizeJs(code);
-  // Build non-newline index helpers
-  const nextSig = (i) => { for (let k = i + 1; k < toks.length; k++) if (toks[k].t !== 'nl' && toks[k].t !== 'ws') return k; return -1; };
-  const prevSig = (i) => { for (let k = i - 1; k >= 0; k--) if (toks[k].t !== 'nl' && toks[k].t !== 'ws') return k; return -1; };
-
-  // Pass 1: Structural & role classification
-  const frames = [{ kind: 'stmt', ternary: 0, openAt: -1 }];
-  const matchClose = new Map();
-  const matchOpen = new Map();
-  const roles = new Array(toks.length).fill('other');
-  const declaredIds = new Set();
-  const forbiddenIds = new Set([...JS_KEYWORDS, ...GLOBAL_RESERVED, ...exportedNames]);
-  const allSeenIds = new Set();
-  let afterDot = false, stmtStart = true, expectFnName = false, fnDeclHead = false, expectClassName = false, classHead = false;
-  let afterStmtParen = false, lastWord = '';
-  const parenMeta = [];
-
-  for (let i = 0; i < toks.length; i++) {
-    const tk = toks[i];
-    if (tk.t === 'nl' || tk.t === 'ws') continue;
-    if (tk.t === 'id') allSeenIds.add(tk.v);
-    const top = frames[frames.length - 1];
-    const pi = prevSig(i), ni = nextSig(i);
-    const prev = pi >= 0 ? toks[pi] : null, nxt = ni >= 0 ? toks[ni] : null;
-
-    if (tk.t === 'tmpl') {
-      if (tk.closesExpr && frames.length > 1) {
-        const f = frames.pop();
-        matchClose.set(f.openAt, i); matchOpen.set(i, f.openAt);
-      }
-      if (tk.opensExpr) frames.push({ kind: 'tmpl', ternary: 0, openAt: i });
-      afterDot = false; stmtStart = false; expectFnName = false; fnDeclHead = false; expectClassName = false; classHead = false; afterStmtParen = false; lastWord = '';
-      continue;
-    }
-
-    if (tk.t === 'op') {
-      const op = tk.v;
-      if (op === '.' || op === '?.') {
-        afterDot = op === '.' || (nxt && nxt.t === 'id');
-        stmtStart = false; expectFnName = false; fnDeclHead = false; expectClassName = false; afterStmtParen = false; lastWord = '';
-        continue;
-      }
-      afterDot = false;
-      if (op === '?') { top.ternary++; stmtStart = false; lastWord = ''; continue; }
-      if (op === ':') {
-        if (top.ternary > 0) top.ternary--;
-        stmtStart = top.kind === 'stmt' && top.ternary === 0;
-        lastWord = ''; continue;
-      }
-      if (op === '(') {
-        let pk = 'expr';
-        if (fnDeclHead || lastWord === 'function') pk = 'fnParen';
-        else if (CTRL_KW.has(lastWord)) pk = 'ctrl';
-        else if (STMT_PAREN_KW.has(lastWord)) pk = lastWord === 'catch' ? 'catchParen' : 'stmtParen';
-        else if (prev && roles[pi] === 'method') pk = 'methodParen';
-        parenMeta.push({ pk, openAt: i });
-        frames.push({ kind: '(', ternary: 0, openAt: i, pk });
-        stmtStart = false; expectFnName = false; fnDeclHead = false; expectClassName = false; afterStmtParen = false; lastWord = '';
-        continue;
-      }
-      if (op === ')') {
-        const pm = parenMeta.pop() || { pk: 'expr', openAt: -1 };
-        if (frames.length > 1) frames.pop();
-        matchClose.set(pm.openAt, i); matchOpen.set(i, pm.openAt);
-        afterStmtParen = pm.pk !== 'expr';
-        stmtStart = pm.pk === 'ctrl';
-        lastWord = ''; expectFnName = false; fnDeclHead = false; expectClassName = false;
-        continue;
-      }
-      if (op === '[') {
-        frames.push({ kind: '[', ternary: 0, openAt: i });
-        stmtStart = false; expectFnName = false; fnDeclHead = false; expectClassName = false; afterStmtParen = false; lastWord = '';
-        continue;
-      }
-      if (op === ']') {
-        const f = frames.length > 1 ? frames.pop() : null;
-        if (f) { matchClose.set(f.openAt, i); matchOpen.set(i, f.openAt); }
-        stmtStart = false; expectFnName = false; fnDeclHead = false; expectClassName = false; afterStmtParen = false; lastWord = '';
-        continue;
-      }
-      if (op === '{') {
-        let kind = 'obj';
-        if (classHead) kind = 'class';
-        else if (afterStmtParen || STMT_BLOCK_KW.has(lastWord) || (prev && prev.t === 'op' && prev.v === '=>')) kind = 'stmt';
-        else if (top.kind === 'stmt' && stmtStart && (!prev || prev.t !== 'id' || (prev.v !== 'let' && prev.v !== 'const' && prev.v !== 'var' && prev.v !== 'return' && prev.v !== 'throw' && prev.v !== 'yield' && prev.v !== 'await'))) kind = 'stmt';
-        frames.push({ kind, ternary: 0, openAt: i });
-        stmtStart = kind === 'stmt';
-        expectFnName = false; fnDeclHead = false; expectClassName = false; classHead = false; afterStmtParen = false; lastWord = '';
-        continue;
-      }
-      if (op === '}') {
-        const f = frames.length > 1 ? frames.pop() : null;
-        if (f) { matchClose.set(f.openAt, i); matchOpen.set(i, f.openAt); }
-        stmtStart = f ? f.kind === 'stmt' || f.kind === 'class' : false;
-        expectFnName = false; fnDeclHead = false; expectClassName = false; classHead = false; afterStmtParen = false; lastWord = '';
-        continue;
-      }
-      if (op === ';') {
-        stmtStart = frames[frames.length - 1].kind === 'stmt';
-        expectFnName = false; fnDeclHead = false; expectClassName = false; classHead = false; afterStmtParen = false; lastWord = '';
-        continue;
-      }
-      if (op === '*' && (expectFnName || lastWord === 'function')) {
-        continue;
-      }
-      stmtStart = false; expectFnName = false; fnDeclHead = false; expectClassName = false; afterStmtParen = false; lastWord = '';
-      continue;
-    }
-
-    if (tk.t !== 'id') {
-      afterDot = false; stmtStart = false; expectFnName = false; fnDeclHead = false; expectClassName = false; afterStmtParen = false; lastWord = '';
-      continue;
-    }
-
-    const w = tk.v;
-    if (afterDot) {
-      roles[i] = 'prop';
-      afterDot = false; stmtStart = false; expectFnName = false; fnDeclHead = false; expectClassName = false; afterStmtParen = false; lastWord = '';
-      continue;
-    }
-
-    // Class body method/field names (only at member start, never inside a field initializer)
-    if (top.kind === 'class') {
-      const atClsMember = prev && ((prev.t === 'op' && (prev.v === '{' || prev.v === ';' || prev.v === '}' || (prev.v === '*' && (() => { const p2 = prevSig(pi); return p2 >= 0 && ((toks[p2].t === 'op' && (toks[p2].v === '{' || toks[p2].v === ';' || toks[p2].v === '}')) || (toks[p2].t === 'id' && roles[p2] === 'kw')); })())))
-        || (prev.t === 'id' && roles[pi] === 'kw' && (prev.v === 'static' || prev.v === 'get' || prev.v === 'set' || prev.v === 'async')));
-      if (atClsMember) {
-        if ((w === 'static' || w === 'get' || w === 'set' || w === 'async') && nxt && (nxt.t === 'id' || (nxt.t === 'op' && (nxt.v === '[' || nxt.v === '*')))) {
-          roles[i] = 'kw'; stmtStart = false; lastWord = w; continue;
-        }
-        if (nxt && nxt.t === 'op' && (nxt.v === '(' || nxt.v === '=' || nxt.v === ';')) {
-          roles[i] = 'method'; stmtStart = false; lastWord = ''; continue;
-        }
-      }
-    }
-
-    // Inside object literal or object destructuring brace
-    if (top.kind === 'obj' && top.ternary === 0) {
-      const isObjEntry = (idx) => {
-        if (idx < 0) return false;
-        const t0 = toks[idx];
-        if (t0.t === 'op' && (t0.v === '{' || t0.v === ',')) return true;
-        if (t0.t === 'op' && t0.v === '*') return isObjEntry(prevSig(idx));
-        if (t0.t === 'id' && roles[idx] === 'kw' && (t0.v === 'get' || t0.v === 'set' || t0.v === 'async')) return isObjEntry(prevSig(idx));
-        return false;
-      };
-      if (isObjEntry(pi)) {
-        if ((w === 'get' || w === 'set' || w === 'async') && nxt && (nxt.t === 'id' || nxt.t === 'str' || nxt.t === 'num' || (nxt.t === 'op' && (nxt.v === '[' || nxt.v === '*')))) {
-          roles[i] = 'kw'; lastWord = w; continue;
-        }
-        if (nxt && nxt.t === 'op' && nxt.v === ':') {
-          roles[i] = 'key'; lastWord = ''; continue;
-        }
-        if (nxt && nxt.t === 'op' && nxt.v === '(') {
-          roles[i] = 'method'; lastWord = ''; continue;
-        }
-        if (nxt && nxt.t === 'op' && (nxt.v === ',' || nxt.v === '}' || nxt.v === '=')) {
-          roles[i] = 'shorthand';
-          forbiddenIds.add(w);
-          lastWord = ''; continue;
-        }
-      }
-    }
-
-    // Labels: `lbl:` at statement start (excluding `case` / `default`) or `break lbl` / `continue lbl`
-    if (top.kind === 'stmt' && top.ternary === 0 && stmtStart && w !== 'default' && nxt && nxt.t === 'op' && nxt.v === ':') {
-      roles[i] = 'label'; forbiddenIds.add(w); stmtStart = false; lastWord = ''; continue;
-    }
-    if (prev && prev.t === 'id' && (prev.v === 'break' || prev.v === 'continue') && !toks.slice(pi + 1, i).some((x) => x.t === 'nl')) {
-      roles[i] = 'label'; forbiddenIds.add(w); stmtStart = false; lastWord = ''; continue;
-    }
-
-    if (JS_KEYWORDS.has(w)) {
-      roles[i] = 'kw';
-      if (w === 'function') { expectFnName = true; fnDeclHead = false; }
-      else if (w === 'class') { expectClassName = true; classHead = true; }
-      else if (w === 'extends') { classHead = true; expectClassName = false; }
-      else { expectFnName = false; fnDeclHead = false; expectClassName = false; }
-      stmtStart = w === 'else' || w === 'do';
-      afterStmtParen = false; lastWord = w;
-      continue;
-    }
-
-    // Function/class declaration name
-    if (expectFnName) {
-      roles[i] = 'decl'; declaredIds.add(w);
-      expectFnName = false; fnDeclHead = true; stmtStart = false; lastWord = w; continue;
-    }
-    if (expectClassName) {
-      roles[i] = 'decl'; declaredIds.add(w);
-      expectClassName = false; classHead = true; stmtStart = false; lastWord = w; continue;
-    }
-
-    // Single-param arrow `x =>`
-    if (nxt && nxt.t === 'op' && nxt.v === '=>') {
-      roles[i] = 'decl'; declaredIds.add(w);
-      stmtStart = false; lastWord = ''; continue;
-    }
-
-    roles[i] = 'ref';
-    stmtStart = false; expectFnName = false; fnDeclHead = false; expectClassName = false; afterStmtParen = false; lastWord = w;
-  }
-  if (toks.some((tk, i) => tk.t === 'id' && (roles[i] === 'kw' || roles[i] === 'ref') && (tk.v === 'eval' || tk.v === 'with'))) return code;
-
-  // Pass 2: Mark bindings inside `let`/`const`/`var`, `function`/`method`/`catch` params, and `(...) =>` arrow params
-  const markPattern = (start, end, isDeclList = false) => {
-    let p = 0, b = 0, d = 0, inInit = false;
-    const initDepths = []; // stack of { p, b, d } where default `=` started
-    for (let k = start; k < end; k++) {
-      const tk = toks[k];
-      if (tk.t === 'nl' || tk.t === 'ws') continue;
-      if (tk.t === 'tmpl') {
-        if (tk.opensExpr) d++;
-        if (tk.closesExpr) d--;
-        continue;
-      }
-      if (tk.t === 'op') {
-        const op = tk.v;
-        if (op === '(') { p++; continue; }
-        if (op === ')') {
-          if (initDepths.length && initDepths[initDepths.length - 1].p === p && initDepths[initDepths.length - 1].b === b && initDepths[initDepths.length - 1].d === d) { initDepths.pop(); inInit = initDepths.length > 0; }
-          p--; continue;
-        }
-        if (op === '[') { b++; continue; }
-        if (op === ']') {
-          if (initDepths.length && initDepths[initDepths.length - 1].p === p && initDepths[initDepths.length - 1].b === b && initDepths[initDepths.length - 1].d === d) { initDepths.pop(); inInit = initDepths.length > 0; }
-          b--; continue;
-        }
-        if (op === '{') { d++; continue; }
-        if (op === '}') {
-          if (initDepths.length && initDepths[initDepths.length - 1].p === p && initDepths[initDepths.length - 1].b === b && initDepths[initDepths.length - 1].d === d) { initDepths.pop(); inInit = initDepths.length > 0; }
-          d--; continue;
-        }
-        if (op === '=' && !inInit) {
-          inInit = true; initDepths.push({ p, b, d }); continue;
-        }
-        if (op === ',' && initDepths.length) {
-          const top = initDepths[initDepths.length - 1];
-          if (top.p === p && top.b === b && top.d === d) { initDepths.pop(); inInit = initDepths.length > 0; }
-          continue;
-        }
-        if (isDeclList && op === ';' && p === 0 && b === 0 && d === 0) break;
-        continue;
-      }
-      if (isDeclList && tk.t === 'id' && (tk.v === 'of' || tk.v === 'in') && p === 0 && b === 0 && d === 0) break;
-      if (!inInit && tk.t === 'id' && roles[k] === 'ref') {
-        roles[k] = 'decl';
-        declaredIds.add(tk.v);
-      }
-    }
-  };
-
-  for (let i = 0; i < toks.length; i++) {
-    const tk = toks[i];
-    if (tk.t === 'id' && roles[i] === 'kw' && (tk.v === 'let' || tk.v === 'const' || tk.v === 'var')) {
-      // Scan until end of declaration statement (`;` / `}` at depth 0, or `of`/`in` at depth 0)
-      let p = 0, b = 0, d = 0, end = toks.length;
-      for (let k = i + 1; k < toks.length; k++) {
-        const x = toks[k];
-        if (x.t === 'tmpl') { if (x.opensExpr) d++; if (x.closesExpr) d--; continue; }
-        if (x.t === 'op') {
-          if (x.v === '(') p++; else if (x.v === ')') { if (p === 0) { end = k; break; } p--; }
-          else if (x.v === '[') b++; else if (x.v === ']') b--;
-          else if (x.v === '{') d++; else if (x.v === '}') { if (d === 0) { end = k; break; } d--; }
-          else if (x.v === ';' && p === 0 && b === 0 && d === 0) { end = k; break; }
-        } else if (x.t === 'id' && (x.v === 'of' || x.v === 'in') && p === 0 && b === 0 && d === 0) { end = k; break; }
-      }
-      markPattern(i + 1, end, true);
-    } else if (tk.t === 'op' && tk.v === '(' && matchClose.has(i)) {
-      const cl = matchClose.get(i), afterCl = nextSig(cl);
-      const isArrow = afterCl >= 0 && toks[afterCl].t === 'op' && toks[afterCl].v === '=>';
-      const pi = prevSig(i);
-      const isFnParam = pi >= 0 && (
-        (toks[pi].t === 'id' && (toks[pi].v === 'function' || toks[pi].v === 'catch' || roles[pi] === 'method'))
-        || (toks[pi].t === 'op' && toks[pi].v === '*')
-        || (roles[pi] === 'decl' && prevSig(pi) >= 0 && (toks[prevSig(pi)].v === 'function' || toks[prevSig(pi)].v === '*'))
-      );
-      if (isArrow || isFnParam) markPattern(i + 1, cl, false);
-    }
-  }
-
-  // Pass 3: Collect rewrite opportunities (globals, Math.*, local THREE.*, and private ids)
-  const freshId = makeShortIdGen(allSeenIds);
-  const tokenRep = new Map();     // token index -> replacement string
-  const tokenSkip = new Set();    // token indices absorbed into a multi-token rewrite
-  const insertAfter = new Map();  // token index -> code string to inject right after
-  const prependCode = [];
-
-  // 3a. Local `THREE.<Prop>` destructuring inside any block declaring `let THREE=<expr>` (e.g. createView3D)
-  const threeBlocks = [];
-  for (let i = 0; i < toks.length; i++) {
-    if (toks[i].t !== 'id' || toks[i].v !== 'THREE' || roles[i] !== 'decl') continue;
-    const eq = nextSig(i);
-    if (eq < 0 || toks[eq].t !== 'op' || toks[eq].v !== '=') continue;
-    // Find the enclosing `{ ... }` function body
-    let openBrace = -1, depth = 0;
-    for (let k = i - 1; k >= 0; k--) {
-      if (toks[k].t === 'op' && toks[k].v === '}') depth++;
-      else if (toks[k].t === 'op' && toks[k].v === '{') {
-        if (depth === 0) { openBrace = k; break; }
-        depth--;
-      }
-    }
-    if (openBrace < 0 || !matchClose.has(openBrace)) continue;
-    // Find end of `THREE = <expr>` (the `,` or `;` at depth 0 after `=`)
-    let declEnd = -1, p = 0, b = 0, d = 0;
-    for (let k = eq + 1; k < matchClose.get(openBrace); k++) {
-      const x = toks[k];
-      if (x.t === 'op') {
-        if (x.v === '(') p++; else if (x.v === ')') p--;
-        else if (x.v === '[') b++; else if (x.v === ']') b--;
-        else if (x.v === '{') d++; else if (x.v === '}') d--;
-        else if (p === 0 && b === 0 && d === 0 && (x.v === ',' || x.v === ';')) { declEnd = k; break; }
-      }
-    }
-    if (declEnd < 0) continue;
-    const closeBrace = matchClose.get(openBrace);
-    // Count `THREE.<Prop>` property reads inside (declEnd, closeBrace)
-    const propHits = new Map();
-    let mutated = false;
-    for (let k = declEnd + 1; k < closeBrace; k++) {
-      if (toks[k].t === 'id' && toks[k].v === 'THREE' && roles[k] === 'ref') {
-        const dot = nextSig(k), pr = dot >= 0 ? nextSig(dot) : -1;
-        if (dot >= 0 && toks[dot].t === 'op' && toks[dot].v === '.' && pr >= 0 && toks[pr].t === 'id') {
-          const aft = nextSig(pr);
-          if (aft >= 0 && toks[aft].t === 'op' && /^(?:=|(?:\+|-|\*|\/|%|\*\*|<<|>>|>>>|&|\||\^|&&|\|\||\?\?)=|\+\+|--)$/.test(toks[aft].v)) { mutated = true; continue; }
-          const pname = toks[pr].v;
-          if (!propHits.has(pname)) propHits.set(pname, []);
-          propHits.get(pname).push([k, dot, pr]);
-        } else if (dot >= 0 && toks[dot].t === 'op' && dot === k + 1 && toks[dot].v === '=') {
-          mutated = true;
-        }
-      }
-    }
-    if (mutated) continue;
-    const picked = [];
-    for (const [pname, hits] of [...propHits.entries()].sort((a, b) => b[1].length * b[0].length - a[1].length * a[0].length)) {
-      // Cost of destructuring: `,Prop:XX` (pname.length + 4); benefit: hits * (6 + pname.length - 2)
-      if (hits.length * (4 + pname.length) > pname.length + 5) {
-        const alias = freshId();
-        picked.push(`${pname}:${alias}`);
-        for (const [k, dot, pr] of hits) {
-          tokenRep.set(k, alias);
-          tokenSkip.add(dot);
-          tokenSkip.add(pr);
-        }
-      }
-    }
-    if (picked.length) {
-      const sepTok = toks[declEnd].v;
-      if (sepTok === ',') insertAfter.set(declEnd, `{${picked.join(',')}}=THREE,`);
-      else insertAfter.set(declEnd, `let{${picked.join(',')}}=THREE;`);
-      threeBlocks.push(openBrace);
-    }
-  }
-
-  // 3b. Global `Math.<prop>` and unshadowed builtin aliasing at the top of the outer strict IIFE
-  const mathPropHits = new Map();
-  const mathOtherHits = [];
-  const globalHits = new Map();
-  const mutatedGlobals = new Set();
-  for (let i = 0; i < toks.length; i++) {
-    if (tokenRep.has(i) || tokenSkip.has(i)) continue;
-    const tk = toks[i];
-    if (tk.t !== 'id' || roles[i] !== 'ref') continue;
-    if (tk.v === 'Math' && !declaredIds.has('Math')) {
-      const dot = nextSig(i), pr = dot >= 0 ? nextSig(dot) : -1;
-      const aft = pr >= 0 ? nextSig(pr) : -1;
-      const isAssign = aft >= 0 && toks[aft].t === 'op' && /^(?:=|(?:\+|-|\*|\/|%|\*\*|<<|>>|>>>|&|\||\^|&&|\|\||\?\?)=|\+\+|--)$/.test(toks[aft].v);
-      if (!isAssign && dot >= 0 && toks[dot].t === 'op' && toks[dot].v === '.' && pr >= 0 && toks[pr].t === 'id' && SAFE_MATH_PROPS.has(toks[pr].v)) {
-        const pname = toks[pr].v;
-        if (!mathPropHits.has(pname)) mathPropHits.set(pname, []);
-        mathPropHits.get(pname).push([i, dot, pr]);
-      } else {
-        mathOtherHits.push(i);
-      }
-      continue;
-    }
-    if (SAFE_GLOBALS.includes(tk.v) && !declaredIds.has(tk.v)) {
-      const nxt = nextSig(i);
-      if (nxt >= 0 && toks[nxt].t === 'op' && /^(?:=|(?:\+|-|\*|\/|%|\*\*|<<|>>|>>>|&|\||\^|&&|\|\||\?\?)=|\+\+|--)$/.test(toks[nxt].v)) {
-        mutatedGlobals.add(tk.v);
-        continue;
-      }
-      if (!globalHits.has(tk.v)) globalHits.set(tk.v, []);
-      globalHits.get(tk.v).push(i);
-    }
-  }
-
-  // Collect all profitable renames (Math.*, globals, and private local ids) and rank by byte savings so
-  // highest-value items receive 1-char names first!
-  const privateHits = new Map();
-  for (let i = 0; i < toks.length; i++) {
-    if (tokenRep.has(i) || tokenSkip.has(i)) continue;
-    const tk = toks[i];
-    if (tk.t !== 'id') continue;
-    if (roles[i] !== 'ref' && roles[i] !== 'decl') continue;
-    if (!declaredIds.has(tk.v) || forbiddenIds.has(tk.v) || tk.v.length < 3) continue;
-    if (!privateHits.has(tk.v)) privateHits.set(tk.v, []);
-    privateHits.get(tk.v).push(i);
-  }
-
-  const jobs = [];
-  for (const [pname, hits] of mathPropHits) {
-    const est = hits.length * (5 + pname.length - 1) - (pname.length + 3);
-    if (est > 0) jobs.push({ kind: 'mathProp', name: pname, hits, est });
-  }
-  if (mathOtherHits.length >= 4 && !declaredIds.has('Math')) {
-    const est = mathOtherHits.length * (4 - 1) - 7;
-    if (est > 0) jobs.push({ kind: 'global', name: 'Math', hits: mathOtherHits, est });
-  }
-  for (const [gname, hits] of globalHits) {
-    if (mutatedGlobals.has(gname)) continue;
-    const est = hits.length * (gname.length - 1) - (gname.length + 3);
-    if (est > 0) jobs.push({ kind: 'global', name: gname, hits, est });
-  }
-  for (const [pname, hits] of privateHits) {
-    const est = hits.length * (pname.length - 2);
-    if (est > 0) jobs.push({ kind: 'priv', name: pname, hits, est });
-  }
-  jobs.sort((a, b) => b.est - a.est);
-
-  const mathDestr = [];
-  const globalDecls = [];
-  for (const job of jobs) {
-    const alias = freshId();
-    if (job.kind === 'mathProp') {
-      const save = job.hits.length * (5 + job.name.length - alias.length) - (job.name.length + alias.length + 2);
-      if (save <= 0) continue;
-      mathDestr.push(`${job.name}:${alias}`);
-      for (const [k, dot, pr] of job.hits) { tokenRep.set(k, alias); tokenSkip.add(dot); tokenSkip.add(pr); }
-    } else if (job.kind === 'global') {
-      const save = job.hits.length * (job.name.length - alias.length) - (job.name.length + alias.length + 2);
-      if (save <= 0) continue;
-      globalDecls.push(`${alias}=${job.name}`);
-      for (const k of job.hits) tokenRep.set(k, alias);
-    } else {
-      if (alias.length >= job.name.length) continue;
-      for (const k of job.hits) tokenRep.set(k, alias);
-    }
-  }
-  if (mathDestr.length || globalDecls.length) {
-    const partsInit = [];
-    if (globalDecls.length) partsInit.push(...globalDecls);
-    if (mathDestr.length) partsInit.push(`{${mathDestr.join(',')}}=Math`);
-    prependCode.push(`let ${partsInit.join(',')};`);
-  }
-
-  // Reconstruct output safely preserving required spaces (array join avoids V8 ConsString flattening)
-  const outParts = [];
-  let lastCh = '';
-  const pushText = (s) => { if (s.length) { outParts.push(s); lastCh = s[s.length - 1]; } };
-  if (prependCode.length) pushText(prependCode.join(''));
-  for (let i = 0; i < toks.length; i++) {
-    if (tokenSkip.has(i)) continue;
-    const tk = toks[i];
-    const text = tokenRep.has(i) ? tokenRep.get(i) : tk.v;
-    if (lastCh && text.length) {
-      const p = lastCh, c = text[0];
-      const prevRegex = i > 0 && toks[i - 1].t === 'regex';
-      const needSp = tk.ws
-        ? keepSpace(p, c, prevRegex)
-        : ((WORDISH.test(p) && WORDISH.test(c)) || (p === '+' && c === '+') || (p === '-' && (c === '-' || c === '>')) || (p === '/' && (c === '/' || c === '*' || (prevRegex && WORDISH.test(c)))));
-      if (needSp) pushText(' ');
-    }
-    pushText(text);
-    if (insertAfter.has(i)) pushText(insertAfter.get(i));
-  }
-  return outParts.join('');
 }
 
 // Losslessly prune unreferenced pure top-level declarations (function declarations and single pure const literals/arrows)
