@@ -173,12 +173,12 @@ export const tests = [
       t.expect(bhFlash && Math.abs(bhFlash[0] - bhMid[0]) < 3 && Math.abs(bhFlash[1] - bhMid[1]) < 3,
         'bhFordyce flasher lands on exact target midpoint ' + bhMid.map(Math.round) + ', got ' + JSON.stringify(bhFlash));
 
-      const vapFlash = await t.page.evaluate((vapSw) => {
+      const vapFlash = await t.page.evaluate(([vapSw, vx, vy]) => {
         const g = window.__game;
         g.act('clock', 625000);
         g.setState({ ball: { inLane: false, saveUntil: 0 } });
         const st = g.getState();
-        st.physics.balls[0].x = 138; st.physics.balls[0].y = 585; st.physics.balls[0].vx = 0; st.physics.balls[0].vy = 0;
+        st.physics.balls[0].x = vx; st.physics.balls[0].y = vy; st.physics.balls[0].vx = 0; st.physics.balls[0].vy = 0;
         st.physics.balls[0].held = { sw: vapSw, since: st.t };
         g.setState({ physics: st.physics });
         g.act('switch', 'vapors', 'hole');
@@ -186,12 +186,12 @@ export const tests = [
         for (let k = 0; k < 320; k++) {
           g.step(1);
           const fl = g.hardwareInfo().flash.lights;
-          if (fl.length && Math.abs(fl[0][0] - 138) < 4 && Math.abs(fl[0][1] - 585) < 4) return fl[0];
+          if (fl.length && Math.abs(fl[0][0] - vx) < 4 && Math.abs(fl[0][1] - vy) < 4) return fl[0];
         }
         return g.hardwareInfo().flash.lights[0] || null;
-      }, T.sw.vapors);
+      }, [T.sw.vapors, VAP.x, VAP.y]);
       t.expect(vapFlash && Math.abs(vapFlash[0] - VAP.x) < 4 && Math.abs(vapFlash[1] - VAP.y) < 4,
-        'Vapors scoop kick flashes at exact Vapors coords (138, 585), not (CX, 600): ' + JSON.stringify(vapFlash));
+        `Vapors scoop kick flashes at exact Vapors coords (${VAP.x}, ${VAP.y}), not (CX, 600): ` + JSON.stringify(vapFlash));
 
       // 3. Burst emitter scales across Tier 3 payoffs (boil/jackpot/skill), stays <= 48 under spam, and turns off under reducedMotion
       const burstCheck = await t.page.evaluate(() => {

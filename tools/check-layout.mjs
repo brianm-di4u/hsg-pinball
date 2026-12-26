@@ -85,13 +85,17 @@ const meets = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= 
 const apart = (A, B) => [A, B].some((P) => P.some((p, i) => { const q = P[(i + 1) % P.length], n = [p[1] - q[1], q[0] - p[0]], on = (S) => S.map((v) => v[0] * n[0] + v[1] * n[1]), a = on(A), b = on(B); return Math.max(...a) <= Math.min(...b) || Math.max(...b) <= Math.min(...a); }));
 const ringOf = (x, y, r) => Array.from({ length: 8 }, (_, i) => [x + r * Math.cos((i * Math.PI) / 4), y + r * Math.sin((i * Math.PI) / 4)]);
 const over = (flat, shape) => { const at = bounds(shape); return flat.some((f) => meets(f.at, at) && !apart(f.t, shape)); };
+const vapProjPts = [];
+const temp0 = L.find((l) => l.name === 'temp0');
 for (const aspect of [0.48, 0.56, 0.62, 0.72]) {
   const shown = {}, cam = cameraFor(aspect, T.width, T.height), seen = (t) => t.map((p) => seenOnFloor(p, cam));
   for (const [name, tris] of Object.entries(TALL)) {
     const flat = tris.map((q) => { const t = seen(q); return { t, at: bounds(t) }; });
     shown[name] = flat;
+    if (name === 'Vapors') for (const f of flat) vapProjPts.push(...f.t);
     for (const lab of LABELS) for (const grown of [false, true]) { const box = corners(labelBox(lab, grown ? labelScale(0.55, lab.size, lab.cap) : 1)); if (over(flat, box)) problems.push(`${lab.text}${grown ? ' (grown)' : ''} ↔ the ${name}, from the play camera`); }
     for (const l of L) if (over(flat, ringOf(l.x, l.y, l.size * 0.85))) problems.push(`the ${name} covers insert ${l.name}, from the play camera`);
+    if (temp0 && over(flat, ringOf(temp0.x, temp0.y - 14, 9.2))) problems.push(`the ${name} covers the thermometer bulb, from the play camera`);
   }
   // the tower beside the wire: a gap at least as wide as a rail from its rails, and 10 mm from the ties between them
   const rails = T.segs.filter((s) => s.mask === LAYER.WIRE).flatMap((s) => [3, 15].map((dz) => seen([[s.ax, s.ay, pathZ(wire, s.ax, s.ay) + dz], [s.bx, s.by, pathZ(wire, s.bx, s.by) + dz]]))), ties = wireTies(T).map((q) => seen([q.a, q.b]));
@@ -134,20 +138,24 @@ for (const aspect of [0.48, 0.56, 0.62, 0.72]) {
 // tags and off TAG_KEEP_OFF. TAG_SCREENS are the table canvases there (CSS px; pipeline-w6-b05 measures them in the page and holds these to them).
 // A tag's width is taken from its name at TAG_EM type sizes a letter, more than the display face's capitals take, so the boxes here are no smaller
 // than the ones drawn; the 3D table sizes each tag so its type is NAME_TAG.px tall where it stands on the floor, and draws it NAME_TAG.lift mm up.
-// W6-S4-01 (W6-S1-04): what a tag or the hit flash may never cover, on the floor as the play camera sees it: the Arlington, its lock and Reserve
-// Street, and now the Central Avenue orbit lane (x 14..58, with its wall at 62; a ball corridor, CD-WF6-06), the CENTRAL AVENUE, THERMAL SPRINGS,
-// 143°F BOIL and FIFTH SEASON plates fully grown, the thermometer's inserts and the three bumpers' footprints. The hit flash (3D only; the flat table
-// rings the target instead) is checked for every house the same way, at the size view3d.js gives it, from its lift to the top of its rise.
+// W6-S4-01 (W6-S1-04) & CD-WF0-20: what a tag or the hit flash may never cover, on the floor as the play camera sees it: the Arlington, its lock and
+// Reserve Street, the Central Avenue orbit lane (x 14..58, with its wall at 62; a ball corridor, CD-WF6-06), the CENTRAL AVENUE, THERMAL SPRINGS,
+// 143°F BOIL and FIFTH SEASON plates fully grown, the thermometer's inserts and bulb, the Vapors scoop/marquee and arrow, and the three bumpers'
+// footprints. The hit flash (3D only; the flat table rings the target instead) is checked for every house the same way, at the size view3d.js gives it,
+// from its lift to the top of its rise.
 const TAG_SCREENS = { 'phone 390x844': [390, 665], 'legacy 390x844': [390, 709], 'desktop 1280x800': [496, 800] };
 const TAG_EM = 0.75, TAG_FIELD = [10, 479];
 const aabb = (pts) => [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
 const plate = (text) => { const lab = LABELS.find((l) => l.text === text); return aabb(corners(labelBox(lab, labelScale(0.55, lab.size, lab.cap)))); };
 const temps = L.filter((l) => /^temp\d$/.test(l.name)), bumpers = T.circles.filter((c) => /^bumper\d$/.test(c.name || ''));
+const vapHole = T.holes.find((h) => h.name === 'vapors'), vapLane = T.segs.filter((s) => s.name === 'vaporsLane'), vapArrow = L.find((l) => l.name === 'arrowVapors');
 const TAG_KEEP_OFF = {
   the_Arlington: [213, 746, 272, 800], its_lock: [224, 600, 262, 662], Reserve_Street: [383, 683, 428, 762],
   the_Central_Avenue_orbit_lane: [14, 560, 62, 880],
   the_CENTRAL_AVENUE_plate: plate('CENTRAL AVENUE'), the_THERMAL_SPRINGS_plate: plate('THERMAL SPRINGS'), 'the_143°F_BOIL_plate': plate('143°F BOIL'), the_FIFTH_SEASON_plate: plate('FIFTH SEASON'),
-  the_thermometer: aabb(temps.flatMap((l) => [[l.x - l.size * 0.85, l.y - l.size * 0.85], [l.x + l.size * 0.85, l.y + l.size * 0.85]])),
+  the_thermometer: aabb([...temps.flatMap((l) => [[l.x - l.size * 0.85, l.y - l.size * 0.85], [l.x + l.size * 0.85, l.y + l.size * 0.85]]), ...(temp0 ? [[temp0.x - 9.2, temp0.y - 14 - 9.2], [temp0.x + 9.2, temp0.y - 14 + 9.2]] : [])]),
+  the_Vapors_scoop: aabb([...vapProjPts, ...(vapHole ? [[vapHole.x - vapHole.r, vapHole.y - vapHole.r], [vapHole.x + vapHole.r, vapHole.y + vapHole.r]] : []), ...vapLane.flatMap((s) => [[s.ax - s.r, s.ay - s.r], [s.ax + s.r, s.ay + s.r], [s.bx - s.r, s.by - s.r], [s.bx + s.r, s.by + s.r]])]),
+  ...(vapArrow ? { the_Vapors_arrow: [vapArrow.x - vapArrow.size * 0.85, vapArrow.y - vapArrow.size * 0.85, vapArrow.x + vapArrow.size * 0.85, vapArrow.y + vapArrow.size * 0.85] } : {}),
   ...Object.fromEntries(bumpers.map((c) => [`the_${c.name}_footprint`, { c: [c.x, c.y, c.r] }])),
 };
 const covers = (b, k) => (Array.isArray(k) ? b[0] < k[2] && k[0] < b[2] && b[1] < k[3] && k[1] < b[3] : Math.hypot(Math.max(b[0], Math.min(b[2], k.c[0])) - k.c[0], Math.max(b[1], Math.min(b[3], k.c[1])) - k.c[1]) < k.c[2]);

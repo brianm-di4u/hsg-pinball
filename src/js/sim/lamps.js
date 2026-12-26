@@ -45,10 +45,10 @@ export function buildLamps() {
   // mode lamps: an arc in the middle of the field
   MODES.forEach((m, i) => { const a = Math.PI * (0.16 + 0.68 * (i / 5)); add('mode' + i, CX - Math.cos(a) * 92, 380 + Math.sin(a) * 52, 'circle', 'violet', { size: 9, group: 'modes', label: m.short }); });
   add('wizard', CX, 470, 'star', 'white', { size: 17 });
-  add('extraBall', VAP.x + ux * 170 + 10, VAP.y + uy * 170, 'star', 'green', { size: 8 });
-  add('grandSoak', VAP.x + ux * 166 - 16, VAP.y + uy * 166 + 4, 'circle', 'teal', { size: 6 });
-  // spring temperature: 5 segments rising beside the bumpers (clear above moved Vapors marquee)
-  for (let i = 0; i < 5; i++) add('temp' + i, 92, 848 + i * 19, 'rect', i < 3 ? 'coral' : 'red', { size: 6, group: 'temp' });
+  add('extraBall', 168, 754, 'star', 'green', { size: 8 });
+  add('grandSoak', 110, 702, 'circle', 'teal', { size: 6 });
+  // spring temperature: 5 segments rising beside the bumpers (bulb at y 845, bottom 835.8 > 829.3 Vapors 3D marquee projection)
+  for (let i = 0; i < 5; i++) add('temp' + i, 92, 859 + i * 16.5, 'rect', i < 3 ? 'coral' : 'red', { size: 6, group: 'temp' });
   // the kickbacks (W2-S3-03): a star in each outlane under its switch, lit while this side still gives the ball back (a star, like Shoot Again)
   [['kickL', 31], ['kickR', 2 * CX - 31]].forEach(([n, x]) => add(n, x, 260, 'star', 'green', { size: 8, group: 'kick' }));
   return L;

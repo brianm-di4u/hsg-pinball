@@ -141,7 +141,7 @@ export const tests = [
         t.expect(bay0At0.bright === 0 && bay1At0.bright === 0, `${label} ${motion}: no held window bay lit at 0 locks (${bay0At0.bright}/${bay1At0.bright})`);
         t.expect(postLAt0.bright >= 2, `${label} ${motion}: open-lane lantern cue bright when lock 1 available (${postLAt0.bright})`);
 
-        // 1 stored lock (lock unavailable), Tower level 1, Bathhouse Soak live pair (Hale + Maurice)
+        // 1 stored lock (lock unavailable), Tower level 1, Bathhouse Soak live pair (Superior + Hale after W1-S3-01 uniform ROW_WEIGHT)
         await t.game('setState', { features: { locks: 1, locksLit: 0, lockLit: false, towerLevel: 1 }, ball: { inLane: false, launched: true, saveUntil: 0 } });
         await t.game('act', 'placeBall', 242, 420, 0, 0, 1);
         await t.game('act', 'mode', 0);
@@ -159,8 +159,8 @@ export const tests = [
         t.expect(bay1At1.bright === 0, `${label} ${motion}: window bay 1 stays dark at 1 lock`);
         t.expect(postLAt1.bright < postLAt0.bright, `${label} ${motion}: open-lane cue dims when lock unavailable (${postLAt0.bright} -> ${postLAt1.bright})`);
         t.expect(tw1.mean > tw0.mean + 2, `${label} ${motion}: tower level 1 adds first mast step (${tw0.mean} -> ${tw1.mean})`);
-        // House eaves: Soak pair (Hale, Maurice) lit; Superior & Lamar strictly 0
-        t.expect(lm1.houses.bhHale > 0.5 && lm1.houses.bhMaurice > 0.5 && lm1.houses.bhSuperior === 0 && lm1.houses.bhLamar === 0,
+        // House eaves: Soak pair (Superior, Hale) lit; Maurice & Lamar strictly 0
+        t.expect(lm1.houses.bhSuperior > 0.5 && lm1.houses.bhHale > 0.5 && lm1.houses.bhMaurice === 0 && lm1.houses.bhLamar === 0,
           `${label} ${motion}: house eaves match Soak live pair: ${JSON.stringify(lm1.houses)}`);
 
         // 2 stored locks + Lock 3 available, Tower level 2

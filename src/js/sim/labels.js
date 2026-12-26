@@ -23,11 +23,11 @@ export const FEATURE_LABELS = [
   ['CENTRAL AVENUE', 40, 800, 7.5, '#9fdcff', Math.PI / 2, 700, true],
   ['RESERVE ST', 424, 735, 7.2, '#8ff0dc', Math.PI / 2, 700, false],
   ['MOUNTAIN TOWER', 308, 330, 8.5, '#ffd877', Math.atan2(RAMP.d[1], RAMP.d[0]), 800, true],   // along the ramp's line (W6-S3-02 moved the ramp: the name stands 11 mm left of where it was, clear of the moved tower inserts, of COASTER and of 5X)
-  ['THE VAPORS', 200, 582, 7, '#ff9a7e', 0, 800, true],
+  ['THE VAPORS', 168, 774, 7, '#ff9a7e', 0, 800, true],
   ['LOCK', CX, 610, 8, '#ff7e70', 0, 700, true],
   ['THE ARLINGTON', CX, 678, 6.5, '#ffb0a8', 0, 700, false],
   ['SHOOT AGAIN', CX, 205, 8, '#ffb0a6', 0, 800, true],   // W3-S5-02: above the red star (y 178) and clear of both raised 54° bat sweeps (max projected y ~171) and 2X-5X labels
-  ['EXTRA BALL', VAP.x + 30, VAP.y - 140, 6.5, '#c8ffc0', 0, 800, true],
+  ['EXTRA BALL', 168, 736, 6.5, '#c8ffc0', 0, 800, true],
   ['THERMAL SPRINGS', 76.5, 648, 7.2, '#ffb08a', Math.PI / 2, 700, true],
   ['VALLEY OF THE VAPORS', CX, 498, 6.5, '#ffffff', 0, 700, true],
   ['FIFTH SEASON', 23, 630, 6, '#9fdcff', Math.PI / 2, 700, true],   // the spinner's meter, beside its three inserts (W2-S2-10)
@@ -68,22 +68,20 @@ export function allLabels(lamps) {
 // rowLiveMask: Soak's pair, the Raid's lit targets, a Grand Soak's houses not yet had, the Valley's houses not yet hit) its name is also shown in a
 // tag in the hit flash's style (view3d.js NAME_FLASH: a dark plaque, a gold rule, cream type), its type `px` CSS pixels tall (LABEL_MIN_PX or more)
 // whatever the screen, steady while it stays live (no motion, so the same under reduced motion). `pad`: the plaque's room each side of the name,
-// and `k` its height, in type sizes (a tighter plaque than the flash's 128/84, so four rows fit over the left bank, W6-S4-01).
-// W6-S4-01 (W6-S4-08, W6-S1-04): the tags and the hit flash had kept one anchor chosen for a single short-lived pill (x from 14 mm, inside the
-// Central Avenue orbit lane, x 14..58 and its wall at 62; over the CENTRAL AVENUE and THERMAL SPRINGS plates). Each bank's tags now stand in their
-// own band beside it, TAG_BANDS, in table mm as the play camera sees them on the floor (the 3D table draws them at `lift` 0, so the flat and the 3D
-// tables put them in the same place): the left bank's above it, between the THERMAL SPRINGS plate fully grown (x 84.3; the lane is never narrowed
-// or moved, CD-WF6-06) and the Arlington (its model, as the camera sees it, from x 211), from over the houses' roofs as the camera sees them
-// (Fordyce's at 710) to under the Thermal Springs bumper (793); its top corner starts at x 98, past the thermometer's inserts (from y 784). The
-// flash may reach x 212 (`flashX`), clear of the Arlington's footprint (213), so a long name stays 9 px or more. The right bank's under it, as
-// before (its first row on the flash's line, y 600), off the Arlington's side and Reserve Street. Rows run in Row order from the top of the band
-// down (top to bottom, left to right, reads Superior to Fordyce and Quapaw to Lamar), each row centred on its own houses where the band lets it.
-// Where a bank's rows (or one long name) would not fit their band, the type is made smaller, never under LABEL_MIN_PX. tools/check-layout.mjs holds every tag and
-// flash off the orbit lane, the feature plates, the thermometer, the bumpers, the Arlington, its lock and Reserve Street on a phone and a desktop.
+// and `k` its height, in type sizes (a tighter plaque than the flash's 128/84, so four rows fit below the left bank, W6-S4-01).
+// W6-S4-01 (W6-S4-08, W6-S1-04) & CD-WF0-20: each bank's tags stand in their own band directly below their bank in table mm as the play camera
+// sees them on the floor (the 3D table draws them at `lift` 0, so the flat and the 3D tables put them in the same place): the left bank's between
+// the THERMAL SPRINGS plate fully grown (x 85.7; the lane is never narrowed or moved, CD-WF6-06) and the Arlington's lock (x 224), from above
+// SPA CITY / arrowOrbit (y 544) to below the left Bathhouse Row micro-plates (y 623) — leaving the moved Vapors scoop, 3D marquee, and arrowVapors
+// completely unobstructed above y 715. The right bank's stands symmetrically below its bank (y 470..612, flash y 600), off the lock and Reserve Street.
+// Rows run in Row order from the top of the band down (top to bottom, left to right, reads Superior to Fordyce and Quapaw to Lamar), each row centred
+// on its own houses where the band lets it. Where a bank's rows (or one long name) would not fit their band, the type is made smaller, never under
+// LABEL_MIN_PX. tools/check-layout.mjs holds every tag and flash off the orbit lane, the feature plates, the thermometer, the bumpers, the Vapors
+// scoop/arrow, the Arlington, its lock and Reserve Street on a phone and a desktop.
 export const NAME_TAG = { px: 10, pad: 0.2, k: 100 / 84, gap: 2, lift: 0 };
 export const TAG_BANDS = [
-  { x: [86, 200], y: [711, 790], hot: [784, 98], flash: 735, flashX: [92, 212] },   // the left bank (Superior..Fordyce); `hot`: above y 784 it starts at x 98; flashX starts at 92 so raised flash parallax stays clear of THERMAL SPRINGS at all camera pitches
-  { x: [292.5, 472], y: [470, 612], flash: 600 },                 // the right bank (Quapaw..Lamar)
+  { x: [86, 200], y: [544, 623], flash: 600, flashX: [92, 212] },   // the left bank (Superior..Fordyce), below the bank clear of Vapors scoop/arrow and THERMAL SPRINGS
+  { x: [292.5, 472], y: [470, 612], flash: 600 },                   // the right bank (Quapaw..Lamar)
 ];
 /** Where house i stands along its bank (table mm, x): the middle of its target, as table-spa-city.js lays the bank out. */
 export const houseX = (i) => { const [a, b, first] = BANKS[i < 4 ? 0 : 1]; return a[0] + ((b[0] - a[0]) * (i - first + 0.5)) / 4; };

@@ -1,4 +1,5 @@
 // M2: the core loop in the browser through window.__game. PRD AC8–AC10, AC16–AC21, AC26–AC28, AC34.
+import { VAP } from '../src/js/sim/table-spa-city.js';
 const PAUSE = async (t) => { await t.game('pause'); };
 
 async function fresh(t, opts = {}) {
@@ -104,7 +105,7 @@ export const tests = [
     async run(t) {
       await fresh(t);
       await t.game('setState', { features: { ebLit: true }, ball: { inLane: false } });
-      await t.game('act', 'placeBall', 138, 585, 0, 0); await t.game('step', 10);
+      await t.game('act', 'placeBall', VAP.x, VAP.y, 0, 0); await t.game('step', 10);
       let s = await t.state(); t.equal(s.player.extraBalls, 1, 'Vapors collects the lit extra ball');
       // a high score to enter
       await t.game('setState', { player: { score: 9999990, ball: 3, extraBalls: 0 }, ball: { saveUntil: 0 } });
