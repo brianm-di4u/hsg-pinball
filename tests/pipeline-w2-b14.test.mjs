@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PALETTE_2D, FLOOR_DARK, FLOOR_TO } from '../src/js/gfx/view2d.js';
 import { HIGHLIGHT } from '../src/js/gfx/view3d.js';
+import { FEATURE_LABELS } from '../src/js/sim/labels.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shot = async (t, name) => { const d = path.resolve(GAME, 'screenshots', 'w2-b14', t.viewport); fs.mkdirSync(d, { recursive: true }); await t.page.screenshot({ path: path.join(d, name + '.png') }); };
@@ -52,7 +53,8 @@ export const tests = [
       t.equal((await t.state()).view, '2d', '2D fallback active');
       await shot(t, 'w2-s1-05-highlight-on');
 
-      const readOn = await t.page.evaluate(() => {
+      const tsLab = FEATURE_LABELS.find((l) => l[0] === 'THERMAL SPRINGS');
+      const readOn = await t.page.evaluate(([tsX, tsY]) => {
         const g = window.__game, c = document.querySelector('#c2d'), ctx = c.getContext('2d');
         const r = c.getBoundingClientRect(), dpr = c.width / r.width;
         const pxAt = (x, y) => {
@@ -86,6 +88,21 @@ export const tests = [
           }
           return hits;
         };
+        const scanCap = (xA, yA, xB, yB) => {
+          const a = g.viewScreen(xA, yB), b = g.viewScreen(xB, yA);
+          const x0 = Math.max(0, Math.round(Math.min(a[0], b[0]) * dpr)), y0 = Math.max(0, Math.round(Math.min(a[1], b[1]) * dpr));
+          const x1 = Math.min(c.width - 1, Math.round(Math.max(a[0], b[0]) * dpr)), y1 = Math.min(c.height - 1, Math.round(Math.max(a[1], b[1]) * dpr));
+          const d = ctx.getImageData(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1)).data;
+          let dark = 0, bright = 0, brass = 0, pink = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            const R = d[i], G = d[i + 1], B = d[i + 2];
+            if (R < 30 && G < 30 && B < 42) dark++;
+            if (0.2126 * R + 0.7152 * G + 0.0722 * B > 175) bright++;
+            if (R > 200 && G > 165 && B < 155) brass++;
+            if (R > 210 && G < 130 && B > 120) pink++;
+          }
+          return { dark, bright, brass, pink };
+        };
         return {
           hl: g.highlight(),
           labelLayer: g.labelLayer(),
@@ -96,16 +113,17 @@ export const tests = [
           wirePx: pxAt(481, 600),
           rubberPx: pxAt(52, 270),
           pondPx: pxAt(242, 787),
-          bumperCenter: pxAt(150, 878),
+          bumperSeat: scanCap(150 - 11, 878 - 11, 150 + 11, 878 + 11),
+          bumperCap: scanCap(150 - 27, 878 - 27, 150 + 27, 878 + 27),
           bumperInner: pxAt(150 + 15, 878),
           bumperOuter: pxAt(150 + 21, 878),
           spaCityBrass: boxColor(198, 514, 315, 542, [142, 116, 59], 8),
           lockPx: boxColor(218, 600, 267, 620, [255, 126, 112], 25),
-          thermalPx: boxColor(66, 685, 86, 785, [255, 176, 138], 25),
+          thermalPx: boxColor(tsX - 10, tsY - 50, tsX + 10, tsY + 50, [255, 176, 138], 25),
           lower: [patchLum(175, 255, 7).mean, patchLum(310, 255, 7).mean, patchLum(242, 195, 7).mean],
           upper: patchLum(215, 920, 7).mean,
         };
-      });
+      }, [tsLab[1], tsLab[2]]);
 
       const lumOf = ([R, G, B]) => 0.2126 * R + 0.7152 * G + 0.0722 * B;
       const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -120,9 +138,11 @@ export const tests = [
       t.expect(dist(readOn.pondPx, [98, 112, 130]) > 15 && dist(readOn.pondPx, [184, 192, 204]) > 15,
         'arlingtonBlock vis:none wall is skipped over Display Spring pond: ' + JSON.stringify(readOn.pondPx));
 
-      // 3. Thermal teal & brass bumpers (zero hot pink #ff5aa0)
-      t.expect(readOn.bumperCenter[0] > 220 && readOn.bumperCenter[1] > 180 && readOn.bumperCenter[2] < 150,
-        'bumper center is warm brass #ffd877: ' + JSON.stringify(readOn.bumperCenter));
+      // 3. Thermal teal & brass bumpers (W3-S5-07 dark enamel center seat + bright emblem, outer brass rim #ffd877, zero hot pink #ff5aa0; Rulings 39/69)
+      t.expect(readOn.bumperSeat.dark >= 10 && readOn.bumperSeat.bright >= 8,
+        'bumper center carries dark enamel seat (#09070f) + bright emblem: ' + JSON.stringify(readOn.bumperSeat));
+      t.expect(readOn.bumperCap.brass >= 15 && readOn.bumperCap.pink === 0,
+        'bumper outer rim renders warm brass #ffd877 with zero hot pink: ' + JSON.stringify(readOn.bumperCap));
       t.expect(readOn.bumperInner[0] < 120 && readOn.bumperInner[1] > 170 && readOn.bumperInner[2] > 150,
         'bumper inner ring is thermal teal #3fe0c5: ' + JSON.stringify(readOn.bumperInner));
       t.expect(readOn.bumperOuter[0] < 110 && readOn.bumperOuter[1] > 125 && readOn.bumperOuter[2] > 115 && readOn.bumperOuter[1] < readOn.bumperInner[1],

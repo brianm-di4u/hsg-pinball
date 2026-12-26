@@ -248,7 +248,8 @@ export const tests = [
       await t.waitFrames(4);
       t.equal((await t.state()).view, '2d', '2D fallback active');
       await shot(t, 'w1-s5-03-2d-fallback');
-      // Sample pixels on #c2d at bumper1 center (gold #ffd877) and ring (teal #3fe0c5), and check no pink #ff5aa0
+      // Sample pixels on #c2d at bumper1: W3-S5-07 (Rulings 39/69) added a dark enamel seat (#09070f) + bright emblem inside r=11 mm,
+      // retaining thermal teal enamel (#3fe0c5 at 16 mm), warm brass outer rim (#ffd877 at r=25 mm), and zero hot pink #ff5aa0.
       const px = await t.page.evaluate(() => {
         const g = window.__game, c = document.querySelector('#c2d'), ctx = c.getContext('2d');
         const r = c.getBoundingClientRect(), dpr = c.width / r.width;
@@ -257,14 +258,31 @@ export const tests = [
           const d = ctx.getImageData(Math.round(p[0] * dpr), Math.round(p[1] * dpr), 1, 1).data;
           return [d[0], d[1], d[2]];
         };
-        // Bumper 1 is at (150, 878), radius 25 mm: center is gold (#ffd877), 16 mm offset is teal (#3fe0c5)
-        const center = at(150, 878), ring = at(150 + 16, 878);
-        // Check for SPA CITY label pixels near (256, 528) and zero stray grey wall pixels across arlingtonBlock top (242, 787)
+        const scanBox = (xA, yA, xB, yB) => {
+          const a = g.viewScreen(xA, yB), b = g.viewScreen(xB, yA);
+          const x0 = Math.max(0, Math.round(Math.min(a[0], b[0]) * dpr)), y0 = Math.max(0, Math.round(Math.min(a[1], b[1]) * dpr));
+          const x1 = Math.min(c.width - 1, Math.round(Math.max(a[0], b[0]) * dpr)), y1 = Math.min(c.height - 1, Math.round(Math.max(a[1], b[1]) * dpr));
+          const d = ctx.getImageData(x0, y0, Math.max(1, x1 - x0 + 1), Math.max(1, y1 - y0 + 1)).data;
+          let dark = 0, bright = 0, brass = 0, pink = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            const R = d[i], G = d[i + 1], B = d[i + 2];
+            if (R < 30 && G < 30 && B < 42) dark++;
+            if (0.2126 * R + 0.7152 * G + 0.0722 * B > 175) bright++;
+            if (R > 200 && G > 165 && B < 155) brass++;
+            if (R > 210 && G < 130 && B > 120) pink++;
+          }
+          return { dark, bright, brass, pink };
+        };
+        const seat = scanBox(150 - 11, 878 - 11, 150 + 11, 878 + 11);
+        const cap = scanBox(150 - 27, 878 - 27, 150 + 27, 878 + 27);
+        const ring = at(150 + 16, 878);
+        // Zero stray grey wall pixels across arlingtonBlock top (242, 787)
         const pondLine = at(242, 787);
-        return { center, ring, pondLine };
+        return { seat, cap, ring, pondLine };
       });
-      // Center gold (#ffd877 = 255,216,119)
-      t.expect(px.center[0] > 220 && px.center[1] > 180 && px.center[2] < 150, '2D bumper center is warm gold #ffd877: ' + JSON.stringify(px.center));
+      // Center carries W3-S5-07 dark enamel seat (#09070f) + bright emblem, outer rim renders warm brass #ffd877, zero hot pink
+      t.expect(px.seat.dark >= 10 && px.seat.bright >= 8, '2D bumper center carries dark enamel seat + bright emblem: ' + JSON.stringify(px.seat));
+      t.expect(px.cap.brass >= 15 && px.cap.pink === 0, '2D bumper outer rim renders warm gold #ffd877 with zero hot pink: ' + JSON.stringify(px.cap));
       // Ring thermal teal (#3fe0c5 = 63,224,197) — not hot pink (#ff5aa0 = 255,90,160)
       t.expect(px.ring[0] < 120 && px.ring[1] > 170 && px.ring[2] > 150, '2D bumper ring is thermal teal #3fe0c5 (not pink): ' + JSON.stringify(px.ring));
       // Hidden arlingtonBlock wall (was solid #b8c0cc = 184,192,204) is skipped
