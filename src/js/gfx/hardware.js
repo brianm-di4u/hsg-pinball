@@ -276,7 +276,7 @@ export const collarEdge = (a, k = 0) => BUMPER_COLLAR.out[0] + (BUMPER_COLLAR.ou
 // W3-S5-07 / W3-S1-08: shared Thermal Springs bumper cap identities, dark-enamel seat palette, compact-size threshold (CSS px), and cached vector emblem paths
 export const CAP_EMBLEMS = ['springs', 'mountain', 'bathhouse'];
 export const CAP_COMPACT_PX = 24;
-export const CAP_STYLE = { seat: '#09070f', seatRim: '#d4af37', glyph: '#fff7e4', hitGlyph: '#ffffff', text: '#ffd877' };
+export const CAP_STYLE = { seat: '#07050c', seatRim: '#d4af37', glyph: '#fff7e4', hitGlyph: '#ffffff', text: '#ffebb3' };
 const CAP_SPRINGS_PLUMES = [-0.52, 0, 0.52].map((dx, j) => Array.from({ length: 11 }, (_, k) => {
   const u = k / 10;
   return [dx + Math.sin(u * Math.PI * 2 + j * 1.1) * 0.13, 0.54 - u * 1.12];
