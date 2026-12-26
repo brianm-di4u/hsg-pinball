@@ -259,13 +259,12 @@ async function buildAndSwap(want, loads) {
     load3d.parsed = load3d.placed = 0; load3d.fail = 'pack:' + bad.join(',');
     return;
   }
-  if (!qs.get('tier') && app.settings.tier === '2d') return;
   if (!probeGL()) return;
   // W6-S6-02 follow-up: a context already lost whose event has not come yet (Chrome may run a finished download's task first) is not built on; three.js
   // would read a null shader precision, log it and fail. Checked in the same task that makes the renderer, so no loss slips in between; built when it is back.
   if (ctxLost()) { gl.back = true; gl.met++; return; }
   let v3 = null; const losses = gl.losses;
-  const shouldAbort = () => gl.losses !== losses || ctxLost() || (!qs.get('tier') && app.settings.tier === '2d');
+  const shouldAbort = () => gl.losses !== losses || ctxLost();
   try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, cap: () => app.settings.tierCap, reducedMotion, gate: whenQuiet, shouldAbort, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) {
     if (gl.losses !== losses || ctxLost()) { gl.back = true; gl.met++; return; }   // the context went while it was building: expected, built again when it is back (W6-S6-02), not an error
     if (e && e.failedPacks) e.failedPacks.forEach(drop3dPack);
