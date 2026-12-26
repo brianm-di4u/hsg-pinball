@@ -129,7 +129,7 @@ export const BANKS = [[BANK.a, BANK.b, 0], [BANK_PTS[1][0], BANK_PTS[1][4], 4]];
 const [backL, backR] = BANKS.map(([a, b, i], k) => bank(a, b, BATHHOUSES.slice(i, i + 4), BANK_PTS[k]));
 post(...BANK.a, 5); post(...BANKS[1][1], 5);
 wall([backL[1], [212.4, 717.2]], { r: 3, e: 0.3, name: 'bankJoinL', vis: 'bankBack' });
-wall([backL[0], [212.4, 717.2]], { r: 3, e: 0.65, name: 'bankShedL', vis: 'bankBack' });
+wall([backL[0], [212.4, 717.2]], { r: 3, e: 0.65, name: 'bankShedL', vis: 'none' });
 wall([[278.2, 716], backR[0]], { r: 3, e: 0.3, name: 'bankJoinR', vis: 'bankBack' });
 
 // The Arlington: a centre lane up to the ball lock. Its mouth is flared (W1-S2-03, W1-S1-09): the flare meets the upright lane at y 734

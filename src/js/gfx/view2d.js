@@ -1353,7 +1353,7 @@ export function createView2D(canvas, T, lamps) {
               ctx.lineCap = 'round';
               const d0 = near[0].d || 0;
               for (let ni = 0; ni < near.length; ni++) {
-                const m = near[ni], att = ni === 0 || m.d - d0 <= 2 ? 1 : Math.max(0.45, 0.72 - (m.d - d0) / 140);
+                const m = near[ni], att = ni === 0 ? 1 : Math.max(0.45, 0.72 - (m.d - d0) / 140);
                 const a1 = (reduced ? 0.26 : 0.38) * k * att, a2 = (reduced ? 0.18 : 0.28) * k * att;
                 ctx.beginPath(); ctx.moveTo(X(m.ax), Y(m.ay)); ctx.lineTo(X(m.bx), Y(m.by));
                 ctx.strokeStyle = col; ctx.globalAlpha = a1; ctx.lineWidth = Math.max(1.2, (m.sg.r * 2 + 1.8) * s); ctx.stroke();

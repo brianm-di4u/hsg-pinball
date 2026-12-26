@@ -2484,7 +2484,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
           if (!near.length) continue;
           const base = snapFade(age / sp[0]) * gain, d0 = near[0].d || 0;
           for (let ni = 0; ni < near.length && sc < 6; ni++) {
-            const sg = near[ni], att = ni === 0 || sg.d - d0 <= 2 ? 1 : Math.max(0.45, 0.72 - (sg.d - d0) / 140), lv = base * att;
+            const sg = near[ni], att = ni === 0 ? 1 : Math.max(0.45, 0.72 - (sg.d - d0) / 140), lv = base * att;
             tmpC.set(sp[1]).multiplyScalar(lv);
             spMesh.setMatrixAt(sc, tmpM.compose(P(sg.mx, sg.my, sg.z, tmpA), tmpQ.setFromEuler(tmpE.set(0, sg.ang, 0)), tmpS.set(Math.min(sg.len, 38), 1, 5.5)));
             spMesh.setColorAt(sc, tmpC);
