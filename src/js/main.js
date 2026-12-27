@@ -497,6 +497,7 @@ app.start = (resume = null, o = {}) => {
   coach.disarm();
   coachLastBath = 0; coachLastLocks = 0; coachLastSpa = false; coachLastMode = false; coachOutlaneSeen = false;
   dmd.queue.length = 0; dmd.cur = null;   // a new game starts with a clean display
+  dropToasts();
   screens.close();
   document.body.dataset.scene = 'game';
   if (!resume) resetMusic();   // W4-S5-04: clear audiokit's session motif cache on fresh games
@@ -652,6 +653,7 @@ function pause(note = '') {
   for (const f of G.w.flippers) if (f.held) flipper(G, f.side, false);
   cancelHeldPlunger();   // a plunger held through the pause is let go without firing
   screens.pause(note); document.body.dataset.scene = 'pause';
+  toastFrame(0);
 }
 
 // the window lost focus or the tab was hidden with a ball in play or during the end-of-ball bonus tally: the sim must not keep running unattended (W6-P-N04)
@@ -1047,29 +1049,57 @@ function mixState() {
 // it). On a phone in portrait it is a line under the display, or under the first-game tip while one shows. The game-over card lists the
 // game's goals, so a toast still waiting then is dropped. On a desktop and a phone in landscape the toast lives in the side column, off the table (dockToast).
 const TOAST_SEC = 3.4, TOAST_ENTER = 0.18, TOAST_EXIT = 0.14;
-const toastQ = []; let toastLeft = 0, toastEnterLeft = 0, toastExitLeft = 0, toastPhase = 'idle', toastNow = null;
+const toastQ = [], toastRem = new Map(), toastPub = new Set();
+let toastLeft = 0, toastEnterLeft = 0, toastExitLeft = 0, toastPhase = 'idle', toastNow = null;
 const toastEl = $('#toast');
-const ballOver = () => demo || G.scene !== 'game' || G.w.balls.every((b) => b.x > 480 && b.y < 150);
-const toastHeld = () => paused || !!screens.current || !ballOver();
-function pumpToast() {
+// W4-P-N04: live release, staged automatic feed, multiball, or any moving/field/held ball immediately ends the safe window.
+const ballOver = () => demo || G.scene !== 'game' || (!G.mb && !activeAutoPull && !(G.w.plunger.vel > 0) && (!G.w.balls.length || (!G.ball.fed && G.w.balls.every((b) => !b.held && b.layer === LAYER.FIELD && b.x > 480 && b.y < 150 && Math.abs(b.vy || 0) < 40))));
+const toastHeld = () => paused || !!screens.current || !!screens.sharing || !ballOver();
+const toastDuration = () => (window.__game && window.__game.toastHoldSec != null ? window.__game.toastHoldSec : TOAST_SEC);
+function hideToastNow() {
   toastLeft = 0; toastEnterLeft = 0; toastExitLeft = 0; toastNow = null; toastPhase = 'idle';
   toastEl.classList.remove('entering', 'exiting');
-  if (!toastQ.length || toastHeld()) { toastEl.hidden = true; return; }   // toastFrame shows it once nothing holds it
-  const id = toastNow = toastQ.shift(), g = goalById(id);
+  toastEl.hidden = true;
+}
+function withdrawToast() {
+  if (!toastNow) return;
+  const id = toastNow;
+  if (toastPhase !== 'exit' && toastLeft > 0) {
+    toastRem.set(id, toastLeft);
+    if (!toastQ.includes(id)) toastQ.unshift(id);
+  } else {
+    toastRem.delete(id); toastPub.delete(id);
+  }
+  hideToastNow();
+}
+function pumpToast() {
+  if (toastNow) { toastRem.delete(toastNow); toastPub.delete(toastNow); }
+  hideToastNow();
+  if (!toastQ.length || toastHeld()) return;   // toastFrame shows it once nothing holds it
+  const id = toastNow = toastQ.shift(), g = goalById(id), holdSec = toastDuration();
   toastEl.innerHTML = '<b>Goal reached</b><span></span>'; toastEl.lastChild.textContent = g.name; toastEl.hidden = false;
   if (!reducedMotion()) { void toastEl.offsetWidth; toastEl.classList.add('entering'); toastEnterLeft = TOAST_ENTER; toastPhase = 'enter'; }
   else toastPhase = 'hold';
-  sfx('achieve'); announce('Goal reached: ' + g.name + '. ' + g.text);
-  toastLeft = window.__game && window.__game.toastHoldSec != null ? window.__game.toastHoldSec : TOAST_SEC;
+  // CD-WF5-13 / W4-P-N04: publish achieve cue and #live announcement at most once per goal across interruptions
+  if (!toastPub.has(id)) {
+    toastPub.add(id);
+    sfx('achieve'); announce('Goal reached: ' + g.name + '. ' + g.text);
+  }
+  const rem = toastRem.get(id);
+  toastRem.delete(id);
+  toastLeft = rem != null ? Math.min(holdSec, Math.max(0.4, rem)) : holdSec;
 }
 function toastFrame(dt = 0) {
-  if (toastNow && (paused || screens.current)) {
-    if (toastPhase !== 'exit') toastQ.unshift(toastNow);   // a dialog or pause came over it: it waits, and shows whole again after (W5-P-N04)
-    pumpToast();
+  if (toastNow && toastHeld()) {
+    withdrawToast();   // W4-P-N04 / W5-P-N04: yield immediately on live launch, staged feed, multiball, pause, share, or dialog
     return;
   }
   if (!toastNow && toastQ.length && !toastHeld()) pumpToast();
   if (!toastNow) return;
+  if (reducedMotion()) {
+    if (toastPhase === 'enter') { toastEnterLeft = 0; toastPhase = 'hold'; toastEl.classList.remove('entering'); }
+    else if (toastPhase === 'exit') { pumpToast(); return; }
+  }
   if (!document.hidden && dt > 0) {
     if (toastPhase === 'exit') {
       toastExitLeft -= dt;
@@ -1091,7 +1121,7 @@ function toastFrame(dt = 0) {
     }
   }
 }
-function dropToasts() { toastQ.length = 0; toastLeft = 0; toastEnterLeft = 0; toastExitLeft = 0; toastPhase = 'idle'; toastEl.classList.remove('entering', 'exiting'); pumpToast(); }
+function dropToasts() { toastQ.length = 0; toastRem.clear(); toastPub.clear(); hideToastNow(); }
 // desktop & phone landscape: in the side column off the playfield; portrait: inside #table cleanly below .side (W2-S4-05, W5-S3-02)
 function dockToast() {
   const home = touchChip() ? tableEl : $('#side .info');
@@ -1148,7 +1178,7 @@ function earn(ids) {
     if (st.earned[id]) continue;
     st.earned[id] = when;
     (G.earnedNow ||= []).push(id);
-    toastQ.push(id);
+    if (!toastQ.includes(id) && toastNow !== id) toastQ.push(id);
     added.push(id);
   }
   app.stats = st;
@@ -1265,7 +1295,7 @@ function gameOverFlow(c) {
       if (res && res.saved) {
         if (!c.won && res.newBest && G === run) sfx('celebrateTag');
         if (G === run && !screens.current && res.earned.length) {
-          for (const id of res.earned) if (!toastQ.includes(id)) toastQ.push(id);
+          for (const id of res.earned) if (!(G.earnedNow && G.earnedNow.includes(id)) && !toastQ.includes(id) && toastNow !== id && !toastPub.has(id)) toastQ.push(id);
           if (!toastNow) pumpToast();
         }
         if (G !== run && screens.current === 'title') screens.title();
@@ -1599,6 +1629,7 @@ function syncAsyncPlunge() {
     prev.set('pl', pl.pull);
     for (const b of G.w.balls) if (!b.held && b.layer === LAYER.FIELD && b.x >= pl.x0 - 2 && b.x <= pl.x1 + 2) prev.set(b.id, [b.x, b.y, b.z]);
     activeAutoPull = null;
+    toastFrame(0);
   }
 }
 function stepOneTick() {
@@ -1741,6 +1772,7 @@ function render(alpha, still = false) {
       }
     }
   }
+  toastFrame(0);
   if (TEST && !still) drawnSeat = interp.balls.find((b) => b.id === (interp.autoPull ? interp.autoPull.ball : G.ball.serveId));
   if (view && !still) drawn++;
   if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, timeScale, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
