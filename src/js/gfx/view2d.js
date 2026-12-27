@@ -706,6 +706,13 @@ export function createView2D(canvas, T, lamps) {
     for (let i = 0; i < T.segs.length; i++) {
       const sg = T.segs[i];
       if (sg.vis === 'none' || d.drops[i] || sg.kind === K.GATE || sg.mask === 4 || sg.mask === 2) continue;
+      if (sg.vis === 'bankShed') {
+        // W1-S3-02 / W2-S3-02: render the rear stainless shedding blade at its true 3D blade width (~2.4 mm) instead of a chunky 6 mm slab
+        g.beginPath(); g.moveTo(X(sg.ax), Y(sg.ay)); g.lineTo(X(sg.bx), Y(sg.by));
+        g.strokeStyle = '#1b1e29'; g.lineWidth = M(1.6, 3.0 * s); g.stroke();
+        g.strokeStyle = '#5a6375'; g.lineWidth = M(1.0, 1.8 * s); g.stroke();
+        continue;
+      }
       const col = sg.mask === 1 ? ({ [K.RUBBER]: PALETTE_2D.rubber, [K.SLING]: PALETTE_2D.sling, [K.TARGET]: PALETTE_2D.target }[sg.kind] || PALETTE_2D.wall)
         : (sg.mask & 2) ? PALETTE_2D.rampRail : PALETTE_2D.wall;
       g.strokeStyle = col; g.lineWidth = M(1, sg.r * 2 * s);

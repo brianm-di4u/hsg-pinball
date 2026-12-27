@@ -24,12 +24,12 @@ const ON_BAT = 4, ROLLING = 12;
 
 export const AIM = {   // regenerated from `node tools/shot-map.mjs --aim` (each window's middle); W1-S3-01 & W1-S3-02 geometry
   roll: {
-    L: { lock: 0.28, reserve: 0.48, ramp: 0.78, bh: { Buckstaff: 0.165, Ozark: 0.4, Quapaw: 0.255, Fordyce: 0.305, Lamar: 0.57, Superior: 0.61, Maurice: 0.96 } },
-    R: { lock: 0.3, reserve: 0.255, vapors: 0.57, orbit: 0.9, bh: { Hale: 0.4, Superior: 0.48 } },
+    L: { lock: 0.28, reserve: 0.48, ramp: 0.78, bh: { Buckstaff: 0.165, Ozark: 0.4, Quapaw: 0.255, Fordyce: 0.305, Lamar: 0.57, Maurice: 0.96 } },
+    R: { lock: 0.3, reserve: 0.635, vapors: 0.57, orbit: 0.9, bh: { Hale: 0.415, Superior: 0.48, Maurice: 0.255 } },
   },
   cradle: {
     L: { lock: 0.41, reserve: 0.485, ramp: 0.715, orbit: 0.76, bh: { Ozark: 0.115, Fordyce: 0.14, Buckstaff: 0.55, Quapaw: 0.245, Hale: 0.64 } },
-    R: { lock: 0.325, vapors: 0.55, orbit: 0.86, bh: { Hale: 0.59, Superior: 0.485, Fordyce: 0.395, Maurice: 0.245 } },
+    R: { lock: 0.325, vapors: 0.55, orbit: 0.86, bh: { Hale: 0.59, Superior: 0.48, Fordyce: 0.395, Maurice: 0.245 } },
   },
 };
 

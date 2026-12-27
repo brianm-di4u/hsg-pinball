@@ -68,33 +68,34 @@ Each line's value is shown across three columns to separate instrument changes f
 the pre-Wave-2 reading (`7aba2fb`, old instrument, from wave 6), the pre-geometry Wave-2 base re-measured on the honest
 `W1-P-N04` + `W1-S3-04` instrument (`1b5dff1`, `wf-7/W2-B16/w1-s3-04-verify.txt`: no bot double-plunging of auto-feeds, 1-to-1
 ball-bound switch attribution, left-only Reserve gate), and today's Wave 2 tip (`pipeline/dec12-wave-2`, `npm run balance:targets`
-after `W1-S3-01` + `W1-S3-02` + `W2-B18-hotfix`: Vapors `(91, 780)` / `BANK_PTS` with `Superior` `[142.5, 700]`, 14.5° `orbitGuide`,
-and Arlington `['reserve', 'orbit']`, `wf-7/W2-B18-hotfix/balance-targets.log`). Seed 1; **worse** marks a line whose Wave 2 tip
+after `W1-S3-01` + `W1-S3-02` + `W2-B18-hotfix` + `W2-B19-hotfix`: Vapors `(91, 780)` kicking toward `x=214` at `1210` mm/s,
+collinear `bhSuperior`/`bhHale` `BANK_PTS` `[141.5, 703]..[204, 685]`, visible `bankShedL` blade, 14.5° `orbitGuide`, and
+Arlington `['reserve', 'orbit']`, `wf-7/W2-B19-hotfix/balance-targets.log`). Seed 1; **worse** marks a line whose Wave 2 tip
 reading moved further from its target than the `1b5dff1` base-on-new-instrument reading.
 
 | # | Line | Target | Pre-Wave-2 (`7aba2fb`, old instrument) | Base geom on new instrument (`1b5dff1`) | Today (Wave 2 tip, `pipeline/dec12-wave-2`) | Decision |
 |---|---|---|---|---|---|---|
-| 1 | Mode wins, Standard skill 0.8 (30 games) | each mode won in 25% of its starts | soak 1/12, raid 3/18 missed (derby 10/15, tower 4/16, tub 6/17, coaster 11/14): 2 missed | soak 1/11 (9%), raid 2/13 (15%), tower 0/12 (0%) missed (derby 9/10, tub 5/12, coaster 5/14): 3 missed | tower 0/16 (0%), tub 2/13 (15%) missed (soak 4/10, derby 6/12, raid 5/15, coaster 6/6): 2 missed; tub **worse** (met at `1b5dff1`), soak & raid fixed | OQ-WF6-R2-04 |
-| 2 | Mode wins, Standard skill 0.95 (100 games) | each mode won in 25% of its starts | soak 14/85, raid 15/93 missed (derby 57/89, tower 44/107, tub 33/85, coaster 55/62): 2 missed | tower 6/147 (4%) missed (soak 53/171, derby 95/124, raid 41/149, tub 45/134, coaster 56/138): 1 missed | tower 6/149 (4%), tub 13/105 (12%) missed (soak 81/115, derby 46/122, raid 57/131, coaster 75/76): 2 missed; tub **worse** (met at `1b5dff1`) | OQ-WF6-R2-04 |
-| 3 | The 8-of-8 Super, skill 0.95 | a Super Jackpot in 20% of Grand Soaks | 1 of 130 (1%) | 0 of 64 (0%) | 5 of 146 (3%) | OQ-WF6-R2-05 |
-| 4 | Valley of the Vapors, skill 0.95 | played in 10% of games | 21%: **met** | 40%: **met** | 30%: **met** | OQ-WF6-R2-01 (ruling 71) |
-| 5 | Reserve Street in play, skill 0.95 | an aimed left-cradle shot made 25% of the time (W6-P-N02, W1-S3-04 left-only) | 13 of 72 (18%) | 28 of 71 (39%): **met** | 15 of 57 (26%): **met** | OQ-WF6-R2-05 |
+| 1 | Mode wins, Standard skill 0.8 (30 games) | each mode won in 25% of its starts | soak 1/12, raid 3/18 missed (derby 10/15, tower 4/16, tub 6/17, coaster 11/14): 2 missed | soak 1/11 (9%), raid 2/13 (15%), tower 0/12 (0%) missed (derby 9/10, tub 5/12, coaster 5/14): 3 missed | raid 0/8 (0%), tower 0/4 (0%), tub 1/12 (8%) missed (soak 3/10, derby 6/12, coaster 5/8): 3 missed; raid & tub **worse** (tub met at `1b5dff1`), soak fixed | OQ-WF6-R2-04 |
+| 2 | Mode wins, Standard skill 0.95 (100 games) | each mode won in 25% of its starts | soak 14/85, raid 15/93 missed (derby 57/89, tower 44/107, tub 33/85, coaster 55/62): 2 missed | tower 6/147 (4%) missed (soak 53/171, derby 95/124, raid 41/149, tub 45/134, coaster 56/138): 1 missed | raid 20/90 (22%), tower 12/69 (17%) missed (soak 55/116, derby 55/83, tub 34/80, coaster 54/69): 2 missed; raid **worse** (met at `1b5dff1`), tub fixed & tower 4× higher | OQ-WF6-R2-04 |
+| 3 | The 8-of-8 Super, skill 0.95 | a Super Jackpot in 20% of Grand Soaks | 1 of 130 (1%) | 0 of 64 (0%) | 4 of 148 (3%) | OQ-WF6-R2-05 |
+| 4 | Valley of the Vapors, skill 0.95 | played in 10% of games | 21%: **met** | 40%: **met** | 19% (ladder 30%): **met** | OQ-WF6-R2-01 (ruling 71) |
+| 5 | Reserve Street in play, skill 0.95 | an aimed left-cradle shot made 25% of the time (W6-P-N02, W1-S3-04 left-only) | 13 of 72 (18%) | 28 of 71 (39%): **met** | 20 of 86 (23%; historical 29/86 = 34%, raw Expert 0.95 9/22 = 41%): **worse** | OQ-WF6-R2-05 |
 | 6 | Lock window, roll | 0.06 on either flipper | 0.02 | 0.06 (`W1-S1-09`): **met** | 0.06 (`roll R [0.27,0.33]`): **met** | OQ-WF6-R2-05 (ruling 79) |
 | 7 | Lock window, cradle | 0.06 on either flipper | 0.03 | 0.06 (`W1-S1-09`): **met** | 0.06 (`cradle L [0.38,0.44]`): **met** | OQ-WF6-R2-05 (ruling 79) |
-| 8 | Superior window | 0.03 on a roll or cradle feed | none | none (0.00) | 0.08 (`roll R [0.44,0.52]`, `cradle R 0.07`): **met** | OQ-WF6-R2-05 |
-| 9 | Hale window | 0.03 | 0.01 | 0.01 (`cradle R [0.11,0.12]`) | 0.06 (`roll R [0.37,0.43]`): **met** | OQ-WF6-R2-05 |
+| 8 | Superior window | 0.03 on a roll or cradle feed | none | none (0.00) | 0.08 (`roll R [0.44,0.52]`): **met** | OQ-WF6-R2-05 |
+| 9 | Hale window | 0.03 | 0.01 | 0.01 (`cradle R [0.11,0.12]`) | 0.03 (`roll R [0.40,0.43]`): **met** | OQ-WF6-R2-05 |
 | 10 | Ozark window | 0.03 | none | 0.02 (`cradle L [0.11,0.13]`) | 0.06 (`roll L [0.37,0.43]`): **met** | OQ-WF6-R2-05 |
 | 11 | Lamar window | 0.03 | 0.02 | 0.02 (`cradle L [0.35,0.37]`) | 0.04 (`roll L [0.55,0.59]`): **met** | OQ-WF6-R2-05 |
-| 12 | Side drains, raw Expert skill 0.95 (100 games; W6-S3-06) | under 35% of drains (left:right reported, not gated) | 37% (outL 130 : outR 45) | 46% (outL 441 : outR 150, 2.94:1) | 14% (outL 25 : outR 24, 1.04:1, 0 saves/kickbacks): **met** | OQ-WF6-R3-03 |
-| 13 | Ball time, Standard skill 0.8 (30 games) | an average ball of 35 to 90 s | 110.3 s | 120.4 s | 79.1 s: **met** | OQ-WF6-R3-04 (ruling 88) |
-| 14 | Side drains, raw Expert skill 0.8 (100 games) | under 35% of drains | 42% (outL 120 : outR 41) | 50% (outL 214 : outR 69, 3.10:1) | 18% (outL 36 : outR 32, 1.13:1, 0 saves/kickbacks): **met** | OQ-WF6-R3-04 (ruling 88) |
+| 12 | Side drains, raw Expert skill 0.95 (100 games; W6-S3-06) | under 35% of drains (left:right reported, not gated) | 37% (outL 130 : outR 45) | 46% (outL 441 : outR 150, 2.94:1) | 32% (outL 165 : outR 102, 1.62:1, 0 saves/kickbacks): **met** | OQ-WF6-R3-03 |
+| 13 | Ball time, Standard skill 0.8 (30 games) | an average ball of 35 to 90 s | 110.3 s | 120.4 s | 74.5 s: **met** | OQ-WF6-R3-04 (ruling 88) |
+| 14 | Side drains, raw Expert skill 0.8 (100 games) | under 35% of drains | 42% (outL 120 : outR 41) | 50% (outL 214 : outR 69, 3.10:1) | 33% (outL 96 : outR 49, 1.96:1, 0 saves/kickbacks): **met** | OQ-WF6-R3-04 (ruling 88) |
 | 15 | Throttled phone, the quality governor (`tests/council-w1-a1` S6-07): Low at the throttle that forced its step down (8x here), the median of three settled 3 s windows | 45 fps (and a fifth over the frame rate that forced the step, or the 2D table) | 48.9 fps (three runs alone, medians 48.9 / 52.1 / 48.8): met on desktop GPU | not re-measured on real GPU (cloud `HS_GPU=0` SwiftShader) | real-GPU / real-phone check owed (`CD-WF6-11`, `ci-skip.json`) | OQ-WF6-R3-06 (ruling 93) |
 | 16 | 150-game campaign game-length spread (`tests/campaign.test.mjs`, skill 0.9, `--slow`): median, p90, longest, and games over 30 minutes | every game ends under 30 minutes (1,800 s, the pre-`3ea181e` cap) with 0 stalls and 0 exceptions | 150 games, 1,610 sim minutes: median 558 s, p90 1,171 s, longest 1,944 s, 1 over 30 minutes, 0 stalls, 0 exceptions | pre-geometry slow soak (`7aba2fb` baseline carried) | re-measured in idle slow suite (`after-followup` clerk check, `CD-WF6-25`) | OQ-WF6-R3-04 (ruling 99) |
 
-Of the 14 `balance.mjs` owner-tracked lines (lines 1–14), **9 are now met** on the Wave 2 tip (Valley 30%, Reserve left-cradle 26%, Lock roll/cradle 0.06/0.06, all 4 previously-failing Bathhouse Row windows Superior 0.08 / Hale 0.06 / Ozark 0.06 / Lamar 0.04, raw Expert side drains 18% at 0.8 and 14% at 0.95 with near-1:1 L:R balance and 0 saves/kickbacks, and Standard 0.8 ball time 79.1 s), leaving 5 misses across 3 owner-tracked rows (lines 1–2 `tower`/`tub` mode win rates and line 3 `Super 3%`, all still visibly reported and never loosened). Live `vapors cradle R` in-play make rate stands at 62% (53/86) on Standard 0.8 and 64% (423/666) on Standard 0.95.
+Of the 14 `balance.mjs` owner-tracked lines (lines 1–14), **10 are now met** on the Wave 2 tip (Valley 19% / ladder 30%, Lock roll/cradle 0.06/0.06, all 4 previously-failing Bathhouse Row windows Superior 0.08 / Hale 0.03 / Ozark 0.06 / Lamar 0.04, raw Expert side drains 33% at 0.8 and 32% at 0.95 with 0 saves/kickbacks, and Standard 0.8 ball time 74.5 s), leaving 7 individual misses across 4 owner-tracked rows (lines 1–2 `raid`/`tower`/`tub` mode win rates, line 3 `Super 3%`, and line 5 `Reserve L 23%`, all still visibly reported and never loosened). Live `vapors cradle R` in-play make rate rose to 77% (53/69) on Standard 0.8 and 84% (491/585) on Standard 0.95. **Ruling 40 pacing flag:** Standard skill 0.95 avg ball time dropped from `161.2 s` (`161.8 s` ladder) on `beb9da8` to **`143.4 s`** (`136.0 s` ladder, 0 games hitting the 60-minute cap), still above the `90 s` owner flag for expert-tier play.
 Line 12 is owner-tracked on its own gate only: side drains stay strict on every other run.
 Lines 13 and 14 (OQ-WF6-R3-04, "Track both for later") went red when the honest bot of W6-S3-09 (`9eea8d1`) re-measured the
-table; both now pass cleanly after `W1-S3-02` + `W2-B18-hotfix`. Each stays listed on `OWNER_TRACKED` (pinned by `tests/pipeline-w5-b01`)
+table; both now pass cleanly after `W1-S3-02` + `W2-B18-hotfix` + `W2-B19-hotfix`. Each stays listed on `OWNER_TRACKED` (pinned by `tests/pipeline-w5-b01`)
 while ball time is held on no other gate run and side drains stay strict on both Standard runs.
 Line 15 (OQ-WF6-R3-06, STANDARDS ruling 93) is a frame-rate line, not a balance gate, so it is not on `OWNER_TRACKED` (which `tests/pipeline-w5-b01`
 pins) and `npm run balance:targets` does not print it. S6-07 measures it on every run and logs it as `owner-tracked (OQ-WF6-R3-06)` against the
@@ -109,14 +110,14 @@ gate, so it is not on `OWNER_TRACKED` (which `tests/pipeline-w5-b01` pins) and `
 detector (`STALL_S`) and a 60-minute hang cap (`CAP_S`), while logging the full spread (`median`, `p90`, `longest`,
 `over 30 minutes`) on every run.
 
-The remaining mode-win misses (`tower`, `tub`) and 8-of-8 `Super` rate remain transparently tracked for any future WF-1
+The remaining mode-win misses (`raid`, `tower`, `tub`), 8-of-8 `Super` rate, and `Reserve L` 23% remain transparently tracked for any future WF-1
 throughput tuning (`OQ-WF6-R2-04`, `OQ-WF6-R2-05`). The release report and the release PR name every line.
 
 ## The interim Raid and Soak rule (W6-S3-02)
 Interim until the WF-1 geometry move lifts every house over 0.03 (owner decision OQ-WF6-R3-02, STANDARDS ruling 87). Before
 Wave 2 `W1-S3-01`, four houses sat under the 0.03 aim floor, so the Raid drew its three lit targets weighted by each house's
 widest aim window over the floor (`ROW_AIM` in `table-spa-city.js`, capped at 1) and Bathhouse Soak stepped past a pair with no
-house at the floor. Wave 2 `W1-S3-01` lifted all eight houses to `>= 0.03` (Superior 0.08, Hale 0.06, Maurice 0.03, Fordyce 0.03,
+house at the floor. Wave 2 `W1-S3-01` (and `W2-B19-hotfix`) lifted all eight houses to `>= 0.03` (Superior 0.08, Hale 0.03, Maurice 0.03, Fordyce 0.03,
 Quapaw 0.03, Ozark 0.06, Buckstaff 0.04, Lamar 0.04), so every weight in `ROW_WEIGHT` is now `1` (uniform 37.5% Raid draw) and no
 Bathhouse Soak pair is skipped (`[0, 1]` Superior + Hale starts first). The Raid stays on the Row (CD-WF1-02); `tests/pipeline-w6-b04`
 holds `ROW_AIM` to `tools/shot-map.mjs --aim`, the uniform draw odds, all seven Soak pairs, the Round 1+ shift and these notes.

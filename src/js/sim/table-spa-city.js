@@ -89,7 +89,7 @@ export const VAP = { x: 91, y: 780 };
   // sloped shed rail closing the narrow pocket between orbitWall and the back-left of Vapors so bumper exits drain right through the chute
   wall([[62, pBack[1] + 22], [pBack[0] - 2, pBack[1] + 1]], { r: 3, e: 0.3, name: 'vaporsShed' });
   holes.push({ x: VAP.x, y: VAP.y, r: 13, maxSpeed: 2600, sw: 'vapors', name: 'vapors',
-    kickAngle: Math.atan2(300 - VAP.y, 195 - VAP.x), kickSpeed: 1180, vis: 'scoop' });
+    kickAngle: Math.atan2(300 - VAP.y, 214 - VAP.x), kickSpeed: 1210, vis: 'scoop' });
   triggers.push({ a: P(30, 19), b: P(30, -19), sw: 'vaporsEnter', name: 'vaporsEnter' });
 }
 
@@ -98,11 +98,12 @@ export const BATHHOUSES = ['Superior', 'Hale', 'Maurice', 'Fordyce', 'Quapaw', '
 // Interim until the WF-1 geometry move lifts every house over 0.03 (OQ-WF6-R3-02, STANDARDS ruling 87): each house's widest aim window on this
 // table, the widest roll or cradle window of either flipper from `node tools/shot-map.mjs --aim` (as tools/balance.mjs HOUSE_FLOOR reads it).
 // rules.js ROW_WEIGHT draws the Raid's targets and steps Bathhouse Soak by it. W1-S3-01 lifts all 8 houses >= 0.03 so ROW_WEIGHT is uniform [1..1].
-export const ROW_AIM = { Superior: 0.08, Hale: 0.06, Maurice: 0.03, Fordyce: 0.03, Quapaw: 0.03, Ozark: 0.06, Buckstaff: 0.04, Lamar: 0.04 };
+export const ROW_AIM = { Superior: 0.08, Hale: 0.03, Maurice: 0.03, Fordyce: 0.03, Quapaw: 0.03, Ozark: 0.06, Buckstaff: 0.04, Lamar: 0.04 };
 // W1-S3-01: gently articulated 4-house bank chords so Superior..Fordyce and Quapaw..Lamar each clear the 0.03 aim floor while keeping every
-// target face nearly horizontal (n.y > 0.85) behind its single straight bankBack rail and curb, and keeping Superior's left post clear of live Vapors cradle shots.
+// target face nearly horizontal (n.y > 0.85) behind its single straight bankBack rail and curb, collinear Superior/Hale roofs cleanly separated,
+// and Superior's left post clear of live Vapors cradle shots.
 export const BANK_PTS = [
-  [[142.5, 700], [145, 697], [168, 683], [186, 685], [204, 685]],
+  [[141.5, 703], [146, 700.5], [174, 684], [189, 685], [204, 685]],
   [[297, 686], [318, 684], [339, 682], [353, 680], [372, 684]],
 ];
 const bank = (a, b, names, pts) => {
@@ -129,7 +130,7 @@ export const BANKS = [[BANK.a, BANK.b, 0], [BANK_PTS[1][0], BANK_PTS[1][4], 4]];
 const [backL, backR] = BANKS.map(([a, b, i], k) => bank(a, b, BATHHOUSES.slice(i, i + 4), BANK_PTS[k]));
 post(...BANK.a, 5); post(...BANKS[1][1], 5);
 wall([backL[1], [212.4, 717.2]], { r: 3, e: 0.3, name: 'bankJoinL', vis: 'bankBack' });
-wall([backL[0], [212.4, 717.2]], { r: 3, e: 0.65, name: 'bankShedL', vis: 'none' });
+wall([backL[0], [212.4, 717.2]], { r: 3, e: 0.65, name: 'bankShedL', vis: 'bankShed' });
 wall([[278.2, 716], backR[0]], { r: 3, e: 0.3, name: 'bankJoinR', vis: 'bankBack' });
 
 // The Arlington: a centre lane up to the ball lock. Its mouth is flared (W1-S2-03, W1-S1-09): the flare meets the upright lane at y 734
