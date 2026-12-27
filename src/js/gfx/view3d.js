@@ -8,7 +8,7 @@ import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE, DISPLAY_FONT, 
 import { allLabels, labelScale, LABEL_MIN_PX, NAME_TAG, nameTagLayout, nameFlashAt } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, RESCUE_MARK } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
-import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, KICK_SOCKET, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, CAP_EMBLEMS, CAP_COMPACT_PX, CAP_STYLE, drawCapEmblem, trailOutline, switchCenters } from './hardware.js';
+import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, KICK_SOCKET, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, CAP_EMBLEMS, CAP_COMPACT_PX, CAP_STYLE, drawCapEmblem, trailOutline, switchCenters, visualOrigin } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
 import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull, ROW_PAD, exposedReturn, returnArcs, GLASS_CORNERS, glassCornerLayers, makeNearRails, impactSpec } from './view2d.js';
@@ -1460,31 +1460,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   const SIDES = ['L', 'R'];
   const LS = LIGHTING_SPEC, MOOD_MB = LS.mood.mb, MOOD_MODE = LS.mood.mode;
   const swAt = switchCenters(T);
-  const CLIMAX_AT = {
-    boil: swAt.bumper2 || { x: 252, y: 878 }, lock: swAt.lock || { x: CX, y: 740 },
-    superJackpot: swAt.vapors || { x: VAP.x, y: VAP.y }, valleyCollect: swAt.vapors || { x: VAP.x, y: VAP.y },
-    valleySuperCollect: swAt.vapors || { x: VAP.x, y: VAP.y }, wizard: swAt.vapors || { x: VAP.x, y: VAP.y },
-    extraBall: swAt.vapors || { x: VAP.x, y: VAP.y }, jackpot: swAt.rampMade || { x: 497.5, y: 800 },
-    multiball: swAt.lock || { x: CX, y: 740 }, complete: swAt.bhFordyce || { x: CX, y: 672 },
-    combo: { x: CX, y: 680 },
-  };
-  const holeByName = Object.fromEntries(T.holes.map((h) => [h.name, h]));
   const tmpPt = { x: CX, y: 600 }, FALLBACK_AT = { x: CX, y: 600 };
-  const flashAt = (e) => {
-    if (e.x != null && e.y != null) return e;
-    if (e.sw && swAt[e.sw]) return swAt[e.sw];
-    if (e.hole && holeByName[e.hole]) return holeByName[e.hole];
-    if (e.k === 'climax' || e.k === 'burst') {
-      if (e.name === 'skill') return swAt['lane' + 'SPA'[e.lane >= 0 && e.lane < 3 ? e.lane : 1]] || swAt.laneP;
-      if (e.name === 'multiball' && e.kind === 'soak') return swAt.vapors || CLIMAX_AT.multiball;
-      if (e.name === 'combo' && e.x != null) { tmpPt.x = e.x; tmpPt.y = 680; return tmpPt; }
-      return CLIMAX_AT[e.name] || FALLBACK_AT;
-    }
-    if (e.k === 'kickback') return kickers.find((k) => k.side === e.side) || kickers[0];
-    if (e.k === 'search') { if (e.at && e.at[0]) { tmpPt.x = e.at[0][0]; tmpPt.y = e.at[0][1]; return tmpPt; } tmpPt.x = CX; tmpPt.y = 360; return tmpPt; }
-    if (e.name && swAt[e.name]) return swAt[e.name];
-    return FALLBACK_AT;
-  };
+  const flashOpts = { kickers, fallback: FALLBACK_AT, tmp: tmpPt };
+  const flashAt = (e) => visualOrigin(e, swAt, flashOpts);
   const artList = Object.entries(artPlanes);
   const bigBuf = [], seenSw3d = [], spPts = [];
 
@@ -2416,18 +2394,20 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       flashers.forEach((l, i) => {
         const e = big[i];
         if (!e || o.reduced) { l.intensity = 0; return; }
-        const isBig = e.k === 'climax' || e.k === 'burst', isBump = e.k === 'flash' && /^bumper/.test(e.name || ''), f = isBig ? FL.big : e.k === 'search' ? FL.search : FL.hit;
+        const swKey = e.sw || e.hole || e.name || '', isBump = /^bumper/.test(swKey), isHole = swKey === 'lock' || swKey === 'vapors' || !!e.hole;
+        const isBig = e.k === 'climax' || e.k === 'burst', f = isBig ? FL.big : e.k === 'search' ? FL.search : FL.hit;
         const k = snapFade((t - e.t) / f.s), pos = flashAt(e);
-        P(pos.x, pos.y, FL.h, l.position); l.intensity = f.light * k * (isBump ? 0.22 : 1);
+        P(pos.x, pos.y, FL.h, l.position); l.intensity = f.light * k * (isBump ? (isBig ? 0.45 : 0.22) : isHole ? 0.68 : 1);
       });
       const ge = big[0];
       if (Q.glow && ge && !o.reduced) {
-        const isBig = ge.k === 'climax' || ge.k === 'burst', isBump = ge.k === 'flash' && /^bumper/.test(ge.name || ''), f = isBig ? FL.big : ge.k === 'search' ? FL.search : FL.hit;
+        const swKey = ge.sw || ge.hole || ge.name || '', isBump = /^bumper/.test(swKey), isHole = swKey === 'lock' || swKey === 'vapors' || !!ge.hole;
+        const isBig = ge.k === 'climax' || ge.k === 'burst', f = isBig ? FL.big : ge.k === 'search' ? FL.search : FL.hit;
         const u = (t - ge.t) / f.s, k = snapFade(u), pos = flashAt(ge);
-        P(pos.x, pos.y, isBump ? BUMPER_COLLAR.h + 2 : FL.glowH, glowSprite.position);
-        glowSprite.material.depthTest = isBump;
-        glowSprite.material.opacity = f.glow * k;
-        glowSprite.scale.setScalar((isBig ? 185 : 150) * (0.72 + 0.45 * snapOut(u)));
+        P(pos.x, pos.y, isBump ? BUMPER_COLLAR.h + 2 : isHole ? 1.8 : FL.glowH, glowSprite.position);
+        glowSprite.material.depthTest = isBump || isHole;
+        glowSprite.material.opacity = f.glow * k * (isHole ? 0.55 : 1);
+        glowSprite.scale.setScalar((isBig ? (isHole ? 140 : 185) : 150) * (0.72 + 0.45 * snapOut(u)));
         glowSprite.visible = true;
       } else glowSprite.visible = false;
       // W4-S3-02: pooled spark bursts (<= 48 active sparks, 1 draw call, zero per-frame allocations, off under reduced motion)
@@ -2440,8 +2420,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
           if (e.still || e.heldLight || e.coalesced || e.sparked || t - e.t < 0 || t - e.t > 0.15) continue;
           if (e.k === 'climax' || e.k === 'burst') {
             e.sparked = true;
-            const pos = flashAt(e), col = e.name === 'boil' ? th.glow : e.name === 'wizard' ? '#d4a6ff' : e.name === 'extraBall' ? '#7dde7a' : '#ffd877';
-            spawnSparks(pos.x, pos.y, 26, 16, 240, 0.42, col, hdr3);
+            const pos = flashAt(e), isBump = /^bumper/.test(e.sw || e.name || '');
+            const col = e.name === 'boil' ? th.glow : e.name === 'wizard' ? '#d4a6ff' : e.name === 'extraBall' ? '#7dde7a' : '#ffd877';
+            spawnSparks(pos.x, pos.y, isBump ? 14 : 26, 16, 240, 0.42, col, hdr3, isBump ? 26 : 0);
           } else if (e.k === 'kickback') {
             e.sparked = true;
             const pos = flashAt(e);
@@ -2471,7 +2452,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         spGeo.setDrawRange(0, out);
         if (out > 0) { spGeo.attributes.position.needsUpdate = true; spGeo.attributes.color.needsUpdate = true; }
       }
-      // W1-S5-03 / W3-S2-04: localized impact specular spill along adjacent static metal rails with softer neighboring recess (hidden when 0 active, clamped below bloom clip)
+      // W1-S5-03 / W3-S2-04 / W4-S3-03: localized impact specular catch clipped tightly to static metal rails with dimmer neighboring recess
       {
         let sc = 0;
         seenSw3d.length = 0; spPts.length = 0;
@@ -2484,9 +2465,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
           if (!near.length) continue;
           const base = snapFade(age / sp[0]) * gain, d0 = near[0].d || 0;
           for (let ni = 0; ni < near.length && sc < 6; ni++) {
-            const sg = near[ni], att = ni === 0 ? 1 : Math.max(0.45, 0.72 - (sg.d - d0) / 140), lv = base * att;
+            const sg = near[ni], att = ni === 0 ? 1 : Math.max(0.32, 0.58 - (sg.d - d0) / 140), lv = base * att;
             tmpC.set(sp[1]).multiplyScalar(lv);
-            spMesh.setMatrixAt(sc, tmpM.compose(P(sg.mx, sg.my, sg.z, tmpA), tmpQ.setFromEuler(tmpE.set(0, sg.ang, 0)), tmpS.set(Math.min(sg.len, 38), 1, 5.5)));
+            spMesh.setMatrixAt(sc, tmpM.compose(P(sg.mx, sg.my, sg.z, tmpA), tmpQ.setFromEuler(tmpE.set(0, sg.ang, 0)), tmpS.set(Math.min(sg.len, 34), 1, 3.8)));
             spMesh.setColorAt(sc, tmpC);
             spPts.push([+sg.mx.toFixed(1), +sg.my.toFixed(1), +lv.toFixed(3)]);
             sc++;

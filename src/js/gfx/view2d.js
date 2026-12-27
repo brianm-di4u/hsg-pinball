@@ -5,7 +5,7 @@ import { valleyCollectArmed, multiballRescueActive } from '../sim/rules.js';
 import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, RESCUE_MARK, IDLE_ARROW } from '../sim/lamps.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
 import { shape, shapePath, paintLabels, paintPlayfield, paintInsert, DISPLAY_FONT } from './playfield.js';
-import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, APRON, apronParts, drainDropZ, PLUNGER, plungerSpan, rampMouth, rampFloorStrip, wireTies, GATE, LIP, pathZ, gateOpen, CAP_EMBLEMS, CAP_COMPACT_PX, CAP_STYLE, drawCapEmblem, switchCenters } from './hardware.js';
+import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, APRON, apronParts, drainDropZ, PLUNGER, plungerSpan, rampMouth, rampFloorStrip, wireTies, GATE, LIP, pathZ, gateOpen, CAP_EMBLEMS, CAP_COMPACT_PX, CAP_STYLE, drawCapEmblem, switchCenters, visualOrigin } from './hardware.js';
 import { CX, VAP, BATHHOUSES } from '../sim/table-spa-city.js';
 
 export { shape, CAP_EMBLEMS };
@@ -434,28 +434,8 @@ export function createView2D(canvas, T, lamps) {
     }
   }
   const swAt = switchCenters(T);
-  const payoffAt = {
-    boil: swAt.bumper2 || { x: 252, y: 878 }, lock: swAt.lock || { x: 242.5, y: 740 },
-    superJackpot: swAt.vapors || { x: VAP.x, y: VAP.y }, valleyCollect: swAt.vapors || { x: VAP.x, y: VAP.y },
-    valleySuperCollect: swAt.vapors || { x: VAP.x, y: VAP.y }, wizard: swAt.vapors || { x: VAP.x, y: VAP.y },
-    extraBall: swAt.vapors || { x: VAP.x, y: VAP.y }, jackpot: swAt.rampMade || { x: 497.5, y: 800 },
-    multiball: swAt.lock || { x: 242.5, y: 740 }, complete: swAt.bhFordyce || { x: 242.5, y: 672 },
-    combo: { x: 242.5, y: 680 },
-  };
-  const effectPos = (e) => {
-    if (e.x != null && e.y != null) return e;
-    if (e.sw && swAt[e.sw]) return swAt[e.sw];
-    if (e.hole && holeByName[e.hole]) return holeByName[e.hole];
-    if (e.k === 'kickback') return kickers2d.find((k) => k.side === e.side) || kickers2d[0];
-    if (e.k === 'climax' || e.k === 'burst') {
-      if (e.name === 'skill') return swAt['lane' + 'SPA'[e.lane >= 0 && e.lane < 3 ? e.lane : 1]] || swAt.laneP;
-      if (e.name === 'multiball' && e.kind === 'soak') return swAt.vapors || payoffAt.multiball;
-      if (e.name === 'combo' && e.x != null) return { x: e.x, y: 680 };
-      return payoffAt[e.name] || payoffAt.combo;
-    }
-    if (e.name && swAt[e.name]) return swAt[e.name];
-    return null;
-  };
+  const posOpts = { kickers: kickers2d };
+  const effectPos = (e) => visualOrigin(e, swAt, posOpts);
   const lastFx2d = (fx, fn) => { for (let i = fx.length - 1; i >= 0; i--) if (fn(fx[i])) return fx[i]; return null; };
   // W3-S1-03 / W3-S3-02: the landmarks' marks (LANDMARKS_2D) with live hotel, summit and house eave progression
   const drawMarks = (X, Y, ms) => {
@@ -1360,10 +1340,10 @@ export function createView2D(canvas, T, lamps) {
               ctx.lineCap = 'round';
               const d0 = near[0].d || 0;
               for (let ni = 0; ni < near.length; ni++) {
-                const m = near[ni], att = ni === 0 ? 1 : Math.max(0.45, 0.72 - (m.d - d0) / 140);
+                const m = near[ni], att = ni === 0 ? 1 : Math.max(0.32, 0.58 - (m.d - d0) / 140);
                 const a1 = (reduced ? 0.26 : 0.38) * k * att, a2 = (reduced ? 0.18 : 0.28) * k * att;
                 ctx.beginPath(); ctx.moveTo(X(m.ax), Y(m.ay)); ctx.lineTo(X(m.bx), Y(m.by));
-                ctx.strokeStyle = col; ctx.globalAlpha = a1; ctx.lineWidth = Math.max(1.2, (m.sg.r * 2 + 1.8) * s); ctx.stroke();
+                ctx.strokeStyle = col; ctx.globalAlpha = a1; ctx.lineWidth = Math.max(1.2, Math.min(m.sg.r * 2, 4.4) * s); ctx.stroke();
                 ctx.strokeStyle = '#fff8e6'; ctx.globalAlpha = a2; ctx.lineWidth = Math.max(0.8, 1.1 * s); ctx.stroke();
                 spillRails2d.push([+m.mx.toFixed(1), +m.my.toFixed(1), +a1.toFixed(3)]);
               }
@@ -1389,12 +1369,13 @@ export function createView2D(canvas, T, lamps) {
             ctx.strokeStyle = '#7dde7a'; ctx.globalAlpha = 0.85 * k; ctx.lineWidth = Math.max(2, 4.5 * s);
             ctx.beginPath(); ctx.moveTo(X(pos.x), Y(pos.y)); ctx.lineTo(X(pos.x), Y(pos.y + 42 * ex)); ctx.stroke();
           }
-          // Soft flash glow at exact impact site (steady-only under reduced motion); keep bumper flash halo outside cap emblem (W3-S5-07)
-          const isBumpFlash = isFlash && e.name && e.name.startsWith('bumper');
-          const baseR = isClimax ? 38 : isKb ? 26 : isBumpFlash ? 26 : 18;
-          if (isBumpFlash) {
-            ctx.strokeStyle = col; ctx.globalAlpha = 0.42 * k; ctx.lineWidth = Math.max(2, 7.5 * s);
-            ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), baseR * (reduced ? 1.08 : 1.06 + 0.35 * ex) * s, 0, Math.PI * 2); ctx.stroke();
+          // Soft flash glow at exact impact site (steady-only under reduced motion); keep bumper caps & dark hole mouths unwashed via outer halo (W3-S5-07 / W4-S3-03 / CD-WF3-13)
+          const swKey = e.sw || e.hole || e.name || '';
+          const isBump = /^bumper/.test(swKey), isHole = swKey === 'lock' || swKey === 'vapors' || !!e.hole;
+          const baseR = isClimax ? (isBump ? 27 : isHole ? 24 : 38) : isKb ? 26 : isBump ? 26 : isHole ? 21 : 18;
+          if (isBump || isHole) {
+            ctx.strokeStyle = col; ctx.globalAlpha = (isClimax ? 0.5 : 0.42) * k; ctx.lineWidth = Math.max(2, (isClimax ? 7.5 : 6.5) * s);
+            ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), baseR * (reduced ? 1.08 : 1.04 + 0.32 * ex) * s, 0, Math.PI * 2); ctx.stroke();
           } else {
             ctx.fillStyle = col; ctx.globalAlpha = (isClimax ? 0.45 : 0.35) * k;
             ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), baseR * (reduced ? 1 : 0.75 + 0.55 * ex) * s, 0, Math.PI * 2); ctx.fill();
@@ -1402,7 +1383,7 @@ export function createView2D(canvas, T, lamps) {
           if (!reduced) {
             vfxRings++;
             ctx.strokeStyle = col; ctx.globalAlpha = (isClimax ? 0.9 : 0.8) * k; ctx.lineWidth = Math.max(1.5, (isClimax ? 3.2 : 2.4) * s);
-            ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), (baseR * (isBumpFlash ? 1.02 : 0.7) + baseR * 1.15 * ex) * s, 0, Math.PI * 2); ctx.stroke();
+            ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), (baseR * (isBump || isHole ? 1.02 : 0.7) + baseR * 1.15 * ex) * s, 0, Math.PI * 2); ctx.stroke();
           }
         }
         ctx.restore();

@@ -1112,7 +1112,7 @@ function modeEvent(G, kind, arg, ballId) {
     const isLock = kind === 'lock';
     m.data.lockAssist = !isLock; handled = isLock;
     m.progress++;
-    if (rx && rx.towerHeat) addSpringHeat(G, rx.towerHeat);   // W1-S4-04 Round 3+: Hot Tower ramps warm the springs
+    if (rx && rx.towerHeat) addSpringHeat(G, rx.towerHeat, isLock ? 'lock' : 'rampMade');   // W1-S4-04 / W4-S3-03 Round 3+: Hot Tower ramps/locks warm the springs anchored to contact
     const v = score(G, modeWorth(G, (isLock ? 50000 : 40000) * m.progress, true)); boilSustain(G, rx);
     dmd(G, ['WOOLMAN TOWER', 'RIX TOWER', 'MOUNTAIN TOWER'][Math.min(2, m.progress - 1)], (isLock ? 'LOCK · ' : '') + fmt(v), 1500, 2, 'tower'); sound(G, 'towerUp');
     if (m.progress >= m.need) { score(G, modeWorth(G, 100000, false)); dmd(G, 'TOP OF THE TOWER', fact('tower'), 2200, 3); endMode(G, true); }

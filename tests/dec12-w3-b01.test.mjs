@@ -2,6 +2,18 @@
 // Commit 1 tests cover W4-P-N04 (merged W5-S4-03, W5-S1-04, W6-S5-06, W6-S2-05):
 // pin4-goal-crosses-launch, goal-feedback-yields-to-live-play, receipt_yields_to_live_ball,
 // busy-goal-clear-arch, visible_arlington_arch.
+// Commit 2 tests cover W4-S3-03 (pin-contact-anchor).
+import { compileTable } from '../src/js/sim/table.js';
+import { spec } from '../src/js/sim/table-spa-city.js';
+import { BALL_R } from '../src/js/sim/physics.js';
+import { createGame, newGame, tick, api, MODES } from '../src/js/sim/rules.js';
+import * as HW from '../src/js/gfx/hardware.js';
+
+const MODE_TOWER = MODES.findIndex((m) => m.id === 'tower');
+
+const T = compileTable(spec);
+const SW_AT = HW.switchCenters(T);
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 const meets = (a, b) => a && b && a[0] < b[2] - 0.5 && a[2] > b[0] + 0.5 && a[1] < b[3] - 0.5 && a[3] > b[1] + 0.5;
 
@@ -324,4 +336,246 @@ export const tests = [
       }
     },
   },
+
+  // ----------------------------------------------------------------------------------------------- W4-S3-03 (Node: shared visualOrigin + rules.js sw tagging + scores/pan invariance)
+  {
+    name: 'W4-S3-03 [pin-contact-anchor] node: shared visualOrigin resolves all contact hardware, Tower Climb Round 3+ towerHeat tags triggering ramp/lock, and combos/springs/restarts preserve centered fanfare & exact scores',
+    node: true,
+    async run(t) {
+      t.expect(typeof HW.visualOrigin === 'function', 'hardware.js exports shared visualOrigin(e, swAt, opts)');
+
+      // 1. visualOrigin resolves every switch, hole, combo, climax, and burst within 0 mm of switchCenters(T)
+      for (const sw of ['rampMade', 'orbitTop', 'reserve', 'lock', 'vapors', 'bumper1', 'bumper2', 'bumper3', 'bhSuperior', 'bhLamar']) {
+        const p = HW.visualOrigin({ k: 'climax', name: 'boil', sw }, SW_AT);
+        t.equal([p.x, p.y], [SW_AT[sw].x, SW_AT[sw].y], `visualOrigin resolves exact ${sw} coordinates`);
+      }
+
+      const freshGame = () => {
+        const G = createGame(T, { seed: 1212 });
+        newGame(G, { seed: 1212 });
+        G.ball.inLane = false; G.ball.launched = true;
+        G.w.balls[0].x = 246; G.w.balls[0].y = 420;
+        G.cues.length = 0;
+        return G;
+      };
+      const fireSw = (G, sw, type = 'hit') => {
+        const c = SW_AT[sw];
+        G.w.events.push({ t: type, sw: T.sw[sw], speed: 900, dir: 1, ball: (G.w.balls[0] || {}).id, x: c.x, y: c.y });
+        tick(G);
+        return G.cues.splice(0);
+      };
+
+      // 2. Tower Climb Round 3+ towerHeat boil tags triggering sw ('rampMade' and 'lock') while keeping centered pan (x === null)
+      for (const trig of ['rampMade', 'lock']) {
+        const G = freshGame();
+        G.f.round = 3; // Round 3+ remix enables towerHeat
+        api.startMode(G, MODE_TOWER);
+        G.mode.t0 = G.t - 0.1; // active past mode intro without draining the ball
+        G.cues.length = 0;
+        G.f.springTemp = 140; G.f.boilUntil = 0;
+        if (trig === 'lock') G.mode.data.lockAssist = true;
+        const cues = fireSw(G, trig, trig === 'lock' ? 'hole' : 'trig');
+        const boilCue = cues.find((c) => c.k === 'sound' && c.name === 'boil');
+        t.expect(!!boilCue, `Tower Climb Round 3+ ${trig}: boil cue emitted`);
+        t.equal(boilCue && boilCue.sw, trig, `Tower Climb Round 3+ ${trig}: towerHeat tags triggering switch sw=${trig}`);
+        t.equal(boilCue && boilCue.x, null, `Tower Climb Round 3+ ${trig}: boil fanfare audio remains centered (x===null)`);
+      }
+
+      // 3. Cross-table combos (orbitTop->rampMade, rampMade->orbitTop, reserve->vapors, orbitTop->lock) tag exact triggering sw, centered combo audio, positional contact audio
+      for (const [first, second, t2] of [['orbitTop', 'rampMade', 'trig'], ['rampMade', 'orbitTop', 'trig'], ['reserve', 'vapors', 'hole'], ['orbitTop', 'lock', 'hole']]) {
+        const G = freshGame();
+        fireSw(G, first, 'trig');
+        const sBefore = G.player.score;
+        const cues = fireSw(G, second, t2);
+        const comboCue = cues.find((c) => c.k === 'sound' && c.name === 'combo');
+        t.expect(!!comboCue, `combo ${first}->${second}: combo cue emitted`);
+        t.equal(comboCue && comboCue.sw, second, `combo ${first}->${second}: anchored to triggering switch ${second}`);
+        t.equal(comboCue && comboCue.x, null, `combo ${first}->${second}: fanfare stays centered`);
+        t.expect(G.player.score - sBefore >= 30000, `combo ${first}->${second}: cross-table combo scored (${G.player.score - sBefore})`);
+      }
+
+      // 4. Boil threshold at each of bumper1, bumper2, bumper3
+      for (const b of ['bumper1', 'bumper2', 'bumper3']) {
+        const G = freshGame();
+        G.f.springTemp = 140; G.f.boilUntil = 0;
+        const cues = fireSw(G, b, 'bumper');
+        const boilCue = cues.find((c) => c.k === 'sound' && c.name === 'boil');
+        const bumpCue = cues.find((c) => c.k === 'sound' && c.name === 'bumper');
+        t.equal([boilCue && boilCue.sw, boilCue && boilCue.x], [b, null], `${b}: boil anchored to ${b} with centered fanfare`);
+        t.expect(bumpCue && Math.abs(bumpCue.x - SW_AT[b].x) < 1, `${b}: ordinary bumper cue keeps positional x`);
+      }
+
+      // 5. Both restart kinds (arlington & soak) at BOTH valid holes (lock & vapors)
+      for (const kind of ['arlington', 'soak']) {
+        for (const hole of ['lock', 'vapors']) {
+          const G = freshGame();
+          G.ball.mbRestart = { kind, until: G.t + 10, jackpot: 100000, hit: kind === 'soak' ? new Array(8).fill(0) : null, superLit: false, mult: 1, tickSec: null };
+          const cues = fireSw(G, hole, 'hole');
+          const mbCue = cues.find((c) => c.k === 'sound' && c.name === 'multiball');
+          t.equal([mbCue && mbCue.sw, mbCue && mbCue.x], [hole, null], `restart ${kind}@${hole}: anchored to ${hole} with centered fanfare`);
+          t.equal(G.mb && G.mb.kind, kind, `restart ${kind}@${hole}: multiball kind preserved`);
+        }
+      }
+    },
+  },
+
+  // ----------------------------------------------------------------------------------------------- W4-S3-03 (Browser: desktop & mobile across 2D, High, Medium, Low)
+  {
+    name: 'W4-S3-03 [pin-contact-anchor] browser: controls (rampMade & far houses), cross-table combo, all 3 spring boils, and both restarts at both holes center within 13.5 mm while keeping dark holes, bumper caps, and clipped metal spill readable',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      const hasGL = (await t.state()).view === '3d';
+      const tiers = hasGL ? (t.viewport === 'desktop' ? ['2d', 'high', 'medium', 'low'] : ['2d', 'high']) : ['2d'];
+      const wantPt = (sw) => [SW_AT[sw].x, SW_AT[sw].y];
+
+      for (const tier of tiers) {
+        const is2d = tier === '2d';
+        await t.game('applySettings', { tier, motion: 'full', highlight: false, tipsSeen: true, callouts: false, sound: false, music: false, ambience: false });
+        await t.waitIdle(30000);
+        await t.waitFrames(2);
+        if (!is2d && (await t.state()).view !== '3d') continue;
+
+        const res = await t.page.evaluate(({ is2d, tier, swAt }) => {
+          const g = window.__game;
+          const patchLum2d = (tx, ty, rp = 4, sh = [0, 0], mode = 'mean') => {
+            if (!is2d) return null;
+            const c = document.getElementById('c2d'), ctx = c.getContext('2d');
+            const rect = c.getBoundingClientRect(), dpr = c.width / Math.max(1, rect.width);
+            const [sx, sy] = g.viewScreen(tx + (sh[0] || 0), ty - (sh[1] || 0));
+            const x0 = Math.max(0, Math.round(sx * dpr) - rp), y0 = Math.max(0, Math.round(sy * dpr) - rp);
+            const d = ctx.getImageData(x0, y0, rp * 2, rp * 2).data;
+            let sum = 0, min = 255;
+            for (let i = 0; i < d.length; i += 4) {
+              const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+              sum += l; if (l < min) min = l;
+            }
+            return +(mode === 'min' ? min : sum / (d.length / 4)).toFixed(2);
+          };
+          const prep = (ms) => {
+            g.newGame({ seed: 1212, balls: 3, difficulty: 'standard' });
+            g.pause();
+            g.act('clock', ms);
+            g.act('clearBalls');
+            g.act('placeBall', 246, 420, 0, 0, 1);
+            g.step(1);
+            g.act('clock', ms + 800);
+            g.step(0);
+          };
+          const readOrigin = () => {
+            const v = g.vfxInfo(), m = g.materialInfo(), hw = is2d ? null : g.hardwareInfo().flash;
+            const origin = is2d ? v.lastAt : (tier === 'high' ? hw.lights[0] : hw.glow);
+            const screen = origin ? g.viewScreen(origin[0], origin[1]) : null;
+            const cubes = is2d ? 0 : (g.getState().gfx.cubes || 0);
+            return { origin, screen, v, m, hw, cubes, pans: g.getState().audio.pans, score: g.getState().player.score };
+          };
+
+          const out = { controls: {}, combo: null, springs: {}, restarts: {} };
+          let ms = 400000;
+
+          // A. Controls: Arlington rampMade jackpot & far Grand Soak houses (bhSuperior, bhLamar)
+          prep(ms); ms += 2000;
+          g.act('multiball', 'arlington'); g.step(1); g.act('clock', ms); g.step(0);
+          const s0r = g.getState().player.score;
+          g.act('switch', 'rampMade', 'trig', swAt.rampMade.x); g.step(1);
+          out.controls.rampMade = { ...readOrigin(), delta: g.getState().player.score - s0r, targetScr: g.viewScreen(swAt.rampMade.x, swAt.rampMade.y), pxScale: g.viewScale(swAt.rampMade.x, swAt.rampMade.y) };
+
+          ms += 2000; prep(ms);
+          g.act('multiball', 'soak'); g.step(1);
+          for (const h of ['bhSuperior', 'bhLamar']) {
+            ms += 2000; g.act('clock', ms); g.step(0);
+            const s0 = g.getState().player.score;
+            g.act('switch', h, 'target', swAt[h].x); g.step(1);
+            out.controls[h] = { ...readOrigin(), delta: g.getState().player.score - s0, targetScr: g.viewScreen(swAt[h].x, swAt[h].y), pxScale: g.viewScale(swAt[h].x, swAt[h].y) };
+          }
+
+          // B. Cross-table combo: orbitTop -> rampMade
+          ms += 2000; prep(ms);
+          g.act('switch', 'orbitTop', 'trig', swAt.orbitTop.x); g.step(1);
+          g.act('clock', ms + 1200); g.step(0);
+          const s0c = g.getState().player.score;
+          g.act('switch', 'rampMade', 'trig', swAt.rampMade.x); g.step(1);
+          out.combo = { ...readOrigin(), delta: g.getState().player.score - s0c, targetScr: g.viewScreen(swAt.rampMade.x, swAt.rampMade.y), pxScale: g.viewScale(swAt.rampMade.x, swAt.rampMade.y) };
+
+          // C. Threshold Boil at each spring (bumper1, bumper2, bumper3)
+          for (const b of ['bumper1', 'bumper2', 'bumper3']) {
+            ms += 2000; g.act('clock', ms); g.step(0);
+            g.setState({ features: { springTemp: 140, boilUntil: 0 } });
+            g.act('switch', b, 'bumper', swAt[b].x); g.step(1);
+            const snap = readOrigin();
+            const capMin = patchLum2d(swAt[b].x, swAt[b].y, 8, snap.v.shake, 'min');
+            out.springs[b] = { ...snap, capMin, targetScr: g.viewScreen(swAt[b].x, swAt[b].y), pxScale: g.viewScale(swAt[b].x, swAt[b].y) };
+          }
+
+          // D. Both restarts (arlington & soak) at BOTH valid holes (lock & vapors)
+          for (const kind of ['arlington', 'soak']) {
+            for (const hole of ['lock', 'vapors']) {
+              ms += 2000; prep(ms);
+              const holeRest = patchLum2d(swAt[hole].x, swAt[hole].y, 4);
+              const st0 = g.getState();
+              g.setState({ ball: { mbRestart: { kind, until: st0.t + 10, jackpot: 100000, hit: kind === 'soak' ? new Array(8).fill(0) : null, superLit: false, mult: 1, tickSec: null } } });
+              g.act('switch', hole, 'hole', swAt[hole].x); g.step(1);
+              const snap = readOrigin();
+              const holePeak = patchLum2d(swAt[hole].x, swAt[hole].y, 4, snap.v.shake);
+              out.restarts[`${kind}@${hole}`] = { ...snap, holeRest, holePeak, targetScr: g.viewScreen(swAt[hole].x, swAt[hole].y), pxScale: g.viewScale(swAt[hole].x, swAt[hole].y) };
+            }
+          }
+          return out;
+        }, { is2d, tier, swAt: SW_AT });
+
+        const checkAnchor = (label, r, sw, expectFanfare) => {
+          t.expect(!!r.origin, `${t.viewport}/${tier} ${label}: origin active`);
+          t.expect(dist(r.origin, wantPt(sw)) <= BALL_R,
+            `${t.viewport}/${tier} ${label}: table origin ${JSON.stringify(r.origin)} within 13.5 mm of ${sw} ${JSON.stringify(wantPt(sw))}`);
+          const pxTol = Math.max(4, BALL_R * r.pxScale + 1.5);
+          t.expect(r.screen && dist(r.screen, r.targetScr) <= pxTol,
+            `${t.viewport}/${tier} ${label}: projected screen ${JSON.stringify(r.screen)} within 1 ball radius (${pxTol.toFixed(1)} px) of ${JSON.stringify(r.targetScr)}`);
+          if (expectFanfare) t.equal(r.pans[expectFanfare], 0, `${t.viewport}/${tier} ${label}: ${expectFanfare} fanfare centered (pan=0)`);
+        };
+
+        checkAnchor('control rampMade', res.controls.rampMade, 'rampMade', 'jackpot');
+        t.expect(res.controls.rampMade.delta >= 75000, `${tier} rampMade jackpot scored`);
+        for (const h of ['bhSuperior', 'bhLamar']) {
+          checkAnchor(`control ${h}`, res.controls[h], h, 'jackpot');
+          t.expect(res.controls[h].delta >= 20000, `${tier} ${h} soak jackpot scored`);
+        }
+        checkAnchor('cross-table combo', res.combo, 'rampMade', 'combo');
+        t.expect(res.combo.delta >= 30000, `${tier} cross-table combo scored`);
+
+        for (const b of ['bumper1', 'bumper2', 'bumper3']) {
+          const r = res.springs[b];
+          checkAnchor(`boil@${b}`, r, b, 'boil');
+          if (tier === 'high') {
+            t.expect(r.hw.lights[0][2] < 7000, `high boil@${b}: flasher attenuated (<7000) to protect 143F cap contrast (got ${r.hw.lights[0][2]})`);
+          }
+          if (is2d) {
+            t.expect(r.capMin < 55, `2d boil@${b}: hollow collar preserves dark enamel cap emblem contrast (minLum=${r.capMin}, <55 vs >110 solid-disc washout)`);
+          }
+        }
+
+        for (const kind of ['arlington', 'soak']) {
+          for (const hole of ['lock', 'vapors']) {
+            const key = `${kind}@${hole}`, r = res.restarts[key];
+            checkAnchor(`restart ${key}`, r, hole, 'multiball');
+            if (is2d) {
+              t.expect(r.holePeak - r.holeRest < 14,
+                `2d restart ${key}: dark hole mouth stays dark without solid disc washout (${r.holeRest} -> ${r.holePeak})`);
+              const sp = r.m.spills || [];
+              t.expect(sp.length >= 2 && sp[0][2] > sp[1][2] && sp[1][2] > 0,
+                `2d restart ${key}: dominant metal rail catch brighter than neighbor recess (${JSON.stringify(sp)})`);
+            } else if (tier === 'high') {
+              t.expect(r.hw.lights[0][2] < 9500 && r.hw.lights[0][2] > 5000,
+                `high restart ${key}: recess-moderated flasher intensity (${r.hw.lights[0][2]})`);
+            } else {
+              t.expect(r.hw.glow && r.hw.glow[2] <= 0.6 && r.hw.glow[2] >= 0.35,
+                `${tier} restart ${key}: recess-moderated glow opacity (${JSON.stringify(r.hw.glow)})`);
+            }
+          }
+        }
+      }
+      await t.game('act', 'clock', null);
+      await t.game('applySettings', { tier: 'auto', motion: 'full', tipsSeen: true });
+    },
+  },
 ];
+

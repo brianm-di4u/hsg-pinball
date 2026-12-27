@@ -403,3 +403,38 @@ export function switchCenters(T) {
   return m;
 }
 
+const CLIMAX_SW = {
+  boil: 'bumper2', lock: 'lock', superJackpot: 'vapors', valleyCollect: 'vapors',
+  valleySuperCollect: 'vapors', wizard: 'vapors', extraBall: 'vapors',
+  jackpot: 'rampMade', multiball: 'lock', complete: 'bhFordyce',
+};
+/** W4-S3-03: single shared contact-origin resolver (table mm) used by main.js, view3d.js, and view2d.js. */
+export function visualOrigin(e, swAt, opts = null) {
+  if (!e) return null;
+  if (e.x != null && e.y != null) return e;
+  if (e.sw && swAt[e.sw]) return swAt[e.sw];
+  if (e.hole && swAt[e.hole]) return swAt[e.hole];
+  if (e.k === 'kickback') {
+    const k = opts && opts.kickers && opts.kickers.find((q) => q.side === e.side);
+    return k || swAt[e.side === 'L' ? 'outL' : 'outR'] || (opts && opts.fallback) || null;
+  }
+  if (e.k === 'search') {
+    const tmp = opts && opts.tmp;
+    const x = e.at && e.at[0] ? e.at[0][0] : 242.5, y = e.at && e.at[0] ? e.at[0][1] : 360;
+    if (tmp) { tmp.x = x; tmp.y = y; return tmp; }
+    return { x, y };
+  }
+  if (e.k === 'climax' || e.k === 'burst') {
+    if (e.name === 'skill') return swAt['lane' + 'SPA'[e.lane >= 0 && e.lane < 3 ? e.lane : 1]] || swAt.laneP || null;
+    if (e.name === 'multiball' && e.kind === 'soak') return swAt.vapors || swAt.lock || null;
+    if (e.name === 'combo' && e.x != null) {
+      const tmp = opts && opts.tmp;
+      if (tmp) { tmp.x = e.x; tmp.y = 680; return tmp; }
+      return { x: e.x, y: 680 };
+    }
+    const def = CLIMAX_SW[e.name];
+    if (def && swAt[def]) return swAt[def];
+  }
+  if (e.name && swAt[e.name]) return swAt[e.name];
+  return (opts && opts.fallback) || null;
+}

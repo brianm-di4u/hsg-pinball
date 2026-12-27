@@ -277,7 +277,7 @@ Helper files (not test suites):
 - `tests/dec12-w2-b15.test.mjs` — W3-S3-02 flat hotel dark entrance, two-facet caps, held rectangular window bays vs open-lane cue, Arlington release, 3 tower mast steps + 3/3 crown cap & per-house eaves; W3-S3-03 (merged W3-S5-09) flat split apron wings, recessed drain throat, front sill, drainDropZ lip descent, and shared hardware.js plunger/collar/spring parity
 - `tests/dec12-w2-b16.test.mjs` — W1-P-N04 bot manual-plunge launchReady eligibility & delay reset; W1-S3-04 per-ball 1-to-1 make attribution, left-only Reserve cradle gate, endpoint-span shotLine & per-house best-cradle reporting; W1-S3-01 Bathhouse Row & Vapors aimable geometry (>= 0.03 per house); W1-S3-02 raw Expert left-drain route telemetry & orbit-guide exit tuning
 - `tests/dec12-w2-b17.test.mjs` — W3-P-N03 (merged W4-S2-06/S1-03/S3-07/S4-06/S5-06) unified 2D/3D autoPull seated-ball contact, sub-tick handoff & audio-visual sync; W3-S5-07 (merged W3-S1-08) bumper cap dark-enamel 143°F contrast & distinct 2D/3D cap emblems across heat stops and compact phone scale
-- `tests/dec12-w3-b01.test.mjs` — W4-P-N04 (merged W5-S4-03/S1-04, W6-S5-06/S2-05) immediate goal-toast withdrawal on manual release, staged automatic feed, multiball, pause, or modal with <=1 achieve/live publication across interruptions
+- `tests/dec12-w3-b01.test.mjs` — W4-P-N04 (merged W5-S4-03/S1-04, W6-S5-06/S2-05) immediate goal-toast withdrawal on live play with <=1 achieve/live publication; W4-S3-03 shared visualOrigin contact anchoring, towerHeat sw tagging, and dark-hole/bumper-cap recess protection
 
 
 
