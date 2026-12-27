@@ -373,7 +373,7 @@ export const tests = [
           ['src/js/gfx/hardware.js', 'scale: [1000, 1000, 1000], sections', 'scale: [1000, 1800, 1000], sections', /the tower is seen over the wire/],
           ['src/js/gfx/hardware.js', 'scale: [1000, 1000, 1000], sections', 'scale: [1333, 1000, 1333], sections', /the tower is seen over the wire/],
           ['src/js/sim/lamps.js', "['laneA', 436]].forEach(([n, x]) => add(n, x, 935", "['laneA', 470]].forEach(([n, x]) => add(n, x, 893", /the turnaround covers insert laneA/],
-          ['src/js/sim/labels.js', "['EXTRA BALL', VAP.x + 30, VAP.y - 140", "['EXTRA BALL', VAP.x - 30, VAP.y + 22", /EXTRA BALL.* ↔ the Vapors/],
+          ['src/js/sim/labels.js', "['EXTRA BALL', 168, 736", "['EXTRA BALL', VAP.x - 30, VAP.y + 22", /EXTRA BALL.* ↔ the Vapors/],
         ]) {
           const p = path.join(dir, file), was = fs.readFileSync(p, 'utf8');
           t.expect(was.includes(from), file + ' holds ' + from);
