@@ -11,7 +11,7 @@ import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
 import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, KICK_SOCKET, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, CAP_EMBLEMS, CAP_COMPACT_PX, CAP_STYLE, drawCapEmblem, trailOutline, switchCenters, visualOrigin, arbitrateAccents } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
-import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull, ROW_PAD, exposedReturn, returnArcs, GLASS_CORNERS, glassCornerLayers, makeNearRails, impactSpec } from './view2d.js';
+import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull, SAUCER_ANIM, activeKickPrep, ROW_PAD, exposedReturn, returnArcs, GLASS_CORNERS, glassCornerLayers, makeNearRails, impactSpec } from './view2d.js';
 import { probeGL, requiredModels } from './view3d-meta.js';
 
 export const SPARK_MAX = 48;   // W4-S3-02: pooled single-draw-call burst spark cap (zero per-frame allocations, off under reduced motion)
@@ -327,9 +327,8 @@ export function targetRecoilRad(age) {
   return TARGET_RECOIL.rad * Math.exp(-18 * dt) * Math.cos(44 * dt);
 }
 export const SLING_FLEX = { bow: 5.0, dur: 0.12, tiltRad: 0.065, tiltDur: 0.16 };
-// W4-S1-03 / W4-S4-12: the pendulum and plunger cancel curve live in view2d.js, shared with the flat table
-export { SPINNER_PENDULUM, PLUNGER_ANIM, plungerCancelPull };
-export const SAUCER_ANIM = { easeDur: 0.085, drop: 5.5, rattle: 1.1, popDur: 0.07, popZ: 3.5 };
+// W4-S1-03 / W4-S4-12 / W4-S1-04: the pendulum, plunger cancel curve, and saucer anim constants live in view2d.js, shared with the flat table
+export { SPINNER_PENDULUM, PLUNGER_ANIM, plungerCancelPull, SAUCER_ANIM };
 
 export { probeGL, requiredModels };
 function softwareGL(renderer) {
@@ -2206,13 +2205,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
           rx = B.heldFromX + (b.x - B.heldFromX) * ease;
           ry = B.heldFromY + (b.y - B.heldFromY) * ease;
           rz -= SAUCER_ANIM.drop * ease;
-          const kp = !o.reduced ? lastFx(fx, (e) => {
-            if (e.k !== 'kickPrep' || (e.ball != null && e.ball !== b.id)) return false;
-            const age = kpAgeOf(e);
-            return age >= 0 && age < (e.dur || 0.16);
-          }) : null;
-          if (kp) {
-            const kpAge = kpAgeOf(kp), kpU = kpAge / (kp.dur || 0.16), amp = SAUCER_ANIM.rattle * (0.35 + 0.65 * kpU);
+          const wb = G.w.balls.find((q) => q.id === b.id), hName = wb && wb.held ? G.T.swName[wb.held.sw] : null;
+          const kp = !o.reduced && hName ? activeKickPrep(G, fx, hName, kpAgeOf) : null;
+          if (kp && (kp.ball == null || kp.ball === b.id)) {
+            const kpAge = kpAgeOf(kp), kpU = kpAge / (kp.dur ?? 0.16), amp = SAUCER_ANIM.rattle * (0.35 + 0.65 * kpU);
             rx += Math.sin(kpAge * 170) * amp;
             ry += Math.cos(kpAge * 145) * amp * 0.7;
             rz += 0.6 * kpU;
@@ -2283,16 +2279,11 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (o.demo) { nameSprite.visible = false; nameFlashStrip = null; if (tagState.mask) nameTags(G, true, tagState.w, tagState.h); }
       else { const cr = canvas.getBoundingClientRect(); nameFlash(o.effects, o.t, o.reduced, cr.width); nameTags(G, false, cr.width, cr.height); }
       for (let i = interp.balls.length; i < ballPool.length; i++) { const B = ballPool[i]; B.m.visible = B.sh.visible = B.rim.visible = false; B.ghosts.forEach((g) => { g.visible = false; }); B.lastId = -1; B.trailLen = 0; B.trailHead = 0; B.wasHeld = false; B.heldAt = -10; B.popAt = -10; }
-      // W6-S5-07 / W4-S1-06: saucer/scoop under-cup glow ramps up during kickPrep anticipation only while a ball is held in that hole
+      // W6-S5-07 / W4-S1-06 / W4-S1-04: saucer/scoop under-cup glow ramps up during kickPrep anticipation only while the matching ball ID is held in that hole
       for (let hi = 0; hi < holeGlowList.length; hi++) {
         const hg = holeGlowList[hi];
-        const heldInHole = G.w.balls.some((b) => b.held && G.T.swName[b.held.sw] === hg.name);
-        const kp = heldInHole ? lastFx(fx, (e) => {
-          if (e.k !== 'kickPrep' || e.sw !== hg.name) return false;
-          const age = kpAgeOf(e);
-          return age >= 0 && age < (e.dur || 0.16);
-        }) : null;
-        const kpU = kp ? (o.reduced ? 0.8 : kpAgeOf(kp) / (kp.dur || 0.16)) : 0;
+        const kp = activeKickPrep(G, fx, hg.name, kpAgeOf);
+        const kpU = kp ? (o.reduced ? 0.8 : Math.min(1, Math.max(0, kpAgeOf(kp) / (kp.dur ?? 0.16)))) : 0;
         const op = Math.min(1, hg.base + (kp ? 0.95 * kpU : 0));
         hg.mesh.material.opacity = op;
         hg.mesh.visible = op > 0.004;

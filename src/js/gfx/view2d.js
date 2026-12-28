@@ -149,6 +149,24 @@ export function plungerCancelPull(from, age, reduced = false) {
   const u = age / PLUNGER_ANIM.cancelDur;
   return from * (1 - u) * (1 - u);
 }
+// W6-S5-07 / W4-S1-04: shared saucer capture ease-in, drop, kickPrep rattle, and 70 ms launch pop constants (re-exported by view3d.js)
+export const SAUCER_ANIM = { easeDur: 0.085, drop: 5.5, rattle: 1.1, popDur: 0.07, popZ: 3.5 };
+/** W4-S1-04: match the newest live kickPrep cue strictly to a non-drained ball currently held in `holeName`, omitting preps < 60 ms. */
+export function activeKickPrep(G, fx, holeName, ageFn) {
+  if (!G || !G.w || !fx || !fx.length) return null;
+  const held = G.w.balls.filter((b) => b.held && !b.held.drained && G.T.swName[b.held.sw] === holeName);
+  if (!held.length) return null;
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const e = fx[i];
+    if (e.k !== 'kickPrep' || e.sw !== holeName) continue;
+    const dur = e.dur ?? 0.16;
+    if (dur < 0.06) continue;
+    if (e.ball != null && !held.some((b) => b.id === e.ball)) continue;
+    const age = ageFn(e);
+    if (age >= 0 && age < dur) return e;
+  }
+  return null;
+}
 // W4-S2-05: age-anchored directional canvas shake offset [dx, dy] in table mm (screen X right, screen Y down) matching view3d.js recoil signs; [0, 0] under reduced motion.
 export function shakeOffset2D(fx, t, reduced = false) {
   if (reduced || !fx || !fx.length) return [0, 0];
@@ -412,11 +430,14 @@ export function createView2D(canvas, T, lamps) {
   // W4-S3-03: 6-sample per-ball world-position ring buffer (cleared on spawn, saucer capture, or teleport)
   const TRAIL_GHOSTS = 6, TRAIL_RING = TRAIL_GHOSTS + 1;
   const trails2d = new Map();
+  const saucer2d = new Map();
   // W4-S3-02: precomputed exact impact coordinates for 2D hit rings and flashes (zero per-frame allocations)
   const bumpers2d = T.circles.filter((c) => c.kind === K.BUMPER);
   const kickers2d = kickerAt(T);
   const holeByName = Object.fromEntries(T.holes.map((h) => [h.name, h]));
   const vapHole = holeByName.vapors || null;
+  const emptyHolePrep = () => Object.fromEntries(T.holes.map((h) => [h.name, { active: false, ball: null, u: 0, steady: false, angle: h.kickAngle, lipX: +(h.x + Math.cos(h.kickAngle) * (h.r + 9.5)).toFixed(2), lipY: +(h.y + Math.sin(h.kickAngle) * (h.r + 9.5)).toFixed(2) }]));
+  let holePrep2d = emptyHolePrep(), holeGlow2d = Object.fromEntries(T.holes.map((h) => [h.name, 0]));
   let collectDrawn = false;
   const rescueLamps = ['arrowLock', 'arrowVapors'].map((n) => lamps.find((l) => l.name === n)).filter(Boolean);
   let rescueDrawn = false;
@@ -1122,7 +1143,7 @@ export function createView2D(canvas, T, lamps) {
     markerInfo() { return { drawn: marksDrawn, marks: marks.map((m) => ({ name: m.name, kind: m.kind, box: [0, 1, 0, 1].map((k, i) => +(i < 2 ? Math.min : Math.max)(...m.pts.map((p) => p[k])).toFixed(1)) })) }; },
     landmarkInfo() { return { view: '2d', arlington: { locks: lastMarkSt.locks, locksLit: lastMarkSt.locksLit, lockAvail: lastMarkSt.lockAvail, active: lastMarkSt.arlington, bays: lastMarkSt.bays.slice() }, tower: { level: lastMarkSt.towerLevel, steps: lastMarkSt.towerLevel, crown: lastMarkSt.towerCrown }, houses: { ...lastMarkSt.houses }, pulse: +lastMarkSt.pulse.toFixed(3), hz: lastMarkSt.hz }; },
     hardwareInfo() { return { view: '2d', apron: { parts: apronBoxes.map((p) => p.kind), lipY: APRON.y1, trough: [APRON.trough.x0, APRON.trough.y0, APRON.trough.x1, APRON.trough.y1], drainBalls: lastDrainBalls }, plunger: { ...lastPlungerGeom } }; },
-    visualInfo() { return { view: '2d', plungerVisPull: +lastPlungerVis.toFixed(2), balls: lastBalls2d.map((b) => ({ ...b })) }; },
+    visualInfo() { return { view: '2d', plungerVisPull: +lastPlungerVis.toFixed(2), balls: lastBalls2d.map((b) => ({ ...b })), holeGlow: { ...holeGlow2d }, holePrep: Object.fromEntries(Object.entries(holePrep2d).map(([k, v]) => [k, { ...v }])) }; },
     bumperInfo() {
       const th = dyn2d.th || thermal(0);
       return bumpers2d.map((c, i) => {
@@ -1130,7 +1151,7 @@ export function createView2D(canvas, T, lamps) {
         return { emblem: CAP_EMBLEMS[i % CAP_EMBLEMS.length], capCompact: capCssPx > 0 && capCssPx < CAP_COMPACT_PX, capCssPx, capSeat: CAP_STYLE.seat, cap: th.glow, body: th.glow, r: c.r, skirt: 0 };
       });
     },
-    resetVisual() { lastVfx = emptyVfx(); lastMarkSt = landmarkState2D(null); lastDrainBalls = 0; lastPlungerGeom = flatPlungerGeom(T.plunger, 0, s / Math.max(1, dpr) || 1); lastBalls2d = []; spills2d.length = 0; spillRails2d.length = 0; lastSpillCount = 0; trails2d.clear(); spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; gateAng = 0; gateFall.at = -1; collectDrawn = false; rescueDrawn = false; },
+    resetVisual() { lastVfx = emptyVfx(); lastMarkSt = landmarkState2D(null); lastDrainBalls = 0; lastPlungerGeom = flatPlungerGeom(T.plunger, 0, s / Math.max(1, dpr) || 1); lastBalls2d = []; spills2d.length = 0; spillRails2d.length = 0; lastSpillCount = 0; trails2d.clear(); saucer2d.clear(); holePrep2d = emptyHolePrep(); for (const h of T.holes) holeGlow2d[h.name] = 0; spin2d.angle = spin2d.vel = 0; lastPlungerVis = 0; gateAng = 0; gateFall.at = -1; collectDrawn = false; rescueDrawn = false; },
     toScreen(x, y) { return [(ox + x * s) / dpr, (oy + (T.height - y) * s) / dpr]; },
     draw(G, alpha, lampOn, interp, opts = {}) {
       const drawT0 = performance.now();
@@ -1256,6 +1277,19 @@ export function createView2D(canvas, T, lamps) {
         ctx.strokeStyle = V.light; ctx.lineWidth = Math.max(1.6, (V.rMid2 - V.rMid) * s);
         ctx.beginPath(); ctx.arc(cx, cy, (vapHole.r + (V.rMid + V.rMid2) / 2) * s, 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
+      }
+      // W4-S1-04: sim-anchored saucer anticipation on flat 2D — compute active prep per hole keyed by held ball ID (drawn over held-ball highlight rim and under free balls)
+      const animT = !opts.clocked && opts.simT != null ? opts.simT : tNow;
+      const kpAgeOf = (e) => (!opts.clocked && e.startT != null && opts.simT != null ? opts.simT - e.startT : tNow - e.t);
+      const holeKp = {};
+      for (const h of T.holes) {
+        const kp = activeKickPrep(G, fx, h.name, kpAgeOf);
+        holeKp[h.name] = kp;
+        const dur = kp ? (kp.dur ?? 0.16) : 0.16;
+        const kpU = kp ? (reduced ? 0.8 : Math.min(1, Math.max(0, kpAgeOf(kp) / dur))) : 0;
+        holeGlow2d[h.name] = kp ? +(Math.min(1, 0.95 * kpU)).toFixed(3) : 0;
+        const st = holePrep2d[h.name];
+        st.active = !!kp; st.ball = kp ? (kp.ball ?? null) : null; st.u = +kpU.toFixed(3); st.steady = !!kp && reduced;
       }
       // W2-P-N02: steady dark-backed nested arrow detail on both rescue holes while multiballRescueActive(G) holds (independent of rim/phase/motion)
       rescueDrawn = !opts.demo && rescueLamps.length > 0 && multiballRescueActive(G);
@@ -1412,12 +1446,55 @@ export function createView2D(canvas, T, lamps) {
       let rims = 0, ghosts = 0;
       lastDrainBalls = 0;
       const nB = interp.balls.length, rimColors = opts.highlight ? new Array(nB) : [], rimOpacity = opts.highlight ? new Array(nB) : [], trailPts = new Array(nB);
-      lastBalls2d = interp.balls.map((b) => ({ id: b.id, held: !!b.held, x: +b.x.toFixed(2), y: +b.y.toFixed(2), z: +(BALL_R + b.z).toFixed(2) }));
-      const threat = opts.highlight && exposedReturn(interp.balls, shooterExit);
       for (const id of trails2d.keys()) if (!interp.balls.some((q) => q.id === id)) trails2d.delete(id);
+      for (const id of saucer2d.keys()) if (!interp.balls.some((q) => q.id === id)) saucer2d.delete(id);
+      // W4-S1-04: per-ball saucer presentation (85 ms ease-in + -5.5 mm drop + centered contact shadow, Full micro-rattle + 70 ms pop)
+      const ballPoses = new Array(nB);
+      lastBalls2d = new Array(nB);
+      for (let bi = 0; bi < nB; bi++) {
+        const b = interp.balls[bi], wb = G.w.balls.find((q) => q.id === b.id);
+        let st = saucer2d.get(b.id);
+        if (!st) { st = { wasHeld: false, heldAt: -10, fromX: b.x, fromY: b.y, lastX: b.x, lastY: b.y, popAt: -10 }; saucer2d.set(b.id, st); }
+        if (st.heldAt > animT + 0.05) st.heldAt = animT;
+        if (st.popAt > animT + 0.05) st.popAt = -10;
+        if (b.held && !st.wasHeld) {
+          st.wasHeld = true;
+          st.heldAt = !opts.clocked && wb && wb.held && wb.held.since != null ? Math.min(animT, wb.held.since) : animT;
+          const near = Math.hypot(st.lastX - b.x, st.lastY - b.y) < 35;
+          st.fromX = near ? st.lastX : b.x; st.fromY = near ? st.lastY : b.y;
+        } else if (!b.held && st.wasHeld) {
+          st.wasHeld = false; st.popAt = animT;
+        }
+        let rx = b.x, ry = b.y, rz = BALL_R + b.z, sinkU = 0;
+        if (b.held) {
+          const eu = reduced ? 1 : Math.min(1, Math.max(0, animT - st.heldAt) / SAUCER_ANIM.easeDur);
+          sinkU = 1 - Math.pow(1 - eu, 3);
+          rx = st.fromX + (b.x - st.fromX) * sinkU;
+          ry = st.fromY + (b.y - st.fromY) * sinkU;
+          rz -= SAUCER_ANIM.drop * sinkU;
+          const hName = wb && wb.held ? G.T.swName[wb.held.sw] : null;
+          const kp = !reduced && hName ? holeKp[hName] : null;
+          if (kp && (kp.ball == null || kp.ball === b.id)) {
+            const kpAge = kpAgeOf(kp), kpU = Math.min(1, Math.max(0, kpAge / (kp.dur ?? 0.16)));
+            const amp = SAUCER_ANIM.rattle * (0.35 + 0.65 * kpU);
+            rx += Math.sin(kpAge * 170) * amp;
+            ry += Math.cos(kpAge * 145) * amp * 0.7;
+            rz += 0.6 * kpU;
+          }
+        } else if (!reduced && animT - st.popAt >= 0 && animT - st.popAt < SAUCER_ANIM.popDur) {
+          rz += SAUCER_ANIM.popZ * Math.sin(((animT - st.popAt) / SAUCER_ANIM.popDur) * Math.PI);
+        }
+        st.lastX = b.x; st.lastY = b.y;
+        const shScale = b.held ? 1 - sinkU : 1;
+        const shadowOff = +(0.2 * shScale).toFixed(4);
+        ballPoses[bi] = { rx, ry, rz, sinkU, shScale };
+        lastBalls2d[bi] = { id: b.id, held: !!b.held, x: +rx.toFixed(2), y: +ry.toFixed(2), z: +rz.toFixed(2), sinkU: +sinkU.toFixed(3), shadowOff };
+      }
+      const threat = opts.highlight && exposedReturn(interp.balls, shooterExit);
       const drawBall = (b, bi, drop = 0) => {
+        const pose = ballPoses[bi], sinkU = pose.sinkU, shScale = pose.shScale;
         const depthU = drop > 0 ? Math.min(1, drop / APRON.trough.drop) : 0;
-        const r = BALL_R * s * (drop > 0 ? 1 - 0.16 * depthU : 1 + b.z / 400), bx = X(b.x), by = Y(b.y);
+        const r = BALL_R * s * (drop > 0 ? 1 - 0.16 * depthU : b.held ? 1 - 0.08 * sinkU : 1 + (pose.rz - BALL_R) / 400), bx = X(pose.rx), by = Y(pose.ry);
         let tr = trails2d.get(b.id);
         if (!tr) { tr = { x: new Float32Array(TRAIL_RING), y: new Float32Array(TRAIL_RING), head: 0, len: 0 }; trails2d.set(b.id, tr); }
         if (b.held || b.seated) {
@@ -1449,10 +1526,11 @@ export function createView2D(canvas, T, lamps) {
           ctx.strokeStyle = rimCol; ctx.lineWidth = r * 0.35; ctx.beginPath(); ctx.arc(bx, by, r * 1.3, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
         }
         trailPts[bi] = bPts;
-        // W1-S5-03 / W3-S3-03: grounded contact shadow matched to layer (fading into recessed drain throat when drop > 0) + clipped chrome steel sphere
+        // W1-S5-03 / W3-S3-03 / W4-S1-04: grounded contact shadow matched to layer (easing toward cup center while held, fading into recessed drain throat when drop > 0) + clipped chrome steel sphere
         const g = ctx, T2 = Math.PI * 2, wL = b.layer === 4, rL = b.layer === 2;
-        const sx = wL ? X(b.x + b.z * 0.24) : bx + r * (rL ? 0.16 : 0.12), sy = wL ? Y(b.y - b.z * 0.16) : by + r * (rL ? 0.18 : 0.16);
-        const sa = wL ? Math.max(0.18, 0.52 * (1 - b.z / 110)) : rL ? 0.34 : drop > 0 ? 0.58 * Math.max(0, 1 - drop / 6) : 0.58, sr = wL ? 0.92 : rL ? 1.02 : 1.06;
+        const sx = wL ? X(pose.rx + b.z * 0.24) : bx + r * (rL ? 0.16 : 0.12 * shScale), sy = wL ? Y(pose.ry - b.z * 0.16) : by + r * (rL ? 0.18 : 0.16 * shScale);
+        const sa = wL ? Math.max(0.18, 0.52 * (1 - b.z / 110)) : rL ? 0.34 : drop > 0 ? 0.58 * Math.max(0, 1 - drop / 6) : 0.58 + 0.18 * sinkU;
+        const sr = wL ? 0.92 : rL ? 1.02 : 1.06 - 0.14 * sinkU;
         const el = (c, x0, y0, rx, ry, rot = 0) => { g.fillStyle = c; g.beginPath(); g.ellipse(x0, y0, rx, ry, rot, 0, T2); g.fill(); };
         if (sa > 0.01) el(`rgba(4,3,10,${sa.toFixed(3)})`, sx, sy, r * sr, r * (sr - 0.1));
         const gg = g.createRadialGradient(bx - r * 0.22, by - r * 0.24, r * 0.08, bx, by, r);
@@ -1461,13 +1539,17 @@ export function createView2D(canvas, T, lamps) {
         el('#0c0d16bd', bx, by + r * 0.42, r * 0.78, r * 0.2, -0.1);
         el('#d2b99438', bx + r * 0.04, by + r * 0.72, r * 0.44, r * 0.12);
         for (const sp of spills2d) {
-          const d = Math.hypot(sp.x - b.x, sp.y - b.y);
+          const d = Math.hypot(sp.x - pose.rx, sp.y - pose.ry);
           if (d > 130) continue;
-          const a = Math.atan2(b.y - sp.y, sp.x - b.x);
+          const a = Math.atan2(pose.ry - sp.y, sp.x - pose.rx);
           g.strokeStyle = sp.col; g.globalAlpha = 0.55 * (1 - d / 130) * sp.k; g.lineWidth = Math.max(1, r * 0.24);
           g.beginPath(); g.arc(bx, by, r * 0.78, a - 0.55, a + 0.55); g.stroke();
         }
         g.globalAlpha = 1;
+        if (sinkU > 0 && depthU === 0) {
+          g.fillStyle = `rgba(6,5,12,${(0.18 * sinkU).toFixed(3)})`;
+          g.beginPath(); g.arc(bx, by, r, 0, T2); g.fill();
+        }
         el('#fff', bx - r * 0.28, by - r * 0.3, r * 0.24, r * 0.16, -0.5);
         if (depthU > 0) {
           g.fillStyle = `rgba(6,5,12,${(0.62 * depthU).toFixed(3)})`;
@@ -1487,8 +1569,41 @@ export function createView2D(canvas, T, lamps) {
       if (threat) returnArcs(ctx, X(threat.x), Y(threat.y), BALL_R * s);
       for (let bi = 0; bi < nB; bi++) {
         const b = interp.balls[bi];
-        if (b.layer !== 1) continue;
-        if (!b.held && drainDropZ(b.x, b.y, T.drainY) > 0) continue;
+        if (b.layer === 1 && b.held) drawBall(b, bi, 0);
+      }
+      // W4-S1-04: bold dark-backed release-side lip crescent & directional chevron on ONLY the occupied about-to-release hole (over held-ball highlight rim, under free balls, dark cup & Arlington entrance untouched)
+      for (const h of T.holes) {
+        const kp = holeKp[h.name];
+        if (!kp) continue;
+        const kpU = holePrep2d[h.name].u, cx = X(h.x), cy = Y(h.y), ca = -h.kickAngle;
+        const ux = Math.cos(h.kickAngle), uy = Math.sin(h.kickAngle), px = -uy, py = ux;
+        const span = reduced ? 0.86 : 0.68 + 0.28 * kpU;
+        const rArc = (h.r + 5.2) * s;
+        const rIn = h.r + 4.4, rMid = h.r + 6.4, tipR = h.r + (reduced ? 14.0 : 11.2 + 3.6 * kpU), hw = reduced ? 7.4 : 6.4 + 1.6 * kpU;
+        ctx.save();
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        if (!reduced) {
+          ctx.strokeStyle = '#ffae42'; ctx.globalAlpha = 0.5 * kpU; ctx.lineWidth = Math.max(3.2, 6.4 * s);
+          ctx.beginPath(); ctx.arc(cx, cy, (h.r + 6.4 + 2.6 * kpU) * s, ca - 0.96, ca + 0.96); ctx.stroke();
+        }
+        ctx.strokeStyle = '#08060e'; ctx.globalAlpha = 0.96; ctx.lineWidth = Math.max(3.2, 4.4 * s);
+        ctx.beginPath(); ctx.arc(cx, cy, rArc, ca - span, ca + span); ctx.stroke();
+        ctx.strokeStyle = '#fffbe0'; ctx.globalAlpha = reduced ? 0.98 : 0.84 + 0.16 * kpU; ctx.lineWidth = Math.max(1.8, 2.5 * s);
+        ctx.beginPath(); ctx.arc(cx, cy, rArc, ca - span, ca + span); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(X(h.x + ux * rIn - px * hw), Y(h.y + uy * rIn - py * hw));
+        ctx.lineTo(X(h.x + ux * tipR), Y(h.y + uy * tipR));
+        ctx.lineTo(X(h.x + ux * rIn + px * hw), Y(h.y + uy * rIn + py * hw));
+        ctx.lineTo(X(h.x + ux * rMid), Y(h.y + uy * rMid));
+        ctx.closePath();
+        ctx.strokeStyle = '#08060e'; ctx.globalAlpha = 0.98; ctx.lineWidth = Math.max(2.6, 3.6 * s); ctx.stroke();
+        ctx.fillStyle = '#fffbe0'; ctx.globalAlpha = reduced ? 0.98 : 0.86 + 0.14 * kpU; ctx.fill();
+        ctx.restore();
+      }
+      for (let bi = 0; bi < nB; bi++) {
+        const b = interp.balls[bi];
+        if (b.layer !== 1 || b.held) continue;
+        if (drainDropZ(b.x, b.y, T.drainY) > 0) continue;
         drawBall(b, bi, 0);
       }
       if (gateOpen(interp.balls)) { gateAng = GATE.open; gateFall.at = -1; }

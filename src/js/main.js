@@ -2200,7 +2200,7 @@ window.__game = {
     let kp = null;
     for (let i = effects.length - 1; i >= 0; i--) {
       const e = effects[i];
-      if (e.k !== 'kickPrep' || !G.w.balls.some((b) => b.held && (e.ball == null || e.ball === b.id))) continue;
+      if (e.k !== 'kickPrep' || !G.w.balls.some((b) => b.held && !b.held.drained && (e.sw == null || G.T.swName[b.held.sw] === e.sw) && (e.ball == null || e.ball === b.id))) continue;
       const age = renderClock == null && e.startT != null ? simT - e.startT : t - e.t;
       const dur = e.dur || 0.16;
       if (age >= 0 && age < dur) { kp = { sw: e.sw || null, ball: e.ball ?? null, age: +age.toFixed(4), left: +Math.max(0, dur - age).toFixed(4), dur }; break; }
