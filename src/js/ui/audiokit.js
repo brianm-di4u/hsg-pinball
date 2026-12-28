@@ -184,6 +184,37 @@ export function makeAudioKit(ctx, out, opt = {}) {
   }
   const left = new Map();   // piece -> { bar, mem }: where each piece was left, so coming back to it carries on instead of starting again
   let memResets = 0;
+  // W4-S4-02 (CD-WF4-14): keep active music duck requests and schedule the deepest remaining attenuation
+  // over each interval with 20 ms attack and 250 ms return time constants (never additive, order-independent,
+  // preserving longer shallow tails, live slider changes, and independently releasable tagged holds like 'bonus').
+  const DUCK_ATTACK = 0.02, DUCK_RETURN = 0.25, DUCK_EPS = 1e-9;
+  const ducks = [];   // { db, start, end, tag }
+  const activeDbAt = (x) => { let d = 0; for (const r of ducks) if (r.start <= x + DUCK_EPS && r.end > x + DUCK_EPS && r.db > d) d = r.db; return d; };
+  const activeDbBefore = (x) => { let d = 0; for (const r of ducks) if (r.start < x - DUCK_EPS && r.end >= x - DUCK_EPS && r.db > d) d = r.db; return d; };
+  const pruneDucks = (t) => { const cut = Math.min(t, ctx.currentTime); for (let i = ducks.length - 1; i >= 0; i--) if (ducks[i].end <= cut + DUCK_EPS) ducks.splice(i, 1); };
+  const dropTag = (tag) => { for (let i = ducks.length - 1; i >= 0; i--) if (ducks[i].tag === tag) ducks.splice(i, 1); };
+  function scheduleDucks(from, beforeDb, firstTc = null) {
+    musicBus.gain.cancelScheduledValues(from);
+    const pts = [from];
+    for (const r of ducks) {
+      if (r.start > from + DUCK_EPS) pts.push(r.start);
+      if (r.end > from + DUCK_EPS) pts.push(r.end);
+    }
+    pts.sort((a, b) => a - b);
+    const bps = [];
+    for (const p of pts) if (!bps.length || p - bps[bps.length - 1] > DUCK_EPS) bps.push(p);
+    let curDb = beforeDb;
+    for (let i = 0; i < bps.length; i++) {
+      const bp = bps[i], db = activeDbAt(bp);
+      if (i === 0 && firstTc != null) {
+        musicBus.gain.setTargetAtTime(mLevel * 10 ** (-db / 20), bp, firstTc);
+        curDb = db;
+      } else if (db !== curDb) {
+        musicBus.gain.setTargetAtTime(mLevel * 10 ** (-db / 20), bp, db > curDb ? DUCK_ATTACK : DUCK_RETURN);
+        curDb = db;
+      }
+    }
+  }
   const music = {
     // A change of piece waits for the end of the bar that is playing (cur.t is where the next bar starts), so the old phrase
     // finishes and the new piece comes in on the beat, crossfading from there. o.at forces a time; o.now takes the first moment;
@@ -208,8 +239,39 @@ export function makeAudioKit(ctx, out, opt = {}) {
     stop(fade = 1) { music.play(null, { fade }); },
     // W4-S5-04: clear session-cached lead motifs on newGame() so repeat games in one tab compose fresh leads
     clearMem() { left.clear(); if (cur) { cur.mem = {}; cur.rh = {}; cur.bRefreshed = 0; } memResets++; },
-    level(v) { mLevel = v; if (!held) musicBus.gain.setTargetAtTime(v, ctx.currentTime, 0.05); },
-    duck(db = 6, ms = 400, t = ctx.currentTime) { if (held) return; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setTargetAtTime(mLevel * 10 ** (-db / 20), t, 0.02); musicBus.gain.setTargetAtTime(mLevel, t + ms / 1000, 0.25); },
+    level(v, t = ctx.currentTime) { mLevel = v; if (!held) { const beforeDb = activeDbBefore(t); pruneDucks(t); scheduleDucks(t, beforeDb, 0.05); } },
+    duck(db = 6, ms = 400, t = ctx.currentTime, tag = null) {
+      if (held) {
+        if (db <= 0) { if (tag != null) dropTag(tag); else ducks.length = 0; }
+        return;
+      }
+      const beforeDb = activeDbBefore(t);
+      pruneDucks(t);
+      if (db <= 0) {
+        if (tag != null) dropTag(tag);
+        else ducks.length = 0;
+      } else {
+        if (tag != null) dropTag(tag);
+        const dur = Math.max(0, ms) / 1000;
+        if (dur > 0) ducks.push({ db, start: t, end: t + dur, tag });
+      }
+      scheduleDucks(t, beforeDb);
+    },
+    primeDuck(db = 6, ms = 400, tag = null, t = ctx.currentTime) {
+      if (tag != null) dropTag(tag);
+      const dur = Math.max(0, ms) / 1000;
+      if (db > 0 && dur > 0) ducks.push({ db, start: t, end: t + dur, tag });
+    },
+    clearDuck(tag = null, t = ctx.currentTime) {
+      const beforeDb = activeDbBefore(t);
+      pruneDucks(t);
+      if (tag != null) dropTag(tag);
+      else ducks.length = 0;
+      if (!held) scheduleDucks(t, beforeDb);
+    },
+    hasDuck(tag, t = ctx.currentTime) { return ducks.some((r) => r.tag === tag && r.end > t + DUCK_EPS); },
+    duckState(t = ctx.currentTime) { return { db: activeDbAt(t), active: ducks.filter((r) => r.end > t + DUCK_EPS).map((r) => ({ db: r.db, start: +r.start.toFixed(4), end: +r.end.toFixed(4), tag: r.tag })) }; },
+    get bus() { return musicBus; },
     intensity(x) { inten = Math.max(0, Math.min(1, x)); },
     get score() { return cur && cur.score; },
     // For tests: how much the lead has really varied so far.
@@ -333,8 +395,8 @@ export function makeAudioKit(ctx, out, opt = {}) {
     start,
     stop,
     // Pause card or hidden tab: fade both buses out and schedule nothing until release().
-    hold(tc = 0.08) { held = true; const t = ctx.currentTime; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setTargetAtTime(0, t, tc); ambBus.gain.setTargetAtTime(0, t, tc); },
-    release(tc = 0.3) { held = false; const t = ctx.currentTime; musicBus.gain.setTargetAtTime(mLevel, t, tc); ambBus.gain.setTargetAtTime(aLevel, t, tc); },
+    hold(tc = 0.08, t = ctx.currentTime) { held = true; musicBus.gain.cancelScheduledValues(t); musicBus.gain.setTargetAtTime(0, t, tc); ambBus.gain.setTargetAtTime(0, t, tc); },
+    release(tc = 0.3, t = ctx.currentTime) { held = false; pruneDucks(t); scheduleDucks(t, 0, tc); ambBus.gain.setTargetAtTime(aLevel, t, tc); },
     get held() { return held; },
     get deadCount() { return dead.length; },
     get running() { return !!timer; },

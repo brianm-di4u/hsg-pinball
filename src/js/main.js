@@ -12,7 +12,7 @@ import { DMD, batchDmdCues, paintDMD, makeSilhouettes } from './ui/dmd.js';
 import { createInput, applyKeys, customKeys, keyName, KEYS } from './ui/input.js';
 import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
-import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, rideRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
+import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, duckRender, rideRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
 import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, finishRecord, commitPending, saveLock, loadResume, saveResume, storageWritable, claimResume, newId, loadStats, saveStats, loadDaily, commitFinish, reconcileFinishes, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, isFinKey, recoverPending, savePending, clearPending } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, setToday, bestWinsOf } from './progress.js';
 import { createView2D, plungerCancelPull } from './gfx/view2d.js';
@@ -580,7 +580,8 @@ app.recordsProgress = () => { const today = todayKey(), daily = loadDaily(today)
 // a ball is loose: not held in a saucer or lock and not waiting in the shooter lane (the resume beat is for these only, W6-S5-03)
 const looseBall = () => !demo && G.scene === 'game' && G.w.balls.some((b) => !b.held && !(b.x > 480 && b.y < 150));
 app.resume = () => {
-  resumeAudio();
+  const bonusMs = !demo && G.scene === 'bonus' && G.bonus && G.bonus.until > G.t ? Math.round(Math.max(50, (G.bonus.until - G.t) * 1000)) : 0;
+  resumeAudio(bonusMs ? { bonusMs } : null);
   paused = false; acc = 0; readyWake = false; restView = null;
   screens.close();
   document.body.dataset.scene = demo ? 'title' : 'game';
@@ -1063,7 +1064,7 @@ function routeCues() {
       case 'mb': if (!demo) { if (c.on) startMusic(mbScene(c.kind), c.kind === 'valley' ? null : c.kind, { now: true, fade: 0.6 }); else startMusic(G.mode ? 'mode' : 'main', G.mode ? G.mode.id : null); mixState(); } break;
       case 'serve': flushDmd(); if (!demo) { unduckMusic('bonus'); announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.', 'prio'); if (!c.resumed) saveBoundary(); } break;
       case 'bonus': flushDmd(); if (!demo) { announce('Ball ' + G.player.ball + ' over. Bonus ' + fmt(c.total) + '. Score ' + fmt(G.player.score), 'prio'); duckMusic(6, Math.round(Math.max(0.8, (c.until - c.t0) || 2.6) * 1000), 'bonus'); } break;
-      case 'over': flushDmd(); if (!demo) { announce('Game over. Final score ' + fmt(c.score), 'urgent'); gameOverFlow(c); } else setTimeout(() => demo && startDemo(), 1500); break;
+      case 'over': flushDmd(); if (!demo) { unduckMusic('bonus'); announce('Game over. Final score ' + fmt(c.score), 'urgent'); gameOverFlow(c); } else setTimeout(() => demo && startDemo(), 1500); break;
       case 'tilt': flushDmd(); activeAutoPull = null; G.w.pending.length = 0; input.flushSides(); if (!demo) { if (!live.textContent.startsWith('TILT')) clearLive(); else liveQ.length = 0; } effects.push({ k: 'tilt', t: now() }); break;
     }
   }
@@ -2206,6 +2207,7 @@ window.__game = {
   audioList() { return audioList(); },
   audioRender(name, seconds, wantWav, intensity, vol) { return audioRender(name, seconds, wantWav, intensity, vol); },
   cueRender(name, opts) { return cueRender(name, opts); },
+  duckRender(events, opts) { return duckRender(events, opts); },   // tests: the music bus's ducking gain over scripted events (W4-S4-02)
   rideRender(events, opts) { return rideRender(events, opts); },   // tests: the contact ride's gain over scripted strikes (W6-S1-01, ruling 80)
   rollRender(seconds, wantWav) { return rollRender(seconds, wantWav); },
   chargeRender(seconds, wantWav) { return chargeRender(seconds, wantWav); },

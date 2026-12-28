@@ -280,6 +280,7 @@ Helper files (not test suites):
 - `tests/dec12-w3-b01.test.mjs` — W4-P-N04 (merged W5-S4-03/S1-04, W6-S5-06/S2-05) immediate goal-toast withdrawal on live play with <=1 achieve/live publication; W4-S3-03 shared visualOrigin contact anchoring, towerHeat sw tagging, and dark-hole/bumper-cap recess protection; W4-S3-04 cause-tagged single-pass accent arbitration (<=2 switch accents, 1 peak, regional <=3 peaks/s cap, visible-range steam)
 - `tests/dec12-w3-b02.test.mjs` — W4-S2-03 (merged W4-S1-07) committed manual plunger stroke protection against 0–6 tick re-presses; W4-S2-02 gamepad loss cancellation & plunger draw ownership; W4-P-N02 gamepad mode-transition poll consumption across Pause/blur/visibility/portal; W4-S4-04 same-switch stacked DMD award receipts, live hurry timer & spent retirement
 - `tests/dec12-w3-b03.test.mjs` — W4-P-N03 cross-tab keybinding change reconciliation & pause cleanup safety; W4-S2-04 cross-source flipper side owner aggregation, contributing-touch chord removal & pause/loss/tilt/menu flush; W4-S1-06 frozen play clock, interpolation, kickPrep/autoPull & DMD active/queued age through READY
+- `tests/dec12-w3-b04.test.mjs` — W4-S4-02 (merged W4-S5-04) order-independent strongest-active music duck arbitration, longer shallow tails, live-equivalent ducked renders & bonus pause/skip; W4-S4-01 per-earning opportunity token binding & spent-opportunity retirement (lock, extra ball, Valley)
 
 
 

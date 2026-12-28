@@ -196,14 +196,22 @@ armGesture();
 // from tab-hidden suspension (suspendAudio: strictly document.hidden per hsar-web Hard Constraint #2).
 export function pauseAudio() {
   audio.paused = true;
-  if (audio.kit) audio.kit.hold();
+  if (audio.kit) {
+    audio.kit.hold();
+    if (audio.kit.music.clearDuck) audio.kit.music.clearDuck('bonus');
+  }
+  if (audio.lastDuck && audio.lastDuck.name === 'bonus') audio.lastDuck = null;
   if (roll) roll.set(0, 0, 0, audio.roll.pan);
   if (charge) charge.set(0);
   chargeInBand = false;
 }
 export function suspendAudio() {
   audio.hold = true;
-  if (audio.kit) audio.kit.hold();
+  if (audio.kit) {
+    audio.kit.hold();
+    if (audio.kit.music.clearDuck) audio.kit.music.clearDuck('bonus');
+  }
+  if (audio.lastDuck && audio.lastDuck.name === 'bonus') audio.lastDuck = null;
   if (roll) roll.set(0, 0, 0, audio.roll.pan);
   if (charge) charge.set(0);
   chargeInBand = false;
@@ -223,11 +231,17 @@ export function slowmoDip(ms = 500) {
   f.exponentialRampToValueAtTime(DIP_SHUT, t + d / 3); f.exponentialRampToValueAtTime(DIP_OPEN, t + d);
   audio.dips++;
 }
-export function resumeAudio() {
+export function resumeAudio(opt = null) {
   audio.hold = false;
   audio.paused = false;
   if (audio.ctx) wake(audio.ctx);
-  if (audio.kit && !audio.muted) audio.kit.release();
+  if (audio.kit && !audio.muted) {
+    if (opt && opt.bonusMs > 0 && audio.kit.music.primeDuck) {
+      audio.kit.music.primeDuck(6, opt.bonusMs, 'bonus');
+      audio.lastDuck = { name: 'bonus', db: 6, ms: opt.bonusMs };
+    }
+    audio.kit.release();
+  }
   flushPendingMusic();
 }
 
@@ -416,7 +430,7 @@ export function sfx(name, v = 1, pan = 0, o = {}) {
   audio.last[name] = t;
   v = Math.max(0.15, Math.min(1, v));
   const dk = DUCK[name];
-  if (dk && !demo && audio.kit) { audio.kit.music.duck(dk[0], dk[1]); audio.lastDuck = { name, db: dk[0], ms: dk[1] }; }
+  if (dk && !demo && audio.kit) { audio.kit.music.duck(dk[0], dk[1], t); audio.lastDuck = { name, db: dk[0], ms: dk[1] }; }
   try {
     dst = route(demo ? sfxBus : rideRoute(name, t, sfxBus), demo, pan, yNorm);
     synth(name, v, t, o);
@@ -717,20 +731,26 @@ export function startMusic(name, mode = null, opt = false) {
   if (ambOn() && SCENES[amb]) k.amb.play(SCENES[amb], { fade: o.now ? Math.min(1.2, Math.max(0.6, o.fade * 1.5)) : 2.5 }); else k.amb.stop(1.5);
   if (k.music.score || k.amb.scene) { k.scheduleUntil(audio.ctx.currentTime + 0.25); k.start(); } else k.stop();   // first bar scheduled now; k.stop() keeps sweep alive until dead[] drains (W6-P-N04)
 }
-export function stopMusic() { pendingMusic = null; audio.scene = null; audio.mode = null; if (audio.ctx) rideScene(ride, false, audio.ctx.currentTime); if (audio.kit) { audio.kit.music.stop(1); audio.kit.amb.stop(1.5); audio.kit.stop(); } }
+export function stopMusic() { pendingMusic = null; audio.scene = null; audio.mode = null; if (audio.ctx) rideScene(ride, false, audio.ctx.currentTime); if (audio.kit) { if (audio.kit.music.clearDuck) audio.kit.music.clearDuck(); audio.kit.music.stop(1); audio.kit.amb.stop(1.5); audio.kit.stop(); } }
 export function resetMusic() { if (audio.kit && audio.kit.music.clearMem) audio.kit.music.clearMem(); }
 // state the music follows: 0 (a quiet table) to 1 (hurry-up, last seconds, the wizard): the rhythm section and lead lift
 export function musicIntensity(x) { audio.intensity = x; if (audio.kit) audio.kit.music.intensity(x); }
-// W4-S5-01 / CD-WF4-08: softly duck active music (e.g. main during end-of-ball bonus tally) without swapping scores
+// W4-S5-01 / W4-S4-02 / CD-WF4-08: softly duck active music with an independently releasable tag (e.g. 'bonus')
 export function duckMusic(db = 6, ms = 2600, name = 'bonus') {
   if (!audio.ctx || audio.hold || audio.paused || audio.muted || !audio.kit) return;
-  audio.kit.music.duck(db, ms);
+  audio.kit.music.duck(db, ms, audio.ctx.currentTime, name);
   audio.lastDuck = { name, db, ms };
 }
 export function unduckMusic(name = null) {
-  if (!audio.ctx || !audio.kit || audio.hold || audio.paused || audio.muted) return;
-  if (name && (!audio.lastDuck || audio.lastDuck.name !== name)) return;
-  audio.kit.music.duck(0, 50);
+  if (!audio.ctx || !audio.kit) return;
+  const has = name ? ((audio.kit.music.hasDuck && audio.kit.music.hasDuck(name)) || (audio.lastDuck && audio.lastDuck.name === name)) : true;
+  if (name && !has) return;
+  if (audio.hold || audio.paused || audio.muted) {
+    if (audio.kit.music.clearDuck) audio.kit.music.clearDuck(name);
+    if (name && audio.lastDuck && audio.lastDuck.name === name) audio.lastDuck = null;
+    return;
+  }
+  audio.kit.music.duck(0, 50, audio.ctx.currentTime, name);
   if (name && audio.lastDuck && audio.lastDuck.name === name) audio.lastDuck = null;
 }
 // a quantity the ambience follows (steam from the spring temperature, the crowd from the race), 0..1
@@ -752,6 +772,7 @@ export function audioNow() {
     ambienceParams: { ...audio.params },
     bars: info ? info.bars : 0, memKeys: info ? info.memKeys : 0, memResets: info ? info.memResets : 0,
     deadCount: k ? k.deadCount : 0, kitRunning: !!(k && k.running),
+    duck: k && k.music.duckState ? k.music.duckState() : null,
     musicAt: info ? info.at : null, musicNext: info ? info.next : null, musicFade: info ? info.fade : null, musicBarDur: info ? info.barDur : null, clock: audio.ctx ? audio.ctx.currentTime : null,   // when the piece starts, where its next bar starts, fade, bar duration, and the audio clock
   };
 }
@@ -888,7 +909,7 @@ function offlineChain(oc, dest, vol = DEFAULT_VOLUME, sfxVol = 1) {
 // intensity with its ambience bed, underneath the cue (the busiest moment of the game); with: more cues struck at the same moment.
 // starts: the piece the strike starts, as play does it (ruling 91b, the Valley's start: sfx ducks the music bus by each struck cue's DUCK, then
 // startMusic(starts, null, { now: true, fade }) swaps the scene's contact ride, fades `under` out and the new piece and its bed in from the strike).
-export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, seconds = 2.5, wav = false, vol = DEFAULT_VOLUME, sfxVol = 1, under = null, with: also = [], demo = false, kind, starts = null, fade = 0.6 } = {}) {
+export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, seconds = 2.5, wav = false, vol = DEFAULT_VOLUME, sfxVol = 1, under = null, with: also = [], demo = false, kind, starts = null, fade = 0.6, duck = null } = {}) {
   return measureAudio((oc, dest) => {
     const { m: mg, bus } = offlineChain(oc, dest, vol, sfxVol);
     const keep = [cx, sfxBus, verb, noiseBuf, dst];
@@ -914,9 +935,10 @@ export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, second
       }
       // as in play (sfx): the cues go through this render's own contact ride (rideRoute), in the order given; a `with` entry [name, dt] is struck dt s later
       const keepR = ride; ride = makeRide(oc, bus, under === 'wizard');
+      const doDuck = duck != null ? !!duck : !!starts;
       try {
         const strikes = [[name, 0], ...also.map((c) => (Array.isArray(c) ? [c[0], +c[1] || 0] : [c, 0]))].map(([c, dt], i) => [c, at + Math.max(0, dt), i]).sort((p, q) => p[1] - q[1] || p[2] - q[2]);
-        for (const [cue, t] of strikes) { const dk = DUCK[cue]; if (starts && kit && dk && !demo) kit.music.duck(dk[0], dk[1], t); dst = route(demo ? bus : rideRoute(cue, t, bus), demo, pan, y); synth(cue, Math.max(0.15, Math.min(1, v)), t, { n, m, kind }); }
+        for (const [cue, t] of strikes) { const dk = DUCK[cue]; if (doDuck && kit && dk && !demo) kit.music.duck(dk[0], dk[1], t); dst = route(demo ? bus : rideRoute(cue, t, bus), demo, pan, y); synth(cue, Math.max(0.15, Math.min(1, v)), t, { n, m, kind }); }
         const startScore = starts && kit ? SCORES[starts] : null;
         if (startScore) {   // startMusic(starts, null, { now: true, fade }) at the strike's instant, after its cues
           rideScene(ride, starts === 'wizard', at);
@@ -928,6 +950,30 @@ export function cueRender(name, { v = 1, pan = 0, y = null, n = 0, m = 0, second
     } finally { [cx, sfxBus, verb, noiseBuf, dst] = keep; quiet = false; verbSend = 1; renderScore = null; }
     return null;
   }, seconds, { wav });
+}
+// W4-S4-02: render the music bus's ducking gain over scripted events (['cue', name, t], ['duck', db, ms, t, tag],
+// ['unduck', tag, t], ['level', v, t], ['hold', tc, t], ['release', tc, t]) on an OfflineAudioContext at `rate`.
+export async function duckRender(events = [], { seconds = 3, level = MUSIC_LEVEL, rate = 48000, windows = [] } = {}) {
+  const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext, oc = new OC(1, Math.ceil(rate * seconds), rate);
+  const kit = makeAudioKit(oc, oc.destination, { seed: 7, music: level, ambience: 0 });
+  const bus = kit.music.bus, targets = [];
+  const origTarget = bus.gain.setTargetAtTime.bind(bus.gain), origCancel = bus.gain.cancelScheduledValues.bind(bus.gain);
+  bus.gain.cancelScheduledValues = (t) => { targets.push(['cancel', +t.toFixed(6)]); return origCancel(t); };
+  bus.gain.setTargetAtTime = (v, t, tc) => { targets.push(['target', +v.toFixed(6), +t.toFixed(6), tc]); return origTarget(v, t, tc); };
+  const src = oc.createConstantSource(); src.offset.value = 1; src.connect(bus); src.start(0);
+  for (const ev of events) {
+    const kind = ev[0];
+    if (kind === 'cue') { const dk = DUCK[ev[1]]; if (dk) kit.music.duck(dk[0], dk[1], ev[2], ev[3] ?? null); }
+    else if (kind === 'duck') kit.music.duck(ev[1], ev[2], ev[3], ev[4] ?? null);
+    else if (kind === 'unduck') kit.music.duck(0, 50, ev[2], ev[1] ?? null);
+    else if (kind === 'level') kit.music.level(ev[1], ev[2]);
+    else if (kind === 'hold') kit.hold(ev[1] ?? 0.08, ev[2]);
+    else if (kind === 'release') kit.release(ev[1] ?? 0.3, ev[2]);
+  }
+  const d = (await oc.startRendering()).getChannelData(0), ms = [];
+  for (let i = 0; i < seconds * 1000; i++) ms.push(+d[Math.min(d.length - 1, Math.round((i * rate) / 1000))].toFixed(5));
+  const steps = windows.map(([a, b]) => { let s = 0; for (let i = Math.max(1, Math.floor(a * rate)); i < Math.min(d.length, Math.ceil(b * rate)); i++) s = Math.max(s, Math.abs(d[i] - d[i - 1])); return +s.toFixed(5); });
+  return { rate, ms, steps, targets };
 }
 // the contact ride's own gain over a scripted set of strikes ([name, t] in seconds; '@valley' and '@open' change the scene), measured on a steady
 // signal through the contact bus at `rate`: the level every millisecond, and the largest change from one sample to the next in each window
