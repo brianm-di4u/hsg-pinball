@@ -7,6 +7,7 @@ import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { BALL_R, LAYER, TICK, createWorld, addBall, step, setPlunger } from '../src/js/sim/physics.js';
 import { createGame, newGame, tick, flipper, plunger, plungerCancel, launchReady, api } from '../src/js/sim/rules.js';
+import { createInput } from '../src/js/ui/input.js';
 
 const T = compileTable(spec);
 const advance = (G, n) => { for (let i = 0; i < n; i++) tick(G); };
@@ -245,6 +246,286 @@ export const tests = [
       } else {
         await t.page.keyboard.up('Space');
       }
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-S2-02 (Node)
+  {
+    name: 'W4-S2-02 (pin-feel-owner-loss) Node: createInput emits explicit padLoss on disconnect/replace, requires neutral edge on reconnect, preserves key aliases, and cancels rather than firing rules',
+    node: true,
+    run(t) {
+      const makeBus = () => {
+        const ls = new Map();
+        return {
+          addEventListener(type, fn) { (ls.get(type) || ls.set(type, []).get(type)).push(fn); },
+          removeEventListener(type, fn) { const a = ls.get(type); if (a) { const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } },
+          dispatch(type, ev) { for (const fn of [...(ls.get(type) || [])]) fn(ev); },
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 700 }),
+          setPointerCapture() {},
+        };
+      };
+      const mkPad = (id, index = 0, aDown = false) => ({
+        id, index, connected: true,
+        buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: i === 0 ? aDown : false, value: i === 0 && aDown ? 1 : 0 })),
+        axes: [0, 0, 0, 0],
+      });
+      const prevWin = globalThis.window, prevDoc = globalThis.document, prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+      const win = makeBus(), doc = makeBus(), target = makeBus();
+      doc.hidden = false;
+      let pads = [mkPad('pad-1', 0, false)];
+      globalThis.window = win;
+      globalThis.document = doc;
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { getGamepads: () => pads } });
+      try {
+        const G = freshGame(1, { difficulty: 'standard' });
+        const events = [];
+        let owner = null;
+        const inp = createInput(target, {
+          menuMode: () => false,
+          action(a, down, ts, src) {
+            events.push({ a, down, src });
+            if (a !== 'plunge') return;
+            if (down) {
+              if (owner !== null && !G.w.plunger.holding) owner = null;
+              if (owner !== null && owner !== src) return;
+              if (plunger(G, true)) owner = src;
+            } else if (src === 'blur' || src === 'pause') {
+              owner = null; plungerCancel(G);
+            } else if (src === 'padLoss') {
+              if (owner === 'pad') { owner = null; plungerCancel(G); }
+            } else if (owner === src) {
+              owner = null; plunger(G, false);
+            }
+          },
+        });
+        // Neutral poll registers pad-1
+        inp.pollPad(10);
+        // 1. Hold pad A -> draw 40 ticks -> unplug pad
+        pads[0].buttons[0].pressed = true; pads[0].buttons[0].value = 1;
+        inp.pollPad(26);
+        advance(G, 40);
+        t.equal([owner, G.w.plunger.holding, G.w.plunger.pull > 10], ['pad', true, true], 'pad A owns and draws plunger');
+        G.cues.length = 0; events.length = 0;
+        pads = [];
+        inp.pollPad(42);
+        advance(G, 30);
+        const unplugSounds = G.cues.filter((c) => c.k === 'sound').map((c) => c.name);
+        t.equal(events, [{ a: 'plunge', down: false, src: 'padLoss' }], 'unplug emits explicit padLoss instead of pad release');
+        t.equal([owner, G.w.plunger.holding, G.w.plunger.pull, G.w.plunger.vel, G.ball.launched, G.ball.inLane], [null, false, 0, 0, false, true], 'unplug cancels safely without launching');
+        t.equal(unplugSounds, ['plungerRelax'], 'unplug plays only plungerRelax (zero plunger/plungerHit/launch)');
+        t.expect(Math.abs(G.w.balls[0].y - (G.w.plunger.y + BALL_R)) < 0.05, 'served ball reseats on resting tip after unplug');
+
+        // 2. Reconnect with A already held -> zero press until neutralized -> fresh press/release works
+        events.length = 0;
+        pads = [mkPad('pad-1', 0, true)];
+        inp.pollPad(58);
+        inp.pollPad(74);
+        t.equal([events.length, owner, G.w.plunger.holding], [0, null, false], 'reconnecting with A down emits zero press');
+        pads[0].buttons[0].pressed = false; pads[0].buttons[0].value = 0;
+        inp.pollPad(90);
+        t.equal(events.length, 0, 'neutralizing carried A emits zero spurious release');
+        pads[0].buttons[0].pressed = true; pads[0].buttons[0].value = 1;
+        inp.pollPad(106);
+        advance(G, 30);
+        t.equal([owner, G.w.plunger.holding], ['pad', true], 'fresh A press after neutralize owns draw');
+
+        // 3. Direct pad replacement (pad-1 holding A -> pad-2 already holding A in same poll) cancels pad-1 & does NOT start pad-2
+        events.length = 0; G.cues.length = 0;
+        pads = [mkPad('pad-2', 1, true)];
+        inp.pollPad(122);
+        inp.pollPad(138);
+        t.equal(events, [{ a: 'plunge', down: false, src: 'padLoss' }], 'pad replacement emits explicit padLoss and zero new press for held pad-2');
+        t.equal([owner, G.w.plunger.holding, G.w.plunger.pull, G.ball.launched], [null, false, 0, false], 'pad replacement cancels safely without firing');
+        // Neutralize pad-2, press, then fire gamepaddisconnected event before next pollPad
+        pads[0].buttons[0].pressed = false; pads[0].buttons[0].value = 0; inp.pollPad(154);
+        pads[0].buttons[0].pressed = true; pads[0].buttons[0].value = 1; inp.pollPad(170);
+        advance(G, 25);
+        events.length = 0; G.cues.length = 0;
+        const oldPad = pads[0]; pads = [];
+        win.dispatch('gamepaddisconnected', { gamepad: oldPad, timeStamp: 186 });
+        inp.pollPad(202);
+        t.equal(events, [{ a: 'plunge', down: false, src: 'padLoss' }], 'gamepaddisconnected emits one padLoss with no duplicate on next poll');
+
+        // 4. Held-key aliases (Space + Enter) stay owned until last key lifts
+        events.length = 0; G.cues.length = 0;
+        const mkKey = (code) => ({ code, repeat: false, timeStamp: 300, preventDefault() {}, getModifierState: () => false });
+        win.dispatch('keydown', mkKey('Space'));
+        advance(G, 30);
+        win.dispatch('keydown', mkKey('Enter'));
+        win.dispatch('keyup', mkKey('Space'));
+        t.equal([owner, G.w.plunger.holding, G.ball.launched], ['key', true, false], 'lifting Space while Enter alias is held keeps draw alive');
+        win.dispatch('keyup', mkKey('Enter'));
+        advance(G, 120);
+        t.equal([owner, G.ball.launched], [null, true], 'lifting final alias commits intentional shot');
+        inp.destroy();
+      } finally {
+        if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+        if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+        if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav); else delete globalThis.navigator;
+      }
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-S2-02 (Browser)
+  {
+    name: 'W4-S2-02 (pin-feel-owner-loss) live browser: pad unplug/replace & Launch capture loss cancel safely and silence charge; foreign sources cannot steal/fire/cancel; reconnect requires neutral edge; aliases & tap launch work',
+    viewports: ['desktop', 'mobile'],
+    initScript: () => {
+      const mk = (id, index = 0, aDown = false) => ({
+        id, index, connected: true,
+        buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: i === 0 ? aDown : false, value: i === 0 && aDown ? 1 : 0 })),
+        axes: [0, 0, 0, 0],
+      });
+      window.__mkPad = mk;
+      window.__pads = [mk('pad-1', 0, false)];
+      navigator.getGamepads = () => window.__pads;
+    },
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.mouse.click(20, 400);
+      await t.page.waitForFunction(() => window.__game.getState().audio.ctx, null, { timeout: 10000 });
+      await t.game('applySettings', { tipsSeen: true, motion: 'full' });
+
+      const resetPad = async () => {
+        await t.page.evaluate(() => { window.__pads = [window.__mkPad('pad-1', 0, false)]; });
+        await t.waitFrames(3);
+      };
+      const counts = (s) => ({
+        plunger: s.audio.played.filter((x) => x === 'plunger').length,
+        hit: s.audio.played.filter((x) => x === 'plungerHit').length,
+        launch: s.audio.played.filter((x) => x === 'launch').length,
+        relax: s.audio.played.filter((x) => x === 'plungerRelax').length,
+      });
+
+      // 1. Pad A draws -> foreign Space & Launch pointer cannot steal/fire/cancel -> unplug cancels safely & silences charge
+      await resetPad();
+      await t.game('newGame', { seed: 1, balls: 3, difficulty: 'standard' });
+      await t.game('pause');
+      await t.game('step', 30);
+      const c0 = counts(await t.state());
+      await t.page.evaluate(() => { window.__pads[0].buttons[0].pressed = true; window.__pads[0].buttons[0].value = 1; });
+      await t.waitFrames(3);
+      await t.game('step', 50);
+      const draw1 = await t.page.evaluate(() => ({ s: window.__game.getState(), inp: window.__game.inputInfo() }));
+      t.equal([draw1.inp.plungeOwner, draw1.s.physics.plunger.holding], ['pad', true], 'pad A owns active draw');
+      t.expect(draw1.s.physics.plunger.pull > 12, 'pad A pulled plunger: ' + draw1.s.physics.plunger.pull.toFixed(1));
+      // Foreign Space press/release and Launch pointer press/release must NOT steal, fire, or cancel
+      await t.page.keyboard.down('Space');
+      await t.page.keyboard.up('Space');
+      const lb = await t.page.locator('#b-launch').boundingBox();
+      await t.page.evaluate(([x, y]) => {
+        const b = document.getElementById('b-launch');
+        b.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 81, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+        b.dispatchEvent(new PointerEvent('pointerup', { pointerId: 81, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+      }, [lb.x + lb.width / 2, lb.y + lb.height / 2]);
+      await t.game('step', 10);
+      const stillPad = await t.page.evaluate(() => ({ s: window.__game.getState(), inp: window.__game.inputInfo() }));
+      t.equal([stillPad.inp.plungeOwner, stillPad.s.physics.plunger.holding, stillPad.s.ball.launched], ['pad', true, false], 'foreign Space and Launch pointer cannot steal, fire, or cancel pad draw');
+      // Unplug pad -> cancels cleanly, reseats ball, silences charge, zero launch
+      await t.page.evaluate(() => { window.__pads = []; });
+      await t.waitFrames(3);
+      await t.game('step', 20);
+      const afterUnplug = await t.page.evaluate(() => ({ s: window.__game.getState(), inp: window.__game.inputInfo() }));
+      const cUnplug = counts(afterUnplug.s);
+      t.equal([afterUnplug.inp.plungeOwner, afterUnplug.s.physics.plunger.holding, afterUnplug.s.physics.plunger.pull, afterUnplug.s.physics.plunger.vel, afterUnplug.s.audio.charge.p, afterUnplug.s.ball.launched, afterUnplug.s.ball.inLane],
+        [null, false, 0, 0, 0, false, true], 'pad unplug cancels draw, silences charge, and does not launch');
+      t.expect(Math.abs(afterUnplug.s.physics.balls[0].y - 103.5) < 0.05, 'served ball reseats cleanly after unplug: y=' + afterUnplug.s.physics.balls[0].y);
+      t.equal([cUnplug.plunger - c0.plunger, cUnplug.hit - c0.hit, cUnplug.launch - c0.launch, cUnplug.relax - c0.relax], [0, 0, 0, 1], 'unplug emits only plungerRelax (zero launch cues)');
+
+      // 2. Reconnect with A down -> no new press -> neutralize -> fresh press/release fires cleanly
+      await t.page.evaluate(() => { window.__pads = [window.__mkPad('pad-1', 0, true)]; });
+      await t.waitFrames(4);
+      await t.game('step', 10);
+      const afterReconn = await t.page.evaluate(() => ({ s: window.__game.getState(), inp: window.__game.inputInfo() }));
+      t.equal([afterReconn.inp.plungeOwner, afterReconn.s.physics.plunger.holding, afterReconn.s.physics.plunger.pull, afterReconn.s.audio.charge.p], [null, false, 0, 0], 'reconnect with A down adds no press');
+      await t.page.evaluate(() => { window.__pads[0].buttons[0].pressed = false; window.__pads[0].buttons[0].value = 0; });
+      await t.waitFrames(3);
+      await t.page.evaluate(() => { window.__pads[0].buttons[0].pressed = true; window.__pads[0].buttons[0].value = 1; });
+      await t.waitFrames(3);
+      await t.game('step', 45);
+      t.equal([(await t.game('inputInfo')).plungeOwner, (await t.state()).physics.plunger.holding], ['pad', true], 'fresh press after neutralize draws cleanly');
+      await t.page.evaluate(() => { window.__pads[0].buttons[0].pressed = false; window.__pads[0].buttons[0].value = 0; });
+      await t.waitFrames(3);
+      await t.game('step', 120);
+      const afterFire = await t.state();
+      const cFire = counts(afterFire);
+      t.equal([afterFire.ball.launched, cFire.plunger - c0.plunger, cFire.hit - c0.hit, cFire.launch - c0.launch], [true, 1, 1, 1], 'deliberate owner release after neutralize launches once');
+
+      // 3. Pad replacement mid-draw cancels safely without starting replaced pad's held A
+      await resetPad();
+      await t.game('newGame', { seed: 1, balls: 3, difficulty: 'standard' });
+      await t.game('pause');
+      await t.game('step', 30);
+      const cRep0 = counts(await t.state());
+      await t.page.evaluate(() => { window.__pads[0].buttons[0].pressed = true; window.__pads[0].buttons[0].value = 1; });
+      await t.waitFrames(3);
+      await t.game('step', 45);
+      await t.page.evaluate(() => { window.__pads = [window.__mkPad('pad-2', 1, true)]; });
+      await t.waitFrames(4);
+      await t.game('step', 15);
+      const afterRep = await t.page.evaluate(() => ({ s: window.__game.getState(), inp: window.__game.inputInfo() }));
+      const cRep1 = counts(afterRep.s);
+      t.equal([afterRep.inp.plungeOwner, afterRep.s.physics.plunger.holding, afterRep.s.physics.plunger.pull, afterRep.s.ball.launched, cRep1.plunger - cRep0.plunger, cRep1.relax - cRep0.relax],
+        [null, false, 0, false, 0, 1], 'replacing pad cancels draw with plungerRelax and rejects held A on replacement');
+
+      // 4. Captured Launch pointer: second pointer, Space, and unused pad unplug cannot steal/fire/cancel; lostpointercapture cancels
+      await resetPad();
+      await t.game('newGame', { seed: 1, balls: 3, difficulty: 'standard' });
+      await t.game('pause');
+      await t.game('step', 30);
+      const cPtr0 = counts(await t.state());
+      const lb2 = await t.page.locator('#b-launch').boundingBox();
+      const lx = lb2.x + lb2.width / 2, ly = lb2.y + lb2.height / 2;
+      await t.page.evaluate(([x, y]) => {
+        document.getElementById('b-launch').dispatchEvent(new PointerEvent('pointerdown', { pointerId: 71, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+      }, [lx, ly]);
+      await t.game('step', 50);
+      // Second pointer press/up/lostpointercapture + Space press/up + secondary pad unplug must NOT disturb pointer 71
+      await t.page.evaluate(([x, y]) => {
+        const b = document.getElementById('b-launch');
+        b.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 72, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+        b.dispatchEvent(new PointerEvent('pointerup', { pointerId: 72, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+        b.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 72, pointerType: 'touch', bubbles: true }));
+        window.__pads[0].buttons[0].pressed = true; window.__pads[0].buttons[0].value = 1;
+      }, [lx, ly]);
+      await t.waitFrames(2);
+      await t.page.evaluate(() => { window.__pads = []; });
+      await t.waitFrames(2);
+      await t.page.keyboard.down('Space');
+      await t.page.keyboard.up('Space');
+      await t.game('step', 10);
+      const stillPtr = await t.page.evaluate(() => ({ s: window.__game.getState(), inp: window.__game.inputInfo() }));
+      t.equal([stillPtr.inp.plungeOwner, stillPtr.inp.launchHeld, stillPtr.s.physics.plunger.holding, stillPtr.s.ball.launched],
+        ['ptr:71', true, true, false], 'second Launch pointer, Space, and unused pad unplug cannot steal, fire, or cancel captured Launch pointer');
+      // Capture loss on owner pointer 71 cancels cleanly
+      await t.page.evaluate(() => {
+        document.getElementById('b-launch').dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 71, pointerType: 'touch', bubbles: true }));
+      });
+      await t.game('step', 15);
+      const afterLoss = await t.page.evaluate(() => ({ s: window.__game.getState(), inp: window.__game.inputInfo() }));
+      const cPtr1 = counts(afterLoss.s);
+      t.equal([afterLoss.inp.plungeOwner, afterLoss.inp.launchHeld, afterLoss.s.physics.plunger.holding, afterLoss.s.physics.plunger.pull, afterLoss.s.audio.charge.p, afterLoss.s.ball.launched, cPtr1.plunger - cPtr0.plunger, cPtr1.relax - cPtr0.relax],
+        [null, false, false, 0, 0, false, 0, 1], 'owner lostpointercapture cancels draw, silences charge, and reseats ball');
+
+      // 5. Space draw with held-key alias (Enter) + tap launch
+      await resetPad();
+      await t.page.keyboard.down('Space');
+      await t.game('step', 45);
+      await t.page.keyboard.down('Enter');
+      await t.page.keyboard.up('Space');
+      await t.game('step', 10);
+      const aliasHeld = await t.page.evaluate(() => ({ s: window.__game.getState(), inp: window.__game.inputInfo() }));
+      t.equal([aliasHeld.inp.plungeOwner, aliasHeld.s.physics.plunger.holding, aliasHeld.s.ball.launched], ['key', true, false], 'Space -> Enter alias keeps draw alive until last key lifts');
+      await t.page.keyboard.up('Enter');
+      await t.game('step', 120);
+      t.equal((await t.state()).ball.launched, true, 'releasing final plunge alias launches ball');
+      // Quick tap launch still works
+      await t.game('newGame', { seed: 1, balls: 3, difficulty: 'standard' });
+      await t.game('pause');
+      await t.game('step', 30);
+      await t.page.keyboard.down('Space');
+      await t.game('step', 1);
+      await t.page.keyboard.up('Space');
+      await t.game('step', 140);
+      t.equal((await t.state()).ball.launched, true, 'tap launch still works cleanly');
     },
   },
 ];

@@ -188,9 +188,18 @@ export function createInput(target, handlers, wings = []) {
   // gamepad, polled from the main loop. In play: bumpers and hair-triggers (>0.12) flip, A or down on the pad plunges,
   // Y or the stick (0.60/0.35 Schmitt hysteresis) nudges. In a menu: D-pad/stick navigates, A presses, B goes back,
   // LB/RB and right stick scroll long panes.
-  const pad = { prev: {}, menu: {}, stick: { l: false, r: false, u: false, d: false } };
+  const pad = { key: null, prev: {}, carry: {}, menu: {}, stick: { l: false, r: false, u: false, d: false } };
   const PAD_HOLD = ['flipL', 'flipR', 'plunge'];
   const STICK_ON = 0.60, STICK_OFF = 0.35, TRIG = 0.12, SCROLL_DEAD = 0.25;
+  const activePad = () => {
+    const list = navigator.getGamepads ? navigator.getGamepads() : null;
+    if (!list) return null;
+    for (let i = 0; i < list.length; i++) {
+      const g = list[i];
+      if (g && g.connected !== false) return { gp: g, key: `${g.index ?? i}:${g.id || ''}` };
+    }
+    return null;
+  };
   const hyst = (k, val, neg) => {
     const mag = neg ? -val : val;
     pad.stick[k] = pad.stick[k] ? mag >= STICK_OFF : mag >= STICK_ON;
@@ -206,26 +215,61 @@ export function createInput(target, handlers, wings = []) {
       map: { flipL: b(4) || trig(6) || b(14), flipR: b(5) || trig(7) || b(15), plunge: b(0) || b(13), pause: b(9), nudgeU: b(3) || sU, nudgeL: sL, nudgeR: sR },
     };
   };
-  const syncPad = () => {
-    pad.menu = {};
+  const padNav = (r) => ({ up: r.b(12) || r.sU, down: r.b(13) || r.sD, left: r.b(14) || r.sL, right: r.b(15) || r.sR, ok: r.b(0), back: r.b(1), lb: r.b(4), rb: r.b(5) });
+  // W4-S2-02: device disconnect or replacement emits explicit 'padLoss' (never ordinary 'pad' release) so held plunger draws cancel instead of firing
+  const dropPad = (now) => {
+    const lost = PAD_HOLD.filter((a) => pad.prev[a]);
+    pad.key = null; pad.prev = {}; pad.carry = {}; pad.menu = {};
     pad.stick = { l: false, r: false, u: false, d: false };
-    const gp = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
-    pad.prev = gp ? { ...readPad(gp).map } : {};
+    for (const a of lost) handlers.action(a, false, now, 'padLoss');
+  };
+  const onPadDisconnect = (e) => {
+    if (pad.key === null) return;
+    const g = e && e.gamepad;
+    if (!g || `${g.index ?? 0}:${g.id || ''}` === pad.key || !activePad()) dropPad((e && e.timeStamp) || performance.now());
+  };
+  window.addEventListener('gamepaddisconnected', onPadDisconnect);
+  const syncPad = () => {
+    pad.prev = {}; pad.carry = {}; pad.menu = {};
+    pad.stick = { l: false, r: false, u: false, d: false };
+    const cur = activePad();
+    pad.key = cur ? cur.key : null;
+    if (cur) {
+      const r = readPad(cur.gp);
+      pad.carry = { ...r.map };
+      pad.menu = padNav(r);
+    }
   };
   function pollPad(now) {
-    const gp = navigator.getGamepads ? [...navigator.getGamepads()].find(Boolean) : null;
-    if (!gp) {
-      for (const a of PAD_HOLD) if (pad.prev[a]) handlers.action(a, false, now, 'pad');
-      pad.prev = {}; pad.menu = {}; pad.stick = { l: false, r: false, u: false, d: false };
+    const cur = activePad();
+    if (!cur) {
+      if (pad.key !== null || Object.keys(pad.prev).length) dropPad(now);
       return;
     }
-    const { b, ax, sL, sR, sU, sD, map } = readPad(gp);
+    if (cur.key !== pad.key) {
+      if (pad.key !== null) dropPad(now);
+      pad.key = cur.key;
+      const r = readPad(cur.gp);
+      pad.prev = {};
+      pad.carry = { ...r.map };
+      pad.menu = padNav(r);
+      return;
+    }
+    const r = readPad(cur.gp);
+    const { ax, map } = r;
     for (const [a, v] of Object.entries(map)) {
-      if (v !== !!pad.prev[a]) handlers.action(a, v, now, 'pad');
-      pad.prev[a] = v;
+      if (pad.carry[a]) {
+        if (!v) pad.carry[a] = false;
+        pad.prev[a] = false;
+        continue;
+      }
+      if (v !== !!pad.prev[a]) {
+        pad.prev[a] = v;
+        handlers.action(a, v, now, 'pad');
+      }
     }
     if (handlers.menu && handlers.menuMode && handlers.menuMode()) {
-      const nav = { up: b(12) || sU, down: b(13) || sD, left: b(14) || sL, right: b(15) || sR, ok: b(0), back: b(1), lb: b(4), rb: b(5) };
+      const nav = padNav(r);
       for (const [k, v] of Object.entries(nav)) { if (v && !pad.menu[k]) handlers.menu(k); pad.menu[k] = v; }
       const ry = ax(3);
       if (handlers.menuScroll && Math.abs(ry) > SCROLL_DEAD) handlers.menuScroll(ry * 14);
@@ -237,6 +281,6 @@ export function createInput(target, handlers, wings = []) {
     syncPad,
     isDown: (code) => down.has(code),
     state: () => ({ keys: down.size, touches: touches.size, mice: mice.size, padPrev: { ...pad.prev } }),
-    destroy() { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', onBlur); document.removeEventListener('visibilitychange', onVis); },
+    destroy() { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', onBlur); window.removeEventListener('gamepaddisconnected', onPadDisconnect); document.removeEventListener('visibilitychange', onVis); },
   };
 }

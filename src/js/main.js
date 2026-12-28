@@ -66,6 +66,7 @@ const syncClockFreeze = () => { if (uiFrozen()) freezeClock(); else unfreezeCloc
 function resetVisualState() {
   timeScale = 1; slowLeft = 0; acc = 0; readyLeft = 0;
   effects.length = 0; lastAccents = []; prev.clear(); returningStroke = null; activeAutoPull = null;
+  clearPlungeOwner();
   hapticAt = 0; hapticPrio = 0;
   hideCalloutNow();
   uiCache.openLane = -1;
@@ -97,7 +98,8 @@ let lastActive = performance.now(), restView = null, drawn = 0;   // drawn count
 for (const ev of ['pointerdown', 'pointermove', 'keydown', 'touchstart', 'wheel']) window.addEventListener(ev, () => { lastActive = performance.now(); }, { passive: true });
 const demoResting = (ts) => demo && (reducedMotion() || (!!screens.current && screens.current !== 'title') || ts - lastActive > (window.__game.demoRestMs ?? (TEST ? Infinity : DEMO_REST_MS)));
 const prev = new Map();
-let returningStroke = null, activeAutoPull = null, drawnSeat = null;
+let returningStroke = null, activeAutoPull = null, drawnSeat = null, launchPtr = null, plungeOwner = null;
+const clearPlungeOwner = () => { plungeOwner = null; launchPtr = null; };
 let lastDots = null, lastDmdW = 0;
 const uiCache = {};
 const touchChip = () => matchMedia('(max-aspect-ratio: 4 / 5)').matches;   // the phone-portrait score plate
@@ -623,8 +625,10 @@ app.applySettings = (s) => {
   saveSettings(app.settings);
   syncSettingsEffects(prev, explicitTier);
 };
-// W4-S4-12: cancel held plunger with instant zero-fire safety, Frame-1 soft spring-relax click (never delayed into unpause or doubled in routeCues), and 90 ms visual return glide cue
+// W4-S4-12 / W4-S2-02: cancel held plunger with instant zero-fire safety, ownership clear, charge silence, Frame-1 soft spring-relax click, and 90 ms visual return glide cue
 function cancelHeldPlunger() {
+  clearPlungeOwner();
+  setCharge(0, false, null);
   const n = G.cues.length;
   const pulled = plungerCancel(G);
   if (!(pulled > 0)) return;
@@ -646,7 +650,7 @@ function pause(note = '') {
   if (demo || paused || G.scene === 'over') return;
   paused = true; freezeClock(); acc = 0; readyLeft = 0; pauseAudio();
   clearLive();   // W5-S5-05: silence stale gameplay callout backlog on pause
-  launchPtr = null;
+  clearPlungeOwner();
   input.releaseAll('pause', 'pause');   // W4-S2-01: flush touches/mice Maps and resync pad.prev on pause
   // keys released while paused never reach the game, so let go of everything now
   G.w.pending.length = 0;   // a flip queued for a later substep must not fire after the release
@@ -819,7 +823,21 @@ const input = createInput(tableEl, {
         if (at >= 0) { const c = G.cues.splice(at, 1)[0]; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c) }); haptic('flip'); }   // only a flip that happened (not on a tilted table)
       }
     }
-    else if (a === 'plunge') { if (!down && src === 'blur') cancelHeldPlunger(); else { plunger(G, down); if (!down) syncAsyncPlunge(); } }
+    else if (a === 'plunge') {
+      if (down) {
+        if (plungeOwner !== null && !G.w.plunger.holding) clearPlungeOwner();
+        if (plungeOwner !== null && plungeOwner !== src) return;   // W4-S2-02: foreign source cannot steal active draw
+        if (plunger(G, true)) plungeOwner = src;
+      } else if (src === 'blur' || src === 'pause') {
+        cancelHeldPlunger();
+      } else if (src === 'padLoss') {
+        if (plungeOwner === 'pad') cancelHeldPlunger();
+      } else if (plungeOwner === src) {
+        clearPlungeOwner();
+        plunger(G, false);
+        syncAsyncPlunge();
+      }
+    }
     else if (down && a.startsWith('nudge')) { coach.note('nudge'); nudge(G, { nudgeL: 'left', nudgeR: 'right', nudgeU: 'up' }[a]); }
   },
 }, [$('#glass'), $('#side')]);
@@ -829,34 +847,49 @@ const input = createInput(tableEl, {
 // still counts as on it until it is LAUNCH_SLOP px past the button's edge (W6-S5-02).
 const LAUNCH_SLOP = 20;
 const launchBtn = $('#b-launch');
-let launchPtr = null;
-const abortLaunch = (e) => { if (launchPtr === null || (e && e.pointerId !== launchPtr)) return; launchPtr = null; if (!demo && !paused) cancelHeldPlunger(); };
+const abortLaunch = (e) => {
+  if (launchPtr === null || (e && e.pointerId !== launchPtr)) return;
+  const owned = plungeOwner === 'ptr:' + launchPtr;
+  launchPtr = null;
+  if (owned && !demo && !paused) cancelHeldPlunger();
+};
 launchBtn.addEventListener('pointerdown', (e) => {
   unlock(); coach.setKind(e.pointerType === 'touch' || app.touch ? 'touch' : 'key');
   e.preventDefault();
-  if (demo || paused) return;
+  if (demo || paused || screens.current || screens.sharing) return;
+  if (plungeOwner !== null && !G.w.plunger.holding) clearPlungeOwner();
+  if (plungeOwner !== null) return;   // W4-S2-02: second pointer or foreign press cannot steal active draw
   readyLeft = 0;
   if (!plunger(G, true)) return;
-  launchPtr = e.pointerId; try { launchBtn.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
+  launchPtr = e.pointerId; plungeOwner = 'ptr:' + e.pointerId;
+  try { launchBtn.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
 });
 launchBtn.addEventListener('pointermove', (e) => {
   if (e.pointerId !== launchPtr) return;
   const r = launchBtn.getBoundingClientRect();
   if (e.clientX < r.left - LAUNCH_SLOP || e.clientX > r.right + LAUNCH_SLOP || e.clientY < r.top - LAUNCH_SLOP || e.clientY > r.bottom + LAUNCH_SLOP) abortLaunch(e);
 });
-launchBtn.addEventListener('pointerup', (e) => { if (e.pointerId !== launchPtr) return; launchPtr = null; if (!demo && !paused) { plunger(G, false); syncAsyncPlunge(); } });
+launchBtn.addEventListener('pointerup', (e) => {
+  if (launchPtr === null || e.pointerId !== launchPtr) return;
+  const owned = plungeOwner === 'ptr:' + launchPtr;
+  launchPtr = null;
+  if (owned && !demo && !paused) { clearPlungeOwner(); plunger(G, false); syncAsyncPlunge(); }
+});
 launchBtn.addEventListener('pointercancel', abortLaunch);
 launchBtn.addEventListener('lostpointercapture', abortLaunch);
 launchBtn.addEventListener('pointerleave', abortLaunch);
 matchMedia('(orientation: portrait)').addEventListener('change', () => {
-  launchPtr = null;
   if (!demo && !paused) cancelHeldPlunger();
+  else clearPlungeOwner();
 });
-window.addEventListener('blur', () => { launchPtr = null; });
+window.addEventListener('blur', () => {
+  if (launchPtr !== null && !demo && !paused) cancelHeldPlunger();
+  else launchPtr = null;
+});
 muteBtn.addEventListener('click', () => { unlock(); app.toggleMute(); tableEl.focus({ preventScroll: true }); });
 $('#b-menu').addEventListener('click', () => { unlock(); if (demo) screens.title(); else pause(); });
 
-app.onPortalOpen = () => { input.releaseAll('blur'); cancelHeldPlunger(); pauseAudio(); };
+app.onPortalOpen = () => { input.releaseAll(null, 'blur'); cancelHeldPlunger(); pauseAudio(); };
 app.onPortalClose = () => { input.releaseAll(); input.syncPad(); };
 const screens = createScreens($('#screens'), app);
 
@@ -1658,6 +1691,7 @@ function capturePrev() {
 function syncAsyncPlunge() {
   const pl = G.w.plunger;
   if (!pl.holding && pl.vel > 0) {
+    clearPlungeOwner();
     setCharge(0, false, null);
     prev.set('pl', pl.pull);
     for (const b of G.w.balls) if (!b.held && b.layer === LAYER.FIELD && b.x >= pl.x0 - 2 && b.x <= pl.x1 + 2) prev.set(b.id, [b.x, b.y, b.z]);
@@ -2050,7 +2084,7 @@ window.__game = {
   liveState() { return { text: live.textContent, pending: liveQ.map((q) => ({ text: q.text, kind: q.kind })), active: !!liveTimer }; },   // tests: prioritized #live region state (W5-S5-05)
   saveStatus() { return { newerSave: newerSave(), storageFailed: storageFailed(), noticeShown: !!(saveNoticeEl && !saveNoticeEl.hidden), noticeText: saveNoticeEl && !saveNoticeEl.hidden ? saveNoticeText.textContent : '' }; },   // tests: cross-tab & QuotaExceededError state (W6-S6-02)
   timingInfo() { return { acc, timeScale: +timeScale.toFixed(4), slowLeft: +slowLeft.toFixed(4), effects: effects.length, clock: +now().toFixed(4), paused, pausedClock: pausedAt != null, visual: view3d && view3d.visualInfo ? view3d.visualInfo() : null }; },   // tests: pause freeze & timing hygiene (W4-P-N01 / W4-S2-03)
-  inputInfo() { return { ...input.state(), launchHeld: launchPtr !== null }; },   // tests: multi-input state-machine hygiene (W4-S2-01)
+  inputInfo() { return { ...input.state(), launchHeld: launchPtr !== null, plungeOwner }; },   // tests: multi-input state-machine hygiene (W4-S2-01 / W4-S2-02)
   setToday(d) { setToday(d); if (screens.current === 'title') screens.title(); return todayKey(); },
   startDaily() { app.startDaily(); return G.daily; },
   audioList() { return audioList(); },
