@@ -57,21 +57,19 @@ const SLOW_EASE = 0.18;   // final 180 ms ease-out back to 1.0x visual relief (W
 // W6-S5-03: the ready beat. Resume closes the menu and brings the sound back at once, but a ball loose on the table stays where it is for
 // READY_SEC ('READY' on the display and the callout) so the hands can get back to the flippers; the first flip, plunge or nudge starts it at once.
 const READY_SEC = 0.8, READY_CALLOUT = { text: 'READY', sub: '', prio: 2 };
-let readyLeft = 0;
-let renderClock = null, clockBase = 0, pausedAt = null, view = null, view2d = null, view3d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0, overShow = null, overReadyAt = 0;
-const uiFrozen = () => paused || (typeof screens !== 'undefined' && screens.sharing) || (!demo && !!screens.current);
-const freezeClock = () => { if (pausedAt == null) pausedAt = performance.now(); };
-const unfreezeClock = () => { if (pausedAt != null) { clockBase += performance.now() - pausedAt; pausedAt = null; } };
-const syncClockFreeze = () => { if (uiFrozen()) freezeClock(); else unfreezeClock(); };
+let readyLeft = 0, lastAlpha = 1, frozenAlpha = null, readyWake = false, readyWait = false, unfrozeAt = 0;
+let renderClock = null, playClock = 0, view = null, view2d = null, view3d = null, loading = true, frameNo = 0, lastFact = 0, overTimer = 0, overShow = null, overReadyAt = 0;
+const playFrozen = () => paused || readyLeft > 0 || (typeof screens !== 'undefined' && screens.sharing) || (!demo && !!screens.current);
+const endReady = () => { if (readyLeft > 0) { readyLeft = 0; readyWait = false; readyWake = true; unfrozeAt = lastNow = performance.now(); } };
 function resetVisualState() {
-  timeScale = 1; slowLeft = 0; acc = 0; readyLeft = 0;
+  timeScale = 1; slowLeft = 0; acc = 0; readyLeft = 0; frozenAlpha = null; readyWake = false; readyWait = false;
   effects.length = 0; lastAccents = []; prev.clear(); returningStroke = null; activeAutoPull = null;
   clearPlungeOwner();
   hapticAt = 0; hapticPrio = 0;
   hideCalloutNow();
   uiCache.openLane = -1;
   scoreEl.classList.remove('score-pop');
-  unfreezeClock(); lastNow = performance.now(); restView = null;
+  lastNow = performance.now(); restView = null;
   if (view3d && view3d.resetVisual) view3d.resetVisual();
   if (view2d && view2d.resetVisual) view2d.resetVisual();
 }
@@ -308,7 +306,7 @@ async function buildAndSwap(want, loads) {
   view = v3;
   const retiered = app.settings.tier !== 'auto' && !qs.get('tier') && v3.setTier(app.settings.tier);   // a tier picked while it was building (this sizes it)
   if (!retiered && size().some((q, i) => q !== at[i])) resize();   // sized once already: again only if the table's size changed meanwhile
-  render(Math.min(1, acc / TICK));   // draw the 3D table once before it is shown: no empty frame
+  render(frozenAlpha != null ? frozenAlpha : Math.min(1, acc / TICK));   // draw the 3D table once before it is shown: no empty frame
   document.body.dataset.view = '3d';
 }
 
@@ -581,8 +579,18 @@ app.progress = () => { const today = todayKey(), daily = loadDaily(today), stats
 app.recordsProgress = () => { const today = todayKey(), daily = loadDaily(today), { stats, inProgress } = recordsStats(); return { stats, rank: rankOf(stats.score), daily, today, streak: streakOf(daily.days, today), inProgress }; };
 // a ball is loose: not held in a saucer or lock and not waiting in the shooter lane (the resume beat is for these only, W6-S5-03)
 const looseBall = () => !demo && G.scene === 'game' && G.w.balls.some((b) => !b.held && !(b.x > 480 && b.y < 150));
-app.resume = () => { resumeAudio(); unfreezeClock(); paused = false; acc = 0; restView = null; screens.close(); document.body.dataset.scene = demo ? 'title' : 'game'; lastNow = performance.now(); readyLeft = looseBall() ? (window.__game.readyMs ?? READY_SEC * 1000) / 1000 : 0; tableEl.focus({ preventScroll: true }); };
-app.quit = () => { clearLive(); resumeAudio(); unfreezeClock(); paused = false; acc = 0; coach.disarm(); startDemo(); screens.title(); };
+app.resume = () => {
+  resumeAudio();
+  paused = false; acc = 0; readyWake = false; restView = null;
+  screens.close();
+  document.body.dataset.scene = demo ? 'title' : 'game';
+  lastNow = performance.now();
+  readyLeft = looseBall() ? (window.__game.readyMs ?? READY_SEC * 1000) / 1000 : 0;
+  readyWait = readyLeft > 0;
+  if (!(readyLeft > 0)) frozenAlpha = null;
+  tableEl.focus({ preventScroll: true });
+};
+app.quit = () => { clearLive(); resumeAudio(); readyLeft = 0; readyWait = false; frozenAlpha = null; readyWake = false; paused = false; acc = 0; coach.disarm(); startDemo(); screens.title(); };
 // the speaker button and the M key: silence everything for this visit (nothing in the saved settings changes)
 const muteBtn = $('#b-mute');
 const syncMuteBtn = (btn, muted) => {
@@ -648,7 +656,8 @@ function cancelHeldPlunger() {
 }
 function pause(note = '') {
   if (demo || paused || G.scene === 'over') return;
-  paused = true; freezeClock(); acc = 0; readyLeft = 0; pauseAudio();
+  frozenAlpha = lastAlpha;
+  paused = true; acc = 0; readyLeft = 0; readyWait = false; readyWake = false; pauseAudio();
   clearLive();   // W5-S5-05: silence stale gameplay callout backlog on pause
   clearPlungeOwner();
   input.releaseAll('pause', 'pause');   // W4-S2-01: flush touches/mice Maps and resync pad.prev on pause
@@ -806,7 +815,7 @@ const input = createInput(tableEl, {
       return;
     }
     if (paused || demo || screens.current) return;
-    if (down && readyLeft > 0 && (a === 'flipL' || a === 'flipR' || a === 'plunge' || a.startsWith('nudge'))) readyLeft = 0;   // W6-S5-03: the hands are back: the table starts now, and the press is applied as always
+    if (down && readyLeft > 0 && (a === 'flipL' || a === 'flipR' || a === 'plunge' || a.startsWith('nudge'))) endReady();   // W6-S5-03 / W4-S1-06: the hands are back: release play time and apply the press now
     // W5-S1-01 / W5-S4-03: after 0.65 s of the post-game wait, a flipper, Enter/Space or any table tap skips straight to Game Over / Initials
     if (overShow && G.scene === 'over') {
       const tapSkip = (src === 'touch' || src === 'mouse') && a.startsWith('nudge');
@@ -861,8 +870,8 @@ launchBtn.addEventListener('pointerdown', (e) => {
   if (demo || paused || screens.current || screens.sharing) return;
   if (plungeOwner !== null && !G.w.plunger.holding) clearPlungeOwner();
   if (plungeOwner !== null) return;   // W4-S2-02: second pointer or foreign press cannot steal active draw
-  readyLeft = 0;
   if (!plunger(G, true)) return;
+  endReady();
   launchPtr = e.pointerId; plungeOwner = 'ptr:' + e.pointerId;
   try { launchBtn.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
 });
@@ -981,7 +990,7 @@ function noteFact(text) {
   app.stats = st;
   if (!list.includes(k)) { list.push(k); saveStats(st); }
 }
-function now() { return renderClock != null ? renderClock : ((uiFrozen() && pausedAt != null ? pausedAt : performance.now()) - clockBase) / 1000; }
+function now() { return renderClock != null ? renderClock : playClock; }
 const depthOf = (c) => (c && c.y != null ? Math.max(0, Math.min(1, c.y / G.T.height)) : null);
 
 function isLiveTagValid(tag) {
@@ -1044,7 +1053,8 @@ function routeCues() {
       case 'flash': { const sw = c.hole || c.name, at = visualOrigin({ ...c, sw }, SW_AT); effects.push({ ...c, sw, cause: c.cause || null, ...(at ? { x: at.x, y: at.y } : null), t: now() }); break; }
       case 'autoPull': if (!reducedMotion() && c.ball != null) activeAutoPull = { ball: c.ball, startT: G.t, dur: c.dur || 0.18, strength: c.strength || 0.82 }; effects.push({ ...c, t: now() }); break;
       case 'steam': effects.push({ ...c, sw: 'bumper' + ((c.i | 0) + 1), cause: c.cause || null, t: now() }); break;
-      case 'spin': case 'kick': case 'kickPrep': effects.push({ ...c, t: now() }); break;
+      case 'spin': case 'kick': effects.push({ ...c, t: now() }); break;
+      case 'kickPrep': effects.push({ ...c, t: now(), startT: G.t }); break;
       case 'kickback': { const at = KICK_AT[c.side]; effects.push({ ...c, sw: c.side === 'L' ? 'outL' : 'outR', cause: c.cause || null, ...(at ? { x: at.x, y: at.y } : null), t: now() }); if (!demo) { haptic('kickback'); if (coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } } break; }   // outlane solenoid flasher, camera kick & haptic (W3-S4-09 / W4-S2-02)
       case 'nudge': if (!demo && !reducedMotion()) effects.push({ k: 'shake', dir: NUDGE_DIR[c.dir] || c.dir || 'nudgeU', t: now() }); break;   // W4-S2-02: only live nudges shake the camera (never tilted or bonus)
       case 'search': effects.push({ ...c, cause: c.cause || null, t: now() }); if (!demo) haptic('kick'); break;   // W4-S2-02 / W4-S4-03: ball search solenoid twitch + haptic (ballSearch audio emitted from rules.js)
@@ -1764,6 +1774,7 @@ function syncAsyncPlunge() {
 }
 function stepOneTick() {
   const pl = G.w.plunger, preHolding = pl.holding, preVel = pl.vel;
+  frozenAlpha = null;
   const prePose = activeAutoPull ? autoPullPose(pl, G.w.balls, activeAutoPull, G.t, reducedMotion()) : null;
   capturePrev();
   if (bot) bot();
@@ -1798,16 +1809,30 @@ function interpolated(alpha) {
 function frame(ts) {
   requestAnimationFrame(frame);
   frameNo++;
-  let dt = Math.min(MAX_DT, Math.max(0, (ts - lastNow) / 1000));
+  let rawDt, dt;
+  if (readyWake) {
+    readyWake = false;
+    rawDt = Math.max(0, (ts - unfrozeAt) / 1000);
+    dt = Math.min(MAX_DT, Math.max(TICK, rawDt));
+  } else {
+    rawDt = Math.max(0, (ts - lastNow) / 1000);
+    dt = Math.min(MAX_DT, rawDt);
+  }
   lastNow = ts;
-  syncClockFreeze();
   // W5-S5-04: poll gamepad after updating lastNow so simTimeFor(ts) lands on substep 0 of this frame (zero +1-frame lag)
   if (!screens.sharing) input.pollPad(ts);
   const resting = demoResting(ts);
-  const ready = readyLeft > 0 && !paused;   // W6-S5-03: the resume beat holds the table still; it ends by itself after READY_SEC
-  if (ready) readyLeft = Math.max(0, readyLeft - dt);
+  const ready = readyLeft > 0 && !paused;   // W6-S5-03 / W4-S1-06: the resume beat holds play time & table still; its independent countdown starts once READY presents
+  const firstReady = ready && readyWait;
+  if (firstReady) readyWait = false;
+  else if (ready) {
+    readyLeft = Math.max(0, readyLeft - dt);
+    if (readyLeft < 0.0005) readyLeft = 0;
+  }
   const running = !paused && !resting && !ready && !screens.sharing && !(TEST && window.__game.paused);
+  if (!playFrozen() && !resting && !ready) playClock += dt;   // W4-S1-06: advance play clock in 1:1 lockstep with capped frame dt; stays frozen through Pause, READY, modals, and share portal
   if (running) {
+    readyWake = false;
     // W4-S2-03: pause-safe visual relief countdown with smooth 180 ms ease-out; physics & autoLaunch stay at 1.0x (CD-WF4-01)
     if (slowLeft > 0) {
       slowLeft = Math.max(0, slowLeft - dt);
@@ -1827,11 +1852,13 @@ function frame(ts) {
   if (frameNo % 20 === 0) mixState();
   coachFrame();
   toastFrame(dt);
-  calloutExitFrame(dt);
-  // a resting demo or paused game keeps its last picture: the view is drawn once when it freezes (and again after a resize/setting/view swap)
-  const still = (resting || paused) && restView === view;
-  if (resting || paused) restView = view; else restView = null;
-  try { render(Math.min(1, acc / TICK), still); renderFails = 0; }
+  if (!playFrozen()) calloutExitFrame(dt);
+  // a resting demo, paused game, or READY hold keeps its picture: draw once on entry (and again after any resize/setting/view swap)
+  const frozenView = resting || paused || ready;
+  const still = frozenView && restView === view;
+  if (frozenView) restView = view; else restView = null;
+  const drawAlpha = frozenAlpha != null ? frozenAlpha : Math.min(1, acc / TICK);
+  try { render(drawAlpha, still); renderFails = 0; if (firstReady) lastNow = performance.now(); }
   catch (e) {
     // a throw mid-render leaves the HUD half updated: after 5 in a row say so instead of failing silently
     if (++renderFails === 1) console.error('Spa City Pinball: render failed', e);
@@ -1867,8 +1894,9 @@ function calloutBanner(c, game) {
 }
 
 function render(alpha, still = false) {
-  syncClockFreeze();
+  lastAlpha = alpha;
   const t = now();
+  const simT = G.t - (1 - alpha) * TICK;
   const reduced = reducedMotion(), step = coachStep(), lampOn = lampStates(G, LAMPS, t, reduced, step);
   const rimOn = app.settings.litRim ? steadyRimStates(G, LAMPS, step) : null;
   const interp = interpolated(alpha);
@@ -1892,7 +1920,7 @@ function render(alpha, still = false) {
     if (G.scene !== 'game' || G.player.tilted || returningStroke || rod.holding || rod.pull > 0 || rod.vel > 0 || reduced) {
       activeAutoPull = null;
     } else {
-      const ap = autoPullPose(rod, interp.balls, activeAutoPull, G.t - (1 - alpha) * TICK, reduced);
+      const ap = autoPullPose(rod, interp.balls, activeAutoPull, simT, reduced);
       if (!ap) activeAutoPull = null;
       else {
         interp.autoPull = ap;
@@ -1907,19 +1935,23 @@ function render(alpha, still = false) {
   lastAccents = accents;
   if (TEST && !still) drawnSeat = interp.balls.find((b) => b.id === (interp.autoPull ? interp.autoPull.ball : G.ball.serveId));
   if (view && !still) drawn++;
-  if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, accents, demo, reduced, timeScale, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
+  if (view && !still) view.draw(G, alpha, lampOn, interp, { t, simT, clocked: renderClock != null, effects, accents, demo, reduced, timeScale, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
   syncRowStrip();
-  while (effects.length && t - effects[0].t > 2) effects.shift();
+  if (!playFrozen()) while (effects.length && t - effects[0].t > 2 && !(effects[0].k === 'kickPrep' && effects[0].startT != null && G.t - effects[0].startT < (effects[0].dur || 0.16))) effects.shift();
   // Rotate the opening receipt in place without restarting its timer or replacing the first-mode subtitle.
   const openLetter = 'SPA'[G.ball.skillLane];
   if (G.ball.inLane && (G.ball.skillLane !== uiCache.openLane || (dmd.cur && dmd.cur.openLane && dmd.cur.text !== 'BALL 1 · LANE ' + openLetter))) {
     uiCache.openLane = G.ball.skillLane;
     syncLane(openLetter);
   }
-  if (!demo) pruneSpentCues();
-  dmd.frame(t * 1000, dmdBase, reduced);
   const readyOn = readyLeft > 0 && !paused;
-  if (readyOn) { dmd.clear(); dmd.center('READY', 9, 2); }   // W6-S5-03: the resume beat, over whatever the display was saying
+  if (readyOn) {
+    dmd.clear();
+    dmd.center('READY', 9, 2);   // W6-S5-03 / W4-S1-06: overlay READY without aging or pruning active/queued callouts
+  } else {
+    if (!demo) pruneSpentCues();
+    dmd.frame(t * 1000, dmdBase, reduced);
+  }
   // repaint the dot canvas only when a dot changed (4,096 dots is real work on a phone)
   if (!lastDots || lastDots.length !== dmd.buf.length || dmd.buf.some((v, i) => v !== lastDots[i]) || dmdCanvas.width !== lastDmdW) {
     paintDMD(dmdCtx, dmd, dmdCanvas.width, dmdCanvas.height);
@@ -2086,11 +2118,11 @@ window.__game = {
     const s = gameState(G);
     s.paused = paused || this.paused; s.demo = demo; s.daily = G.daily || null; s.practice = !!G.settings.practice; s.view = view ? view.kind : null; s.tier = view && view.tier ? view.tier : null; s.gfx = view && view.info ? view.info() : null;
     s.lamps = lampStates(G, LAMPS, now(), reducedMotion(), coachStep()); s.lampShow = G.lampShow ? G.lampShow.name : null; s.dmd = { text: dmd.cur ? dmd.cur.text : null, sub: dmd.cur ? dmd.cur.sub : null, queue: dmd.queue.map((q) => q.text), line: demo ? null : statusLine() };
-    s.newerSave = newerSave(); s.screen = screens.current; s.settings = { ...app.settings }; s.reduced = reducedMotion(); s.timeScale = timeScale; s.scores = loadScores(demo ? app.scoresBalls() : G.player.ballsPerGame, demo ? app.scoresDiff() : G.difficulty); s.frame = frameNo; s.drawn = drawn; s.resting = demoResting(performance.now()); s.ready = readyLeft > 0 ? +readyLeft.toFixed(3) : 0;
+    s.newerSave = newerSave(); s.screen = screens.current; s.settings = { ...app.settings }; s.reduced = reducedMotion(); s.timeScale = timeScale; s.scores = loadScores(demo ? app.scoresBalls() : G.player.ballsPerGame, demo ? app.scoresDiff() : G.difficulty); s.frame = frameNo; s.drawn = drawn; s.resting = demoResting(performance.now()); s.ready = readyLeft > 0 ? Math.max(0.001, +readyLeft.toFixed(3)) : 0;
     s.audio = { dips: audio.dips, ctx: !!audio.ctx, state: audio.ctx ? audio.ctx.state : null, hold: audio.hold, paused: audio.paused, played: [...audio.played], audible: [...audio.audible], demoPlayed: [...audio.demoPlayed], pans: { ...audio.pans }, depths: { ...audio.depths }, roll: { ...audio.roll }, charge: { ...audio.charge }, lastDuck: audio.lastDuck ? { ...audio.lastDuck } : null, ...audioNow() };
     return s;
   },
-  setState(s) { setGameState(G, s); if (s && s.physics) { prev.set('pl', G.w.plunger.pull); for (const b of G.w.balls) prev.set(b.id, [b.x, b.y, b.z]); } return true; },
+  setState(s) { setGameState(G, s); if (s && s.physics) { frozenAlpha = null; prev.set('pl', G.w.plunger.pull); for (const b of G.w.balls) prev.set(b.id, [b.x, b.y, b.z]); } return true; },
   dmdRows() { return Array.from({ length: 32 }, (_, y) => Array.from(dmd.buf.slice(y * 128, y * 128 + 128)).join('')); },   // tests: the display's dots, a row of 0-3 levels each (W1-S3-01)
   progress() { return app.progress(); },
   scores(balls, difficulty) { return loadScores(balls ?? app.scoresBalls(), difficulty ?? app.scoresDiff()); },
@@ -2147,7 +2179,27 @@ window.__game = {
   toast() { return { shown: !toastEl.hidden, goal: toastNow, waiting: [...toastQ], docked: toastEl.parentNode === $('#side .info'), left: +Math.max(0, toastLeft).toFixed(3), phase: toastPhase, exitLeft: +Math.max(0, toastExitLeft).toFixed(3) }; },   // tests: the goal toast (W2-S4-05, W5-S3-02, W5-P-N04, W5-S4-04)
   liveState() { return { text: live.textContent, pending: liveQ.map((q) => ({ text: q.text, kind: q.kind })), active: !!liveTimer }; },   // tests: prioritized #live region state (W5-S5-05)
   saveStatus() { return { newerSave: newerSave(), storageFailed: storageFailed(), noticeShown: !!(saveNoticeEl && !saveNoticeEl.hidden), noticeText: saveNoticeEl && !saveNoticeEl.hidden ? saveNoticeText.textContent : '' }; },   // tests: cross-tab & QuotaExceededError state (W6-S6-02)
-  timingInfo() { return { acc, timeScale: +timeScale.toFixed(4), slowLeft: +slowLeft.toFixed(4), effects: effects.length, clock: +now().toFixed(4), paused, pausedClock: pausedAt != null, visual: view3d && view3d.visualInfo ? view3d.visualInfo() : null }; },   // tests: pause freeze & timing hygiene (W4-P-N01 / W4-S2-03)
+  timingInfo() {
+    const t = now(), drawAlpha = frozenAlpha != null ? frozenAlpha : lastAlpha, simT = G.t - (1 - drawAlpha) * TICK;
+    let kp = null;
+    for (let i = effects.length - 1; i >= 0; i--) {
+      const e = effects[i];
+      if (e.k !== 'kickPrep' || !G.w.balls.some((b) => b.held && (e.ball == null || e.ball === b.id))) continue;
+      const age = renderClock == null && e.startT != null ? simT - e.startT : t - e.t;
+      const dur = e.dur || 0.16;
+      if (age >= 0 && age < dur) { kp = { sw: e.sw || null, ball: e.ball ?? null, age: +age.toFixed(4), left: +Math.max(0, dur - age).toFixed(4), dur }; break; }
+    }
+    return {
+      acc, timeScale: +timeScale.toFixed(4), slowLeft: +slowLeft.toFixed(4), effects: effects.length, clock: +t.toFixed(4), paused, pausedClock: playFrozen(),
+      ready: +(readyLeft > 0 ? readyLeft : 0).toFixed(4),
+      alpha: +drawAlpha.toFixed(4),
+      dmdAge: dmd.cur && dmd.cur.start != null ? Math.round(t * 1000 - dmd.cur.start) : null,
+      dmdLeft: dmd.cur ? Math.round(dmd.remaining(t * 1000)) : 0,
+      kickPrep: kp,
+      autoPull: activeAutoPull ? { ball: activeAutoPull.ball, startT: +activeAutoPull.startT.toFixed(4), dur: activeAutoPull.dur, age: +Math.max(0, simT - activeAutoPull.startT).toFixed(4) } : null,
+      visual: view3d && view3d.visualInfo ? view3d.visualInfo() : null,
+    };
+  },   // tests: pause/READY freeze & timing hygiene (W4-P-N01 / W4-S2-03 / W4-S1-06)
   inputInfo() { return { ...input.state(), launchHeld: launchPtr !== null, plungeOwner }; },   // tests: multi-input state-machine hygiene (W4-S2-01 / W4-S2-02)
   setToday(d) { setToday(d); if (screens.current === 'title') screens.title(); return todayKey(); },
   startDaily() { app.startDaily(); return G.daily; },
@@ -2163,13 +2215,13 @@ window.__game = {
   drawnFlippers(alpha) { return interpolated(alpha).flippers.map((f) => f.angle); },   // tests: the angles the picture would draw at this fraction of a tick
   drawnShooter() { return drawnSeat && { id: drawnSeat.id, y: drawnSeat.y }; },
   visualInfo() { return view && view.visualInfo ? view.visualInfo() : null; },
-  renderAlpha(alpha) { render(Math.max(0, Math.min(1, alpha))); return view && view.visualInfo ? view.visualInfo() : null; },
+  renderAlpha(alpha) { const a = Math.max(0, Math.min(1, alpha)); if (this.paused) frozenAlpha = a; render(a); return view && view.visualInfo ? view.visualInfo() : null; },
   isIdle() { return !loading && (!view || !view.busy || !view.busy()); },
   get boundaryPending() { return boundaryPending; },
   get pendingClear() { return pendingClear; },
-  step(n = 1, alpha = 1) { for (let i = 0; i < n; i++) stepOneTick(); mixState(); render(Math.max(0, Math.min(1, alpha))); return G.w.tick; },
+  step(n = 1, alpha = 1) { const a = Math.max(0, Math.min(1, alpha)); for (let i = 0; i < n; i++) stepOneTick(); mixState(); if (this.paused) frozenAlpha = a; render(a); return G.w.tick; },
   pause() { this.paused = true; return true; },
-  resume() { this.paused = false; lastNow = performance.now(); return true; },
+  resume() { this.paused = false; if (!playFrozen()) frozenAlpha = null; lastNow = performance.now(); return true; },
   scene(name) {
     if (name === 'title') { resumeAudio(); startDemo(); screens.title(); }
     else if (name === 'game') { app.start(); }
@@ -2213,7 +2265,6 @@ window.__game = {
 // ------------------------------------------------------------------------------------------------- boot
 (async function boot() {
   try {
-    clockBase = performance.now();
     document.documentElement.classList.toggle('large-type', app.settings.textScale > 1);
     document.documentElement.style.setProperty('--text-scale', app.settings.textScale);
     motionClasses();

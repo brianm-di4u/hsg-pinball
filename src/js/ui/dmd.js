@@ -161,13 +161,19 @@ export class DMD {
       if (this.queue.length > 3) this.queue.splice(0, this.queue.length - 3);
     }
   }
-  /** Retire spent pending or active instructions whose condition is no longer true (W4-S4-04). */
+  /** Retire spent pending or active instructions whose condition is no longer true (W4-S4-04 / W4-S1-06). */
   prune(keepFn) {
     this.queue = this.queue.filter(keepFn);
     if (this.cur && !keepFn(this.cur)) {
       this.cur = this.queue.shift() || null;
-      if (this.cur) this.cur.start = this.t;
+      if (this.cur) this.cur.start = null;
     }
+  }
+  /** Remaining play-time milliseconds for the active callout (full duration if not yet rendered). */
+  remaining(now = this.t) {
+    if (!this.cur) return 0;
+    const ms = this.cur.ms || 1500;
+    return this.cur.start == null ? ms : Math.max(0, ms - (now - this.cur.start));
   }
   get busy() { return !!this.cur; }
   /** How long a callout must stay up for each line that scrolls (see drawCallout and scrollLine) to make one full pass. */

@@ -1,12 +1,19 @@
 // Dec 12 Wave 3, Batch W3-B03: WF-4 state_machine_feel
 //   - W4-P-N03 (pin4-rebind-held-release): cross-tab binding changes during active holds reconcile cleanly without stuck keys, wrong-side actions, exceptions, unattended shots, or aborted pause cleanup
+//   - W4-S2-04 (pin-feel-mixed-hold): aggregate flipper side owners across keyboard/touch/mouse/gamepad, convert only contributing chord touches, and flush cleanly on pause/loss/tilt/menu handoff
+//   - W4-S1-06 (w4-pose-ready-phase & pin4-ready-warning-age): freeze play time, interpolation pose, effect age/expiry, and DMD current/pending lifetimes across Pause + READY while letting READY countdown and first play input work independently
+import fs from 'node:fs';
+import path from 'node:path';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { BALL_R, TICK } from '../src/js/sim/physics.js';
 import { createGame, newGame, tick, flipper, plunger, plungerCancel } from '../src/js/sim/rules.js';
 import { createInput, applyKeys, KEYS } from '../src/js/ui/input.js';
+import { DMD } from '../src/js/ui/dmd.js';
 
 const T = compileTable(spec);
+const LOCK_HOLE = T.holes.find((q) => q.name === 'lock');
+const READY_DOTS = (() => { const d = new DMD(); d.center('READY', 9, 2); return Array.from({ length: 32 }, (_, y) => Array.from(d.buf.slice(y * 128, y * 128 + 128)).join('')); })();
 
 function freshGame(seed = 1, opts = {}) {
   const G = createGame(T, { seed });
@@ -689,6 +696,417 @@ export const tests = [
         ['settings', false, 0, 0, false], 'menu handoff flushes all mixed side owners cleanly');
       await t.page.keyboard.up('KeyZ');
       await t.page.evaluate(() => { window.__game.readyMs = null; window.__game.resume(); });
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-S1-06 (Node)
+  {
+    name: 'W4-S1-06 (pin4-ready-warning-age) Node: DMD.remaining() tracks exact remaining play ms, frozen clock preserves 700 ms remaining & queued item across READY, prune() promotes with start=null, and TILT preempts warning',
+    node: true,
+    run(t) {
+      const d = new DMD();
+      t.equal(typeof d.remaining, 'function', 'DMD exposes remaining(now) helper');
+      d.push({ text: 'LAST WARNING', sub: 'STOP NUDGING', ms: 1200, prio: 3 });
+      d.push({ text: 'LOCK IS LIT', sub: 'SHOOT THE ARLINGTON', ms: 1500, prio: 2 });
+      t.equal(d.remaining(1000), 1200, 'unrendered item retains full 1200 ms before first draw');
+
+      // Show LAST WARNING from t=1000 ms to t=1500 ms (500 ms shown, 700 ms remaining)
+      d.frame(1000, () => {}, false);
+      d.frame(1500, () => {}, false);
+      t.equal([d.cur.text, d.remaining(1500), d.queue.map((q) => q.text), d.queue[0].start],
+        ['LAST WARNING', 700, ['LOCK IS LIT'], null], 'after 500 ms shown: 700 ms remaining and LOCK IS LIT queued untouched');
+
+      // Simulate 800 ms READY with play clock frozen at 1500 ms (dmd.frame not called during READY)
+      // Resume at frozen play clock 1500 ms -> exact 700 ms remaining, queue intact
+      d.frame(1500, () => {}, false);
+      t.equal([d.cur.text, d.remaining(1500), d.queue.map((q) => q.text)],
+        ['LAST WARNING', 700, ['LOCK IS LIT']], 'resuming after frozen READY preserves exact 700 ms and queue');
+      d.frame(2190, () => {}, false);
+      t.equal([d.cur.text, d.remaining(2190)], ['LAST WARNING', 10], 'LAST WARNING stays up through its remaining 700 ms');
+      d.frame(2201, () => {}, false);
+      t.equal([d.cur.text, d.remaining(2201), d.queue.length], ['LOCK IS LIT', 1500, 0], 'LOCK IS LIT promotes with full 1500 ms after LAST WARNING expires');
+
+      // prune() promoting a queued item leaves start=null so it starts timing on the first rendered frame
+      const d2 = new DMD();
+      d2.push({ text: 'EXTRA BALL LIT', sub: 'SHOOT VAPORS', ms: 1600, prio: 3, retire: 'ebLit' });
+      d2.push({ text: 'LOCK IS LIT', sub: 'SHOOT THE ARLINGTON', ms: 1500, prio: 2 });
+      d2.frame(5000, () => {}, false);
+      d2.prune((c) => c.retire !== 'ebLit');
+      t.equal([d2.cur.text, d2.cur.start, d2.remaining(6000)], ['LOCK IS LIT', null, 1500], 'prune() promotes next valid item with start=null so it never pre-ages before render');
+      d2.frame(6200, () => {}, false);
+      t.equal([d2.cur.start, d2.remaining(6200)], [6200, 1500], 'promoted item begins timing on its first rendered frame');
+
+      // TILT immediately preempts active warning and flushes queue
+      const d3 = new DMD();
+      d3.push({ text: 'LAST WARNING', sub: 'STOP NUDGING', ms: 1200, prio: 3 });
+      d3.push({ text: 'LOCK IS LIT', sub: 'SHOOT THE ARLINGTON', ms: 1500, prio: 2 });
+      d3.frame(1000, () => {}, false);
+      d3.frame(1500, () => {}, false);
+      d3.push({ text: 'TILT', sub: 'NO FLIPPERS, NO BONUS', ms: 3000, prio: 4 });
+      t.equal([d3.cur.text, d3.queue.length], ['TILT', 0], 'TILT preempts LAST WARNING and flushes queued notice');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-S1-06 (Browser: pin4-ready-warning-age)
+  {
+    name: 'W4-S1-06 (pin4-ready-warning-age) live browser: Pause, rotate, and 800 ms READY preserve ~700 ms remaining on 1200 ms LAST WARNING and keep queued LOCK IS LIT unconsumed; flip interrupts READY immediately; Reduced+mute & TILT preemption work',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.mouse.click(20, 400);
+      await t.page.waitForFunction(() => window.__game.getState().audio.ctx, null, { timeout: 10000 });
+      const origVp = t.page.viewportSize();
+      const shotDir = process.env.W3_B03_SHOT_DIR || '';
+      const saveShot = async (name) => {
+        if (!shotDir) return;
+        fs.mkdirSync(shotDir, { recursive: true });
+        await t.page.screenshot({ path: path.join(shotDir, `${t.viewport}-${name}.png`) });
+      };
+
+      const setupWarning = async (motion = 'full') => {
+        await t.page.setViewportSize(origVp);
+        await t.game('applySettings', { tipsSeen: true, motion });
+        await t.page.evaluate(() => { window.__game.readyMs = null; window.__game.resume(); });
+        await t.game('newGame', { seed: 5, balls: 3, difficulty: 'standard' });
+        await t.game('pause');
+        await t.game('act', 'placeBall', 250, 780, 0, 0);
+        await t.game('setState', {
+          ball: { inLane: false, launched: true, saveUntil: 999 },
+          player: { warnings: 1, bob: 1.5, tilted: false },
+          features: { ramps: 0, lockRamps: 1, locks: 0, locksLit: 0, towerLevel: 0 },
+        });
+        await t.game('step', 1);
+        // Emit 1200 ms LAST WARNING (prio 3) + valid 1500 ms LOCK IS LIT (prio 2, locksLit=1), run ~500 ms live, and Escape cleanly in rAF
+        const start = await t.page.evaluate(() => new Promise((resolve) => {
+          const g = window.__game;
+          g.act('dmdClear');
+          g.act('nudge', 'up');
+          g.act('switch', 'rampMade');
+          g.step(1);
+          const s0 = g.getState();
+          const t0 = g.timingInfo().clock;
+          g.resume();
+          const watch = () => {
+            if (g.timingInfo().clock - t0 >= 0.48) {
+              window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true }));
+              window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true }));
+              resolve(s0);
+            } else requestAnimationFrame(watch);
+          };
+          requestAnimationFrame(watch);
+        }));
+        t.equal([start.dmd.text, start.dmd.queue[0], start.features.locksLit],
+          ['LAST WARNING', 'LOCK IS LIT', 1], 'setup active LAST WARNING with valid LOCK IS LIT queued');
+        await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+        await t.waitFrames(2);
+        return t.page.evaluate(() => ({ s: window.__game.getState(), ti: window.__game.timingInfo() }));
+      };
+
+      try {
+        // 1. Wait out full 800 ms READY after Pause + rotate (zero blocking IPC during READY)
+        const pre = await setupWarning('full');
+        t.equal([pre.s.dmd.text, pre.s.dmd.queue[0]], ['LAST WARNING', 'LOCK IS LIT'], 'pre-pause: LAST WARNING up and LOCK IS LIT queued');
+        t.expect(pre.ti.dmdLeft != null && pre.ti.dmdLeft >= 580 && pre.ti.dmdLeft <= 740,
+          'pre-pause LAST WARNING has ~700 ms remaining: ' + pre.ti.dmdLeft + ' ms');
+        // Rotate viewport while paused
+        await t.page.setViewportSize({ width: origVp.height, height: origVp.width });
+        await t.waitFrames(2);
+        await t.page.click('#b-resume');
+        const trace = await t.page.evaluate(() => new Promise((resolve, reject) => {
+          const g = window.__game, tStart = performance.now();
+          let mid = null;
+          const poll = () => {
+            const s = g.getState(), ti = g.timingInfo();
+            if (!mid && s.ready > 0 && s.ready <= 0.45) {
+              mid = { s, ti, dots: g.dmdRows() };
+            }
+            if (s.screen === null && s.ready === 0) {
+              resolve({ mid, after: { s, ti, dots: g.dmdRows() }, elapsed: performance.now() - tStart });
+              return;
+            }
+            if (performance.now() - tStart > 8000) { reject(new Error('READY timeout')); return; }
+            requestAnimationFrame(poll);
+          };
+          requestAnimationFrame(poll);
+        }));
+        t.expect(trace.mid && trace.mid.s.ready > 0, 'mid-READY captured cleanly: ' + (trace.mid && trace.mid.s.ready));
+        t.equal(trace.mid.dots, READY_DOTS, 'DMD displays READY during recovery hold');
+        t.equal(trace.mid.ti.clock, pre.ti.clock, 'play clock stays frozen through Pause + rotate + READY');
+        t.equal([trace.mid.s.dmd.text, trace.mid.s.dmd.queue[0], trace.mid.ti.dmdLeft], ['LAST WARNING', 'LOCK IS LIT', pre.ti.dmdLeft],
+          'LAST WARNING remaining ms and queued LOCK IS LIT stay completely frozen behind READY');
+        t.equal([trace.after.s.dmd.text, trace.after.s.dmd.queue[0]], ['LAST WARNING', 'LOCK IS LIT'],
+          'after 800 ms READY ends: LAST WARNING is still active and LOCK IS LIT was NOT consumed behind READY');
+        t.expect(Math.abs(trace.after.ti.dmdLeft - pre.ti.dmdLeft) <= 25,
+          `LAST WARNING retains remaining play time within 1 display frame: pre=${pre.ti.dmdLeft} ms, after=${trace.after.ti.dmdLeft} ms`);
+        t.expect(trace.after.dots.join('') !== READY_DOTS.join(''), 'READY cleared from DMD when hold ended');
+        await saveShot('ready-warning-resumed');
+        // Verify LOCK IS LIT shows once LAST WARNING finishes its remaining ~700 ms
+        await t.page.waitForFunction(() => window.__game.getState().dmd.text === 'LOCK IS LIT', null, { timeout: 5000, polling: 'raf' });
+        t.equal((await t.state()).dmd.text, 'LOCK IS LIT', 'queued LOCK IS LIT displays cleanly after LAST WARNING finishes');
+
+        // 2. Interrupt READY at ~100 ms with KeyZ flip -> ends READY, applies flip immediately, preserves remaining warning & queue; then TILT preempts
+        const pre2 = await setupWarning('full');
+        await t.page.setViewportSize({ width: origVp.height, height: origVp.width });
+        await t.waitFrames(2);
+        await t.page.click('#b-resume');
+        await t.page.waitForFunction(() => window.__game.getState().ready > 0, null, { timeout: 5000, polling: 'raf' });
+        await t.page.waitForTimeout(100);
+        const tickAtBreak = (await t.state()).physics.tick;
+        await t.page.keyboard.down('KeyZ');
+        await t.page.waitForFunction((k) => {
+          const g = window.__game, s = g.getState();
+          if (s.ready === 0 && s.physics.tick > k && s.physics.flippers.find((f) => f.side === 'L').held) {
+            window.__afterFlip = { s, ti: g.timingInfo() };
+            return true;
+          }
+          return false;
+        }, tickAtBreak, { timeout: 5000, polling: 'raf' });
+        const afterFlip = await t.page.evaluate(() => window.__afterFlip);
+        t.equal([afterFlip.s.ready, held(afterFlip.s, 'L'), afterFlip.s.dmd.text, afterFlip.s.dmd.queue[0]],
+          [0, true, 'LAST WARNING', 'LOCK IS LIT'], 'flip ends READY immediately, raises left bat, and restores LAST WARNING + queue');
+        const simDeltaMs = Math.round((afterFlip.s.t - pre2.s.t) * 1000);
+        const dmdSpentMs = pre2.ti.dmdLeft - afterFlip.ti.dmdLeft;
+        t.expect(Math.abs(dmdSpentMs - simDeltaMs) <= 35,
+          `flip-interrupted READY matches uninterrupted sim-tick age: dmdSpent=${dmdSpentMs} ms vs simDelta=${simDeltaMs} ms (pre=${pre2.ti.dmdLeft}, after=${afterFlip.ti.dmdLeft})`);
+        await t.page.keyboard.up('KeyZ');
+        // TILT immediately preempts LAST WARNING and flushes LOCK IS LIT
+        await t.game('setState', { player: { bob: 1.5, warnings: 2, tilted: false } });
+        await t.game('act', 'nudge', 'up');
+        await t.waitFrames(2);
+        const afterTilt = await t.state();
+        t.equal([afterTilt.player.tilted, afterTilt.dmd.text, afterTilt.dmd.queue.length],
+          [true, 'TILT', 0], 'TILT still preempts restored LAST WARNING and flushes queued LOCK IS LIT');
+
+        // 3. Reduced motion + muted: same warning retention & queue preservation with zero audible audio
+        await t.page.setViewportSize(origVp);
+        const wasMuted = await t.page.evaluate(() => document.getElementById('b-mute').getAttribute('aria-pressed') === 'true');
+        if (!wasMuted) await t.page.click('#b-mute');
+        const pre3 = await setupWarning('reduced');
+        const aud0 = pre3.s.audio.audible.length;
+        await t.page.setViewportSize({ width: origVp.height, height: origVp.width });
+        await t.waitFrames(2);
+        await t.page.click('#b-resume');
+        const afterRed = await t.page.evaluate(() => new Promise((resolve, reject) => {
+          const g = window.__game, tStart = performance.now();
+          const poll = () => {
+            const s = g.getState();
+            if (s.screen === null && s.ready === 0) { resolve({ s, ti: g.timingInfo() }); return; }
+            if (performance.now() - tStart > 8000) { reject(new Error('Reduced READY timeout')); return; }
+            requestAnimationFrame(poll);
+          };
+          requestAnimationFrame(poll);
+        }));
+        t.equal([afterRed.s.reduced, afterRed.s.dmd.text, afterRed.s.dmd.queue[0], afterRed.s.audio.audible.length],
+          [true, 'LAST WARNING', 'LOCK IS LIT', aud0], 'Reduced + mute preserves LAST WARNING & queue through 800 ms READY with zero audible cues');
+        t.expect(Math.abs(afterRed.ti.dmdLeft - pre3.ti.dmdLeft) <= 25,
+          `Reduced + mute preserves remaining ms: pre=${pre3.ti.dmdLeft}, after=${afterRed.ti.dmdLeft}`);
+        await t.page.click('#b-mute');
+        if (shotDir) {
+          // Capture clean mid-READY visual proof with extended readyMs (non-blocking)
+          await t.page.setViewportSize(origVp);
+          await t.game('applySettings', { tipsSeen: true, motion: 'full' });
+          await t.page.evaluate(() => { window.__game.readyMs = 60000; });
+          await t.page.keyboard.press('Escape');
+          await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+          await t.page.click('#b-resume');
+          await t.page.waitForFunction(() => window.__game.getState().ready > 0, null, { timeout: 5000, polling: 'raf' });
+          await t.waitFrames(2);
+          await saveShot('ready-warning-mid');
+          await t.page.evaluate(() => { window.__game.readyMs = null; });
+        }
+      } finally {
+        await t.page.setViewportSize(origVp).catch(() => {});
+        await t.page.evaluate(() => {
+          if (document.getElementById('b-mute')?.getAttribute('aria-pressed') === 'true') document.getElementById('b-mute').click();
+          window.__game.applySettings({ motion: 'full' });
+          window.__game.readyMs = null;
+          window.__game.resume();
+        }).catch(() => {});
+      }
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-S1-06 (Browser: w4-pose-ready-phase)
+  {
+    name: 'W4-S1-06 (w4-pose-ready-phase) live browser: kickPrep (full & reduced) and autoPull (full & reduced) freeze phase & pose through Pause, rotate, and 800 ms READY, then complete cleanly once (both wait-out and flip-interrupt)',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.mouse.click(20, 400);
+      await t.page.waitForFunction(() => window.__game.getState().audio.ctx, null, { timeout: 10000 });
+      const origVp = t.page.viewportSize();
+      const shotDir = process.env.W3_B03_SHOT_DIR || '';
+      const saveShot = async (name) => {
+        if (!shotDir) return;
+        fs.mkdirSync(shotDir, { recursive: true });
+        await t.page.screenshot({ path: path.join(shotDir, `${t.viewport}-${name}.png`) });
+      };
+
+      const setupKickPrep = async (motion = 'full') => {
+        await t.page.setViewportSize(origVp);
+        await t.game('applySettings', { tipsSeen: true, motion });
+        await t.page.evaluate(() => { window.__game.readyMs = null; });
+        await t.game('newGame', { seed: 5, balls: 3, difficulty: 'standard' });
+        await t.game('pause');
+        await t.game('act', 'placeBall', 250, 780, 0, 0);
+        await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 999 }, features: { locksLit: 0 } });
+        const b2 = await t.game('act', 'addBall', LOCK_HOLE.x, LOCK_HOLE.y, 0, 0);
+        // 0.6 s lock hold -> kickPrep (0.16 s) triggers at 0.44 s (~53 ticks); step until ~60 ms into kickPrep (~100 ms left)
+        await t.game('step', 60);
+        await t.game('renderAlpha', 0.5);
+        await t.page.keyboard.press('Escape');
+        await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+        await t.waitFrames(2);
+        const snap = await t.page.evaluate((id) => {
+          const g = window.__game, s = g.getState(), ti = g.timingInfo();
+          return {
+            b2: id,
+            s,
+            ti,
+            kicks: s.audio.played.filter((x) => x === 'kick').length,
+            glow: ti.visual ? ti.visual.holeGlow.lock : null,
+            ball2: ti.visual ? ti.visual.balls.find((b) => b.id === id) : null,
+          };
+        }, b2);
+        return snap;
+      };
+
+      try {
+        // 1. kickPrep full motion: Pause, rotate, wait out 800 ms READY -> glow & phase stay frozen, then finishes into single kick
+        const kp1 = await setupKickPrep('full');
+        t.expect(kp1.ti.kickPrep && kp1.ti.kickPrep.sw === 'lock' && kp1.ti.kickPrep.left > 0.06 && kp1.ti.kickPrep.left < 0.13,
+          'pre-pause kickPrep is ~60 ms into 160 ms prep: ' + JSON.stringify(kp1.ti.kickPrep));
+        if (kp1.glow != null) t.expect(kp1.glow > 0.15, '3D lock holeGlow active before pause: ' + kp1.glow);
+        await t.page.setViewportSize({ width: origVp.height, height: origVp.width });
+        await t.waitFrames(2);
+        await t.page.evaluate(() => { window.__game.resume(); });
+        await t.page.click('#b-resume');
+        await t.page.waitForFunction(() => window.__game.getState().ready > 0, null, { timeout: 5000, polling: 'raf' });
+        await t.page.waitForTimeout(380);   // > 2x the 160 ms kickPrep duration!
+        const kpMid = await t.page.evaluate((id) => {
+          const g = window.__game, s = g.getState(), ti = g.timingInfo();
+          return {
+            ready: s.ready,
+            ti,
+            kicks: s.audio.played.filter((x) => x === 'kick').length,
+            held2: !!s.physics.balls.find((b) => b.id === id && b.held),
+            glow: ti.visual ? ti.visual.holeGlow.lock : null,
+          };
+        }, kp1.b2);
+        t.expect(kpMid.ready > 0, 'mid-READY still holding: ' + kpMid.ready);
+        t.equal([kpMid.held2, kpMid.kicks, kpMid.ti.clock], [true, kp1.kicks, kp1.ti.clock],
+          'mid-READY (380 ms > 160 ms kickPrep): ball stays captive, zero early kick, play clock frozen');
+        t.expect(kpMid.ti.kickPrep && Math.abs(kpMid.ti.kickPrep.left - kp1.ti.kickPrep.left) < 0.005,
+          `kickPrep remaining stays frozen through READY: pre=${JSON.stringify(kp1.ti.kickPrep)}, mid=${JSON.stringify(kpMid.ti.kickPrep)}`);
+        if (kp1.glow != null) t.expect(Math.abs(kpMid.glow - kp1.glow) < 0.02, `3D holeGlow frozen through READY: ${kp1.glow} vs ${kpMid.glow}`);
+        await saveShot('ready-kickprep-mid');
+
+        // Wait out READY + kick completion -> kicks once and clears holeGlow
+        await t.page.waitForFunction((id) => {
+          const s = window.__game.getState();
+          return s.ready === 0 && !s.physics.balls.some((b) => b.id === id && b.held);
+        }, kp1.b2, { timeout: 10000, polling: 'raf' });
+        await t.waitFrames(2);
+        const kpEnd = await t.page.evaluate(() => {
+          const g = window.__game, s = g.getState(), ti = g.timingInfo();
+          return { kicks: s.audio.played.filter((x) => x === 'kick').length, glow: ti.visual ? ti.visual.holeGlow.lock : null, kp: ti.kickPrep };
+        });
+        t.equal(kpEnd.kicks, kp1.kicks + 1, 'kickPrep finishes into exactly 1 kick after READY');
+        if (kpEnd.glow != null) t.equal(kpEnd.glow, 0, 'holeGlow clears to 0 immediately after kick');
+        t.equal(kpEnd.kp, null, 'kickPrep clears after kick');
+
+        // 2. kickPrep interrupted at ~100 ms of READY by KeyZ flip -> immediate flip + single kick
+        const kp2 = await setupKickPrep('full');
+        await t.page.evaluate(() => { window.__game.resume(); });
+        await t.page.click('#b-resume');
+        await t.page.waitForFunction(() => window.__game.getState().ready > 0, null, { timeout: 5000, polling: 'raf' });
+        await t.page.waitForTimeout(100);
+        await t.page.keyboard.down('KeyZ');
+        await t.page.waitForFunction(() => {
+          const s = window.__game.getState();
+          return s.ready === 0 && s.physics.flippers.find((f) => f.side === 'L').held;
+        }, null, { timeout: 5000, polling: 'raf' });
+        await t.page.waitForFunction((id) => !window.__game.getState().physics.balls.some((b) => b.id === id && b.held), kp2.b2, { timeout: 5000, polling: 'raf' });
+        const kp2Kicks = (await t.state()).audio.played.filter((x) => x === 'kick').length;
+        await t.page.keyboard.up('KeyZ');
+        t.equal(kp2Kicks, kp2.kicks + 1, 'flip-interrupted READY applies flip immediately and finishes kickPrep into 1 kick');
+
+        // 3. kickPrep under Reduced motion: steady glow (no rattle), frozen through READY, clears on single kick
+        const kpR = await setupKickPrep('reduced');
+        if (kpR.glow != null) t.expect(Math.abs(kpR.glow - 0.76) < 0.02, 'Reduced kickPrep holds steady 0.76 holeGlow: ' + kpR.glow);
+        if (kpR.ball2) t.expect(Math.hypot(kpR.ball2.x - LOCK_HOLE.x, kpR.ball2.y - LOCK_HOLE.y) < 0.5, 'Reduced kickPrep has zero rattle');
+        await t.page.evaluate(() => { window.__game.resume(); });
+        await t.page.click('#b-resume');
+        await t.page.waitForFunction(() => window.__game.getState().ready > 0, null, { timeout: 5000, polling: 'raf' });
+        await t.page.waitForTimeout(350);
+        const kpRMid = await t.page.evaluate(() => ({ ti: window.__game.timingInfo(), ready: window.__game.getState().ready }));
+        if (kpR.glow != null) t.equal(kpRMid.ti.visual.holeGlow.lock, kpR.glow, 'Reduced steady holeGlow stays frozen through READY');
+        await t.page.waitForFunction((id) => !window.__game.getState().physics.balls.some((b) => b.id === id && b.held), kpR.b2, { timeout: 10000, polling: 'raf' });
+        await t.waitFrames(2);
+        const kpREnd = await t.page.evaluate(() => ({ kicks: window.__game.getState().audio.played.filter((x) => x === 'kick').length, glow: window.__game.timingInfo().visual?.holeGlow.lock ?? null }));
+        t.equal(kpREnd.kicks, kpR.kicks + 1, 'Reduced kickPrep finishes into 1 kick');
+        if (kpREnd.glow != null) t.equal(kpREnd.glow, 0, 'Reduced holeGlow clears on kick');
+
+        // 4. autoPull with a loose ball (Arlington multiball feed): Pause at alpha=0.5, rotate, Resume -> pose frozen through READY, single launch; Reduced skips decorative pull
+        const setupAutoPull = async (motion = 'full') => {
+          await t.page.setViewportSize(origVp);
+          await t.game('applySettings', { tipsSeen: true, motion });
+          await t.page.evaluate(() => { window.__game.readyMs = null; });
+          await t.game('newGame', { seed: 5, balls: 3, difficulty: 'standard' });
+          await t.game('pause');
+          await t.game('act', 'placeBall', 250, 780, 0, 0);
+          await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 999 } });
+          await t.game('act', 'multiball', 'arlington');
+          // First feed spawns at 0.50 s, autoPull (180 ms) starts at 0.72 s -> tick 94 (~0.783 s) is ~63 ms into draw
+          await t.game('step', 94);
+          await t.game('renderAlpha', 0.5);
+          await t.page.keyboard.press('Escape');
+          await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+          await t.waitFrames(2);
+          return t.page.evaluate(() => {
+            const g = window.__game, s = g.getState(), ti = g.timingInfo(), vi = g.visualInfo();
+            return {
+              ti,
+              pull: vi ? vi.plungerVisPull : null,
+              seat: g.drawnShooter(),
+              plunges: s.audio.played.filter((x) => x === 'plunger').length,
+            };
+          });
+        };
+        const ap1 = await setupAutoPull('full');
+        t.expect(ap1.ti.autoPull && ap1.pull > 3, 'full autoPull active (~60 ms in) with visible pull: ' + JSON.stringify({ autoPull: ap1.ti.autoPull, pull: ap1.pull }));
+        await t.page.setViewportSize({ width: origVp.height, height: origVp.width });
+        await t.waitFrames(2);
+        await t.page.evaluate(() => { window.__game.resume(); });
+        await t.page.click('#b-resume');
+        await t.page.waitForFunction(() => window.__game.getState().ready > 0, null, { timeout: 5000, polling: 'raf' });
+        await t.page.waitForTimeout(380);   // > 2x the 180 ms autoPull draw!
+        const apMid = await t.page.evaluate(() => {
+          const g = window.__game, s = g.getState(), vi = g.visualInfo();
+          return { ready: s.ready, ti: g.timingInfo(), pull: vi ? vi.plungerVisPull : null, seat: g.drawnShooter(), plunges: s.audio.played.filter((x) => x === 'plunger').length };
+        });
+        t.expect(apMid.ready > 0, 'autoPull mid-READY still active: ' + apMid.ready);
+        t.equal([apMid.pull, apMid.plunges, apMid.ti.alpha], [ap1.pull, ap1.plunges, 0.5],
+          'autoPull plungerVisPull, alpha=0.5 pose, and plunger count stay frozen through Pause + rotate + READY');
+        if (ap1.seat && apMid.seat) t.expect(Math.abs(apMid.seat.y - ap1.seat.y) < 0.05, `seated fed ball Y frozen through READY: ${ap1.seat.y} vs ${apMid.seat.y}`);
+        await t.page.waitForFunction((p0) => {
+          const s = window.__game.getState();
+          return s.ready === 0 && s.audio.played.filter((x) => x === 'plunger').length > p0;
+        }, ap1.plunges, { timeout: 10000, polling: 'raf' });
+        // Reduced motion: zero decorative autoPull, single launch
+        const apR = await setupAutoPull('reduced');
+        t.equal([apR.ti.autoPull, apR.pull], [null, 0], 'Reduced motion suppresses decorative autoPull');
+        await t.page.evaluate(() => { window.__game.resume(); });
+        await t.page.click('#b-resume');
+        await t.page.waitForFunction((p0) => {
+          const s = window.__game.getState();
+          return s.ready === 0 && s.audio.played.filter((x) => x === 'plunger').length > p0;
+        }, apR.plunges, { timeout: 10000, polling: 'raf' });
+      } finally {
+        await t.page.setViewportSize(origVp).catch(() => {});
+        await t.page.evaluate(() => {
+          window.__game.applySettings({ motion: 'full' });
+          window.__game.readyMs = null;
+          window.__game.resume();
+        }).catch(() => {});
+      }
     },
   },
 ];

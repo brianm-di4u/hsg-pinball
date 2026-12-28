@@ -2176,8 +2176,9 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (pfFor !== pfKey() && (!view.quiet || view.quiet())) repaintPf();
       // flippers
       interp.flippers.forEach((f, i) => { flipperObjs[i].rotation.y = f.angle; flipperShadow(i, f.angle); });
-      // balls (W4-S3-03: 6-sample ring-buffer trails + threat rim; W6-S5-07: saucer capture ease-in with -5.5 mm Z drop, kickPrep rattle, 70 ms launch pop, 220 mm spin guard)
+      // balls (W4-S3-03: 6-sample ring-buffer trails + threat rim; W6-S5-07 / W4-S1-06: saucer capture ease-in with -5.5 mm Z drop, sim-anchored kickPrep rattle, 70 ms launch pop, 220 mm spin guard)
       const fx = o.effects;
+      const kpAgeOf = (e) => (!o.clocked && e.startT != null && o.simT != null ? o.simT - e.startT : t - e.t);
       const threat = o.highlight && exposedReturn(interp.balls, shooterExit);
       arcs.visible = false;
       interp.balls.forEach((b, i) => {
@@ -2205,9 +2206,13 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
           rx = B.heldFromX + (b.x - B.heldFromX) * ease;
           ry = B.heldFromY + (b.y - B.heldFromY) * ease;
           rz -= SAUCER_ANIM.drop * ease;
-          const kp = !o.reduced ? lastFx(fx, (e) => e.k === 'kickPrep' && (e.ball == null || e.ball === b.id) && t - e.t >= 0 && t - e.t < (e.dur || 0.16)) : null;
+          const kp = !o.reduced ? lastFx(fx, (e) => {
+            if (e.k !== 'kickPrep' || (e.ball != null && e.ball !== b.id)) return false;
+            const age = kpAgeOf(e);
+            return age >= 0 && age < (e.dur || 0.16);
+          }) : null;
           if (kp) {
-            const kpAge = t - kp.t, kpU = kpAge / (kp.dur || 0.16), amp = SAUCER_ANIM.rattle * (0.35 + 0.65 * kpU);
+            const kpAge = kpAgeOf(kp), kpU = kpAge / (kp.dur || 0.16), amp = SAUCER_ANIM.rattle * (0.35 + 0.65 * kpU);
             rx += Math.sin(kpAge * 170) * amp;
             ry += Math.cos(kpAge * 145) * amp * 0.7;
             rz += 0.6 * kpU;
@@ -2278,11 +2283,16 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       if (o.demo) { nameSprite.visible = false; nameFlashStrip = null; if (tagState.mask) nameTags(G, true, tagState.w, tagState.h); }
       else { const cr = canvas.getBoundingClientRect(); nameFlash(o.effects, o.t, o.reduced, cr.width); nameTags(G, false, cr.width, cr.height); }
       for (let i = interp.balls.length; i < ballPool.length; i++) { const B = ballPool[i]; B.m.visible = B.sh.visible = B.rim.visible = false; B.ghosts.forEach((g) => { g.visible = false; }); B.lastId = -1; B.trailLen = 0; B.trailHead = 0; B.wasHeld = false; B.heldAt = -10; B.popAt = -10; }
-      // W6-S5-07: saucer/scoop under-cup glow ramps up during kickPrep anticipation
+      // W6-S5-07 / W4-S1-06: saucer/scoop under-cup glow ramps up during kickPrep anticipation only while a ball is held in that hole
       for (let hi = 0; hi < holeGlowList.length; hi++) {
         const hg = holeGlowList[hi];
-        const kp = lastFx(fx, (e) => e.k === 'kickPrep' && e.sw === hg.name && t - e.t >= 0 && t - e.t < (e.dur || 0.16));
-        const kpU = kp ? (o.reduced ? 0.8 : (t - kp.t) / (kp.dur || 0.16)) : 0;
+        const heldInHole = G.w.balls.some((b) => b.held && G.T.swName[b.held.sw] === hg.name);
+        const kp = heldInHole ? lastFx(fx, (e) => {
+          if (e.k !== 'kickPrep' || e.sw !== hg.name) return false;
+          const age = kpAgeOf(e);
+          return age >= 0 && age < (e.dur || 0.16);
+        }) : null;
+        const kpU = kp ? (o.reduced ? 0.8 : kpAgeOf(kp) / (kp.dur || 0.16)) : 0;
         const op = Math.min(1, hg.base + (kp ? 0.95 * kpU : 0));
         hg.mesh.material.opacity = op;
         hg.mesh.visible = op > 0.004;
