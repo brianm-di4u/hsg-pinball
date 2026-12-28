@@ -607,7 +607,7 @@ function syncSettingsEffects(prev, explicitTier = false) {
   document.documentElement.style.setProperty('--text-scale', s.textScale);
   motionClasses();
   if (s.textScale !== prev.textScale) resize();   // the phone header grows with the text: the table and the fitted lines follow
-  if (JSON.stringify(s.keys || null) !== JSON.stringify(prev.keys || null)) { applyKeys(s.keys); paintKeyText(); }
+  if (JSON.stringify(s.keys || null) !== JSON.stringify(prev.keys || null)) { applyKeys(s.keys); if (typeof input !== 'undefined') input.reconcileKeys('rebind'); paintKeyText(); }
   const tierChanged = s.tier !== prev.tier, retry3d = explicitTier && s.tier !== '2d' && !view3d;
   if (tierChanged && view && view.kind === '3d') { if (s.tier === '2d') { view.hide(); view = view2d; } else view.setTier(s.tier); }
   else if ((tierChanged || retry3d) && view === view2d && s.tier !== '2d') { if (!upgrading) upgradeTo3D(); else retry3dWant = true; }
@@ -830,6 +830,8 @@ const input = createInput(tableEl, {
         if (plunger(G, true)) plungeOwner = src;
       } else if (src === 'blur' || src === 'pause') {
         cancelHeldPlunger();
+      } else if (src === 'rebind') {
+        if (plungeOwner === 'key') cancelHeldPlunger();
       } else if (src === 'padLoss') {
         if (plungeOwner === 'pad') cancelHeldPlunger();
       } else if (plungeOwner === src) {

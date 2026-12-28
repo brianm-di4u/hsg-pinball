@@ -34,28 +34,39 @@ export const keyOwner = (code) => Object.keys(KEYS).find((a) => KEYS[a].includes
 // `wings`: the parts of the cabinet beside the table. A finger on one flips its side too, so a table drawn narrower is no smaller to the thumbs (W2-S3-04).
 export function createInput(target, handlers, wings = []) {
   const down = new Map();   // physical code → action accepted on keydown, even after focus or bindings change
+  const staleKeys = new Set();   // physical codes cancelled mid-hold (e.g. cross-tab charge rebind) until keyup or fresh non-repeat press
   const which = (code) => Object.keys(KEYS).find((k) => KEYS[k].includes(code));
   // an action is held while any of its keys is down: it presses on the first key and releases on the last
   const held = (a) => { for (const action of down.values()) if (action === a) return true; return false; };
   const release = (code, ts, src) => {
     const a = down.get(code);
     if (!down.delete(code)) return;
-    if (!held(a)) handlers.action(a, false, ts, src);
+    if (a && !held(a)) handlers.action(a, false, ts, src);
   };
   const onKey = (e, isDown) => {
     // Windows sends no keyup for the first Shift released while both are down; the last one's keyup (and every
     // later key event) reports Shift up, so any Shift still recorded as down was released
     if (!e.getModifierState('Shift')) for (const c of SHIFTS) if (c !== e.code) release(c, e.timeStamp, 'key');
     if (!isDown) {
+      if (staleKeys.delete(e.code)) { e.preventDefault(); return; }
       if (down.has(e.code)) e.preventDefault();
       release(e.code, e.timeStamp, 'key');
+      return;
+    }
+    if (staleKeys.has(e.code)) {
+      if (e.repeat) { e.preventDefault(); return; }
+      staleKeys.delete(e.code);
+    }
+    if (down.has(e.code)) {
+      const curA = down.get(e.code);
+      if (!handlers.wantsKeys || handlers.wantsKeys(curA, e)) e.preventDefault();
       return;
     }
     // Native Enter clicks on down and Space clicks on up. An activation can
     // move focus or close a menu before its repeats arrive on the table.
     let button;
     if (e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter') {
-      if (e.repeat || down.has(e.code)) { e.preventDefault(); return; }
+      if (e.repeat) { e.preventDefault(); return; }
       button = handlers.buttonAction?.();
       if (button === 'native') return;
     }
@@ -70,10 +81,27 @@ export function createInput(target, handlers, wings = []) {
     if (first) handlers.action(a, true, e.timeStamp, 'key');
   };
   const kd = (e) => onKey(e, true), ku = (e) => onKey(e, false);
+  // W4-P-N03: reconcile active keyboard bindings after a keymap update; held flippers stay bound to their accepted side
+  // until release/pause, while an orphaned manual plunge key cancels safely so releasing it never commits an unattended shot.
+  const reconcileKeys = (src = 'rebind') => {
+    const ts = performance.now();
+    let cancelPlunge = false;
+    for (const [c, a] of [...down]) {
+      if (a !== 'plunge') continue;
+      const launchFocused = handlers.buttonAction?.() === 'plunge' && (c === 'Space' || c === 'Enter' || c === 'NumpadEnter');
+      if (!KEYS.plunge.includes(c) && !launchFocused) {
+        down.delete(c);
+        staleKeys.add(c);
+        cancelPlunge = true;
+      }
+    }
+    if (cancelPlunge && !held('plunge')) handlers.action('plunge', false, ts, src);
+  };
   // focus lost or paused: keyups/touchends may never arrive, so let go of held keys, touches, mice and gamepad holds and resync pad.prev (W4-S2-01)
   const releaseAll = (keepAction = null, src = 'blur') => {
     const ts = performance.now();
-    for (const [c, a] of down) if (a !== keepAction) release(c, ts, src);
+    staleKeys.clear();
+    for (const [c, a] of [...down]) if (a !== keepAction) release(c, ts, src);
     const heldPtr = new Set();
     for (const o of touches.values()) if (!o.nudge) heldPtr.add(o.a);
     touches.clear();
@@ -315,6 +343,7 @@ export function createInput(target, handlers, wings = []) {
   return {
     pollPad,
     releaseAll,
+    reconcileKeys,
     syncPad,
     isDown: (code) => down.has(code),
     state: () => ({ keys: down.size, touches: touches.size, mice: mice.size, padPrev: { ...pad.prev } }),
