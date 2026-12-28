@@ -96,7 +96,7 @@ export function heldStrength(frac) {
 /** Hold (true) to draw the plunger back, release (false) to fire. */
 export function setPlunger(w, holding) {
   const p = w.plunger;
-  if (holding && !p.holding) { p.holding = true; p.nudged = null; p.rebound = 0; }
+  if (holding && !p.holding && p.vel === 0) { p.holding = true; p.nudged = null; p.rebound = 0; }
   else if (!holding && p.holding) {
     if (p.pull < TAP_PULL) { autoPlunge(w, TAP_STRENGTH); return; }
     p.holding = false; p.vel = p.maxVel * heldStrength(p.pull / p.maxPull);   // longer is stronger, from a launch that always clears the lane

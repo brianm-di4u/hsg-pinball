@@ -833,9 +833,11 @@ let launchPtr = null;
 const abortLaunch = (e) => { if (launchPtr === null || (e && e.pointerId !== launchPtr)) return; launchPtr = null; if (!demo && !paused) cancelHeldPlunger(); };
 launchBtn.addEventListener('pointerdown', (e) => {
   unlock(); coach.setKind(e.pointerType === 'touch' || app.touch ? 'touch' : 'key');
-  launchPtr = e.pointerId; try { launchBtn.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
-  if (!demo && !paused) { readyLeft = 0; plunger(G, true); }
   e.preventDefault();
+  if (demo || paused) return;
+  readyLeft = 0;
+  if (!plunger(G, true)) return;
+  launchPtr = e.pointerId; try { launchBtn.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
 });
 launchBtn.addEventListener('pointermove', (e) => {
   if (e.pointerId !== launchPtr) return;
@@ -1656,6 +1658,7 @@ function capturePrev() {
 function syncAsyncPlunge() {
   const pl = G.w.plunger;
   if (!pl.holding && pl.vel > 0) {
+    setCharge(0, false, null);
     prev.set('pl', pl.pull);
     for (const b of G.w.balls) if (!b.held && b.layer === LAYER.FIELD && b.x >= pl.x0 - 2 && b.x <= pl.x1 + 2) prev.set(b.id, [b.x, b.y, b.z]);
     activeAutoPull = null;
@@ -1723,7 +1726,7 @@ function frame(ts) {
   // the ball's rolling, ramp and rail sound follows the fastest ball; on the low tier it is updated every fourth frame
   if (frameNo % (view && view.tier === 'low' ? 4 : 1) === 0) setRoll(G.w.balls, G.T.width, running && !demo && G.scene === 'game');
   const skillBand = G.ball.inLane && G.ball.skillLane >= 0 ? SKILL_LANES[G.ball.skillLane] : null;
-  setCharge(G.w.plunger.pull / G.w.plunger.maxPull, running && !demo && G.scene === 'game' && G.w.plunger.holding, skillBand);
+  setCharge(G.w.plunger.pull / G.w.plunger.maxPull, running && !demo && !paused && launchReady(G) && G.w.plunger.holding, skillBand);
   if (frameNo % 20 === 0) mixState();
   coachFrame();
   toastFrame(dt);
@@ -1947,7 +1950,7 @@ function render(alpha, still = false) {
     grid.setAttribute('aria-label', demo ? 'Modes' : `Modes: ${won} of ${LADDER.wizardWins} wins` + (eb ? '' : `, extra ball at ${LADDER.ebWins}`));
   }
   if (showLaunch !== uiCache.launch) { $('#b-launch').classList.toggle('ready', showLaunch); gauge.classList.toggle('ready', showLaunch); uiCache.launch = showLaunch; }
-  const powerPull = interp.cancelPull || rod.pull;
+  const powerPull = interp.cancelPull || (showLaunch ? rod.pull : 0);
   const pullFrac = Math.max(0, Math.min(G.w.plunger.maxPull, powerPull)) / G.w.plunger.maxPull;
   const pw = pullFrac.toFixed(3);
   const lit = showLaunch && G.ball.inLane ? G.ball.skillLane : -1;   // the lane the skill shot is lit on: its mark on the Launch bar turns gold

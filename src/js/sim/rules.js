@@ -206,7 +206,7 @@ function resetPlayer(G) {
   Object.defineProperty(G.f, 'lockLit', { enumerable: true, configurable: true, get() { return this.locksLit > 0; }, set(v) { this.locksLit = v ? Math.max(1, this.locksLit) : 0; } });
   // ebLit mirrors ebsLit > 0 as an enumerable boolean so older saves, hooks and tests stay compatible with stackable ebsLit (W6-S3-02)
   Object.defineProperty(G.f, 'ebLit', { enumerable: true, configurable: true, get() { return this.ebsLit > 0; }, set(v) { this.ebsLit = v ? Math.max(1, this.ebsLit) : 0; } });
-  G.ball = { saveUntil: 0, saving: false, saveWarned: 0, saveTickSec: 0, launched: false, skillLane: -1, skillUntil: 0, inLane: false, fed: false, kicks: [],
+  G.ball = { saveUntil: 0, saving: false, saveWarned: 0, saveTickSec: 0, launched: false, skillLane: -1, skillUntil: 0, inLane: false, fed: false, serveId: null, plungeCommitted: null, kicks: [],
     lastMajor: { t: -10, side: '' }, combo: 0, switches: 0, searchAt: 0, kb: { outL: 0, outR: 0 }, mbRestart: null };
   G.mode = null;
   G.mb = null;
@@ -270,7 +270,7 @@ function serve(G) {
   G.w.dead = false;
   G.player.tilted = false; G.player.warnings = 0; G.player.bob = 0;
   const b = addBall(G.w, SHOOTER.x, SHOOTER.y);
-  G.ball.serveId = b.id;
+  G.ball.serveId = b.id; G.ball.plungeCommitted = null;
   G.ball.inLane = true; G.ball.launched = false; G.ball.fed = false; G.ball.switches = 0;   // fed: the table has put a ball in the lane since this serve
   G.ball.skillLane = G.rng.int(3);
   G.ball.lastMajor = { t: -10, side: '' }; G.ball.combo = 0;   // S3-10: a new ball starts with no combo window open
@@ -459,6 +459,14 @@ function perTick(G) {
       dmd(G, 'MULTIBALL OVER', '', 1400, 2); sound(G, 'mbEnd', 1, null);
     }
   }
+  // W4-S2-03 / W4-S1-07: a committed manual release stays disarmed through departure and re-arms only if the same served ball genuinely reseats at rest on the tip
+  if (sv.plungeCommitted != null) {
+    if (!sv.inLane || sv.fed) sv.plungeCommitted = null;
+    else if (G.w.plunger.vel === 0 && !G.w.plunger.holding && G.w.plunger.pull === 0 && G.w.balls.length === 1) {
+      const seat = plungerSeat(G.w, sv.plungeCommitted);
+      if (seat && Math.abs(seat.vy) <= 1 && seat.still >= 0.08) sv.plungeCommitted = null;
+    }
+  }
   // a tilted table plunges any ball left resting in the shooter lane, so every ball can drain; and the table plunges again a ball it fed
   // that came back to rest there, which the player has no plunger for (a launched ball can meet another on its way out and fall back)
   const restFor = p.tilted ? 0.5 : sv.fed && !sv.inLane ? FED_REST : Infinity;
@@ -515,7 +523,7 @@ function sw(G, name, e) {
   // shooter lane exit starts ball save and the skill-shot window
   if (name === 'shooterLane') {
     if (e.dir > 0 && G.ball.inLane) {
-      G.ball.inLane = false; G.ball.launched = true;
+      G.ball.inLane = false; G.ball.launched = true; G.ball.plungeCommitted = null;
       if (!G.ball.saveUntil || G.ball.saveUntil < G.t) startBallSave(G, G.mb ? tune(G).saveSecsMulti : tune(G).saveSecs);
       G.ball.skillUntil = G.t + 4;
       sound(G, 'launch');
@@ -1437,15 +1445,21 @@ export function flipper(G, side, down, at) {
   if (!down && wasHeld && G.scene === 'game') sound(G, 'flipDown', 1, flipX(G, side), { y: FLIP_Y });
 }
 
-// The plunger is the player's only while a served ball, the only one on the table, waits in the shooter lane: a saved, kicked back or
-// multiball ball in the lane is plunged by the table (W5-S3-01). The Launch button shows on the same rule.
-export const launchReady = (G) => G.ball.inLane && G.w.balls.length === 1 && G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150);
+// The plunger is the player's only while an uncommitted served ball, the only one on the table, waits in the shooter lane: a saved, kicked back,
+// multiball, or already-committed departing ball in the lane is not eligible for a manual draw (W5-S3-01 / W4-S2-03). The Launch button shows on the same rule.
+export const launchReady = (G) => G.scene === 'game' && G.ball.inLane && !G.ball.fed && G.w.plunger.vel === 0 && G.w.balls.length === 1 &&
+  G.w.balls.some((b) => G.ball.plungeCommitted !== b.id && !b.held && b.layer === LAYER.FIELD && b.x > 480 && b.y < 150);
 
 export function plunger(G, holding) {
-  if (G.scene !== 'game' || (holding && !launchReady(G))) return;
+  if (G.scene !== 'game' || (holding && !launchReady(G))) return false;
   const was = G.w.plunger.holding;
+  if (holding && was) return true;
   setPlunger(G.w, holding);
-  if (!holding && was) sound(G, 'plunger', 1, SHOOTER.x, { y: SHOOTER.y });
+  if (!holding && was) {
+    G.ball.plungeCommitted = (G.w.balls[0] ? G.w.balls[0].id : G.ball.serveId) ?? true;
+    sound(G, 'plunger', 1, SHOOTER.x, { y: SHOOTER.y });
+  }
+  return holding ? G.w.plunger.holding : was;
 }
 
 export function plungerCancel(G) {
