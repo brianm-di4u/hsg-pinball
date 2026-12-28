@@ -828,7 +828,7 @@ const input = createInput(tableEl, {
         if (plungeOwner !== null && !G.w.plunger.holding) clearPlungeOwner();
         if (plungeOwner !== null && plungeOwner !== src) return;   // W4-S2-02: foreign source cannot steal active draw
         if (plunger(G, true)) plungeOwner = src;
-      } else if (src === 'blur' || src === 'pause') {
+      } else if (src === 'blur' || src === 'pause' || src === 'menu') {
         cancelHeldPlunger();
       } else if (src === 'rebind') {
         if (plungeOwner === 'key') cancelHeldPlunger();
@@ -893,7 +893,17 @@ $('#b-menu').addEventListener('click', () => { unlock(); if (demo) screens.title
 
 app.onPortalOpen = () => { input.releaseAll(null, 'blur'); cancelHeldPlunger(); pauseAudio(); };
 app.onPortalClose = () => { input.releaseAll(); input.syncPad(); };
-app.onScreenChange = () => { input.syncPad(); };
+app.onScreenChange = (cur) => {
+  if (cur && cur !== 'pause') {
+    input.releaseAll(null, 'menu');
+    if (plungeOwner !== null) cancelHeldPlunger();
+    if (!demo) {
+      G.w.pending.length = 0;
+      for (const f of G.w.flippers) if (f.held) flipper(G, f.side, false);
+    }
+  }
+  input.syncPad();
+};
 const screens = createScreens($('#screens'), app);
 
 // ------------------------------------------------------------------------------------------------- first-game tips (S2-01)
@@ -1044,7 +1054,7 @@ function routeCues() {
       case 'serve': flushDmd(); if (!demo) { unduckMusic('bonus'); announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.', 'prio'); if (!c.resumed) saveBoundary(); } break;
       case 'bonus': flushDmd(); if (!demo) { announce('Ball ' + G.player.ball + ' over. Bonus ' + fmt(c.total) + '. Score ' + fmt(G.player.score), 'prio'); duckMusic(6, Math.round(Math.max(0.8, (c.until - c.t0) || 2.6) * 1000), 'bonus'); } break;
       case 'over': flushDmd(); if (!demo) { announce('Game over. Final score ' + fmt(c.score), 'urgent'); gameOverFlow(c); } else setTimeout(() => demo && startDemo(), 1500); break;
-      case 'tilt': flushDmd(); activeAutoPull = null; if (!demo) { if (!live.textContent.startsWith('TILT')) clearLive(); else liveQ.length = 0; } effects.push({ k: 'tilt', t: now() }); break;
+      case 'tilt': flushDmd(); activeAutoPull = null; G.w.pending.length = 0; input.flushSides(); if (!demo) { if (!live.textContent.startsWith('TILT')) clearLive(); else liveQ.length = 0; } effects.push({ k: 'tilt', t: now() }); break;
     }
   }
   flushDmd();

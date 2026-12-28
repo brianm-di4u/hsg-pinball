@@ -34,10 +34,21 @@ export const keyOwner = (code) => Object.keys(KEYS).find((a) => KEYS[a].includes
 // `wings`: the parts of the cabinet beside the table. A finger on one flips its side too, so a table drawn narrower is no smaller to the thumbs (W2-S3-04).
 export function createInput(target, handlers, wings = []) {
   const down = new Map();   // physical code → action accepted on keydown, even after focus or bindings change
-  const staleKeys = new Set();   // physical codes cancelled mid-hold (e.g. cross-tab charge rebind) until keyup or fresh non-repeat press
+  const staleKeys = new Set();   // physical codes cancelled mid-hold (e.g. cross-tab charge rebind, tilt) until keyup or fresh non-repeat press
+  const touches = new Map();  // id → { a: action, at: start time, nudge: boolean }
+  const mice = new Map();   // pointer id -> action
+  const pad = { key: null, inMenu: false, synced: 0, scrollCarry: false, prev: {}, carry: {}, menu: {}, stick: { l: false, r: false, u: false, d: false } };
+  const PAD_HOLD = ['flipL', 'flipR', 'plunge'];
   const which = (code) => Object.keys(KEYS).find((k) => KEYS[k].includes(code));
-  // an action is held while any of its keys is down: it presses on the first key and releases on the last
-  const held = (a) => { for (const action of down.values()) if (action === a) return true; return false; };
+  const isSide = (a) => a === 'flipL' || a === 'flipR';
+  const keyHeld = (a) => { for (const action of down.values()) if (action === a) return true; return false; };
+  const touchHeld = (a) => { for (const o of touches.values()) if (o.a === a && !o.nudge) return true; return false; };
+  const mouseHeld = (a) => { for (const action of mice.values()) if (action === a) return true; return false; };
+  const padHeld = (a) => !!pad.prev[a];
+  // W4-S2-04: aggregate flipper side ownership across keyboard, touch, mouse and gamepad so overlapping sources raise
+  // once on the first owner and drop once when the last owner leaves; plunge keeps single-source ownership in main.js.
+  const sideHeld = (a) => keyHeld(a) || touchHeld(a) || mouseHeld(a) || padHeld(a);
+  const held = (a) => (isSide(a) ? sideHeld(a) : keyHeld(a));
   const release = (code, ts, src) => {
     const a = down.get(code);
     if (!down.delete(code)) return;
@@ -97,20 +108,28 @@ export function createInput(target, handlers, wings = []) {
     }
     if (cancelPlunge && !held('plunge')) handlers.action('plunge', false, ts, src);
   };
-  // focus lost or paused: keyups/touchends may never arrive, so let go of held keys, touches, mice and gamepad holds and resync pad.prev (W4-S2-01)
+  // focus lost, paused, or menu handoff: keyups/touchends may never arrive, so flush all owners and emit at most one release per action (W4-S2-01 / W4-S2-04)
   const releaseAll = (keepAction = null, src = 'blur') => {
     const ts = performance.now();
     staleKeys.clear();
-    for (const [c, a] of [...down]) if (a !== keepAction) release(c, ts, src);
-    const heldPtr = new Set();
-    for (const o of touches.values()) if (!o.nudge) heldPtr.add(o.a);
+    const was = new Set();
+    for (const [c, a] of [...down]) if (a !== keepAction) { down.delete(c); if (a) was.add(a); }
+    for (const o of touches.values()) if (!o.nudge && o.a !== keepAction) was.add(o.a);
     touches.clear();
-    for (const a of mice.values()) if (a && !a.startsWith('nudge')) heldPtr.add(a);
+    for (const a of mice.values()) if (a && !a.startsWith('nudge') && a !== keepAction) was.add(a);
     mice.clear();
-    for (const a of PAD_HOLD) if (pad.prev[a] && a !== keepAction) heldPtr.add(a);
+    for (const a of PAD_HOLD) if (pad.prev[a] && a !== keepAction) was.add(a);
     syncPad();
-    for (const a of heldPtr) handlers.action(a, false, ts, src);
-    if (!keepAction) handlers.action('plunge', false, ts, src);
+    for (const a of was) handlers.action(a, false, ts, src);
+    if (!keepAction && !was.has('plunge')) handlers.action('plunge', false, ts, src);
+  };
+  // W4-S2-04: clear active flipper side owners on tilt without emitting spurious releases; held keys stay suppressed until
+  // keyup or a fresh non-repeat press, touches/mice clear, and held pad buttons enter carry via syncPad.
+  const flushSides = () => {
+    for (const [c, a] of [...down]) if (isSide(a)) { down.delete(c); staleKeys.add(c); }
+    for (const [id, o] of [...touches]) if (!o.nudge && isSide(o.a)) touches.delete(id);
+    for (const [id, a] of [...mice]) if (isSide(a)) mice.delete(id);
+    syncPad();
   };
   const onBlur = () => releaseAll();
   const onFocus = () => syncPad();
@@ -121,11 +140,10 @@ export function createInput(target, handlers, wings = []) {
   window.addEventListener('focus', onFocus);
   document.addEventListener('visibilitychange', onVis);
 
-  // touch on the table area (CD-WF4-02, CD-WF5-03, W5-S5-04):
+  // touch on the table area (CD-WF4-02, CD-WF5-03, W5-S5-04, W4-S2-04):
   // - upper-table strip (top 28% of #table): single-tap L / U / R spatial nudge for one-handed accessibility
-  // - lower-table & landscape wings: Frame-1 zero-delay flip; <=60 ms same-side 2-finger chord releases that
-  //   flipper and fires directional nudgeL/nudgeR; >60 ms second same-side finger holds without duplicate flip
-  const touches = new Map();  // id → { a: action, at: start time, nudge: boolean }
+  // - lower-table & landscape wings: Frame-1 zero-delay flip; <=60 ms same-side 2-finger chord converts only
+  //   contributing touches and fires directional nudgeL/nudgeR without dropping other side owners; >60 ms holds without duplicate flip
   const NUDGE_MS = TOUCH_ZONES.chordMs;
   const NUDGE_STRIP_H = TOUCH_ZONES.nudgeTop;
   const stripDir = (relX) => (relX < 1 / 3 ? 'nudgeL' : relX > 2 / 3 ? 'nudgeR' : 'nudgeU');
@@ -147,18 +165,16 @@ export function createInput(target, handlers, wings = []) {
       }
       const a = t.clientX < r.left + r.width / 2 ? 'flipL' : 'flipR';
       const same = [...touches.values()].filter((o) => o.a === a && !o.nudge);
-      if (same.length) {
-        if (same.some((o) => e.timeStamp - o.at <= NUDGE_MS)) {
-          for (const o of same) o.nudge = true;
-          touches.set(t.identifier, { a, at: e.timeStamp, nudge: true });
-          handlers.action(a, false, e.timeStamp, 'touch');
-          handlers.action(a === 'flipL' ? 'nudgeL' : 'nudgeR', true, e.timeStamp, 'touch');
-        } else {
-          touches.set(t.identifier, { a, at: e.timeStamp, nudge: false });
-        }
+      const contrib = same.filter((o) => e.timeStamp - o.at <= NUDGE_MS);
+      if (contrib.length) {
+        for (const o of contrib) o.nudge = true;
+        touches.set(t.identifier, { a, at: e.timeStamp, nudge: true });
+        if (!sideHeld(a)) handlers.action(a, false, e.timeStamp, 'touch');
+        handlers.action(a === 'flipL' ? 'nudgeL' : 'nudgeR', true, e.timeStamp, 'touch');
       } else {
+        const first = !sideHeld(a);
         touches.set(t.identifier, { a, at: e.timeStamp, nudge: false });
-        handlers.action(a, true, e.timeStamp, 'touch');
+        if (first) handlers.action(a, true, e.timeStamp, 'touch');
       }
     }
     e.preventDefault();
@@ -169,7 +185,7 @@ export function createInput(target, handlers, wings = []) {
       const rec = touches.get(t.identifier);
       if (!rec) continue;
       touches.delete(t.identifier);
-      if (!rec.nudge && ![...touches.values()].some((o) => o.a === rec.a && !o.nudge)) handlers.action(rec.a, false, e.timeStamp, 'touch');
+      if (!rec.nudge && !sideHeld(rec.a)) handlers.action(rec.a, false, e.timeStamp, 'touch');
     }
     if (e.cancelable) e.preventDefault();
   };
@@ -180,7 +196,6 @@ export function createInput(target, handlers, wings = []) {
   }
 
   // mouse on the table area: lower left/right half flips; upper strip (L/U/R) and middle-click nudge (W5-S5-04)
-  const mice = new Map();   // pointer id -> action
   target.addEventListener('contextmenu', (e) => e.preventDefault());
   target.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
   target.addEventListener('pointerdown', (e) => {
@@ -201,7 +216,7 @@ export function createInput(target, handlers, wings = []) {
       return;
     }
     const a = e.clientX < r.left + r.width / 2 ? 'flipL' : 'flipR';
-    const first = ![...mice.values()].includes(a);
+    const first = !sideHeld(a);
     mice.set(e.pointerId, a);
     try { target.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
     if (first) handlers.action(a, true, e.timeStamp, 'mouse');
@@ -211,15 +226,13 @@ export function createInput(target, handlers, wings = []) {
     const a = mice.get(e.pointerId);
     if (!a) return;
     mice.delete(e.pointerId);
-    if (![...mice.values()].includes(a)) handlers.action(a, false, e.timeStamp, 'mouse');
+    if (!sideHeld(a)) handlers.action(a, false, e.timeStamp, 'mouse');
   };
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) target.addEventListener(ev, mouseUp);
 
   // gamepad, polled from the main loop. In play: bumpers and hair-triggers (>0.12) flip, A or down on the pad plunges,
   // Y or the stick (0.60/0.35 Schmitt hysteresis) nudges. In a menu: D-pad/stick navigates, A presses, B goes back,
   // LB/RB and right stick scroll long panes.
-  const pad = { key: null, inMenu: false, synced: 0, scrollCarry: false, prev: {}, carry: {}, menu: {}, stick: { l: false, r: false, u: false, d: false } };
-  const PAD_HOLD = ['flipL', 'flipR', 'plunge'];
   const STICK_ON = 0.60, STICK_OFF = 0.35, TRIG = 0.12, SCROLL_DEAD = 0.25;
   const isMenu = () => !!(handlers.menu && handlers.menuMode && handlers.menuMode());
   const activePad = () => {
@@ -260,13 +273,13 @@ export function createInput(target, handlers, wings = []) {
     pad.menu = padNav(r);
     pad.scrollCarry = Math.abs(r.ax(3)) > SCROLL_DEAD;
   };
-  // W4-S2-02: device disconnect or replacement emits explicit 'padLoss' (never ordinary 'pad' release) so held plunger draws cancel instead of firing
+  // W4-S2-02 / W4-S2-04: device disconnect or replacement emits explicit 'padLoss' (never ordinary 'pad' release) so held plunger draws cancel instead of firing, while another side owner keeps its flipper held
   const dropPad = (now) => {
     const lost = PAD_HOLD.filter((a) => pad.prev[a]);
     pad.synced++;
     pad.key = null; pad.inMenu = isMenu(); pad.prev = {}; pad.carry = {}; pad.menu = {}; pad.scrollCarry = false;
     pad.stick = { l: false, r: false, u: false, d: false };
-    for (const a of lost) handlers.action(a, false, now, 'padLoss');
+    for (const a of lost) if (!isSide(a) || !sideHeld(a)) handlers.action(a, false, now, 'padLoss');
   };
   const onPadDisconnect = (e) => {
     if (pad.key === null) return;
@@ -334,9 +347,12 @@ export function createInput(target, handlers, wings = []) {
         continue;
       }
       if (v !== !!pad.prev[a]) {
+        const wasHeld = isSide(a) && sideHeld(a);
         pad.prev[a] = v;
-        handlers.action(a, v, now, 'pad');
-        if (pad.synced !== gen || isMenu() !== inMenu) { seedPad(activePad()); return; }
+        if (!isSide(a) || (v ? !wasHeld : !sideHeld(a))) {
+          handlers.action(a, v, now, 'pad');
+          if (pad.synced !== gen || isMenu() !== inMenu) { seedPad(activePad()); return; }
+        }
       }
     }
   }
@@ -344,9 +360,10 @@ export function createInput(target, handlers, wings = []) {
     pollPad,
     releaseAll,
     reconcileKeys,
+    flushSides,
     syncPad,
     isDown: (code) => down.has(code),
-    state: () => ({ keys: down.size, touches: touches.size, mice: mice.size, padPrev: { ...pad.prev } }),
+    state: () => ({ keys: down.size, touches: touches.size, mice: mice.size, padPrev: { ...pad.prev }, held: { flipL: sideHeld('flipL'), flipR: sideHeld('flipR') } }),
     destroy() { window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('blur', onBlur); window.removeEventListener('focus', onFocus); window.removeEventListener('gamepaddisconnected', onPadDisconnect); document.removeEventListener('visibilitychange', onVis); },
   };
 }

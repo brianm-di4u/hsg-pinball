@@ -347,4 +347,348 @@ export const tests = [
       }
     },
   },
+  // ---------------------------------------------------------------------------------------------- W4-S2-04 (Node)
+  {
+    name: 'W4-S2-04 (pin-feel-mixed-hold) Node: cross-source side owner aggregation (key/touch/mouse/pad), reverse order, pad disconnect, 60/61 ms chord with contributing-touch removal, right-side independence, and pause/blur/tilt flush',
+    node: true,
+    run(t) {
+      const prevWin = globalThis.window, prevDoc = globalThis.document, prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+      const win = makeBus(), doc = makeBus(), target = makeBus();
+      doc.hidden = false;
+      let pads = [mkPad('pad-1', 0)];
+      globalThis.window = win;
+      globalThis.document = doc;
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { getGamepads: () => pads } });
+      try {
+        applyKeys(null);
+        const G = freshGame(1);
+        const log = [];
+        const inp = createInput(target, {
+          menuMode: () => false,
+          touchActive: () => true,
+          wingsActive: () => false,
+          action(a, down, ts, src) {
+            log.push({ a, down, ts, src });
+            if (a === 'flipL' || a === 'flipR') flipper(G, a === 'flipL' ? 'L' : 'R', down, G.w.tick * TICK);
+          },
+        });
+        const mkTouch = (id, x, y, ts) => ({
+          currentTarget: target,
+          target,
+          timeStamp: ts,
+          cancelable: true,
+          changedTouches: [{ identifier: id, clientX: x, clientY: y }],
+          preventDefault() {},
+        });
+        const mkMouse = (id, x, y, ts) => ({
+          pointerId: id,
+          pointerType: 'mouse',
+          button: 0,
+          clientX: x,
+          clientY: y,
+          target,
+          timeStamp: ts,
+          preventDefault() {},
+        });
+        const flipCues = () => G.cues.filter((c) => c.k === 'sound' && c.name === 'flip').length;
+        const laneTicks = () => G.cues.filter((c) => c.k === 'sound' && c.name === 'laneTick').length;
+
+        // Hold right Slash as an independent control throughout
+        win.dispatch('keydown', mkKey('Slash', 10));
+        advance(G, 4);
+        G.cues.length = 0; log.length = 0;
+        const lane0 = G.ball.skillLane;
+
+        // 1. Hold Z on serve, then touch left down + up while Z remains down -> 1 press, 1 lane step, 1 coil, bat stays held
+        win.dispatch('keydown', mkKey('KeyZ', 20));
+        advance(G, 2);
+        const laneAfterZ = G.ball.skillLane;
+        t.equal([G.w.flippers[0].held, G.w.flippers[1].held, flipCues(), laneTicks(), (lane0 + 2) % 3],
+          [true, true, 1, 1, laneAfterZ], 'Z raises left once, steps lane once, plays 1 coil, right stays independent');
+        target.dispatch('touchstart', mkTouch(1, 80, 560, 25));
+        advance(G, 2);
+        target.dispatch('touchend', mkTouch(1, 80, 560, 125));
+        advance(G, 6);
+        t.equal([G.w.flippers[0].held, G.w.flippers[1].held, G.ball.skillLane, flipCues(), laneTicks()],
+          [true, true, laneAfterZ, 1, 1], 'touch down/up while Z held emits zero duplicate down/lane/coil and never drops bat');
+        win.dispatch('keyup', mkKey('KeyZ', 160));
+        advance(G, 4);
+        t.equal([G.w.flippers[0].held, G.w.flippers[1].held, log.filter((e) => e.a === 'flipL').map((e) => e.down)],
+          [false, true, [true, false]], 'lifting final owner Z emits sole flipL release while right Slash stays up');
+
+        // 2. Reverse order: touch left down (immediate!) -> Z down -> touch up -> Z up
+        G.cues.length = 0; log.length = 0;
+        const laneBeforeRev = G.ball.skillLane;
+        target.dispatch('touchstart', mkTouch(2, 80, 560, 200));
+        t.equal(log, [{ a: 'flipL', down: true, ts: 200, src: 'touch' }], 'first touch fires immediately with zero chord delay');
+        advance(G, 2);
+        win.dispatch('keydown', mkKey('KeyZ', 210));
+        advance(G, 2);
+        target.dispatch('touchend', mkTouch(2, 80, 560, 260));
+        advance(G, 4);
+        t.equal([G.w.flippers[0].held, G.w.flippers[1].held, flipCues(), laneTicks(), (laneBeforeRev + 2) % 3],
+          [true, true, 1, 1, G.ball.skillLane], 'reverse order: Z joins without duplicate press, touch up keeps bat held');
+        win.dispatch('keyup', mkKey('KeyZ', 300));
+        advance(G, 4);
+        t.equal([G.w.flippers[0].held, G.w.flippers[1].held, log.filter((e) => e.a === 'flipL').map((e) => e.down)],
+          [false, true, [true, false]], 'reverse order: single release after final owner Z lifts');
+
+        // 3. Mouse + Key, Pad + Key, and Pad disconnect while Key stays held
+        G.cues.length = 0; log.length = 0;
+        inp.pollPad(310);
+        win.dispatch('keydown', mkKey('KeyZ', 320));
+        target.dispatch('pointerdown', mkMouse(51, 80, 560, 330));
+        pads[0].buttons[4].pressed = true; pads[0].buttons[4].value = 1;
+        inp.pollPad(340);
+        target.dispatch('pointerup', mkMouse(51, 80, 560, 350));
+        pads = [];   // unplug pad while Z is still held!
+        inp.pollPad(360);
+        advance(G, 4);
+        t.equal([G.w.flippers[0].held, G.w.flippers[1].held, log.filter((e) => e.a === 'flipL').map((e) => e.down), flipCues()],
+          [true, true, [true], 1], 'mouse down/up and pad press/disconnect while Z held keep left bat held with 1 coil');
+        win.dispatch('keyup', mkKey('KeyZ', 380));
+        advance(G, 4);
+        t.equal([G.w.flippers[0].held, G.w.flippers[1].held, log.filter((e) => e.a === 'flipL').map((e) => e.down)],
+          [false, true, [true, false]], 'lifting Z releases once after mouse and pad left');
+        // Pad alone holding flipL -> disconnect DOES drop flipL via padLoss
+        pads = [mkPad('pad-1', 0)]; inp.pollPad(400);
+        log.length = 0;
+        pads[0].buttons[4].pressed = true; inp.pollPad(416);
+        pads = []; inp.pollPad(432);
+        t.equal(log, [{ a: 'flipL', down: true, ts: 416, src: 'pad' }, { a: 'flipL', down: false, ts: 432, src: 'padLoss' }], 'pad alone drops via padLoss on disconnect');
+
+        // 4. Same-side touch chord at 60 ms (alone, with Z held, and with older >60 ms anchor touch) and at 61 ms
+        log.length = 0;
+        // 4a. Alone at 60 ms -> releases flipL and nudges left
+        target.dispatch('touchstart', mkTouch(10, 80, 560, 500));
+        target.dispatch('touchstart', mkTouch(11, 100, 560, 560));
+        t.equal(log.map((e) => `${e.a}:${e.down ? 'd' : 'u'}`), ['flipL:d', 'flipL:u', 'nudgeL:d'], 'alone 60 ms chord releases flipL and fires nudgeL');
+        target.dispatch('touchend', mkTouch(10, 80, 560, 590));
+        target.dispatch('touchend', mkTouch(11, 100, 560, 595));
+        // 4b. Alone at 61 ms -> NO nudge, NO duplicate down, holds until both lift
+        log.length = 0;
+        target.dispatch('touchstart', mkTouch(12, 80, 560, 600));
+        target.dispatch('touchstart', mkTouch(13, 100, 560, 661));
+        target.dispatch('touchend', mkTouch(12, 80, 560, 690));
+        t.equal(log.map((e) => `${e.a}:${e.down ? 'd' : 'u'}`), ['flipL:d'], '61 ms second touch neither nudges nor duplicates down, and holds past first lift');
+        target.dispatch('touchend', mkTouch(13, 100, 560, 720));
+        t.equal(log.map((e) => `${e.a}:${e.down ? 'd' : 'u'}`), ['flipL:d', 'flipL:u'], '61 ms releases once after second lift');
+        // 4c. 60 ms chord WHILE Z is held -> fires nudgeL WITHOUT dropping Z-held bat!
+        log.length = 0;
+        win.dispatch('keydown', mkKey('KeyZ', 800));
+        target.dispatch('touchstart', mkTouch(14, 80, 560, 810));
+        target.dispatch('touchstart', mkTouch(15, 100, 560, 870));
+        target.dispatch('touchend', mkTouch(14, 80, 560, 890));
+        target.dispatch('touchend', mkTouch(15, 100, 560, 895));
+        t.equal(log.map((e) => `${e.a}:${e.down ? 'd' : 'u'}`), ['flipL:d', 'nudgeL:d'], '60 ms touch chord while Z held fires nudgeL without dropping flipL');
+        win.dispatch('keyup', mkKey('KeyZ', 910));
+        t.equal(log.map((e) => `${e.a}:${e.down ? 'd' : 'u'}`), ['flipL:d', 'nudgeL:d', 'flipL:u'], 'Z lift then releases flipL cleanly');
+        // 4d. Older cradle touch (>60 ms) + fresh 40 ms chord -> removes ONLY contributing touches, cradle touch keeps bat held!
+        log.length = 0;
+        target.dispatch('touchstart', mkTouch(20, 80, 560, 1000));
+        target.dispatch('touchstart', mkTouch(21, 95, 560, 1100));
+        target.dispatch('touchstart', mkTouch(22, 110, 560, 1140));   // <=60 ms of 21, >60 ms of 20
+        target.dispatch('touchend', mkTouch(21, 95, 560, 1170));
+        target.dispatch('touchend', mkTouch(22, 110, 560, 1175));
+        t.equal(log.map((e) => `${e.a}:${e.down ? 'd' : 'u'}`), ['flipL:d', 'nudgeL:d'], 'chord converts only contributing touches 21 & 22; older touch 20 keeps flipL held');
+        target.dispatch('touchend', mkTouch(20, 80, 560, 1200));
+        t.equal(log.map((e) => `${e.a}:${e.down ? 'd' : 'u'}`), ['flipL:d', 'nudgeL:d', 'flipL:u'], 'lifting touch 20 releases flipL once');
+
+        // 5. Pause flush (multi-owner -> single release per side) & Tilt flush (flushSides)
+        pads = [mkPad('pad-1', 0)]; inp.pollPad(1300);
+        log.length = 0;
+        win.dispatch('keydown', mkKey('KeyZ', 1310));
+        target.dispatch('touchstart', mkTouch(30, 80, 560, 1320));
+        target.dispatch('pointerdown', mkMouse(60, 80, 560, 1330));
+        pads[0].buttons[4].pressed = true; inp.pollPad(1340);
+        t.equal(log.filter((e) => e.a === 'flipL').length, 1, '4 simultaneous left owners produce exactly 1 rising edge');
+        log.length = 0;
+        inp.releaseAll('pause', 'pause');
+        t.equal([log.filter((e) => e.a === 'flipL' && !e.down).length, log.filter((e) => e.a === 'flipR' && !e.down).length, inp.state().keys, inp.state().touches, inp.state().mice, inp.state().held.flipL, inp.state().held.flipR],
+          [1, 1, 0, 0, 0, false, false], 'releaseAll flushes all 4 left owners and right control with 1 release per side');
+        // Tilt flush (flushSides): clears all side owners without spurious release and synchronizes next fresh press
+        t.equal(typeof inp.flushSides, 'function', 'createInput exposes flushSides() for tilt cleanup');
+        pads[0].buttons[4].pressed = false; inp.pollPad(1360);
+        win.dispatch('keydown', mkKey('KeyZ', 1370));
+        target.dispatch('touchstart', mkTouch(31, 80, 560, 1380));
+        log.length = 0;
+        inp.flushSides();
+        t.equal([inp.state().keys, inp.state().touches, inp.state().held.flipL, log.length], [0, 0, false, 0], 'flushSides clears all side owners silently');
+        // Repeat + keyup of pre-tilt Z must not emit stale events; fresh press fires immediately
+        win.dispatch('keydown', mkKey('KeyZ', 1390, true));
+        win.dispatch('keyup', mkKey('KeyZ', 1400));
+        t.equal(log.length, 0, 'stale repeat/keyup after tilt flush emit zero events');
+        win.dispatch('keydown', mkKey('KeyZ', 1410));
+        t.equal(log, [{ a: 'flipL', down: true, ts: 1410, src: 'key' }], 'fresh press after tilt flush fires cleanly once');
+        win.dispatch('keyup', mkKey('KeyZ', 1420));
+        inp.destroy();
+      } finally {
+        applyKeys(null);
+        if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+        if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+        if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav); else delete globalThis.navigator;
+      }
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-S2-04 (Browser)
+  {
+    name: 'W4-S2-04 (pin-feel-mixed-hold) live browser: overlapping key/touch/mouse/pad holds emit 1 lane step & 1 coil and hold bat until final owner lifts, preserve 60/61 ms chords and opposite side, and flush cleanly across pause, disconnect, tilt, and menu handoff',
+    viewports: ['desktop', 'mobile'],
+    initScript: () => {
+      const mk = () => ({ id: 'pad-1', index: 0, connected: true, buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] });
+      window.__mkPad = mk;
+      window.__pads = [mk()];
+      navigator.getGamepads = () => window.__pads;
+    },
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.mouse.click(20, 400);
+      await t.page.waitForFunction(() => window.__game.getState().audio.ctx, null, { timeout: 10000 });
+      await t.game('applySettings', { tipsSeen: true, motion: 'full' });
+      await t.page.evaluate(() => { window.__game.readyMs = 0; });
+
+      const box = await t.page.locator('#table').boundingBox();
+      const lx = box.x + box.width * 0.22, by = box.y + box.height * 0.78;
+      const touchEv = (type, id, x, y, tsOffset = 0) => t.page.evaluate(([type, id, x, y, tsOffset]) => {
+        const el = document.querySelector('#table');
+        const ch = new Touch({ identifier: id, target: el, clientX: x, clientY: y });
+        const ev = new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [ch], targetTouches: type === 'touchend' ? [] : [ch], changedTouches: [ch] });
+        if (tsOffset) Object.defineProperty(ev, 'timeStamp', { value: ev.timeStamp + tsOffset });
+        el.dispatchEvent(ev);
+      }, [type, id, x, y, tsOffset]);
+      const mouseEv = (type, id, x, y) => t.page.evaluate(([type, id, x, y]) => {
+        document.querySelector('#table').dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'mouse', button: 0, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+      }, [type, id, x, y]);
+      const flipCount = async () => (await t.state()).audio.played.filter((x) => x === 'flip').length;
+
+      // 1. Serve: hold Slash (control) + Z -> touch down/up -> 1 lane step, 1 flip coil, bat stays held; then reverse order
+      await t.game('newGame', { seed: 1, balls: 3, difficulty: 'standard' });
+      await t.game('pause'); await t.game('step', 30);
+      await t.page.keyboard.down('Slash');
+      await t.game('step', 15);
+      const lane0 = (await t.state()).ball.skillLane;
+      const flips0 = await flipCount();
+      await t.page.keyboard.down('KeyZ');
+      await t.game('step', 15);
+      const laneAfterZ = (await t.state()).ball.skillLane;
+      t.equal([held(await t.state(), 'L'), held(await t.state(), 'R'), laneAfterZ, await flipCount() - flips0],
+        [true, true, (lane0 + 2) % 3, 1], 'Z on serve steps lane once and emits 1 coil while Slash holds right');
+      await touchEv('touchstart', 1, lx, by);
+      await t.game('step', 15);
+      await touchEv('touchend', 1, lx, by);
+      await t.game('step', 15);
+      t.equal([held(await t.state(), 'L'), held(await t.state(), 'R'), (await t.state()).ball.skillLane, await flipCount() - flips0],
+        [true, true, laneAfterZ, 1], 'touch down+up while Z down keeps left bat held with 0 extra lane step or coil');
+      await t.page.keyboard.up('KeyZ');
+      await t.game('step', 15);
+      t.equal([held(await t.state(), 'L'), held(await t.state(), 'R')], [false, true], 'lifting Z drops left bat while right Slash stays held');
+
+      // 2. Moving return: reverse order (touch -> Z -> touch up -> Z up), plus mouse & pad disconnect while Z held
+      await t.game('act', 'placeBall', 250, 620, 0, -120);
+      await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 999 } });
+      const flips1 = await flipCount();
+      await touchEv('touchstart', 2, lx, by);
+      await t.game('step', 15);
+      await t.page.keyboard.down('KeyZ');
+      await t.game('step', 15);
+      await touchEv('touchend', 2, lx, by);
+      await t.game('step', 15);
+      t.equal([held(await t.state(), 'L'), held(await t.state(), 'R'), await flipCount() - flips1],
+        [true, true, 1], 'reverse order (touch -> Z -> touch up) keeps bat held with 1 coil');
+      // Add mouse + pad LB while Z is still held, release mouse, unplug pad -> bat MUST stay held!
+      await mouseEv('pointerdown', 71, lx, by);
+      await t.page.evaluate(() => { window.__pads[0].buttons[4].pressed = true; window.__pads[0].buttons[4].value = 1; });
+      await t.waitFrames(2);
+      await mouseEv('pointerup', 71, lx, by);
+      await t.page.evaluate(() => { window.__pads = []; });
+      await t.waitFrames(2);
+      await t.game('step', 15);
+      t.equal([held(await t.state(), 'L'), held(await t.state(), 'R'), await flipCount() - flips1],
+        [true, true, 1], 'mouse up and pad disconnect while Z stays down keep left bat up with 1 total coil');
+      await t.page.keyboard.up('KeyZ');
+      await t.game('step', 15);
+      t.equal([held(await t.state(), 'L'), held(await t.state(), 'R')], [false, true], 'releasing Z drops left bat cleanly');
+
+      // 3. Same-side touch chord at 60 ms while Z is held (nudge fires, Z bat stays up!) & 61 ms alone (no nudge, holds)
+      await t.game('setState', { player: { bob: 0, warnings: 0, tilted: false } });
+      await t.page.keyboard.down('KeyZ');
+      await t.game('step', 15);
+      await t.page.evaluate(([x, y]) => {
+        const el = document.querySelector('#table');
+        const t1 = new Touch({ identifier: 41, target: el, clientX: x, clientY: y });
+        const t2 = new Touch({ identifier: 42, target: el, clientX: x + 14, clientY: y });
+        const e1 = new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t1], targetTouches: [t1], changedTouches: [t1] });
+        const e2 = new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t1, t2], targetTouches: [t1, t2], changedTouches: [t2] });
+        Object.defineProperty(e1, 'timeStamp', { value: 5000 });
+        Object.defineProperty(e2, 'timeStamp', { value: 5060 });
+        el.dispatchEvent(e1);
+        el.dispatchEvent(e2);
+        el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [t2], targetTouches: [t2], changedTouches: [t1] }));
+        el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [t2] }));
+      }, [lx, by]);
+      await t.game('step', 15);
+      let st = await t.state();
+      t.expect(st.player.bob > 0.4, '60 ms chord while Z held fires nudge (bob=' + st.player.bob + ')');
+      t.equal([held(st, 'L'), held(st, 'R')], [true, true], '60 ms touch chord while Z held keeps Z bat and Slash control up');
+      await t.page.keyboard.up('KeyZ');
+      await t.game('step', 15);
+      // 61 ms second same-side touch alone: no nudge, holds across first lift, releases on second lift
+      await t.game('setState', { player: { bob: 0, warnings: 0, tilted: false } });
+      await t.page.evaluate(([x, y]) => {
+        const el = document.querySelector('#table');
+        const t1 = new Touch({ identifier: 43, target: el, clientX: x, clientY: y });
+        const t2 = new Touch({ identifier: 44, target: el, clientX: x + 14, clientY: y });
+        const e1 = new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t1], targetTouches: [t1], changedTouches: [t1] });
+        const e2 = new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t1, t2], targetTouches: [t1, t2], changedTouches: [t2] });
+        Object.defineProperty(e1, 'timeStamp', { value: 6000 });
+        Object.defineProperty(e2, 'timeStamp', { value: 6061 });
+        el.dispatchEvent(e1);
+        el.dispatchEvent(e2);
+        el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [t2], targetTouches: [t2], changedTouches: [t1] }));
+      }, [lx, by]);
+      await t.game('step', 15);
+      st = await t.state();
+      t.equal([st.player.bob, held(st, 'L'), held(st, 'R')], [0, true, true], '61 ms second touch does not nudge and stays held after first lift');
+      await touchEv('touchend', 44, lx + 14, by);
+      await t.page.keyboard.up('Slash');
+      await t.game('step', 15);
+
+      // 4. Pause flush, Tilt flush, and Menu handoff flush all synchronize next real press
+      await t.page.evaluate(() => { window.__pads = [window.__mkPad()]; window.__game.resume(); });
+      await t.waitFrames(2);
+      await t.page.keyboard.down('KeyZ');
+      await touchEv('touchstart', 50, lx, by);
+      await t.waitFrames(2);
+      await t.page.keyboard.press('Escape');
+      await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+      t.equal([held(await t.state(), 'L'), (await t.game('inputInfo')).keys, (await t.game('inputInfo')).touches], [false, 0, 0], 'Pause flushes mixed owners cleanly');
+      await t.page.keyboard.up('KeyZ');
+      await t.page.click('#b-resume');
+      await t.page.waitForFunction(() => window.__game.getState().screen === null, null, { timeout: 5000 });
+      await t.game('pause');
+      // Tilt flush while holding Z + touch -> clears owners cleanly so next fresh press fires tiltClick
+      await t.game('setState', { player: { bob: 1.5, warnings: 2, tilted: false } });
+      await t.page.keyboard.down('KeyZ');
+      await touchEv('touchstart', 51, lx, by);
+      await t.game('step', 15);
+      await t.game('act', 'nudge', 'up');
+      await t.game('step', 4);
+      const afterTilt = await t.page.evaluate(() => ({ s: window.__game.getState(), inp: window.__game.inputInfo() }));
+      t.equal([afterTilt.s.player.tilted, afterTilt.inp.keys, afterTilt.inp.touches, afterTilt.inp.held.flipL],
+        [true, 0, 0, false], 'TILT flushes mixed side owners cleanly');
+      await t.page.keyboard.up('KeyZ');
+      // Menu handoff (opening Settings directly during live play while holding Z) flushes owners cleanly
+      await t.game('newGame', { seed: 1, balls: 3, difficulty: 'standard' });
+      await t.game('pause'); await t.game('step', 30);
+      await t.page.keyboard.down('KeyZ');
+      await touchEv('touchstart', 52, lx, by);
+      await t.game('step', 15);
+      await t.game('scene', 'settings');
+      const afterMenu = await t.page.evaluate(() => ({ s: window.__game.getState(), inp: window.__game.inputInfo() }));
+      t.equal([afterMenu.s.screen, held(afterMenu.s, 'L'), afterMenu.inp.keys, afterMenu.inp.touches, afterMenu.inp.held.flipL],
+        ['settings', false, 0, 0, false], 'menu handoff flushes all mixed side owners cleanly');
+      await t.page.keyboard.up('KeyZ');
+      await t.page.evaluate(() => { window.__game.readyMs = null; window.__game.resume(); });
+    },
+  },
 ];
