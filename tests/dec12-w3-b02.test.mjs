@@ -3,11 +3,14 @@
 // - W4-S2-02: plunger draw ownership & explicit pad disconnect/replace loss cancellation
 // - W4-P-N02: gamepad mode-transition poll consumption & neutral-edge enforcement across Pause/blur/visibility/portal
 // - W4-S4-04: same-switch stacked award receipts (Grand Soak Super + Raid Hurry/Complete), live timer & spent retirement
+import fs from 'node:fs';
+import path from 'node:path';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { BALL_R, LAYER, TICK, createWorld, addBall, step, setPlunger } from '../src/js/sim/physics.js';
 import { createGame, newGame, tick, flipper, plunger, plungerCancel, launchReady, api } from '../src/js/sim/rules.js';
 import { createInput } from '../src/js/ui/input.js';
+import * as dmdMod from '../src/js/ui/dmd.js';
 
 const T = compileTable(spec);
 const advance = (G, n) => { for (let i = 0; i < n; i++) tick(G); };
@@ -803,6 +806,263 @@ export const tests = [
       const opensAfter = await p.evaluate(() => window.inbox.filter((m) => m.type === 'open').length);
       t.equal([afterClose.active, afterClose.inert, opensAfter], ['b-high-scores', false, opensBefore], 'hosted close with A+D-pad held keeps focus on #b-high-scores without re-opening or drifting');
       await fr.evaluate(() => { window.__pad.buttons[0].pressed = false; window.__pad.buttons[0].value = 0; window.__pad.buttons[13].pressed = false; window.__pad.buttons[13].value = 0; });
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-S4-04 (Node)
+  {
+    name: 'W4-S4-04 (pin4-stack-receipt) Node: Seed 1212 two-ball Grand Soak + Raid Fordyce (70k) then Vapors (330k = 400k total) batches both receipts statically in full & reduced DMD, deduplicates live text, retires spent targets, and preserves tilt preemption',
+    node: true,
+    run(t) {
+      const { DMD, textWidth } = dmdMod;
+      const batch = dmdMod.batchDmdCues || ((xs) => xs);
+      const G = freshGame(1212, { difficulty: 'standard' });
+      const b1 = G.w.balls[0];
+      Object.assign(b1, { x: 290, y: 370, px: 290, py: 370, vx: 0, vy: 0, layer: LAYER.FIELD, held: null });
+      G.ball.inLane = false; G.ball.launched = true; G.ball.saveUntil = 0;
+      G.f.springTemp = 95; G.f.boilUntil = 0; G.ball.combo = 0; G.ball.lastMajor = { t: -10, side: '' };
+      api.startMode(G, 2);   // Raid! 1967
+      G.mode.t0 = 0; G.mode.end = G.t + 40; G.mode.lit = [3]; G.mode.progress = 2;
+      api.startGrandSoak(G);
+      G.mb.mult = 1; G.mb.hit = [1, 1, 1, 0, 1, 1, 1, 1]; G.mb.superLit = false;
+      G.timers.length = 0;
+      while (G.w.balls.length > 1) G.w.balls.pop();
+      addBall(G.w, 126, 330, 0, 0);
+      G.cues.length = 0;
+
+      // 1. Switch 1: Fordyce (40,000 Grand Soak Jackpot + 30,000 Raid lead = 70,000)
+      const score0 = G.player.score;
+      G.w.events.push({ t: 'hit', sw: T.sw.bhFordyce, speed: 900, dir: 1, ball: b1.id });
+      tick(G);
+      const fordyceDelta = G.player.score - score0;
+      t.equal([fordyceDelta, G.mb.superLit, G.mode.phase], [70000, true, 2], 'Fordyce awards 40k + 30k = 70,000 and arms Super + Raid Hurry');
+      const raw1 = G.cues.filter((c) => c.k === 'dmd');
+      t.expect(raw1.some((c) => c.text === 'SUPER JACKPOT LIT') && raw1.some((c) => c.text === 'HURRY UP'), 'rules.js emits both untouched raw prio-3 cues with shared cause');
+      t.equal(new Set(raw1.map((c) => c.cause)).size, 1, 'all Fordyce DMD cues share one switch cause');
+      const grp1 = batch(raw1);
+      const d = new DMD();
+      for (const c of grp1) d.push(c);
+      t.equal([grp1.length, d.cur.text, d.cur.sub, d.queue.length], [1, 'SUPER LIT + HURRY UP', 'SHOOT THE VAPORS', 0], 'Fordyce collapses to one concise receipt naming both Super and Hurry with empty queue');
+      t.equal(d.scrollMs(d.cur), 0, 'Fordyce stacked receipt fits statically on 128x32 DMD with zero scrolling');
+      t.expect(textWidth(d.cur.text) <= 126 && textWidth(d.cur.sub) <= 126, 'Fordyce stacked receipt pixel width fits inside 128 px DMD');
+      t.expect(/super/i.test(d.cur.live || '') && /hurry/i.test(d.cur.live || ''), 'Fordyce receipt carries single combined accessible live text: ' + d.cur.live);
+      d.frame(1000, () => {}, false);
+      const fullDots1 = d.buf.reduce((a, v) => a + (v > 0 ? 1 : 0), 0);
+      d.frame(1000, () => {}, true);
+      const redDots1 = d.buf.reduce((a, v) => a + (v > 0 ? 1 : 0), 0);
+      t.expect(fullDots1 > 200 && redDots1 === fullDots1, `Fordyce DMD renders identically in full (${fullDots1}) and reduced (${redDots1}) motion`);
+
+      // 2. Switch 2: Vapors with hurry value 50,000 (5,000 saucer + 250,000 Super + 75,000 Raid = 330,000; total 400,000)
+      G.mode.data.value = 50000;
+      G.cues.length = 0;
+      G.w.events.push({ t: 'hit', sw: T.sw.vapors, speed: 900, dir: 1, ball: b1.id });
+      tick(G);
+      const vaporsDelta = G.player.score - score0 - fordyceDelta;
+      t.equal([vaporsDelta, G.player.score - score0], [330000, 400000], 'Vapors awards 5k + 250k + 75k = 330,000 (400,000 across both switches)');
+      const raw2 = G.cues.filter((c) => c.k === 'dmd');
+      t.expect(raw2.some((c) => c.text === 'SUPER JACKPOT' && c.sub === '250,000') && raw2.some((c) => c.text === 'RAID COMPLETE' && c.sub === '75,000'), 'rules.js emits both untouched raw win cues');
+      const grp2 = batch(raw2);
+      for (const c of grp2) d.push(c);
+      t.equal([grp2.length, d.cur.text, d.cur.sub, d.queue.length], [1, 'SUPER JACKPOT 250,000', 'RAID COMPLETE 75,000', 0], 'Vapors keeps both win names and amounts in one protected receipt');
+      t.equal(d.scrollMs(d.cur), 0, 'Vapors stacked receipt fits statically on 128x32 DMD with zero scrolling');
+      t.expect(textWidth(d.cur.text) <= 126 && textWidth(d.cur.sub) <= 126, 'Vapors stacked receipt fits inside 1-px frame on 128 px DMD');
+      t.expect(/Super Jackpot 250,000/i.test(d.cur.live || '') && /Raid Complete 75,000/i.test(d.cur.live || ''), 'Vapors receipt carries single combined accessible live text: ' + d.cur.live);
+      d.frame(1500, () => {}, false);
+      const fullDots2 = d.buf.reduce((a, v) => a + (v > 0 ? 1 : 0), 0);
+      d.frame(1500, () => {}, true);
+      const redDots2 = d.buf.reduce((a, v) => a + (v > 0 ? 1 : 0), 0);
+      t.expect(fullDots2 > 350 && redDots2 > 350, `Vapors stacked receipt renders crisp two-line dots in full (${fullDots2}) and reduced (${redDots2})`);
+
+      // 3. Spent retirement via prune() and TILT hard preemption
+      t.equal(typeof d.prune, 'function', 'DMD exposes prune() to retire spent instructions');
+      const dRet = new DMD();
+      for (const c of grp1) dRet.push(c);
+      dRet.prune((c) => c.retire !== 'vaporsEntitle');
+      t.equal([dRet.cur, dRet.queue.length], [null, 0], 'prune() immediately retires spent entitlement receipt');
+      const dTilt = new DMD();
+      for (const c of grp2) dTilt.push(c);
+      dTilt.push({ text: 'TILT', sub: 'NO FLIPPERS, NO BONUS', ms: 3000, prio: 4 });
+      t.equal([dTilt.cur.text, dTilt.queue.length], ['TILT', 0], 'TILT immediately preempts stacked receipt and flushes queue');
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-S4-04 (Browser)
+  {
+    name: 'W4-S4-04 (pin4-stack-receipt) live browser: Fordyce & Vapors stacked receipts render on DMD, #callout, and #modeline with single #live delivery across desktop, 320px compact mobile, muted+reduced motion, and tilt interruption',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.mouse.click(20, 400);
+      await t.page.waitForFunction(() => window.__game.getState().audio.ctx, null, { timeout: 10000 });
+      const shotDir = process.env.W3_B02_SHOT_DIR || '';
+      const saveShot = async (tag) => {
+        if (!shotDir) return;
+        fs.mkdirSync(shotDir, { recursive: true });
+        await t.page.screenshot({ path: path.join(shotDir, `${t.viewport}-${tag}.png`) });
+      };
+      if (t.viewport === 'mobile') await t.page.setViewportSize({ width: 320, height: 568 });
+
+      const setupFixture = async ({ reduced = false, muted = false } = {}) => {
+        await t.game('applySettings', { tipsSeen: true, callouts: true, motion: reduced ? 'reduced' : 'full' });
+        await t.page.evaluate((wantMute) => {
+          const cur = window.__game.getState().audio.muted;
+          if (!!cur !== wantMute) document.getElementById('b-mute').click();
+        }, muted);
+        await t.game('newGame', { seed: 1212, balls: 3, difficulty: 'standard' });
+        await t.game('pause');
+        await t.game('step', 30);
+        await t.game('act', 'mode', 2);          // Seed 1212 Raid lights [Fordyce, Ozark, Quapaw]
+        await t.game('act', 'multiball', 'soak');
+        await t.page.evaluate(() => {
+          const g = window.__game;
+          g.setState({ ball: { inLane: false, launched: true, saveUntil: 999 }, features: { springTemp: 95, boilUntil: 0 } });
+          g.step(300);   // pass 2.2 s mode intro & Grand Soak auto-launch timers
+          g.act('clearBalls');
+          g.act('addBall', 290, 370, 0, 0);
+          g.act('addBall', 126, 330, 0, 0);
+          // Clear the 7 non-Fordyce bathhouses via real switches so ONLY Fordyce remains for both Grand Soak (7/8) and Raid (2/3)
+          for (const h of ['Superior', 'Hale', 'Maurice', 'Quapaw', 'Ozark', 'Buckstaff', 'Lamar']) {
+            g.act('switch', 'bh' + h, 'hit');
+          }
+          g.step(1);
+          g.act('clearBalls');
+          g.act('addBall', 290, 370, 0, 0);
+          g.act('addBall', 126, 330, 0, 0);
+          g.setState({ ball: { inLane: false, launched: true, saveUntil: 0, combo: 0, lastMajor: { t: -10, side: '' } }, features: { springTemp: 95, boilUntil: 0 } });
+        });
+        // Flush pre-test #live backlog cleanly via real pause/resume cycle with readyMs = 0
+        await t.page.evaluate(() => { window.__game.readyMs = 0; });
+        await t.page.keyboard.press('Escape');
+        await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+        await t.page.keyboard.press('Escape');
+        await t.page.waitForFunction(() => window.__game.getState().screen === null, null, { timeout: 5000 });
+        await t.game('pause');
+        await t.page.evaluate(() => {
+          const g = window.__game;
+          g.act('dmdClear');
+          g.act('clock', 50000);
+          g.step(0);
+          window.__liveLog = [];
+          if (window.__liveObs) window.__liveObs.disconnect();
+          const el = document.getElementById('live');
+          window.__liveObs = new MutationObserver(() => {
+            const txt = (el.textContent || '').trim();
+            if (txt) window.__liveLog.push(txt);
+          });
+          window.__liveObs.observe(el, { childList: true, characterData: true, subtree: true });
+        });
+      };
+
+      const runStackedPass = async (label, opts) => {
+        await setupFixture(opts);
+        const s0 = await t.state();
+        const score0 = s0.player.score;
+        // 1. Strike Fordyce -> 70,000 delta + SUPER LIT + HURRY UP receipt + live hurry timer + 1 #live delivery
+        await t.game('act', 'switch', 'bhFordyce', 'hit');
+        await t.game('act', 'clock', 50100);
+        await t.game('step', 1);
+        const afterF = await t.page.evaluate(() => ({
+          s: window.__game.getState(),
+          coT: document.getElementById('co-t').textContent,
+          coS: document.getElementById('co-s').textContent,
+          coHidden: document.getElementById('callout').hidden,
+          modeLine: document.getElementById('modeline').textContent,
+          liveLog: window.__liveLog.slice(),
+          live: window.__game.liveState(),
+          dmdDots: window.__game.dmdRows().join('').replace(/0/g, '').length,
+        }));
+        if (label === 'full') await saveShot('w4-s4-04-fordyce');
+        const fordyceDelta = afterF.s.player.score - score0;
+        t.log(`${t.viewport}/${label} fordyce: ${JSON.stringify({ delta: fordyceDelta, dmd: afterF.s.dmd, co: [afterF.coT, afterF.coS], modeLine: afterF.modeLine, liveLog: afterF.liveLog, pending: afterF.live.pending })}`);
+        t.equal(fordyceDelta, 70000, `${label}: Fordyce score delta is 70,000`);
+        t.equal([afterF.s.dmd.text, afterF.s.dmd.sub, afterF.s.dmd.queue.length], ['SUPER LIT + HURRY UP', 'SHOOT THE VAPORS', 0], `${label}: DMD shows both Super and Hurry with zero stale queue`);
+        if (t.viewport === 'desktop') t.equal([afterF.coHidden, afterF.coT, afterF.coS], [false, 'SUPER LIT + HURRY UP', 'SHOOT THE VAPORS'], `${label}: desktop #callout mirrors stacked entitlement`);
+        t.expect(/Hurry up/i.test(afterF.modeLine) && /\d+s/.test(afterF.modeLine), `${label}: #modeline keeps live hurry countdown visible: ${afterF.modeLine}`);
+        t.expect(afterF.dmdDots > 200, `${label}: DMD canvas rendered Fordyce receipt dots (${afterF.dmdDots})`);
+        const fordyceDeliveries = afterF.liveLog.length + afterF.live.pending.length;
+        t.equal(fordyceDeliveries, 1, `${label}: Fordyce produces strictly 1 accessible #live delivery (got ${fordyceDeliveries}: ${JSON.stringify({ log: afterF.liveLog, pending: afterF.live.pending })})`);
+
+        // 2. Let Raid hurry decay naturally to its 50,000 floor (~9.4 s), then collect at Vapors -> 330,000 delta (400,000 total across both switches)
+        await t.page.evaluate(() => {
+          const g = window.__game;
+          for (let k = 0; k < 12; k++) {
+            g.act('clearBalls');
+            g.act('addBall', 250, 500, 0, 0);
+            g.act('addBall', 250, 440, 0, 0);
+            g.step(96);
+          }
+          g.act('clearBalls');
+          g.act('addBall', 290, 370, 0, 0);
+          g.act('addBall', 126, 330, 0, 0);
+          g.setState({ ball: { combo: 0, lastMajor: { t: -10, side: '' } }, features: { springTemp: 95, boilUntil: 0 } });
+        });
+        await t.page.keyboard.press('Escape');
+        await t.page.waitForFunction(() => window.__game.getState().screen === 'pause', null, { timeout: 5000 });
+        await t.page.keyboard.press('Escape');
+        await t.page.waitForFunction(() => window.__game.getState().screen === null, null, { timeout: 5000 });
+        await t.game('pause');
+        const scoreBeforeV = (await t.state()).player.score;
+        await t.page.evaluate(() => {
+          window.__liveLog.length = 0;
+          window.__game.act('dmdClear');
+          window.__game.act('clock', 60000);
+          window.__game.step(0);
+        });
+        await t.game('act', 'switch', 'vapors', 'hit');
+        await t.game('act', 'clock', 60100);
+        await t.game('step', 1);
+        const afterV = await t.page.evaluate(() => ({
+          s: window.__game.getState(),
+          coT: document.getElementById('co-t').textContent,
+          coS: document.getElementById('co-s').textContent,
+          coHidden: document.getElementById('callout').hidden,
+          liveLog: window.__liveLog.slice(),
+          live: window.__game.liveState(),
+          dmdDots: window.__game.dmdRows().join('').replace(/0/g, '').length,
+        }));
+        if (label === 'full') await saveShot('w4-s4-04-vapors');
+        const vaporsDelta = afterV.s.player.score - scoreBeforeV;
+        t.log(`${t.viewport}/${label} vapors: ${JSON.stringify({ vaporsDelta, totalBoth: fordyceDelta + vaporsDelta, dmd: afterV.s.dmd, co: [afterV.coT, afterV.coS], liveLog: afterV.liveLog, pending: afterV.live.pending })}`);
+        t.equal([vaporsDelta, fordyceDelta + vaporsDelta], [330000, 400000], `${label}: Vapors delta is 330,000 and combined Fordyce + Vapors delta is 400,000`);
+        t.equal([afterV.s.dmd.text, afterV.s.dmd.sub, afterV.s.dmd.queue.length], ['SUPER JACKPOT 250,000', 'RAID COMPLETE 75,000', 0], `${label}: DMD shows both Super Jackpot 250,000 and Raid Complete 75,000`);
+        if (t.viewport === 'desktop') t.equal([afterV.coHidden, afterV.coT, afterV.coS], [false, 'SUPER JACKPOT 250,000', 'RAID COMPLETE 75,000'], `${label}: desktop #callout mirrors both win names and amounts`);
+        t.expect(afterV.dmdDots > 350, `${label}: DMD canvas rendered Vapors two-line receipt dots (${afterV.dmdDots})`);
+        const allVLive = [...afterV.liveLog, ...afterV.live.pending.map((q) => q.text)];
+        t.equal(allVLive.length, 1, `${label}: Vapors produces strictly 1 accessible #live delivery (got ${JSON.stringify(allVLive)})`);
+        t.expect(/Super Jackpot 250,000/i.test(allVLive[0]) && /Raid Complete 75,000/i.test(allVLive[0]), `${label}: Vapors #live names both wins and amounts: ${allVLive[0]}`);
+      };
+
+      // Pass A: Full motion, audio on
+      await runStackedPass('full', { reduced: false, muted: false });
+      // Pass B: Muted + Reduced motion parity
+      await runStackedPass('muted-reduced', { reduced: true, muted: true });
+
+      // Pass C: Second run interrupted by TILT after Fordyce -> immediate preemption, zero stale request after tilt
+      await setupFixture({ reduced: false, muted: false });
+      await t.game('act', 'switch', 'bhFordyce', 'hit');
+      await t.game('act', 'clock', 60100);
+      await t.game('step', 1);
+      t.equal((await t.state()).dmd.text, 'SUPER LIT + HURRY UP', 'Fordyce receipt active before tilt');
+      await t.page.evaluate(() => { window.__liveLog.length = 0; });
+      await t.game('setState', { player: { bob: 1.5, warnings: 2, tilted: false } });
+      await t.game('act', 'nudge', 'up');
+      await t.game('act', 'clock', 60200);
+      await t.game('step', 1);
+      const onTilt = await t.page.evaluate(() => ({ s: window.__game.getState(), live: window.__game.liveState(), liveLog: window.__liveLog.slice() }));
+      t.equal([onTilt.s.dmd.text, onTilt.s.dmd.queue.length, onTilt.live.pending.length], ['TILT', 0, 0], 'TILT immediately preempts stacked entitlement and flushes DMD + #live');
+      // Advance 260 ticks (> 2.1 s, past delayed 1.8 s THE RAID timer) -> zero stale hurry/super/raid callout ever appears
+      await t.game('act', 'clock', 63500);
+      await t.game('step', 260);
+      const afterTilt = await t.page.evaluate(() => ({ s: window.__game.getState(), live: window.__game.liveState(), liveLog: window.__liveLog.slice() }));
+      const stale = [afterTilt.s.dmd.text, ...(afterTilt.s.dmd.queue || []), ...afterTilt.liveLog, ...afterTilt.live.pending.map((q) => q.text)].filter(Boolean).filter((x) => /SUPER|HURRY|VAPORS|RAID/i.test(x));
+      t.equal(stale, [], 'zero stale Super/Hurry/Vapors/Raid requests after tilt');
+
+      // Clean up mute & clock & readyMs & viewport
+      await t.page.evaluate(() => {
+        window.__game.readyMs = null;
+        if (window.__liveObs) { window.__liveObs.disconnect(); window.__liveObs = null; }
+        if (window.__game.getState().audio.muted) document.getElementById('b-mute').click();
+      });
+      await t.game('act', 'clock', null);
+      if (t.viewport === 'mobile') await t.page.setViewportSize({ width: 390, height: 844 });
     },
   },
 ];

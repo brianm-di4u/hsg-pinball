@@ -8,7 +8,7 @@ import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
 import { FACTS, ATTRACT_FACTS } from './sim/facts.js';
-import { DMD, paintDMD, makeSilhouettes } from './ui/dmd.js';
+import { DMD, batchDmdCues, paintDMD, makeSilhouettes } from './ui/dmd.js';
 import { createInput, applyKeys, customKeys, keyName, KEYS } from './ui/input.js';
 import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
@@ -972,16 +972,62 @@ function noteFact(text) {
 function now() { return renderClock != null ? renderClock : ((uiFrozen() && pausedAt != null ? pausedAt : performance.now()) - clockBase) / 1000; }
 const depthOf = (c) => (c && c.y != null ? Math.max(0, Math.min(1, c.y / G.T.height)) : null);
 
+function isLiveTagValid(tag) {
+  if (!tag) return true;
+  if (G.player.tilted) return false;
+  if (tag === 'vaporsEntitle') return !!((G.mb && G.mb.kind === 'soak' && G.mb.superLit) || (G.mode && G.mode.id === 'raid' && G.mode.phase === 2));
+  if (tag === 'superLit') return !!(G.mb && G.mb.kind === 'soak' && G.mb.superLit);
+  if (tag === 'raidHurry') return !!(G.mode && G.mode.id === 'raid' && G.mode.phase === 2);
+  if (tag === 'lockLit') return G.f.locksLit > 0;
+  if (tag === 'ebLit') return G.f.ebsLit > 0;
+  if (tag === 'grandSoakLit') return !!G.f.grandSoakLit;
+  if (tag === 'wizardLit') return !!G.f.wizardLit;
+  if (tag === 'mbRestart') return multiballRescueActive(G);
+  return true;
+}
+function dmdTag(c) {
+  if (!c) return null;
+  if (c.retire) return c.retire;
+  if (c.text === 'SUPER JACKPOT LIT') return 'superLit';
+  if (c.text === 'HURRY UP' && c.sub === 'SHOOT THE VAPORS') return 'raidHurry';
+  if (c.text === 'LOCK IS LIT') return 'lockLit';
+  if (c.text === 'EXTRA BALL LIT') return 'ebLit';
+  if (c.text === 'GRAND SOAK LIT') return 'grandSoakLit';
+  if (c.text === 'VALLEY IS LIT') return 'wizardLit';
+  if (c.text === 'MULTIBALL RESTART') return 'mbRestart';
+  return null;
+}
+function isDmdValid(c) {
+  if (!c) return false;
+  if (G.player.tilted && (c.prio || 0) < 4 && c.text !== 'TILT' && c.text !== 'GAME OVER' && c.text !== 'NO BONUS') return false;
+  return isLiveTagValid(dmdTag(c));
+}
+function pruneSpentCues() {
+  dmd.prune(isDmdValid);
+  for (let i = liveQ.length - 1; i >= 0; i--) {
+    if ((G.player.tilted && liveQ[i].kind !== 'flush') || !isLiveTagValid(liveQ[i].tag)) liveQ.splice(i, 1);
+  }
+}
+
 function routeCues() {
   const start = effects.length;
+  const dmdCues = [];
+  const flushDmd = () => {
+    if (!dmdCues.length) return;
+    for (const c of batchDmdCues(dmdCues)) {
+      if (!isDmdValid(c)) continue;
+      if (!demo || c.prio >= 3) dmd.push(c);
+      if (!demo) {
+        const msg = c.live || (c.text + (c.sub ? '. ' + c.sub : ''));
+        const kind = c.text === 'TILT' ? 'flush' : c.text === 'DANGER' || c.text === 'LAST WARNING' ? 'urgent' : (c.prio || 0) <= 1 ? 'routine' : 'prio';
+        announce(msg, kind, dmdTag(c));
+      }
+    }
+    dmdCues.length = 0;
+  };
   for (const c of G.cues) {
     switch (c.k) {
-      case 'dmd': if (c.openLane && G.ball.inLane) c.text = 'BALL 1 · LANE ' + 'SPA'[G.ball.skillLane]; if (!demo || c.prio >= 3) dmd.push(c); if (!demo) {
-        noteFact(c.sub); noteFact(c.text);
-        const msg = c.text + (c.sub ? '. ' + c.sub : '');
-        const kind = c.text === 'TILT' ? 'flush' : c.text === 'DANGER' || c.text === 'LAST WARNING' ? 'urgent' : (c.prio || 0) <= 1 ? 'routine' : 'prio';
-        announce(msg, kind);
-      } break;
+      case 'dmd': if (c.openLane && G.ball.inLane) c.text = 'BALL 1 · LANE ' + 'SPA'[G.ball.skillLane]; if (!demo) { noteFact(c.sub); noteFact(c.text); } dmdCues.push(c); break;
       case 'sound': if (c.name === 'plungerHit') effects.push({ k: 'plungerHit', t: now() }); if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c), demo: true }); else { const hHint = c.name === 'modeStart' && G.mode ? { scene: 'mode', modeId: G.mode.id } : c.name === 'multiball' && G.mb ? { scene: mbScene(G.mb.kind), modeId: G.mb.kind === 'valley' ? null : G.mb.kind } : null; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, ...hHint, yNorm: depthOf(c) }); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name) || BURST_CUES.has(c.name)) { const sw = c.sw || (c.name === 'skill' ? 'lane' + 'SPA'[G.ball.skillLane] : c.name === 'multiball' && G.mb ? (G.mb.kind === 'soak' ? 'vapors' : 'lock') : null); const fxObj = { k: CLIMAX_CUES.has(c.name) ? 'climax' : 'burst', name: c.name, sw, cause: c.cause || null, kind: G.mb ? G.mb.kind : null, lane: G.ball.skillLane, t: now() }; const at = visualOrigin(fxObj, SW_AT); if (at) { fxObj.x = at.x; fxObj.y = at.y; } else if (c.x != null) { fxObj.x = c.x; if (c.y != null) fxObj.y = c.y; } effects.push(fxObj); } if (c.name === 'boil' || c.name === 'boilCool') mixState(); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by x, subtle depth attenuation by y; visual payoff position resolves separately via shared visualOrigin (W3-S2-04 / W4-S3-03)
       case 'flash': { const sw = c.hole || c.name, at = visualOrigin({ ...c, sw }, SW_AT); effects.push({ ...c, sw, cause: c.cause || null, ...(at ? { x: at.x, y: at.y } : null), t: now() }); break; }
       case 'autoPull': if (!reducedMotion() && c.ball != null) activeAutoPull = { ball: c.ball, startT: G.t, dur: c.dur || 0.18, strength: c.strength || 0.82 }; effects.push({ ...c, t: now() }); break;
@@ -993,12 +1039,14 @@ function routeCues() {
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowLeft = (c.ms || 500) / 1000; if (!demo) slowmoDip(c.ms || 500); } break;
       case 'mode': if (!demo) { if (c.on && c.id === 'derby') sfx('derbyBugle'); if (G.mb) startMusic(mbScene(G.mb.kind), G.mb.kind === 'valley' ? null : G.mb.kind); else if (c.on) startMusic('mode', c.id, { fade: 0.7, quantize: 'half' }); else startMusic('main', null); mixState(); } break;
       case 'mb': if (!demo) { if (c.on) startMusic(mbScene(c.kind), c.kind === 'valley' ? null : c.kind, { now: true, fade: 0.6 }); else startMusic(G.mode ? 'mode' : 'main', G.mode ? G.mode.id : null); mixState(); } break;
-      case 'serve': if (!demo) { unduckMusic('bonus'); announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.', 'prio'); if (!c.resumed) saveBoundary(); } break;
-      case 'bonus': if (!demo) { announce('Ball ' + G.player.ball + ' over. Bonus ' + fmt(c.total) + '. Score ' + fmt(G.player.score), 'prio'); duckMusic(6, Math.round(Math.max(0.8, (c.until - c.t0) || 2.6) * 1000), 'bonus'); } break;
-      case 'over': if (!demo) { announce('Game over. Final score ' + fmt(c.score), 'urgent'); gameOverFlow(c); } else setTimeout(() => demo && startDemo(), 1500); break;
-      case 'tilt': activeAutoPull = null; if (!demo) { if (!live.textContent.startsWith('TILT')) clearLive(); else liveQ.length = 0; } effects.push({ k: 'tilt', t: now() }); break;
+      case 'serve': flushDmd(); if (!demo) { unduckMusic('bonus'); announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.', 'prio'); if (!c.resumed) saveBoundary(); } break;
+      case 'bonus': flushDmd(); if (!demo) { announce('Ball ' + G.player.ball + ' over. Bonus ' + fmt(c.total) + '. Score ' + fmt(G.player.score), 'prio'); duckMusic(6, Math.round(Math.max(0.8, (c.until - c.t0) || 2.6) * 1000), 'bonus'); } break;
+      case 'over': flushDmd(); if (!demo) { announce('Game over. Final score ' + fmt(c.score), 'urgent'); gameOverFlow(c); } else setTimeout(() => demo && startDemo(), 1500); break;
+      case 'tilt': flushDmd(); activeAutoPull = null; if (!demo) { if (!live.textContent.startsWith('TILT')) clearLive(); else liveQ.length = 0; } effects.push({ k: 'tilt', t: now() }); break;
     }
   }
+  flushDmd();
+  pruneSpentCues();
   G.cues.length = 0;
   if (effects.length === start) return;
   // W3-S2-04 / W4-S3-04: fold same-cause and same-switch peaks on this tick (climax > burst/kickback > flash)
@@ -1484,7 +1532,7 @@ function syncLane(letter) {
 }
 const liveQ = []; let liveTimer = 0;
 function clearLive() { clearTimeout(liveTimer); liveTimer = 0; liveQ.length = 0; }
-function announce(text, kind = 'prio') {
+function announce(text, kind = 'prio', tag = null) {
   if (!text) return;
   if (kind === 'flush') {
     clearLive();
@@ -1493,24 +1541,26 @@ function announce(text, kind = 'prio') {
     liveTimer = setTimeout(pumpLive, 900);
     return;
   }
+  const entry = tag ? { text, kind, tag } : { text, kind };
   if (kind === 'routine') {
     const idx = liveQ.findIndex((q) => q.kind === 'routine');
-    if (idx >= 0) liveQ[idx].text = text;
-    else liveQ.push({ text, kind: 'routine' });
+    if (idx >= 0) { liveQ[idx].text = text; liveQ[idx].tag = tag; }
+    else liveQ.push(entry);
   } else if (kind === 'urgent') {
     for (let i = liveQ.length - 1; i >= 0; i--) if (liveQ[i].kind === 'routine') liveQ.splice(i, 1);
     const at = liveQ.findIndex((q) => q.kind !== 'urgent');
-    if (at >= 0) liveQ.splice(at, 0, { text, kind: 'urgent' });
-    else liveQ.push({ text, kind: 'urgent' });
+    if (at >= 0) liveQ.splice(at, 0, entry);
+    else liveQ.push(entry);
   } else {
     const at = liveQ.findIndex((q) => q.kind === 'routine');
-    if (at >= 0) liveQ.splice(at, 0, { text, kind: 'prio' });
-    else liveQ.push({ text, kind: 'prio' });
+    if (at >= 0) liveQ.splice(at, 0, entry);
+    else liveQ.push(entry);
     if (liveQ.length > 6) liveQ.shift();
   }
   if (!liveTimer) pumpLive();
 }
 function pumpLive() {
+  while (liveQ.length && !isLiveTagValid(liveQ[0].tag)) liveQ.shift();
   if (!liveQ.length) { liveTimer = 0; return; }
   const next = liveQ.shift();
   if (live.textContent === next.text) live.textContent = '';
@@ -1854,6 +1904,7 @@ function render(alpha, still = false) {
     uiCache.openLane = G.ball.skillLane;
     syncLane(openLetter);
   }
+  if (!demo) pruneSpentCues();
   dmd.frame(t * 1000, dmdBase, reduced);
   const readyOn = readyLeft > 0 && !paused;
   if (readyOn) { dmd.clear(); dmd.center('READY', 9, 2); }   // W6-S5-03: the resume beat, over whatever the display was saying

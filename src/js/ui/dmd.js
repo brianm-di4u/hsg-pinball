@@ -31,6 +31,68 @@ export const HORSE = [[3, 70, 60, 34, 65], [3, 70, 60, 20, 36]];
 // dot forward (head and neck) for the first `leanMs` of the race callout, which the game shows as you surge. None of it under reduced motion.
 export const DERBY_FX = { leanMs: 280, dustFrom: 5 };
 
+const SHORT_ENTITLE = { 'SUPER JACKPOT LIT': 'SUPER LIT', 'EXTRA BALL LIT': 'EB LIT', 'GRAND SOAK LIT': 'SOAK LIT', 'VALLEY IS LIT': 'VALLEY LIT' };
+const SHORT_AWARD = { 'SUPER JACKPOT': 'SUPER JP', 'RAID COMPLETE': 'RAID WON' };
+const niceLabel = (s) => String(s || '').toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+const isHardFlush = (c) => (c.prio || 0) >= 4 || c.text === 'TILT' || c.text === 'GAME OVER';
+const animKind = (c) => (typeof c.anim === 'string' ? c.anim : c.anim && c.anim.kind);
+const isSceneCue = (c) => { const k = animKind(c); return isHardFlush(c) || k === 'wizard' || k === 'multiball' || k === 'mode'; };
+const fitAward = (name, sub) => { const full = `${name} ${sub}`; return full.length <= 21 ? full : `${SHORT_AWARD[name] || name} ${sub}`; };
+
+/** Group same-switch prio >= 3 DMD awards so stacked hits keep both entitlements or both win names & amounts (W4-S4-04). */
+export function batchDmdCues(list) {
+  if (!list || list.length <= 1) return list ? list.slice() : [];
+  const groups = [], byCause = new Map();
+  for (const c of list) {
+    if (!c.cause) { groups.push([c]); continue; }
+    let g = byCause.get(c.cause);
+    if (!g) { g = []; byCause.set(c.cause, g); groups.push(g); }
+    g.push(c);
+  }
+  const out = [];
+  for (const g of groups) {
+    if (g.length <= 1) { out.push(g[0]); continue; }
+    const hard = g.filter(isHardFlush);
+    if (hard.length) { out.push(hard[hard.length - 1]); continue; }
+    const hi = g.filter((c) => (c.prio || 0) >= 3);
+    if (hi.length <= 1) { out.push(...g); continue; }
+    const [a, b, ...rest] = hi;
+    const pairable = !isSceneCue(a) && !isSceneCue(b);
+    if (pairable && a.sub && a.sub === b.sub) {
+      const t1 = SHORT_ENTITLE[a.text] || a.text, t2 = SHORT_ENTITLE[b.text] || b.text;
+      const title = `${t1} + ${t2}`;
+      const vaporsBoth = (a.text === 'SUPER JACKPOT LIT' || b.text === 'SUPER JACKPOT LIT') && (a.text === 'HURRY UP' || b.text === 'HURRY UP');
+      out.push({
+        ...a,
+        text: title.length <= 21 ? title : `${a.text} + ${b.text}`,
+        sub: a.sub,
+        ms: Math.max(a.ms || 1500, b.ms || 1500, 2000),
+        prio: 3,
+        anim: a.anim || b.anim || null,
+        retire: vaporsBoth ? 'vaporsEntitle' : null,
+        live: `${niceLabel(a.text)} and ${niceLabel(b.text)}. ${niceLabel(a.sub)}.`,
+        paired: [a.text, b.text],
+      });
+    } else if (pairable && a.sub && b.sub && String(a.sub).length <= 12 && String(b.sub).length <= 12) {
+      out.push({
+        ...a,
+        text: fitAward(a.text, a.sub),
+        sub: fitAward(b.text, b.sub),
+        ms: Math.max(a.ms || 1500, b.ms || 1500) + 100,
+        prio: 3,
+        anim: a.anim || b.anim || 'jackpot',
+        stackReceipt: true,
+        live: `${niceLabel(a.text)} ${a.sub}. ${niceLabel(b.text)} ${b.sub}.`,
+        paired: [`${a.text} ${a.sub}`, `${b.text} ${b.sub}`],
+      });
+    } else {
+      out.push(a, { ...b, keepPeer: true });
+    }
+    for (const r of rest) out.push({ ...r, keepPeer: true });
+  }
+  return out;
+}
+
 export class DMD {
   constructor() {
     this.buf = new Uint8Array(DW * DH);
@@ -67,19 +129,24 @@ export class DMD {
   }
 
   push(c) {
-    // W4-P-N02: higher priority interrupts; prio >= 3 climax/safety callouts immediately preempt equal-priority active
-    // callouts; wizard/multiball/mode/tilt/over transitions flush stale lower-priority queue items without re-queuing
-    // interrupted banners; routine backlog (prio <= 1) caps at 1 fresh latest-wins entry.
+    // W4-P-N02 / W4-S4-04: higher priority interrupts; prio >= 3 climax/safety callouts immediately preempt equal-priority active
+    // callouts (except same-switch keepPeer peers); wizard/multiball/mode/tilt/over transitions flush stale lower-priority queue
+    // items without re-queuing interrupted banners; routine backlog (prio <= 1) caps at 1 fresh latest-wins entry.
     const item = { ...c, start: null };
     item.ms = Math.max(c.ms || 1500, this.scrollMs(c));
     const p = c.prio || 0;
     const curP = this.cur ? (this.cur.prio || 0) : -1;
-    const a = c.anim, kind = typeof a === 'string' ? a : a && a.kind;
-    const hardFlush = p >= 4 || c.text === 'TILT' || c.text === 'GAME OVER';
-    const isScene = hardFlush || kind === 'wizard' || kind === 'multiball' || kind === 'mode';
+    const hardFlush = isHardFlush(c);
+    const isScene = isSceneCue(c);
     if (hardFlush) this.queue.length = 0;
     else if (isScene) this.queue = this.queue.filter((q) => (q.prio || 0) >= p);
-    if (!this.cur || p > curP || (p >= 3 && p >= curP)) {
+    const sameSwitchPeer = !!(this.cur && c.keepPeer && !hardFlush && c.cause && this.cur.cause === c.cause && p === curP);
+    if (sameSwitchPeer) {
+      const idx = this.queue.findIndex((q) => (q.prio || 0) < p);
+      if (idx >= 0) this.queue.splice(idx, 0, item);
+      else this.queue.push(item);
+      if (this.queue.length > 3) this.queue.length = 3;
+    } else if (!this.cur || p > curP || (p >= 3 && p >= curP)) {
       if (this.cur && !isScene && p < 4 && curP >= 2 && curP < p) {
         this.queue.unshift(this.cur);
         if (this.queue.length > 3) this.queue.length = 3;
@@ -92,6 +159,14 @@ export class DMD {
       }
       this.queue.push(item);
       if (this.queue.length > 3) this.queue.splice(0, this.queue.length - 3);
+    }
+  }
+  /** Retire spent pending or active instructions whose condition is no longer true (W4-S4-04). */
+  prune(keepFn) {
+    this.queue = this.queue.filter(keepFn);
+    if (this.cur && !keepFn(this.cur)) {
+      this.cur = this.queue.shift() || null;
+      if (this.cur) this.cur.start = this.t;
     }
   }
   get busy() { return !!this.cur; }
@@ -170,8 +245,8 @@ export class DMD {
       // two lines at most: the title on top (wrapped only if there is no sub line), the sub line scrolling under it
       const tl = subLines.length ? [title] : DMD.wrap(title, 21).slice(0, 2);
       let y = subLines.length ? 6 : Math.round((DH - tl.length * 9) / 2);
-      for (const l of tl) { if (textWidth(l) > DW - 2) this.scrollLine(l, y, age); else this.center(l, y, 1, 3); y += 10; }
-      if (subLines.length) this.scrollLine(subLines.join(' '), y + 2, age);
+      for (const l of tl) { if (textWidth(l) > DW - 2) this.scrollLine(l, y, age, 3); else this.center(l, y, 1, 3); y += 10; }
+      if (subLines.length) this.scrollLine(subLines.join(' '), y + 2, age, c.stackReceipt ? 3 : 2);
     }
   }
   /** Reduced motion: title and sub lines in whole rows, four to the display (three inside a frame); what is left over waits for its own page. */
@@ -185,11 +260,11 @@ export class DMD {
     const n = Math.ceil(lines.length / per), p = Math.max(0, Math.min(n - 1, Math.floor((age / (c.ms || 1500)) * n)));
     return lines.slice(p * per, (p + 1) * per);
   }
-  scrollLine(s, y, age) {
+  scrollLine(s, y, age, v = 2) {
     const w = textWidth(s);
-    if (w <= DW - 2) return this.center(s, y, 1, 2);
+    if (w <= DW - 2) return this.center(s, y, 1, v);
     const off = Math.max(0, (age - 400) / 28) % (w + 40);
-    this.text(s, Math.round(2 - off), y, 1, 2);
+    this.text(s, Math.round(2 - off), y, 1, v);
   }
   reels(c, age) {
     // W5-S5-16: vertical scrolling strips clipped to [2..15], cubic ease-out into stopAt, plus 140 ms 2-dot lock bounce (static under reduced motion)
