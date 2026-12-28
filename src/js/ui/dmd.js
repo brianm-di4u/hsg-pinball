@@ -37,6 +37,7 @@ const niceLabel = (s) => String(s || '').toLowerCase().replace(/\b[a-z]/g, (c) =
 const isHardFlush = (c) => (c.prio || 0) >= 4 || c.text === 'TILT' || c.text === 'GAME OVER';
 const animKind = (c) => (typeof c.anim === 'string' ? c.anim : c.anim && c.anim.kind);
 const isSceneCue = (c) => { const k = animKind(c); return isHardFlush(c) || k === 'wizard' || k === 'multiball' || k === 'mode'; };
+const sceneFamily = (c) => { const k = animKind(c); return k === 'mode' || k === 'derby' ? 'mode' : k === 'multiball' ? 'multiball' : k === 'wizard' ? 'wizard' : null; };
 const fitAward = (name, sub) => { const full = `${name} ${sub}`; return full.length <= 21 ? full : `${SHORT_AWARD[name] || name} ${sub}`; };
 
 /** Group same-switch prio >= 3 DMD awards so stacked hits keep both entitlements or both win names & amounts (W4-S4-04). */
@@ -128,18 +129,29 @@ export class DMD {
     return out;
   }
 
-  push(c) {
-    // W4-P-N02 / W4-S4-04: higher priority interrupts; prio >= 3 climax/safety callouts immediately preempt equal-priority active
-    // callouts (except same-switch keepPeer peers); wizard/multiball/mode/tilt/over transitions flush stale lower-priority queue
-    // items without re-queuing interrupted banners; routine backlog (prio <= 1) caps at 1 fresh latest-wins entry.
+  push(c, keepFn = null) {
+    // W4-P-N02 / W4-S4-04 / W5-S4-04: reject already-expired pushes when guarded, higher priority interrupts, prio >= 3
+    // preempts equal-prio (except same-switch keepPeer), scene transitions flush lower-prio & superseded same-family intros.
+    if (keepFn && !keepFn(c)) return false;
+    if (keepFn) this.prune(keepFn);
     const item = { ...c, start: null };
     item.ms = Math.max(c.ms || 1500, this.scrollMs(c));
     const p = c.prio || 0;
     const curP = this.cur ? (this.cur.prio || 0) : -1;
     const hardFlush = isHardFlush(c);
     const isScene = isSceneCue(c);
+    const fam = sceneFamily(c);
     if (hardFlush) this.queue.length = 0;
-    else if (isScene) this.queue = this.queue.filter((q) => (q.prio || 0) >= p);
+    else if (isScene) {
+      this.queue = this.queue.filter((q) => {
+        if ((q.prio || 0) < p) return false;
+        const qf = sceneFamily(q);
+        if (!fam || !qf) return true;
+        if (fam === 'wizard') return false;
+        if (fam === 'multiball') return qf !== 'multiball' && qf !== 'wizard';
+        return qf !== fam;
+      });
+    }
     const sameSwitchPeer = !!(this.cur && c.keepPeer && !hardFlush && c.cause && this.cur.cause === c.cause && p === curP);
     if (sameSwitchPeer) {
       const idx = this.queue.findIndex((q) => (q.prio || 0) < p);
@@ -160,14 +172,17 @@ export class DMD {
       this.queue.push(item);
       if (this.queue.length > 3) this.queue.splice(0, this.queue.length - 3);
     }
+    return true;
   }
-  /** Retire spent pending or active instructions whose condition is no longer true (W4-S4-04 / W4-S1-06). */
+  /** Retire spent pending or active instructions whose condition is no longer true (W4-S4-04 / W4-S1-06 / W5-S4-04). */
   prune(keepFn) {
-    this.queue = this.queue.filter(keepFn);
+    this.queue = this.queue.filter((q) => keepFn(q));
     if (this.cur && !keepFn(this.cur)) {
       this.cur = this.queue.shift() || null;
       if (this.cur) this.cur.start = null;
+      return true;
     }
+    return false;
   }
   /** Remaining play-time milliseconds for the active callout (full duration if not yet rendered). */
   remaining(now = this.t) {
@@ -190,17 +205,25 @@ export class DMD {
     return w ? 400 + 28 * (w + 40) : 0;
   }
 
-  /** Compose one frame. base(dmd) draws the idle screen (score, ball, mode). `reduced` (reduced motion) holds every callout still. */
-  frame(now, base, reduced = false) {
+  /** Compose one frame. base(dmd) draws the idle screen (score, ball, mode). `reduced` holds callouts still; optional `keepFn` enforces live-state freshness across active and dequeued items (W5-S4-04). */
+  frame(now, base, reduced = false, keepFn = null) {
     this.t = now; this.still = reduced;
     this.clear();
-    if (this.cur) {
+    let pruned = keepFn ? this.prune(keepFn) : false;
+    while (this.cur) {
       if (this.cur.start == null) this.cur.start = now;
       const age = now - this.cur.start;
-      if (age > (this.cur.ms || 1500)) { this.cur = this.queue.shift() || null; if (this.cur) this.cur.start = now; }
+      if (age > (this.cur.ms || 1500)) {
+        this.cur = this.queue.shift() || null;
+        if (keepFn) while (this.cur && !keepFn(this.cur)) { pruned = true; this.cur = this.queue.shift() || null; }
+        if (this.cur) this.cur.start = now;
+        continue;
+      }
+      break;
     }
     if (this.cur) this.drawCallout(this.cur, now - this.cur.start);
     else base(this);
+    return pruned;
   }
 
   drawCallout(c, age) {

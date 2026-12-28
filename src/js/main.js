@@ -66,6 +66,7 @@ function resetVisualState() {
   effects.length = 0; lastAccents = []; prev.clear(); returningStroke = null; activeAutoPull = null;
   clearPlungeOwner();
   hapticAt = 0; hapticPrio = 0;
+  dmdPruned = false;
   hideCalloutNow();
   uiCache.openLane = -1;
   scoreEl.classList.remove('score-pop');
@@ -126,7 +127,7 @@ const BIG_SCORE_JUMP = 25000;
 let lastScore = 0;
 scoreEl.addEventListener('animationend', (e) => { if (e.animationName === 'score-pop') scoreEl.classList.remove('score-pop'); });
 const CALLOUT_EXIT = 0.12;
-let calloutExitLeft = 0;
+let calloutExitLeft = 0, dmdPruned = false;
 function hideCalloutNow() {
   calloutExitLeft = 0;
   uiCache.callout = false; uiCache.coKey = ''; uiCache.coClimax = false;
@@ -442,7 +443,7 @@ app.start = (resume = null, o = {}) => {
   unlock(); resumeAudio();
   if (!resume) releaseBoundary();
   boundary = { id: newId(), written: false };
-  clearLive();   // W5-S5-05: flush any stale screen-reader backlog before a new/resumed game starts
+  clearLive(true);   // W5-S5-05 / W5-S4-04: flush any stale screen-reader backlog and expired active text before a new/resumed game starts
   resetVisualState();
   demo = false; bot = null; paused = false;
   const today = todayKey();
@@ -591,7 +592,7 @@ app.resume = () => {
   if (!(readyLeft > 0)) frozenAlpha = null;
   tableEl.focus({ preventScroll: true });
 };
-app.quit = () => { clearLive(); resumeAudio(); readyLeft = 0; readyWait = false; frozenAlpha = null; readyWake = false; paused = false; acc = 0; coach.disarm(); startDemo(); screens.title(); };
+app.quit = () => { clearLive(true); resumeAudio(); readyLeft = 0; readyWait = false; frozenAlpha = null; readyWake = false; paused = false; acc = 0; coach.disarm(); startDemo(); screens.title(); };
 // the speaker button and the M key: silence everything for this visit (nothing in the saved settings changes)
 const muteBtn = $('#b-mute');
 const syncMuteBtn = (btn, muted) => {
@@ -994,26 +995,51 @@ function noteFact(text) {
 function now() { return renderClock != null ? renderClock : playClock; }
 const depthOf = (c) => (c && c.y != null ? Math.max(0, Math.min(1, c.y / G.T.height)) : null);
 
-function isLiveTagValid(tag) {
+const mbKindOf = (c) => {
+  const a = c && c.anim;
+  if (a && typeof a === 'object' && a.id) return a.id;
+  const t = (c && c.text) || '', s = (c && c.sub) || '';
+  if (t.startsWith('ARLINGTON') || s === 'RAMP JACKPOTS') return 'arlington';
+  if (t.startsWith('GRAND SOAK') || s.includes('BATHHOUSES')) return 'soak';
+  return null;
+};
+function isLiveTagValid(tag, game = G) {
   if (!tag) return true;
-  if (G.player.tilted) return false;
-  if (typeof tag === 'object' && tag.kind) return isOppLive(G, tag.kind, tag.id);
-  if (tag === 'vaporsEntitle') return !!((G.mb && G.mb.kind === 'soak' && G.mb.superLit) || (G.mode && G.mode.id === 'raid' && G.mode.phase === 2));
-  if (tag === 'superLit') return !!(G.mb && G.mb.kind === 'soak' && G.mb.superLit);
-  if (tag === 'raidHurry') return !!(G.mode && G.mode.id === 'raid' && G.mode.phase === 2);
-  if (tag === 'lockLit') return G.f.locksLit > 0;
-  if (tag === 'ebLit') return G.f.ebsLit > 0;
-  if (tag === 'grandSoakLit') return !!G.f.grandSoakLit;
-  if (tag === 'wizardLit') return !!G.f.wizardLit;
-  if (tag === 'mbRestart') return multiballRescueActive(G);
+  const g = game && game.player ? game : G;
+  if (g.scene !== 'game' || g.player.tilted) return false;
+  if (typeof tag === 'object') {
+    if (tag.kind) return isOppLive(g, tag.kind, tag.id);
+    if (tag.scene === 'mode') return !!(g.mode && g.mode.id === tag.id && g.mode.paused == null);
+    if (tag.scene === 'multiball') return !!(g.mb && !g.mb.cooldown && g.mb.kind !== 'valley' && (!tag.id || g.mb.kind === tag.id));
+    if (tag.scene === 'wizard') return !!(g.mb && g.mb.kind === 'valley' && !g.mb.cooldown);
+    return true;
+  }
+  if (tag === 'vaporsEntitle') return !!((g.mb && g.mb.kind === 'soak' && g.mb.superLit) || (g.mode && g.mode.id === 'raid' && g.mode.phase === 2));
+  if (tag === 'superLit') return !!(g.mb && g.mb.kind === 'soak' && g.mb.superLit);
+  if (tag === 'raidHurry') return !!(g.mode && g.mode.id === 'raid' && g.mode.phase === 2);
+  if (tag === 'arlingtonJpLit') return !!(g.mb && g.mb.kind === 'arlington' && g.mb.jackpotLit);
+  if (tag === 'valleySuperCollect') return !!(g.mb && g.mb.kind === 'valley' && !g.mb.cooldown && g.mb.superCollect);
+  if (tag === 'lockLit') return g.f.locksLit > 0;
+  if (tag === 'ebLit') return g.f.ebsLit > 0;
+  if (tag === 'grandSoakLit') return !!g.f.grandSoakLit;
+  if (tag === 'wizardLit') return !!g.f.wizardLit;
+  if (tag === 'mbRestart') return multiballRescueActive(g);
   return true;
 }
 function dmdTag(c) {
   if (!c) return null;
   if (c.opp) return c.opp;
   if (c.retire) return c.retire;
+  const a = c.anim, k = typeof a === 'string' ? a : a && a.kind;
+  if (k === 'mode') return a && a.id ? { scene: 'mode', id: a.id } : null;
+  if (k === 'derby') return { scene: 'mode', id: 'derby' };
+  if (k === 'multiball') return { scene: 'multiball', id: mbKindOf(c) };
+  if (k === 'wizard') return { scene: 'wizard' };
   if (c.text === 'SUPER JACKPOT LIT') return 'superLit';
   if (c.text === 'HURRY UP' && c.sub === 'SHOOT THE VAPORS') return 'raidHurry';
+  if (c.text === 'JACKPOT IS LIT' && c.sub === 'SHOOT THE RAMP') return 'arlingtonJpLit';
+  if (c.text === 'ROW SUPER COLLECT') return 'valleySuperCollect';
+  if (c.text === 'WRONG SIDE') return { scene: 'mode', id: 'tub' };
   if (c.text === 'LOCK IS LIT') return 'lockLit';
   if (c.text === 'EXTRA BALL LIT' || c.text === 'EXTRA BALL IS LIT' || (c.text === 'FIFTH SEASON' && c.sub === 'EXTRA BALL IS LIT')) return 'ebLit';
   if (c.text === 'GRAND SOAK LIT') return 'grandSoakLit';
@@ -1021,13 +1047,14 @@ function dmdTag(c) {
   if (c.text === 'MULTIBALL RESTART' || c.text === 'RESTART MULTIBALL') return 'mbRestart';
   return null;
 }
-function isDmdValid(c) {
+function isDmdValid(c, game = G) {
   if (!c) return false;
-  if (G.player.tilted && (c.prio || 0) < 4 && c.text !== 'TILT' && c.text !== 'GAME OVER' && c.text !== 'NO BONUS') return false;
-  return isLiveTagValid(dmdTag(c));
+  const g = game && game.player ? game : G;
+  if (g.player.tilted && (c.prio || 0) < 4 && c.text !== 'TILT' && c.text !== 'GAME OVER' && c.text !== 'NO BONUS') return false;
+  return isLiveTagValid(dmdTag(c), g);
 }
 function pruneSpentCues() {
-  dmd.prune(isDmdValid);
+  if (dmd.prune(isDmdValid)) dmdPruned = true;
   for (let i = liveQ.length - 1; i >= 0; i--) {
     if ((G.player.tilted && liveQ[i].kind !== 'flush') || !isLiveTagValid(liveQ[i].tag)) liveQ.splice(i, 1);
   }
@@ -1045,12 +1072,14 @@ function routeCues() {
   const flushDmd = () => {
     if (!dmdCues.length) return;
     for (const c of batchDmdCues(dmdCues)) {
-      if (!isDmdValid(c)) continue;
-      if (!demo || c.prio >= 3) dmd.push(c);
       if (!demo) {
+        if (!isDmdValid(c)) continue;
+        if (!dmd.push(c, isDmdValid)) continue;
         const msg = c.live || (c.text + (c.sub ? '. ' + c.sub : ''));
         const kind = c.text === 'TILT' ? 'flush' : c.text === 'DANGER' || c.text === 'LAST WARNING' ? 'urgent' : (c.prio || 0) <= 1 ? 'routine' : 'prio';
         announce(msg, kind, dmdTag(c));
+      } else if (c.prio >= 3) {
+        dmd.push(c);
       }
     }
     dmdCues.length = 0;
@@ -1562,11 +1591,15 @@ function syncLane(letter) {
   if (spoken !== live.textContent) live.textContent = spoken;
 }
 const liveQ = []; let liveTimer = 0, liveCurTag = null;
-function clearLive() { clearTimeout(liveTimer); liveTimer = 0; liveCurTag = null; liveQ.length = 0; }
+function clearLive(clearText = false) {
+  clearTimeout(liveTimer); liveTimer = 0; liveQ.length = 0;
+  if (clearText) { liveCurTag = null; live.textContent = ''; }
+}
 function announce(text, kind = 'prio', tag = null) {
   if (!text) return;
   if (kind === 'flush') {
-    clearLive();
+    clearLive(false);
+    liveCurTag = tag || null;
     if (live.textContent === text) live.textContent = '';
     live.textContent = text;
     liveTimer = setTimeout(pumpLive, 900);
@@ -1890,22 +1923,12 @@ function steadyRimStates(G, lamps, step) {
   return out;
 }
 
-// W5-P-N05: suppress routine serve banners from #callout and drop stale mode/MB intro banners that contradict live state
-function calloutBanner(c, game) {
+// W5-P-N05 / W5-S4-04: suppress routine serve banners from #callout and enforce the same live-state freshness as DMD.frame
+function calloutBanner(c, game = G) {
   if (!c) return null;
   const text = c.text || '';
   if (text === 'SPA CITY' || /^BALL \d+(?: · LANE [SPA])?$/.test(text)) return null;
-  const a = c.anim, kind = typeof a === 'string' ? a : a && a.kind;
-  if (kind === 'multiball') {
-    if (!game.mb || game.mb.cooldown || game.mb.kind === 'valley') return null;
-    const id = typeof a === 'object' && a.id ? a.id : (text.startsWith('ARLINGTON') ? 'arlington' : text.startsWith('GRAND SOAK') ? 'soak' : null);
-    if (id && game.mb.kind !== id) return null;
-  } else if (kind === 'wizard') {
-    if (!game.mb || game.mb.kind !== 'valley' || game.mb.cooldown) return null;
-  } else if (kind === 'mode') {
-    const id = typeof a === 'object' && a.id ? a.id : null;
-    if (id && (!game.mode || game.mode.id !== id)) return null;
-  }
+  if (!isDmdValid(c, game)) return null;
   return c;
 }
 
@@ -1965,8 +1988,10 @@ function render(alpha, still = false) {
     dmd.clear();
     dmd.center('READY', 9, 2);   // W6-S5-03 / W4-S1-06: overlay READY without aging or pruning active/queued callouts
   } else {
-    if (!demo) pruneSpentCues();
-    dmd.frame(t * 1000, dmdBase, reduced);
+    if (!demo) {
+      pruneSpentCues();
+      if (dmd.frame(t * 1000, dmdBase, reduced, isDmdValid)) dmdPruned = true;
+    } else dmd.frame(t * 1000, dmdBase, reduced);
   }
   // repaint the dot canvas only when a dot changed (4,096 dots is real work on a phone)
   if (!lastDots || lastDots.length !== dmd.buf.length || dmd.buf.some((v, i) => v !== lastDots[i]) || dmdCanvas.width !== lastDmdW) {
@@ -2049,6 +2074,8 @@ function render(alpha, still = false) {
   const showCo = canCo && !!co;
   const climax = !!(showCo && co && (co.prio || 0) >= 3);
   const coKey = showCo ? `${co ? co.text || '' : ''}|${climax ? 1 : 0}` : '';
+  const prunedNow = dmdPruned;
+  dmdPruned = false;
   if (showCo) {
     const wasOut = !uiCache.callout || calloutExitLeft > 0;
     calloutExitLeft = 0;
@@ -2064,7 +2091,7 @@ function render(alpha, still = false) {
     }
     uiCache.coKey = coKey;
   } else if (uiCache.callout) {
-    if (!canCo || reduced || paused || dmd.cur) hideCalloutNow();   // hide immediately when suppressed/contradicted/reduced; fade out 120 ms on natural callout expiry (W5-P-N05 / W5-S4-04)
+    if (!canCo || reduced || paused || dmd.cur || prunedNow) hideCalloutNow();   // hide immediately when suppressed/retired/reduced; fade out 120 ms on natural callout expiry (W5-P-N05 / W5-S4-04)
     else if (calloutExitLeft <= 0) {
       calloutExitLeft = CALLOUT_EXIT;
       calloutEl.classList.add('exiting');
