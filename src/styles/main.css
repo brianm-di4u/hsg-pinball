@@ -175,13 +175,17 @@ body:not(.reduced) .btn.keybtn.listening { animation: listen-pulse 1.1s ease-in-
 .btn.launch.ready:hover:not(:disabled) { border-color: #ff9486; box-shadow: 0 0 20px rgba(242, 107, 91, 0.6); }
 .btn.launch.ready:active:not(:disabled) { transform: translateY(1px) scale(0.985); box-shadow: inset 0 1px 0 rgba(255, 243, 207, 0.28), 0 0 18px rgba(242, 107, 91, 0.65); transition-duration: 45ms; }
 .btn.launch.ready.in-band, .btn.launch.ready.in-band:hover:not(:disabled), .btn.launch.ready.in-band:active:not(:disabled) { border-color: var(--gold-2); box-shadow: 0 0 0 1px rgba(255, 231, 160, 0.72), 0 0 22px rgba(255, 216, 119, 0.78); transition-duration: 40ms; }
+/* W5-S5-04 (CD-WF5-11): static non-color release-band brackets & tile bezel (zero animation; survives mute, grayscale, reduced motion) */
+.btn.launch.ready.in-band::before, .btn.launch.ready.in-band::after { content: ""; position: absolute; top: 5px; width: 6px; height: 14px; border: 2px solid #fff3cf; pointer-events: none; animation: none; transition: none; }
+.btn.launch.ready.in-band::before { left: 6px; border-right: 0; border-radius: 2px 0 0 2px; }
+.btn.launch.ready.in-band::after { right: 6px; border-left: 0; border-radius: 0 2px 2px 0; }
 /* the skill-shot guide (S1-04 / W4-S2-04): where along the pull each top lane is; the lit lane's mark is gold; 0..8% tap boundary sits cleanly left of Lane A (14..28%) */
 .skill { position: absolute; left: 0; right: 0; bottom: 5px; height: max(14px, 0.88em); pointer-events: none; }
 .skill::before { content: ""; position: absolute; left: 0; width: 8%; top: 2px; bottom: 0; border-right: 1px dashed rgba(239, 230, 210, 0.55); background: rgba(63, 191, 181, 0.14); pointer-events: none; }
 .skill i { position: absolute; bottom: 0; height: 100%; box-sizing: border-box; border: 1px solid rgba(212, 175, 55, 0.4); border-bottom: 0; border-radius: 3px 3px 0 0; background: rgba(212, 175, 55, 0.12);
   font: 700 max(10px, 0.65em)/max(13px, 0.82em) var(--font); font-style: normal; text-align: center; color: var(--muted); }
 .skill i.lit { color: #1d1405; background: var(--gold-2); border-color: #ffe7a0; }
-.skill i.lit.in-band { color: #1d1405; background: #fff3cf; border-color: #ffffff; box-shadow: 0 0 10px rgba(255, 216, 119, 0.95); }
+.skill i.lit.in-band { color: #0b0a12; background: #ffffff; border: 2px solid #0b0a12; border-bottom: 0; font-weight: 900; box-shadow: 0 0 0 1.5px #ffffff, 0 0 10px rgba(255, 216, 119, 0.95); animation: none; transition: none; }
 /* W1-S5-03: subtle soft -> hard directional chevrons in the open right zone of the skill band (preserving A-P-S physical order, CD-WF1-04) */
 .skill .pull-dir { position: absolute; left: 63%; right: 4px; top: 0; bottom: 0; pointer-events: none; opacity: 0.78;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 10'%3E%3Cpath d='M2 2l3 3-3 3' fill='none' stroke='%233fbfb5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' opacity='.6'/%3E%3Cpath d='M10 2l3 3-3 3' fill='none' stroke='%23ffd877' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' opacity='.82'/%3E%3Cpath d='M18 2l3 3-3 3M25 2l3 3-3 3' fill='none' stroke='%23f26b5b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right center / auto 9px no-repeat; }
@@ -399,7 +403,11 @@ body.reduced .boot-bar i { animation: none; width: 100%; opacity: 0.6; }
   .btn.launch { position: fixed; right: var(--rail-end); bottom: calc(6px + var(--sab)); z-index: 5; flex: none; min-width: 92px; min-height: 46px; padding: 1px 0 5px; visibility: hidden; background: #1e1a30; width: 92px;
     display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 1px; }   /* the label, the skill marks and the pull stack, so the button grows with the text and they never overlap (W6-S5-02); the marks span the pull's own width */
   .btn.launch.ready { visibility: visible; }
+  .btn.launch.ready.in-band::before, .btn.launch.ready.in-band::after { top: 4px; width: 5px; height: 13px; }
+  .btn.launch.ready.in-band::before { left: 4px; }
+  .btn.launch.ready.in-band::after { right: 4px; }
   .btn.launch .lbl { top: 0; padding: 0 8px; line-height: 1.2; white-space: nowrap; }
+  .btn.launch.in-band .lbl { padding: 0 4px; font-size: min(1em, 15.5px); letter-spacing: -0.02em; }
   .btn.launch .skill { position: relative; order: 1; bottom: 0; align-self: stretch; height: max(14px, 0.88em); }
   .btn.launch .skill i { font-size: max(10px, 0.65em); line-height: max(13px, 0.82em); }
   .btn.icon .lbl { display: none; }
@@ -675,6 +683,8 @@ body:not(.reduced) .btn.launch.coached { animation: coach-ring 1.1s ease-in-out 
 /* The second scale stays visible above a fingertip covering Launch. */
 #gauge { position: relative; height: 22px; flex: none; background: #14121f; border-radius: 4px; }
 #gauge:not(.ready) { visibility: hidden; }
+#gauge.in-band { box-shadow: inset 0 0 0 1.5px #fff3cf; animation: none; transition: none; }
+#gauge.in-band::after { content: "[REL]"; position: absolute; right: 2px; top: 1px; bottom: 5px; display: flex; align-items: center; padding: 0 3px; border-radius: 2px; background: #fff3cf; color: #0b0a12; font: 800 9.5px/1 var(--font); letter-spacing: 0.03em; pointer-events: none; animation: none; transition: none; }
 #gauge .skill { height: 17px; }
 #gauge i { font-size: 12px; line-height: 15px; }
 .skill i:not(.lit) { color: var(--text); }
@@ -735,10 +745,14 @@ body:not(.reduced) .btn.launch.coached { animation: coach-ring 1.1s ease-in-out 
   .side > .coach { font-size: clamp(11px, 2vw, 13px); padding-inline: 3px; gap: 3px; }
   .side .dmd-frame { width: min(100%, 150px); }
   .side #gauge { height: 18px; }
+  .side #gauge.in-band::after { font-size: 8.5px; padding: 0 2px; }
   .side #gauge .skill { height: 14px; }
   .side #gauge i { font-size: 11px; line-height: 13px; }
   .side .buttons .btn { min-height: 44px; }
   .side .buttons .launch { font-size: 14px; padding-block: 2px 19px; }
+  .side .buttons .launch.ready.in-band::before, .side .buttons .launch.ready.in-band::after { top: 3px; width: 4px; height: 12px; }
+  .side .buttons .launch.ready.in-band::before { left: 3px; }
+  .side .buttons .launch.ready.in-band::after { right: 3px; }
 }
 @media (max-height: 300px) and (min-aspect-ratio: 2 / 1) {
   .side .info > .toast { flex-direction: row; }
@@ -858,6 +872,8 @@ select:active:focus-visible, select:hover:active:focus-visible { outline: 3px so
   .mode-grid li.on { border-color: #ffffff; }
   .btn.armed { border-color: #ff8e80; background: #5c161e; color: #ffffff; }
   .keybtn.listening { border-color: #ffffff; background: #4a3a14; color: #ffffff; }
+  .btn.launch.ready.in-band::before, .btn.launch.ready.in-band::after { border-color: #ffffff; }
+  #gauge.in-band::after { background: #ffffff; color: #000000; }
   .btn:focus-visible, .cal-btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .form:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid #ffffff; outline-offset: 3px; box-shadow: 0 0 0 2px #000000; }
 }
 @media (forced-colors: active) {
@@ -866,6 +882,9 @@ select:active:focus-visible, select:hover:active:focus-visible { outline: 3px so
     forced-color-adjust: auto;
   }
   .btn.primary, .btn.tab.active, .t-diff .btn.is-on, .btn.armed, .keybtn.listening, .mode-grid li.won, .cal li.on { background: Highlight; color: HighlightText; border-color: Highlight; }
+  .btn.launch.ready.in-band::before, .btn.launch.ready.in-band::after { border-color: Highlight; }
+  .skill i.lit.in-band, #gauge.in-band::after { background: Highlight; color: HighlightText; border-color: HighlightText; }
+  #gauge.in-band { border: 2px solid Highlight; }
   .mode-grid li.on, .ini.on { border-color: Highlight; outline: 2px solid Highlight; }
   .btn:focus-visible, .cal-btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .form:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
   .mode-grid::before { background: ButtonText; }

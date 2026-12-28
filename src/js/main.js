@@ -859,7 +859,7 @@ const input = createInput(tableEl, {
 // without firing the ball (S6-14); lifting the finger on the button fires. The pointer is captured, so a thumb that drifts a little
 // still counts as on it until it is LAUNCH_SLOP px past the button's edge (W6-S5-02).
 const LAUNCH_SLOP = 20;
-const launchBtn = $('#b-launch');
+const launchBtn = $('#b-launch'), launchLbl = launchBtn.querySelector('.lbl');
 const abortLaunch = (e) => {
   if (launchPtr === null || (e && e.pointerId !== launchPtr)) return;
   const owned = plungeOwner === 'ptr:' + launchPtr;
@@ -2134,6 +2134,8 @@ function render(alpha, still = false) {
   if (ibKey !== uiCache.inBand) {
     uiCache.inBand = ibKey;
     launchBtn.classList.toggle('in-band', inBand);
+    gauge.classList.toggle('in-band', inBand);
+    launchLbl.textContent = inBand ? 'Release' : 'Launch';
     for (const marks of [skillMarks, gaugeMarks]) marks.forEach((m, i) => m.classList.toggle('in-band', i === ibKey));
   }
   if (pw !== uiCache.power) { $('#power').style.setProperty('--p', pw); gauge.style.setProperty('--p', pw); uiCache.power = pw; }

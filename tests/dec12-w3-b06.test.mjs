@@ -2,7 +2,11 @@
 // W5-S5-04 static non-color plunger release-band cue, W5-S3-05 Arlington reading order & arch clearance).
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SKILL_LANES } from '../src/js/sim/physics.js';
 import { DMD, DW, DH } from '../src/js/ui/dmd.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const saveShot = async (t, tag) => {
   const dir = process.env.W3_B06_SHOT_DIR || '';
@@ -247,6 +251,206 @@ export const tests = [
       await runPass(false);
       await runPass(true);
       await t.page.evaluate(() => { window.__game.readyMs = null; window.__game.act('clock', null); });
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W5-S5-04 (Node)
+  {
+    name: 'W5-S5-04 (release_band_static_non_color) Node: physical A-P-S order holds and main.css defines static non-color in-band brackets/[REL] cues with zero CSS animations (CD-WF1-04, CD-WF5-11)',
+    node: true,
+    async run(t) {
+      // CD-WF1-04: physical order A (index 2) < P (index 1) < S (index 0), non-overlapping
+      t.expect(SKILL_LANES[2][1] < SKILL_LANES[1][0] && SKILL_LANES[1][1] < SKILL_LANES[0][0],
+        'SKILL_LANES preserve left-to-right physical A-P-S order: ' + JSON.stringify(SKILL_LANES));
+      const css = fs.readFileSync(path.join(ROOT, 'src/styles/main.css'), 'utf8');
+      t.expect(/\.btn\.launch\.ready\.in-band::before/.test(css) && /\.btn\.launch\.ready\.in-band::after/.test(css),
+        'main.css defines static flanking brackets (::before/::after) on .btn.launch.ready.in-band');
+      t.expect(/#gauge\.in-band::after/.test(css) && /\[REL\]/.test(css),
+        'main.css defines static [REL] cue on #gauge.in-band::after');
+      // CD-WF5-11: no CSS animation on any .in-band rule
+      const inBandBlocks = css.match(/[^{}]*\.in-band[^{}]*\{[^}]*\}/g) || [];
+      t.expect(inBandBlocks.length >= 4, 'at least 4 .in-band CSS blocks exist: ' + inBandBlocks.length);
+      for (const blk of inBandBlocks) {
+        const anim = blk.match(/animation(?:-name)?\s*:\s*([^;]+)/i);
+        t.expect(!anim || /^\s*none\s*$/i.test(anim[1]), 'CD-WF5-11: .in-band rule must never animate: ' + blk);
+      }
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W5-S5-04 (Browser)
+  {
+    name: 'W5-S5-04 (release_band_static_non_color) live browser: muted + Reduced motion + grayscale release-band brackets, Release word, and #gauge [REL] toggle strictly inside A/P/S bands on pointer & Space holds without animating or firing',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.page.evaluate(() => ['settings', 'stats', 'resume'].forEach((k) => localStorage.removeItem('hsg-pinball:' + k)));
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, motion: 'reduced', sound: false, music: false, ambience: false, callouts: true });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('step', 40);
+
+      const readCue = () => t.page.evaluate(() => {
+        const btn = document.getElementById('b-launch');
+        const lbl = btn.querySelector('.lbl');
+        const gauge = document.getElementById('gauge');
+        const pwr = document.getElementById('power');
+        const sMarks = [...document.querySelectorAll('#skill i')];
+        const gMarks = [...document.querySelectorAll('#gauge .skill i')];
+        const bcs = getComputedStyle(btn);
+        const bb = getComputedStyle(btn, '::before');
+        const ba = getComputedStyle(btn, '::after');
+        const gcs = getComputedStyle(gauge);
+        const ga = getComputedStyle(gauge, '::after');
+        const br = btn.getBoundingClientRect();
+        const lr = lbl.getBoundingClientRect();
+        const gr = gauge.getBoundingClientRect();
+        const sRects = sMarks.map((m) => { const r = m.getBoundingClientRect(); return { t: m.textContent, l: +r.left.toFixed(1), r: +r.right.toFixed(1), lit: m.classList.contains('lit'), ib: m.classList.contains('in-band'), bg: getComputedStyle(m).backgroundColor, anim: getComputedStyle(m).animationName }; });
+        const gRects = gMarks.map((m) => { const r = m.getBoundingClientRect(); return { t: m.textContent, l: +r.left.toFixed(1), r: +r.right.toFixed(1), lit: m.classList.contains('lit'), ib: m.classList.contains('in-band'), bg: getComputedStyle(m).backgroundColor, anim: getComputedStyle(m).animationName }; });
+        const st = window.__game.getState();
+        return {
+          p: parseFloat(pwr.style.getPropertyValue('--p') || '0'),
+          inLane: st.ball.inLane,
+          skillLane: st.ball.skillLane,
+          holding: st.physics.plunger.holding,
+          vel: st.physics.plunger.vel,
+          btnIn: btn.classList.contains('in-band'),
+          gaugeIn: gauge.classList.contains('in-band'),
+          lblText: lbl.textContent,
+          lblOverflow: lbl.scrollWidth - lbl.clientWidth,
+          lblInside: lr.left >= br.left - 0.5 && lr.right <= br.right + 0.5 && lr.top >= br.top - 0.5 && lr.bottom <= br.bottom + 0.5,
+          btnW: +br.width.toFixed(1), btnH: +br.height.toFixed(1),
+          btnBorder: bcs.borderTopColor,
+          btnShadow: bcs.boxShadow,
+          btnAnim: bcs.animationName,
+          beforeContent: bb.content, beforeAnim: bb.animationName, beforeW: parseFloat(bb.width) || 0, beforeBorderW: parseFloat(bb.borderLeftWidth) || 0,
+          afterContent: ba.content, afterAnim: ba.animationName, afterW: parseFloat(ba.width) || 0, afterBorderW: parseFloat(ba.borderRightWidth) || 0,
+          gaugeAnim: gcs.animationName,
+          gaugeAfterContent: ga.content, gaugeAfterAnim: ga.animationName, gaugeAfterW: parseFloat(ga.width) || 0,
+          gaugeRight: +gr.right.toFixed(1), gaugeLeft: +gr.left.toFixed(1),
+          sMarks: sRects, gMarks: gRects,
+        };
+      });
+
+      // Verify A-P-S physical order and exact textContent on both #skill and #gauge (CD-WF1-04)
+      const idle = await readCue();
+      t.equal(idle.sMarks.map((m) => m.t), ['S', 'P', 'A'], '#skill preserves S,P,A DOM text');
+      t.equal(idle.gMarks.map((m) => m.t), ['S', 'P', 'A'], '#gauge preserves S,P,A DOM text');
+      t.expect(idle.sMarks[2].l < idle.sMarks[1].l && idle.sMarks[1].l < idle.sMarks[0].l, 'physical A-P-S left-to-right on #skill');
+      t.expect(idle.gMarks[2].l < idle.gMarks[1].l && idle.gMarks[1].l < idle.gMarks[0].l, 'physical A-P-S left-to-right on #gauge');
+      t.equal([idle.btnIn, idle.gaugeIn, idle.lblText, idle.beforeContent, idle.afterContent, idle.gaugeAfterContent],
+        [false, false, 'Launch', 'none', 'none', 'none'], 'idle Launch & #gauge show no in-band cue');
+
+      // Test all 3 skill bands: A (2), P (1), S (0) via pointer hold (and Space key on desktop for lane P)
+      for (const lane of [2, 1, 0]) {
+        const band = SKILL_LANES[lane];
+        const useKey = t.viewport === 'desktop' && lane === 1;
+        await t.game('newGame', { balls: 3, seed: 5 });
+        await t.game('pause');
+        await t.game('step', 40);
+        await t.game('setState', { ball: { skillLane: lane } });
+        await t.game('step', 1);
+
+        if (useKey) {
+          await t.page.keyboard.down('Space');
+        } else {
+          await t.page.evaluate(() => {
+            const btn = document.getElementById('b-launch'), r = btn.getBoundingClientRect();
+            btn.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 61, pointerType: 'touch', clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+          });
+        }
+
+        let below = null, inside = null, past = null, everFired = false;
+        for (let k = 0; k < 140; k++) {
+          await t.game('step', 1);
+          const cur = await readCue();
+          if (!cur.inLane || cur.vel > 0) everFired = true;
+          if (!below && cur.p > 0.02 && cur.p < band[0] - 0.015) below = cur;
+          if (!inside && cur.p >= band[0] + 0.01 && cur.p <= band[1] - 0.01) {
+            inside = cur;
+            if (lane === 1) {
+              await saveShot(t, 'w5-s5-04-in-band-normal');
+              await t.page.evaluate(() => { document.documentElement.style.filter = 'grayscale(1)'; });
+              await t.waitFrames(2);
+              await saveShot(t, 'w5-s5-04-in-band-gray');
+              await t.page.evaluate(() => { document.documentElement.style.filter = ''; });
+            }
+          }
+          if (!past && cur.p > band[1] + 0.02) { past = cur; break; }
+        }
+
+        // Cancel hold without firing
+        if (useKey) {
+          await t.page.evaluate(() => { window.dispatchEvent(new Event('blur')); });
+          await t.page.keyboard.up('Space');
+        } else {
+          await t.page.evaluate(() => {
+            const btn = document.getElementById('b-launch'), r = btn.getBoundingClientRect();
+            btn.dispatchEvent(new PointerEvent('pointermove', { pointerId: 61, pointerType: 'touch', clientX: r.left - 35, clientY: r.top, bubbles: true, cancelable: true }));
+          });
+        }
+        await t.game('step', 1);
+        const afterCancel = await readCue();
+
+        const tag = `${t.viewport}/lane-${'SPA'[lane]}/${useKey ? 'Space' : 'pointer'}`;
+        t.equal(everFired, false, `${tag}: cue never fires ball itself while crossing band`);
+        t.expect(!!below && !below.btnIn && !below.gaugeIn && below.lblText === 'Launch' && below.beforeContent === 'none' && below.gaugeAfterContent === 'none',
+          `${tag}: below band keeps Launch & no static cue: ${JSON.stringify(below && { p: below.p, lbl: below.lblText, bc: below.beforeContent, gac: below.gaugeAfterContent })}`);
+        t.expect(!!inside && inside.btnIn && inside.gaugeIn, `${tag}: inside band sets .in-band on #b-launch & #gauge`);
+        t.equal(inside.lblText, 'Release', `${tag}: static word swaps to Release strictly inside band`);
+        t.expect(inside.lblOverflow <= 1 && inside.lblInside, `${tag}: Release fits unclipped inside #b-launch (ov=${inside.lblOverflow}, inside=${inside.lblInside})`);
+        t.expect(inside.beforeContent !== 'none' && inside.afterContent !== 'none' && inside.beforeBorderW >= 2 && inside.afterBorderW >= 2,
+          `${tag}: static flanking brackets render on #b-launch: ${JSON.stringify({ bc: inside.beforeContent, ac: inside.afterContent, bw: inside.beforeBorderW, aw: inside.afterBorderW })}`);
+        t.expect(/REL/.test(inside.gaugeAfterContent) && inside.gaugeAfterW >= 18,
+          `${tag}: #gauge::after renders static [REL] badge: ${JSON.stringify({ c: inside.gaugeAfterContent, w: inside.gaugeAfterW })}`);
+        t.expect(inside.gaugeRight - inside.gaugeAfterW >= inside.gMarks[0].r + 1,
+          `${tag}: #gauge [REL] badge clears S tile (${inside.gMarks[0].r} vs ${inside.gaugeRight - inside.gaugeAfterW})`);
+        t.equal([inside.btnAnim, inside.beforeAnim, inside.afterAnim, inside.gaugeAnim, inside.gaugeAfterAnim, inside.sMarks[lane].anim, inside.gMarks[lane].anim],
+          ['none', 'none', 'none', 'none', 'none', 'none', 'none'], `${tag}: CD-WF5-11 zero CSS animations on any in-band element`);
+        t.expect(inside.sMarks[lane].ib && inside.gMarks[lane].ib && inside.sMarks[lane].bg !== idle.sMarks[lane].bg,
+          `${tag}: active tile highlights with distinct non-color background/border`);
+        t.expect(!!past && !past.btnIn && !past.gaugeIn && past.lblText === 'Launch' && past.beforeContent === 'none' && past.gaugeAfterContent === 'none',
+          `${tag}: past upper band edge clears Release, brackets, and [REL]: ${JSON.stringify(past && { p: past.p, lbl: past.lblText, bc: past.beforeContent, gac: past.gaugeAfterContent })}`);
+        t.equal([afterCancel.btnIn, afterCancel.gaugeIn, afterCancel.lblText, afterCancel.beforeContent, afterCancel.gaugeAfterContent],
+          [false, false, 'Launch', 'none', 'none'], `${tag}: after cancel, all cues reset cleanly`);
+      }
+
+      // Responsive layout & 130% text checks on narrow portrait (320x568, 430x860) and short landscape (863x256, 568x320)
+      if (t.viewport === 'mobile') {
+        const origVp = t.page.viewportSize();
+        for (const [w, h, ts] of [[320, 568, 1], [320, 568, 1.3], [430, 860, 1.3], [863, 256, 1.3], [568, 320, 1]]) {
+          await t.page.setViewportSize({ width: w, height: h });
+          await t.game('applySettings', { textScale: ts });
+          await t.game('newGame', { balls: 3, seed: 5 });
+          await t.game('pause');
+          await t.game('step', 40);
+          await t.game('setState', { ball: { skillLane: 1 } });
+          await t.game('step', 1);
+          await t.page.evaluate(() => {
+            const btn = document.getElementById('b-launch'), r = btn.getBoundingClientRect();
+            btn.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 77, pointerType: 'touch', clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+          });
+          for (let k = 0; k < 100; k++) {
+            await t.game('step', 1);
+            const p = await t.page.evaluate(() => parseFloat(document.getElementById('power').style.getPropertyValue('--p') || '0'));
+            if (p >= 0.36) break;
+          }
+          const c = await readCue();
+          const vtag = `${w}x${h}@${Math.round(ts * 100)}%`;
+          t.expect(c.btnIn && c.gaugeIn && c.lblText === 'Release', `${vtag}: in-band Release active`);
+          t.expect(c.btnW >= 44 && c.btnH >= 44, `${vtag}: #b-launch >= 44x44 (${c.btnW}x${c.btnH})`);
+          t.expect(c.lblOverflow <= 1 && c.lblInside, `${vtag}: Release unclipped inside #b-launch (ov=${c.lblOverflow}, inside=${c.lblInside})`);
+          t.expect(/REL/.test(c.gaugeAfterContent) && c.gaugeRight - c.gaugeAfterW >= c.gMarks[0].r + 0.5,
+            `${vtag}: #gauge [REL] clears S tile (${c.gMarks[0].r} vs ${c.gaugeRight - c.gaugeAfterW})`);
+          if (w === 320 && ts === 1.3) await saveShot(t, 'w5-s5-04-320-130-in-band');
+          await t.page.evaluate(() => {
+            const btn = document.getElementById('b-launch'), r = btn.getBoundingClientRect();
+            btn.dispatchEvent(new PointerEvent('pointermove', { pointerId: 77, pointerType: 'touch', clientX: r.left - 35, clientY: r.top, bubbles: true, cancelable: true }));
+          });
+        }
+        await t.game('applySettings', { textScale: 1 });
+        await t.page.setViewportSize(origVp);
+      }
     },
   },
 ];
