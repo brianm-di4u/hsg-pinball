@@ -321,7 +321,7 @@ function resize() {
   if (view && view.kind === '3d') view.resize(r.width, r.height, ratio);
   view2d.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2));
   sizeDMD();
-  dockCoach(); dockToast(); dockRowStrip();
+  dockCoach(); dockToast(); dockRowStrip(); dockCallout();
   FIT.forEach(fitLine);
 }
 window.addEventListener('resize', resize);
@@ -1309,6 +1309,11 @@ function dockRowStrip() {
   const home = shortLand ? $('#glass') : tableEl;
   if (home && rowStripEl.parentNode !== home) home.appendChild(rowStripEl);
 }
+// W5-S3-05 (CD-WF5-12 / CD-WF6-17): keep optional #callout off #table, upper arch, and upper-lane steel by docking in #side on desktop & landscape
+function dockCallout() {
+  const home = touchChip() ? tableEl : $('#side');
+  if (calloutEl && home && calloutEl.parentNode !== home) home.appendChild(calloutEl);
+}
 function syncRowStrip() {
   if (!rowStripEl) return;
   const st = !demo && view && view.stripState ? view.stripState() : null;
@@ -1776,7 +1781,8 @@ function mbWords(mb, short) {
   if (short) {
     if (G.mode) return MB_SHORT[mb.kind];
     if (mb.kind === 'soak') return 'Grand Soak Multiball · ' + (mb.superLit ? 'super at the Vapors' : mb.hit.filter(Boolean).length + '/8');
-    return { arlington: 'Arlington Multiball' }[mb.kind];
+    if (mb.kind === 'arlington') return 'Arlington Multiball · ' + (mb.jackpotLit ? 'Ramp JP lit' : 'Orbit lights JP');
+    return MB_SHORT[mb.kind] || '';
   }
   if (mb.kind === 'soak') return (G.mode ? 'Grand Soak' : 'Grand Soak Multiball') + ' · ' + (mb.superLit ? 'super at the Vapors' : mb.hit.filter(Boolean).length + '/8');
   if (mb.kind === 'arlington') return (G.mode ? 'Arlington' : 'Arlington Multiball') + ' · ' + (mb.jackpotLit ? 'Ramp JP lit' : 'Orbit lights JP');
@@ -2063,14 +2069,13 @@ function render(alpha, still = false) {
   const gs = (live && isBoiling(G) ? 'b' : '') + (mbOn ? (G.mb.kind === 'valley' ? 'v' : 'm') : '');
   if (gs !== uiCache.glassState) { uiCache.glassState = gs; const gl = $('#glass').classList; gl.toggle('st-boil', gs.includes('b')); gl.toggle('st-mb', gs.includes('m')); gl.toggle('st-valley', gs.includes('v')); }
   const pill = demo ? '' : touchChip() ? statusPill(saveLeft.slice(3), [modeText, boilTag.slice(3)].filter(Boolean).join(' · '), ladder, peak, winsText) : (modeText || ladder) + boilTag + saveLeft;
-  const shortPill = pill.includes(' · Arlington or Vapors') ? pill.replace(' · Arlington or Vapors', ' · Arl/Vap') : pill.includes(' · Mountain Tower ') ? pill.replace(' · Mountain Tower ', ' · Mt. Tower ') : null;
+  const shortPill = pill.includes(' · Arlington or Vapors') ? pill.replace(' · Arlington or Vapors', ' · Arl/Vap') : pill.includes(' · Mountain Tower ') ? pill.replace(' · Mountain Tower ', ' · Mt. Tower ') : pill.includes('Arlington Multiball · ') ? pill.replace('Arlington Multiball · ', 'Arlington · ') : null;
   setLine('#modeline', pill, shortPill);
-  // the callout banner on the table (P-N01 / W5-P-N05 / W5-S4-04): priority-tiered enter/exit transitions (subtle fade for routine, warm gilded highlight for prio >= 3 climaxes)
+  // the callout banner (P-N01 / W5-P-N05 / W5-S4-04 / W5-S3-05): priority-tiered enter/exit transitions docked in #side clear of #table & arch
   const co = readyOn ? READY_CALLOUT : calloutBanner(dmd.cur, G);
   const canCo = !demo && G.scene === 'game' && app.settings.callouts && coachEl.hidden;
-  // W6-S4-02 (CD-WF6-17) / W2-P-N01 (CD-WF2-12): the banner is for the display's callouts only. The running mode and multiball stay on #modeline and the display and
-  // ride the banner's third line while a callout is up; they no longer hold a chip over the arch's apex for the whole mode. Every viewport that
-  // can show the banner keeps #modeline visible (a phone in portrait hides the banner; an active tip pauses canCo while keeping #modeline and #modegrid visible).
+  // W6-S4-02 (CD-WF6-17) / W2-P-N01 (CD-WF2-12) / W5-S3-05: the banner is for the display's callouts only, docked off #table in #side.
+  // On multiball scene intros, show concise scene identity (plus stacked modeOnly if stacked) so #modeline & DMD own the live action without a 3rd redundant copy.
   const showCo = canCo && !!co;
   const climax = !!(showCo && co && (co.prio || 0) >= 3);
   const coKey = showCo ? `${co ? co.text || '' : ''}|${climax ? 1 : 0}` : '';
@@ -2080,7 +2085,8 @@ function render(alpha, still = false) {
     const wasOut = !uiCache.callout || calloutExitLeft > 0;
     calloutExitLeft = 0;
     calloutEl.classList.remove('exiting');
-    setText('#co-t', co ? co.text || '' : ''); setText('#co-s', co ? String(co.sub || '') : ''); setText('#co-m', modeText);
+    const coAnim = co && co.anim, coMbIntro = !!(coAnim && (coAnim === 'multiball' || coAnim.kind === 'multiball'));
+    setText('#co-t', co ? co.text || '' : ''); setText('#co-s', !co || coMbIntro ? '' : String(co.sub || '')); setText('#co-m', coMbIntro ? modeOnly : modeText);
     if (climax !== uiCache.coClimax) { uiCache.coClimax = climax; calloutEl.classList.toggle('climax', climax); }
     if (wasOut) {
       uiCache.callout = true;

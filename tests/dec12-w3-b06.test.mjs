@@ -453,4 +453,246 @@ export const tests = [
       }
     },
   },
+
+  // ---------------------------------------------------------------------------------------------- W5-S3-05 (Desktop)
+  {
+    name: 'W5-S3-05 (arlington-reading-order-and-clearance) desktop: #callout docks clear of #table, upper arch, upper-lane steel, and .dmd-frame across 3D High & 2D flat (Full & Reduced, muted, 100/130% text) with single Arlington reading order',
+    viewports: ['desktop'],
+    async run(t) {
+      const meets = (a, b, tol = 0.5) => a && b && a.w > 0 && a.h > 0 && b.w > 0 && b.h > 0 && a.l < b.r - tol && a.r > b.l + tol && a.t < b.b - tol && a.b > b.t + tol;
+      const readLayout = () => t.page.evaluate(() => {
+        const box = (sel) => {
+          const el = document.querySelector(sel);
+          if (!el || el.hidden || getComputedStyle(el).display === 'none') return null;
+          const r = el.getBoundingClientRect();
+          return { l: +r.left.toFixed(1), t: +r.top.toFixed(1), r: +r.right.toFixed(1), b: +r.bottom.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1) };
+        };
+        const coEl = document.getElementById('callout');
+        const tb = box('#table');
+        const toPage = (x, y) => {
+          const p = window.__game.viewScreen(x, y);
+          return p ? { l: +(tb.l + p[0] - 8).toFixed(1), t: +(tb.t + p[1] - 8).toFixed(1), r: +(tb.l + p[0] + 8).toFixed(1), b: +(tb.t + p[1] + 8).toFixed(1), w: 16, h: 16 } : null;
+        };
+        const st = window.__game.getState();
+        return {
+          parent: coEl.parentNode ? coEl.parentNode.id : null,
+          hidden: coEl.hidden,
+          pe: getComputedStyle(coEl).pointerEvents,
+          coT: document.getElementById('co-t').textContent,
+          coS: document.getElementById('co-s').textContent,
+          coM: document.getElementById('co-m').textContent,
+          modeline: document.getElementById('modeline').textContent,
+          score: document.getElementById('score').textContent,
+          scoreOp: +parseFloat(getComputedStyle(document.getElementById('score')).opacity).toFixed(2),
+          dmd: st.dmd,
+          view: st.view,
+          vw: innerWidth, vh: innerHeight,
+          co: box('#callout'),
+          tb,
+          side: box('#side'),
+          dmdBox: box('.dmd-frame'),
+          info: box('.info'),
+          buttons: box('.buttons'),
+          arch: toPage(242, 1084),
+          laneP: toPage(356, 980),
+          laneA: toPage(396, 1020),
+        };
+      });
+
+      await t.page.evaluate(() => ['settings', 'stats', 'resume'].forEach((k) => localStorage.removeItem('hsg-pinball:' + k)));
+      await t.reload();
+      await t.waitIdle(30000);
+
+      for (const cfg of [
+        { label: '3D-High-Full', tier: 'high', motion: 'full', shotTag: 'w5-s3-05-arlington-3d' },
+        { label: '2D-Flat-Full', tier: '2d', motion: 'full', shotTag: 'w5-s3-05-arlington-2d' },
+        { label: '3D-High-Reduced', tier: 'high', motion: 'reduced', shotTag: 'w5-s3-05-arlington-reduced' },
+      ]) {
+        await t.game('applySettings', { tipsSeen: true, callouts: true, tier: cfg.tier, motion: cfg.motion, sound: false, music: false, ambience: false, textScale: 1 });
+        await t.waitIdle(30000);
+        await t.game('newGame', { balls: 3, seed: 5 });
+        await t.game('pause');
+        await t.game('act', 'clock', 30000);
+        await t.game('step', 40);
+        await t.game('setState', { player: { score: 88500 } });
+        await t.game('act', 'multiball', 'arlington');
+        await t.game('step', 2);
+        await t.page.evaluate(() => {
+          const g = window.__game;
+          g.act('clearBalls');
+          g.act('addBall', 356, 980, 0, -40);
+          g.act('addBall', 396, 1020, 0, -40);
+          g.step(0);
+        });
+        await t.waitForAnimations();
+        await saveShot(t, cfg.shotTag);
+
+        const m = await readLayout();
+        t.equal([m.hidden, m.parent, m.pe], [false, 'side', 'none'], `${cfg.label}: #callout stays visible, non-interactive, and docked inside #side (CD-WF5-12)`);
+        t.equal([m.coT, m.coS, m.coM], ['ARLINGTON MULTIBALL', '', ''], `${cfg.label}: Arlington entry #callout shows concise scene identity only (no 3rd ramp copy)`);
+        t.expect(/Arlington Multiball · Ramp JP lit · SAVE \d+s/.test(m.modeline), `${cfg.label}: #modeline holds live action + SAVE timer: ${m.modeline}`);
+        t.equal([m.score, m.scoreOp], ['88,500', 1], `${cfg.label}: #score remains visible during Arlington callout`);
+        t.equal(m.dmd.line, 'RAMP JP LIT', `${cfg.label}: DMD line shows RAMP JP LIT`);
+        t.expect(!meets(m.co, m.tb) && !meets(m.co, m.arch) && !meets(m.co, m.laneP) && !meets(m.co, m.laneA),
+          `${cfg.label}: #callout clears #table, upper arch, and upper-lane steel: co=${JSON.stringify(m.co)} tb=${JSON.stringify(m.tb)}`);
+        t.expect(!meets(m.co, m.dmdBox) && !meets(m.co, m.info) && !meets(m.co, m.buttons),
+          `${cfg.label}: #callout clears .dmd-frame, .info, and .buttons: co=${JSON.stringify(m.co)} dmd=${JSON.stringify(m.dmdBox)}`);
+        t.expect(m.co.l >= m.side.l - 0.5 && m.co.r <= m.vw + 0.5 && m.co.t >= 0 && m.co.b <= m.vh + 0.5,
+          `${cfg.label}: #callout fits inside #side & viewport bounds: ${JSON.stringify(m.co)}`);
+
+        // Simultaneous scored switch (bhSuperior) then rampMade jackpot flip: single reading order stays intact off #table
+        await t.game('act', 'switch', 'bhSuperior', 'target');
+        await t.game('act', 'clock', 30100);
+        await t.game('step', 2);
+        const sw = await readLayout();
+        t.expect(!sw.hidden && !meets(sw.co, sw.tb) && !meets(sw.co, sw.dmdBox), `${cfg.label}: routine switch #callout stays clear of #table & .dmd-frame`);
+        t.expect(/Arlington Multiball · Ramp JP lit · SAVE \d+s/.test(sw.modeline), `${cfg.label}: #modeline retains Ramp JP lit & SAVE during scored switch`);
+
+        await t.game('act', 'switch', 'rampMade');
+        await t.game('act', 'clock', 30200);
+        await t.game('step', 2);
+        const jp = await readLayout();
+        t.equal(jp.dmd.line, 'ORBIT LIGHTS JP', `${cfg.label}: jackpot flips DMD line to ORBIT LIGHTS JP`);
+        t.expect(/Arlington Multiball · Orbit lights JP/.test(jp.modeline), `${cfg.label}: #modeline flips to Orbit lights JP: ${jp.modeline}`);
+        t.expect(!jp.hidden && !meets(jp.co, jp.tb) && !meets(jp.co, jp.dmdBox), `${cfg.label}: jackpot #callout stays clear of #table & .dmd-frame`);
+      }
+
+      // Stacked Tower + Arlington entry: #co-m shows ONLY Tower (no duplicate Arlington copy)
+      await t.game('applySettings', { tier: 'high', motion: 'reduced', callouts: true, textScale: 1 });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('act', 'clock', 31000);
+      await t.game('step', 40);
+      await t.game('act', 'mode', 3);
+      await t.game('step', 20);
+      await t.game('act', 'multiball', 'arlington');
+      await t.game('step', 2);
+      const st = await readLayout();
+      t.equal([st.coT, st.coS], ['ARLINGTON MULTIBALL', ''], 'stacked entry keeps concise title without sub');
+      t.expect(/^Tower · \d+\/3 · \d+s$/.test(st.coM), 'stacked entry #co-m carries only the stacked mode without duplicating Arlington: ' + st.coM);
+      t.expect(/Tower · \d+\/3 · \d+s · Arlington · Ramp JP lit/.test(st.modeline), 'stacked #modeline carries both Tower and Arlington: ' + st.modeline);
+
+      // Multi-viewport desktop clearance at 100% and 130% text (wide, 1366x768, split 640x768, compact 500x600 & 440x540)
+      for (const [w, h, ts] of [[1280, 800, 1.3], [1366, 768, 1], [640, 768, 1], [500, 600, 1], [440, 540, 1]]) {
+        await t.page.setViewportSize({ width: w, height: h });
+        await t.game('applySettings', { textScale: ts });
+        await t.waitFrames(3);
+        await t.game('step', 1);
+        const vp = await readLayout();
+        const at = `${w}x${h}@${Math.round(ts * 100)}%`;
+        t.expect(!vp.hidden && vp.parent === 'side', `${at}: #callout mounted inside #side`);
+        t.expect(!meets(vp.co, vp.tb) && !meets(vp.co, vp.dmdBox) && !meets(vp.co, vp.info) && !meets(vp.co, vp.buttons),
+          `${at}: #callout clears #table, .dmd-frame, .info, and .buttons: co=${JSON.stringify(vp.co)} dmd=${JSON.stringify(vp.dmdBox)} btn=${JSON.stringify(vp.buttons)}`);
+        t.expect(vp.co.l >= vp.side.l - 0.5 && vp.co.r <= w + 0.5 && vp.co.t >= 0 && vp.co.b <= h + 0.5,
+          `${at}: #callout stays inside #side and viewport: ${JSON.stringify(vp.co)}`);
+      }
+
+      // CD-WF5-12: "Callouts on the table" setting still toggles #callout off cleanly without losing #modeline/DMD
+      await t.page.setViewportSize({ width: 1280, height: 800 });
+      await t.game('applySettings', { textScale: 1, callouts: false });
+      await t.game('step', 1);
+      const off = await readLayout();
+      t.equal(off.hidden, true, 'callouts: false hides #callout');
+      t.expect(/Arlington/.test(off.modeline), 'callouts: false keeps #modeline live');
+      await t.game('applySettings', { callouts: true });
+      await t.game('act', 'clock', null);
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W5-S3-05 (Mobile)
+  {
+    name: 'W5-S3-05 (arlington-reading-order-and-clearance) mobile: portrait keeps Arlington action + timer + score legible across 320-430px @ 100/130% text during switches, and landscape docks #callout off #table & controls',
+    viewports: ['mobile'],
+    async run(t) {
+      const meets = (a, b, tol = 0.5) => a && b && a.w > 0 && a.h > 0 && b.w > 0 && b.h > 0 && a.l < b.r - tol && a.r > b.l + tol && a.t < b.b - tol && a.b > b.t + tol;
+      await t.page.evaluate(() => ['settings', 'stats', 'resume'].forEach((k) => localStorage.removeItem('hsg-pinball:' + k)));
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.game('applySettings', { tipsSeen: true, callouts: true, motion: 'reduced', sound: false, music: false, ambience: false, textScale: 1 });
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('act', 'clock', 32000);
+      await t.game('step', 40);
+      await t.game('setState', { player: { score: 88500 } });
+      await t.game('act', 'multiball', 'arlington');
+      await t.game('step', 2);
+
+      const readMob = () => t.page.evaluate(() => {
+        const box = (sel) => {
+          const el = document.querySelector(sel);
+          if (!el || el.hidden || getComputedStyle(el).display === 'none') return null;
+          const r = el.getBoundingClientRect();
+          return { l: +r.left.toFixed(1), t: +r.top.toFixed(1), r: +r.right.toFixed(1), b: +r.bottom.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1) };
+        };
+        const ml = document.getElementById('modeline');
+        const sc = document.getElementById('score');
+        const coEl = document.getElementById('callout');
+        return {
+          coHidden: coEl.hidden || getComputedStyle(coEl).display === 'none',
+          coParent: coEl.parentNode ? coEl.parentNode.id : null,
+          coT: document.getElementById('co-t').textContent,
+          coS: document.getElementById('co-s').textContent,
+          coM: document.getElementById('co-m').textContent,
+          modeline: ml.textContent,
+          mlOver: ml.scrollWidth - ml.clientWidth,
+          mlFs: +parseFloat(getComputedStyle(ml).fontSize).toFixed(1),
+          score: sc.textContent,
+          scOver: sc.scrollWidth - sc.clientWidth,
+          dmd: window.__game.getState().dmd,
+          co: box('#callout'), tb: box('#table'), side: box('#side'), dmdBox: box('.dmd-frame'), mlBox: box('#modeline'), scBox: box('#score'), mgBox: box('#modegrid'), btnBox: box('.buttons'),
+        };
+      });
+
+      const origVp = t.page.viewportSize();
+      for (const [w, h, ts] of [[390, 844, 1], [320, 568, 1], [320, 568, 1.3], [430, 860, 1.3]]) {
+        await t.page.setViewportSize({ width: w, height: h });
+        await t.game('applySettings', { textScale: ts });
+        await t.waitFrames(3);
+        await t.game('step', 1);
+        const m = await readMob();
+        const at = `portrait ${w}x${h}@${Math.round(ts * 100)}%`;
+        t.equal(m.coHidden, true, `${at}: portrait keeps #callout hidden`);
+        t.expect(/SAVE \d+s · Arlington(?: Multiball)? · Ramp JP lit/.test(m.modeline), `${at}: #modeline holds SAVE + Arlington + Ramp JP lit: ${m.modeline}`);
+        t.expect(m.mlOver <= 1 && m.mlFs >= 10, `${at}: #modeline fits without clipping (ov=${m.mlOver}, fs=${m.mlFs})`);
+        t.equal(m.score, '88,500', `${at}: #score remains visible`);
+        t.expect(m.scOver <= 1 && !meets(m.mlBox, m.scBox) && !meets(m.mlBox, m.dmdBox), `${at}: header tracks stay unclipped & non-overlapping`);
+        if (w === 390 && ts === 1) await saveShot(t, 'w5-s3-05-arlington-portrait');
+        if (w === 320 && ts === 1.3) await saveShot(t, 'w5-s3-05-arlington-320-130');
+      }
+
+      // Simultaneous scored switch on portrait keeps Arlington Ramp JP lit + SAVE on #modeline while DMD shows switch
+      await t.page.setViewportSize({ width: 390, height: 844 });
+      await t.game('applySettings', { textScale: 1 });
+      await t.game('act', 'switch', 'bhSuperior', 'target');
+      await t.game('step', 2);
+      const pSw = await readMob();
+      const swScore = parseInt(pSw.score.replace(/,/g, ''), 10);
+      t.expect(/SAVE \d+s · Arlington(?: Multiball)? · Ramp JP lit/.test(pSw.modeline) && swScore >= 88500,
+        'portrait keeps action + timer + updated score during scored switch: ' + JSON.stringify({ ml: pSw.modeline, sc: pSw.score }));
+
+      // Landscape phones: #callout docks inside #side clear of #table, .dmd-frame, and .buttons
+      await t.game('newGame', { balls: 3, seed: 5 });
+      await t.game('pause');
+      await t.game('act', 'clock', 33000);
+      await t.game('step', 40);
+      await t.game('act', 'multiball', 'arlington');
+      await t.game('step', 2);
+      for (const [w, h] of [[844, 390], [568, 320], [863, 256]]) {
+        await t.page.setViewportSize({ width: w, height: h });
+        await t.waitFrames(4);
+        await t.game('step', 1);
+        const lm = await readMob();
+        const at = `landscape ${w}x${h}`;
+        t.equal([lm.coHidden, lm.coParent, lm.coT, lm.coS, lm.coM], [false, 'side', 'ARLINGTON MULTIBALL', '', ''],
+          `${at}: concise #callout docked inside #side`);
+        t.expect(!meets(lm.co, lm.tb) && !meets(lm.co, lm.dmdBox) && !meets(lm.co, lm.btnBox),
+          `${at}: #callout clears #table, .dmd-frame, and .buttons: co=${JSON.stringify(lm.co)} tb=${JSON.stringify(lm.tb)} btn=${JSON.stringify(lm.btnBox)}`);
+        t.expect(lm.co.l >= lm.side.l - 0.5 && lm.co.r <= w + 0.5 && lm.co.t >= 0 && lm.co.b <= h + 0.5,
+          `${at}: #callout stays inside #side and viewport bounds: ${JSON.stringify(lm.co)}`);
+        if (w === 844) await saveShot(t, 'w5-s3-05-arlington-844x390');
+      }
+      await t.page.setViewportSize(origVp);
+      await t.game('act', 'clock', null);
+    },
+  },
 ];

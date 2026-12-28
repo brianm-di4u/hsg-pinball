@@ -67,9 +67,9 @@ tests.push({
 // ---------------------------------------------------------------------------------------------- P-N01
 const SK = 'hsg-pinball:settings';
 const banner = (t) => t.page.evaluate(() => {
-  const e = document.querySelector('#callout'), r = e.getBoundingClientRect(), tb = document.querySelector('#table').getBoundingClientRect(), s = window.__game.getState();
+  const e = document.querySelector('#callout'), r = e.getBoundingClientRect(), tb = document.querySelector('#table').getBoundingClientRect(), sd = document.querySelector('#side').getBoundingClientRect(), dm = document.querySelector('.dmd-frame').getBoundingClientRect(), s = window.__game.getState();
   return { hidden: e.hidden, shown: getComputedStyle(e).display !== 'none', title: document.querySelector('#co-t').textContent, sub: document.querySelector('#co-s').textContent, mode: document.querySelector('#co-m').textContent,
-    modeline: document.querySelector('#modeline').textContent, dmd: s.dmd, inside: r.left >= tb.left && r.right <= tb.right && r.top >= tb.top, pe: getComputedStyle(e).pointerEvents, top: r.top - tb.top, h: r.height };
+    modeline: document.querySelector('#modeline').textContent, dmd: s.dmd, parent: e.parentNode && e.parentNode.id, insideSide: r.left >= sd.left - 0.5 && r.right <= sd.right + 0.5 && r.top >= sd.top - 0.5, clearTable: r.left >= tb.right - 0.5, clearDmd: r.bottom <= dm.top + 0.5, pe: getComputedStyle(e).pointerEvents, top: r.top - sd.top, h: r.height };
 });
 tests.push(
   {
@@ -87,7 +87,7 @@ tests.push(
       t.expect(b.shown && b.title.length > 0, 'a callout of the display is on the table: ' + b.title);
       t.equal(b.sub, String(b.dmd.sub || ''), 'with its second line');
       t.expect(/^Derby · \d+% · (1st|2nd|3rd|4th) · \d+s$/.test(b.mode) && b.mode === b.modeline.replace(/ · SAVE \d+s$/, ''), 'and the running mode and its count (W6-S2-05: and its place): ' + b.mode);
-      t.expect(b.inside && b.pe === 'none' && b.top < 60, 'inside the table, over the dark band at its top, and never in the way of a touch or click: top ' + b.top);
+      t.expect(b.parent === 'side' && b.insideSide && b.clearTable && b.clearDmd && b.pe === 'none' && b.top < 60, 'W5-S3-05: docked in #side clear of #table arch and .dmd-frame, non-interactive: ' + JSON.stringify({ parent: b.parent, top: b.top, clearTable: b.clearTable, clearDmd: b.clearDmd }));
       await shot(t, 'P-N01-callout');
       // it goes when the display has nothing and no mode runs
       await t.game('act', 'endMode', false);

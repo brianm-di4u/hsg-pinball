@@ -37,6 +37,8 @@ export const tests = [
       const readHud = () => t.page.evaluate(() => ({
         modeline: document.querySelector('#modeline').textContent,
         score: document.querySelector('#score').textContent,
+        coT: document.querySelector('#co-t').textContent,
+        coS: document.querySelector('#co-s').textContent,
         coM: document.querySelector('#co-m').textContent,
         tilt: { hidden: document.querySelector('#tiltwarn').hidden, text: document.querySelector('#tiltwarn').textContent },
         dmdLine: window.__game.getState().dmd.line,
@@ -47,7 +49,7 @@ export const tests = [
         })),
       }));
 
-      // 1. Arlington Multiball alone: DMD shows RAMP JP LIT -> ORBIT LIGHTS JP; desktop #modeline & #co-m mirror jackpot readiness live
+      // 1. Arlington Multiball alone: DMD shows RAMP JP LIT -> ORBIT LIGHTS JP; #modeline mirrors jackpot readiness live while entry #callout stays concise (W5-S3-05)
       await fresh(21);
       await t.game('setState', { player: { score: 88500 } });
       await t.game('act', 'multiball', 'arlington');
@@ -56,10 +58,10 @@ export const tests = [
       t.equal(h.dmdLine, 'RAMP JP LIT', 'Arlington DMD shows RAMP JP LIT');
       if (t.viewport === 'desktop') {
         t.expect(/Arlington Multiball · Ramp JP lit/.test(h.modeline), 'desktop #modeline shows Arlington Ramp JP lit: ' + h.modeline);
-        t.expect(/Arlington Multiball · Ramp JP lit/.test(h.coM), 'desktop #co-m mirrors Arlington Ramp JP lit: ' + h.coM);
+        t.equal([h.coT, h.coS, h.coM], ['ARLINGTON MULTIBALL', '', ''], 'W5-S3-05: Arlington entry #callout avoids a 3rd redundant ramp copy');
       } else {
         t.equal(h.score, '88,500', 'portrait #score stays numeric score');
-        t.expect(/Arlington Multiball/.test(h.modeline), 'portrait pill shows Arlington Multiball: ' + h.modeline);
+        t.expect(/Arlington Multiball · Ramp JP lit/.test(h.modeline), 'portrait pill shows Arlington Multiball and Ramp JP lit: ' + h.modeline);
       }
       await shot(t, 'w5-s1-04-arlington-lit');
 

@@ -60,7 +60,7 @@ body[data-view="2d"] #gl { visibility: hidden; }
   text-shadow: var(--logo-small-shadow); }
 .t-big { font: 700 calc(2rem + 2.2vw) / 1 var(--display); color: var(--logo-big-color); letter-spacing: 0.04em; text-transform: uppercase;
   text-shadow: var(--logo-big-shadow); }
-.side { display: flex; flex-direction: column; gap: 14px; padding: 24px calc(24px + var(--sar)) 24px 18px; justify-content: center; min-width: 0; max-width: 520px; }
+.side { position: relative; display: flex; flex-direction: column; gap: 14px; padding: 24px calc(24px + var(--sar)) 24px 18px; justify-content: center; min-width: 0; max-width: 520px; }
 .dmd-frame { background: #050403; padding: 10px; border-radius: 8px; box-shadow: inset 0 0 0 2px #1a1208, 0 0 0 3px #3b2a12, 0 0 0 5px var(--gold), 0 10px 30px rgba(0, 0, 0, 0.6); }
 #dmd { display: block; width: 100%; aspect-ratio: 4 / 1; image-rendering: auto; }
 .info { display: flex; flex-direction: column; gap: 10px; }
@@ -829,6 +829,25 @@ body:not(.reduced) .callout.exiting:not([hidden]) { animation: callout-out 120ms
 .callout span { color: var(--text); font-size: 0.86em; }
 .callout i { font-style: normal; color: var(--cream); font-size: 0.8em; letter-spacing: 0.03em; }
 .callout b:empty, .callout span:empty, .callout i:empty { display: none; }
+/* W5-S3-05 (CD-WF5-12 / CD-WF6-17): dock optional #callout inside #side clear of #table, upper arch, upper-lane steel, and .dmd-frame */
+@media (min-height: 660px) and (aspect-ratio > 4 / 5) {
+  .side { padding-top: max(24px, calc(4.8em + 16px)); }
+  .side > .callout { top: 8px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 20px); }
+}
+@media (max-width: 780px) and (min-height: 660px) and (aspect-ratio > 4 / 5) {
+  .side > .callout { padding: 4px 10px; font-size: 0.9em; }
+}
+@media (max-height: 659px) and (aspect-ratio > 4 / 5) {
+  .side > .callout { top: auto; bottom: calc(6px + var(--sab)); left: 50%; transform: translateX(-50%); max-width: calc(100% - 16px); padding: 3px 10px; gap: 0; font-size: min(0.84em, 13px); line-height: 1.15; }
+}
+@media (min-height: 521px) and (max-height: 659px) and (aspect-ratio > 4 / 5) {
+  .side { height: 100dvh; max-height: 100dvh; padding-block: 8px; gap: 5px; }
+  .side:has(> .coach[hidden])::after { height: 46px; }
+  .side > .callout { bottom: calc(4px + var(--sab)); }
+}
+@media (max-height: 300px) and (min-aspect-ratio: 2 / 1) {
+  .side > .callout { bottom: calc(3px + var(--sab)); padding: 2px 8px; font-size: 11px; line-height: 1.1; }
+}
 @media (max-aspect-ratio: 4 / 5) { .callout { display: none; } }
 
 /* CD-WF5-02 / W5-S2-01 / W6-S4-07: unified dual-ring focus indicator (2px dark knockout + 3px warm ivory-white halo) placed after all stateful controls so active tabs, difficulty pills, calendar buttons, Launch, listening keybinds, and hover states never clobber the dark knockout cutout */
