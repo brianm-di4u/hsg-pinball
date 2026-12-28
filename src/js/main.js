@@ -2,7 +2,7 @@
 // lamps, effects), screens, saves and the window.__game test hooks.
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
-import { TICK, BALL_R, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
+import { TICK, BALL_R, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle, resolveFlipperBall } from './sim/physics.js';
 import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, HEAT, isBoiling, WIZARD, valleyCollectArmed, multiballRescueActive, isOppLive } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
@@ -1801,18 +1801,24 @@ function stepOneTick() {
     }
     activeAutoPull = null;
   }
+  const pf = prev.get('fl'), oldFa = prev.get('fa');
+  prev.set('fa', G.w.flippers.map((f, i) => (pf && Math.abs(f.angle - pf[i]) > 1e-6 ? 1 : Math.max(0, (oldFa ? oldFa[i] : 0) - 0.2))));
   routeCues();
 }
 function interpolated(alpha) {
-  const pf = prev.get('fl'), pl = G.w.plunger, pp = prev.get('pl');
+  const pf = prev.get('fl'), fa = prev.get('fa'), pl = G.w.plunger, pp = prev.get('pl');
   const plPull = pp != null && (pl.holding || pl.vel > 0 || pl.pull > 0 || pp > 0) ? pp + (pl.pull - pp) * alpha : pl.pull;
+  const flippers = G.w.flippers.map((f, i) => ({ ...f, angle: flipperDrawAngle(f, pf ? pf[i] : null, alpha) }));
+  const drawAngles = flippers.map((f) => f.angle);
   return {
     plungerPull: Math.max(0, Math.min(pl.maxPull, plPull)),
     balls: G.w.balls.filter((b) => !(b.held && b.held.drained)).map((b) => {
       const q = prev.get(b.id) || [b.x, b.y, b.z];
-      return { id: b.id, x: q[0] + (b.x - q[0]) * alpha, y: q[1] + (b.y - q[1]) * alpha, z: q[2] + (b.z - q[2]) * alpha, layer: b.layer, roll: b.roll, vx: b.vx, vy: b.vy, held: !!b.held };
+      let x = q[0] + (b.x - q[0]) * alpha, y = q[1] + (b.y - q[1]) * alpha;
+      if (!b.held && b.layer === LAYER.FIELD) [x, y] = resolveFlipperBall(G.w, x, y, b, q, pf, drawAngles, alpha, fa);
+      return { id: b.id, x, y, z: q[2] + (b.z - q[2]) * alpha, layer: b.layer, roll: b.roll, vx: b.vx, vy: b.vy, held: !!b.held };
     }),
-    flippers: G.w.flippers.map((f, i) => ({ ...f, angle: flipperDrawAngle(f, pf ? pf[i] : null, alpha) })),
+    flippers,
   };
 }
 
@@ -2132,7 +2138,7 @@ window.__game = {
     s.audio = { dips: audio.dips, ctx: !!audio.ctx, state: audio.ctx ? audio.ctx.state : null, hold: audio.hold, paused: audio.paused, played: [...audio.played], audible: [...audio.audible], demoPlayed: [...audio.demoPlayed], pans: { ...audio.pans }, depths: { ...audio.depths }, roll: { ...audio.roll }, charge: { ...audio.charge }, lastDuck: audio.lastDuck ? { ...audio.lastDuck } : null, ...audioNow() };
     return s;
   },
-  setState(s) { setGameState(G, s); if (s && s.physics) { frozenAlpha = null; prev.set('pl', G.w.plunger.pull); for (const b of G.w.balls) prev.set(b.id, [b.x, b.y, b.z]); } return true; },
+  setState(s) { setGameState(G, s); if (s && s.physics) { frozenAlpha = null; prev.delete('fa'); prev.set('fl', G.w.flippers.map((f) => f.angle)); prev.set('pl', G.w.plunger.pull); for (const b of G.w.balls) prev.set(b.id, [b.x, b.y, b.z]); } return true; },
   dmdRows() { return Array.from({ length: 32 }, (_, y) => Array.from(dmd.buf.slice(y * 128, y * 128 + 128)).join('')); },   // tests: the display's dots, a row of 0-3 levels each (W1-S3-01)
   progress() { return app.progress(); },
   scores(balls, difficulty) { return loadScores(balls ?? app.scoresBalls(), difficulty ?? app.scoresDiff()); },
@@ -2224,6 +2230,7 @@ window.__game = {
   rimInfo() { return view && view.rimInfo ? view.rimInfo() : null; },
   rowPadInfo() { return view && view.rowPadInfo ? view.rowPadInfo() : null; },   // tests: the wanted Row houses' rest pads and gold under-rings (W6-S4-01)
   drawnFlippers(alpha) { return interpolated(alpha).flippers.map((f) => f.angle); },   // tests: the angles the picture would draw at this fraction of a tick
+  drawnPose(alpha) { const p = interpolated(alpha); return { flippers: p.flippers.map((f) => ({ side: f.side, x: f.x, y: f.y, angle: f.angle })), balls: p.balls.map((b) => ({ id: b.id, x: b.x, y: b.y, z: b.z, layer: b.layer, held: b.held })) }; },   // tests: shared resolved bat/ball pose (W4-S1-02)
   drawnShooter() { return drawnSeat && { id: drawnSeat.id, y: drawnSeat.y }; },
   visualInfo() { return view && view.visualInfo ? view.visualInfo() : null; },
   renderAlpha(alpha) { const a = Math.max(0, Math.min(1, alpha)); if (this.paused) frozenAlpha = a; render(a); return view && view.visualInfo ? view.visualInfo() : null; },

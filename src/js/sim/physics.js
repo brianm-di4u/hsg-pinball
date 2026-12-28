@@ -243,6 +243,146 @@ export function flipperDrawAngle(f, prevAngle, alpha) {
   return Math.min(Math.max(a, Math.min(f.rest, e)), Math.max(f.rest, e));
 }
 
+function flipperCapsule(bx, by, f, ang) {
+  const ux = Math.cos(ang), uy = Math.sin(ang), qx = bx - f.x, qy = by - f.y;
+  const l = qx * ux + qy * uy, h = l < 0 ? 0 : l > f.len ? 1 : l / f.len;
+  const cx = f.x + f.len * h * ux, cy = f.y + f.len * h * uy;
+  const d = Math.hypot(bx - cx, by - cy), rr = BALL_R + f.r0 + (f.r1 - f.r0) * h;
+  const nx = -f.dir * uy, ny = f.dir * ux;
+  return { gap: d - rr, l, side: qx * nx + qy * ny, rr, ux, uy, nx, ny };
+}
+
+function pushFlipperCapsule(bx, by, b, p0, f, a0, drawAng) {
+  const cur = flipperCapsule(bx, by, f, drawAng), R0 = BALL_R + f.r0, R1 = BALL_R + f.r1;
+  if (cur.l < -R0 || cur.l > f.len + R1) return [bx, by];
+  const c1 = flipperCapsule(b.x, b.y, f, f.angle), c0 = flipperCapsule(p0[0], p0[1], f, a0);
+  const sgn = Math.abs(c1.side) >= 0.5 ? Math.sign(c1.side) : Math.abs(c0.side) >= 0.5 ? Math.sign(c0.side) : (cur.side >= 0 ? 1 : -1);
+  const sb = cur.l < 0 ? Math.sqrt(Math.max(0, R0 * R0 - cur.l * cur.l))
+    : cur.l > f.len ? Math.sqrt(Math.max(0, R1 * R1 - (cur.l - f.len) * (cur.l - f.len)))
+    : R0 + (R1 - R0) * (cur.l / f.len);
+  if (cur.l >= 0 && cur.l <= f.len) {
+    if (cur.side * sgn >= sb) return [bx, by];
+    const need = sgn * sb - cur.side;
+    return [bx + cur.nx * need, by + cur.ny * need];
+  }
+  if (cur.gap >= 0) return [bx, by];
+  if (cur.side * sgn >= 0) {
+    const need = sgn * sb - cur.side;
+    return [bx + cur.nx * need, by + cur.ny * need];
+  }
+  const ex = cur.l > f.len ? f.x + f.len * cur.ux : f.x, ey = cur.l > f.len ? f.y + f.len * cur.uy : f.y;
+  const er = cur.l > f.len ? R1 : R0, vx = bx - ex, vy = by - ey, dl = Math.hypot(vx, vy);
+  return dl < 1e-6 ? [ex + cur.nx * sgn * er, ey + cur.ny * sgn * er] : [ex + (vx / dl) * er, ey + (vy / dl) * er];
+}
+
+function stepBallNearFlippers(w, b, prevAngles, alpha) {
+  const T = w.table, flips = w.flippers, drops = w.drops;
+  let x = b.x, y = b.y, vx = b.vx, vy = b.vy;
+  const N = 4, dt = (Math.max(0, alpha) * TICK) / N;
+  if (!(dt > 0)) return [x, y];
+  const angs = flips.map((f) => f.angle);
+  const rates = flips.map((f, i) => (prevAngles && prevAngles[i] != null ? (f.angle - prevAngles[i]) / TICK : 0));
+  for (let s = 1; s <= N; s++) {
+    vy -= G_TABLE * dt;
+    const damp = 1 - T.rollDamp * dt;
+    vx *= damp; vy *= damp;
+    const sp = Math.hypot(vx, vy);
+    if (sp > MAX_SPEED) { vx *= MAX_SPEED / sp; vy *= MAX_SPEED / sp; }
+    x += vx * dt; y += vy * dt;
+    const list = T.grid.get(cellKey(Math.floor(x / CELL), Math.floor(y / CELL)));
+    if (list) {
+      for (let k = 0; k < list.length; k++) {
+        const id = list[k];
+        if (id >= 0) {
+          const sg = T.segs[id];
+          if (!(sg.mask & LAYER.FIELD) || drops[id] || sg.kind === K.GATE) continue;
+          const t = closest(x, y, sg.ax, sg.ay, sg.bx, sg.by);
+          const qx = sg.ax + (sg.bx - sg.ax) * t, qy = sg.ay + (sg.by - sg.ay) * t;
+          let dx = x - qx, dy = y - qy;
+          const d = Math.hypot(dx, dy), rr = BALL_R + sg.r;
+          if (d < rr && d > 1e-9) {
+            dx /= d; dy /= d; x += dx * (rr - d); y += dy * (rr - d);
+            const vn = vx * dx + vy * dy;
+            if (vn < 0) { const jn = -(1 + (-vn < 40 ? 0 : sg.e / (1 + Math.max(0, -vn - 600) / 2600))) * vn; vx += dx * jn; vy += dy * jn; }
+          }
+        } else {
+          const c = T.circles[-id - 1];
+          if (!(c.mask & LAYER.FIELD)) continue;
+          let dx = x - c.x, dy = y - c.y;
+          const d = Math.hypot(dx, dy), rr = BALL_R + c.r;
+          if (d < rr && d > 1e-9) {
+            dx /= d; dy /= d; x = c.x + dx * rr; y = c.y + dy * rr;
+            const vn = vx * dx + vy * dy;
+            if (vn < 0) { const jn = -(1 + (-vn < 40 ? 0 : c.e / (1 + Math.max(0, -vn - 600) / 2600))) * vn; vx += dx * jn; vy += dy * jn; }
+          }
+        }
+      }
+    }
+    for (let fi = 0; fi < flips.length; fi++) {
+      const f = flips[fi], prevA = angs[fi], end = f.rest + f.dir * f.stroke;
+      const ang = Math.min(Math.max(prevA + rates[fi] * dt, Math.min(f.rest, end)), Math.max(f.rest, end));
+      angs[fi] = ang;
+      const om = (ang - prevA) / dt, tipX = f.x + Math.cos(ang) * f.len, tipY = f.y + Math.sin(ang) * f.len;
+      const t = closest(x, y, f.x, f.y, tipX, tipY);
+      const qx = f.x + (tipX - f.x) * t, qy = f.y + (tipY - f.y) * t;
+      let dx = x - qx, dy = y - qy;
+      const d = Math.hypot(dx, dy), fr = f.r0 + (f.r1 - f.r0) * t, rr = BALL_R + fr;
+      if (d < rr && d > 1e-9) {
+        dx /= d; dy /= d; x += dx * (rr - d); y += dy * (rr - d);
+        const rcx = qx + dx * fr - f.x, rcy = qy + dy * fr - f.y;
+        const sx = -rcy * om, sy = rcx * om, rvn = (vx - sx) * dx + (vy - sy) * dy;
+        if (rvn < 0) {
+          const jn = -(1 + (-rvn < 40 ? 0 : f.e / (1 + Math.max(0, -rvn - 600) / 2600))) * rvn;
+          vx += dx * jn; vy += dy * jn;
+          if (-rvn >= 150) {
+            const tx = -dy, ty = dx, vt = (vx - sx) * tx + (vy - sy) * ty;
+            const jt = Math.max(-f.f * jn, Math.min(f.f * jn, -vt * 0.35));
+            vx += tx * jt; vy += ty * jt;
+          }
+        }
+      }
+    }
+  }
+  return [x, y];
+}
+
+/** W4-S1-02: resolve nearby field steel against the swept drawn bat at the same contact phase without mutating simulation state.
+ *  Preserves immediate first-tick bat extrapolation, approach side, and untouched free flight outside the flipper envelope. */
+export function resolveFlipperBall(w, ix, iy, b, p0, prevAngles, drawAngles, alpha, active = null) {
+  if (!b || b.held || b.layer !== LAYER.FIELD) return [ix, iy];
+  const flips = w.flippers;
+  let near = false, wgt = 0;
+  for (let fi = 0; fi < flips.length; fi++) {
+    const f = flips[fi];
+    if (Math.abs(iy - f.y) > 200 && Math.abs(b.y - f.y) > 200) continue;
+    near = true;
+    const act = active ? active[fi] : (prevAngles && prevAngles[fi] != null && Math.abs(f.angle - prevAngles[fi]) > 1e-6 ? 1 : 0);
+    if (!(act > 0)) continue;
+    const minG = Math.min(flipperCapsule(b.x, b.y, f, f.angle).gap, flipperCapsule(ix, iy, f, drawAngles[fi]).gap);
+    if (minG >= 75) continue;
+    const u = Math.max(0, Math.min(1, (75 - minG) / 60));
+    const wf = act * u * u * (3 - 2 * u);
+    if (wf > wgt) wgt = wf;
+  }
+  if (!near) return [ix, iy];
+  let bx = ix, by = iy;
+  if (wgt > 0) {
+    const [fx, fy] = stepBallNearFlippers(w, b, prevAngles, alpha);
+    bx = ix + (fx - ix) * wgt;
+    by = iy + (fy - iy) * wgt;
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    let moved = false;
+    for (let fi = 0; fi < flips.length; fi++) {
+      const f = flips[fi], a0 = prevAngles && prevAngles[fi] != null ? prevAngles[fi] : f.angle;
+      const [nx, ny] = pushFlipperCapsule(bx, by, b, p0, f, a0, drawAngles[fi]);
+      if (nx !== bx || ny !== by) { bx = nx; by = ny; moved = true; }
+    }
+    if (!moved) break;
+  }
+  return [bx, by];
+}
+
 function stepFlippers(w, dt) {
   for (const f of w.flippers) {
     const prev = f.theta;

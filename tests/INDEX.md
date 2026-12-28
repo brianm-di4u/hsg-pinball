@@ -281,6 +281,7 @@ Helper files (not test suites):
 - `tests/dec12-w3-b02.test.mjs` — W4-S2-03 (merged W4-S1-07) committed manual plunger stroke protection against 0–6 tick re-presses; W4-S2-02 gamepad loss cancellation & plunger draw ownership; W4-P-N02 gamepad mode-transition poll consumption across Pause/blur/visibility/portal; W4-S4-04 same-switch stacked DMD award receipts, live hurry timer & spent retirement
 - `tests/dec12-w3-b03.test.mjs` — W4-P-N03 cross-tab keybinding change reconciliation & pause cleanup safety; W4-S2-04 cross-source flipper side owner aggregation, contributing-touch chord removal & pause/loss/tilt/menu flush; W4-S1-06 frozen play clock, interpolation, kickPrep/autoPull & DMD active/queued age through READY
 - `tests/dec12-w3-b04.test.mjs` — W4-S4-02 (merged W4-S5-04) order-independent strongest-active music duck arbitration, longer shallow tails, live-equivalent ducked renders & bonus pause/skip; W4-S4-01 per-earning opportunity token binding & spent-opportunity retirement (lock, extra ball, Valley)
+- `tests/dec12-w3-b05.test.mjs` — W4-S1-02 swept drawn-bat / field-steel phase resolution across 3D & 2D (approach side, <=1 CSS px penetration, keyboard & lower touch, mirror/near-miss/cradle/release/reversals, untouched sim/free-flight); W4-S1-04 flat saucer contact-shadow ease-in, held-ID & hole-matched kickPrep release-side lip mark, steady reduced-motion cue & READY freeze parity
 
 
 
