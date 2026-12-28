@@ -152,15 +152,46 @@ export function modeClockPaused(G) {
 export const EB_CAP = 2;   // extra balls a game can pay out, from the Fifth Season meter, the Vapors reel and the mode count together (S3-06: there was no limit)
 export const FIFTH_BONUS = 50000;   // W1-S4-06: repeatable Fifth Season overflow reward every 300 spins once EB_CAP is reached (2x during Boil)
 export const LOCK_RAMPS = [1, 1, 1];   // ramps to light Lock 1, 2, 3: each ramp lights a lock, banked up to 3 (W2-B22 retune, ruling 30; W1-S2-01's 1/2/3 left the Arlington at 10% of games, 1/1/1 is 17%)
+// W4-S4-01: per-earning opportunity tokens bind delayed/queued LOCK IS LIT, EXTRA BALL IS LIT, and VALLEY IS LIT calls
+// to the exact entitlement earned, so spending an opportunity retires its announcement while preserving stacked earnings and fresh relights.
+const oppCount = (G, kind) => (kind === 'lock' ? Math.max(0, G.f.locksLit | 0) : kind === 'eb' ? Math.max(0, G.f.ebsLit | 0) : G.f.wizardLit ? 1 : 0);
+function syncOpp(G, kind, count = oppCount(G, kind)) {
+  const q = ((G.opps ||= { lock: [], eb: [], wizard: [] })[kind] ||= []);
+  const want = Math.max(0, count | 0);
+  while (q.length < want) q.unshift(0);
+  while (q.length > want) q.shift();
+  return q;
+}
+function earnOpp(G, kind, prevCount) {
+  const q = syncOpp(G, kind, prevCount);
+  const id = (G.oppSeq = (G.oppSeq || 0) + 1);
+  q.push(id);
+  return id;
+}
+function consumeOpp(G, kind, prevCount) {
+  const q = syncOpp(G, kind, prevCount);
+  if (q.length) q.shift();
+}
+function clearOpp(G, kind) {
+  if (G.opps && G.opps[kind]) G.opps[kind].length = 0;
+}
+export function isOppLive(G, kind, id) {
+  if (!G || !G.f || G.player.tilted) return false;
+  const count = oppCount(G, kind);
+  if (count <= 0) return false;
+  if (!id) return true;
+  return syncOpp(G, kind, count).includes(id);
+}
 // OQ-WF7-W2-01 (owner, option a): lock 1 is lit when a game starts and when an Arlington multiball ends, on top of LOCK_RAMPS (1/1/1 alone left the Arlington at 17% of balance games)
-function lightFirstLock(G) { const f = G.f; if (f.locks === 0 && f.locksLit === 0) f.locksLit = 1; }
+function lightFirstLock(G) { const f = G.f; if (f.locks === 0 && f.locksLit === 0) { f.locksLit = 1; earnOpp(G, 'lock', 0); } }
 export const rampsForLock = (f) => LOCK_RAMPS[Math.min(LOCK_RAMPS.length - 1, (f.locks || 0) + (f.locksLit || 0))];
 const ebOpen = (G) => G.player.eb < EB_CAP;
 const ebCapLeft = (G) => Math.max(0, EB_CAP - G.player.eb - (G.f.ebsLit || 0));
 function addEbLit(G) {
-  if (ebCapLeft(G) <= 0) return false;
+  if (ebCapLeft(G) <= 0) return 0;
+  const prev = G.f.ebsLit;
   G.f.ebsLit++;
-  return true;
+  return earnOpp(G, 'eb', prev);
 }
 export const SPRINGS = ['DISPLAY SPRING', 'SPRING NO. 46', 'HOT WATER CASCADE'];
 const ARLINGTON_FACTS = ['three', 'arlington', 'capone'];   // W6-S2-04: sourced Arlington facts for unlit saucer check-in (CD-WF0-10)
@@ -212,6 +243,8 @@ function resetPlayer(G) {
   G.mb = null;
   G.bonus = null;
   G.lockChase = null;   // when a ramp last lit the lock: only the lamps read it
+  G.oppSeq = 0;
+  G.opps = { lock: [], eb: [], wizard: [] };
 }
 
 // ------------------------------------------------------------------------------------------------- cues
@@ -696,9 +729,10 @@ function spinner(G, e) {
   sound(G, 'spinner', Math.min(1, spins / 20));
   if (G.mode && G.mode.id === 'coaster') modeEvent(G, 'spin', spins, e && e.ball);
   if (f.fifth >= 300 && !f.ebLit) {
-    if (ebOpen(G) && addEbLit(G)) {
+    const ebId = ebOpen(G) ? addEbLit(G) : 0;
+    if (ebId) {
       f.fifth = 0;
-      dmd(G, 'FIFTH SEASON', 'EXTRA BALL IS LIT', 2000, 3);
+      dmd(G, 'FIFTH SEASON', 'EXTRA BALL IS LIT', 2000, 3, null, { opp: { kind: 'eb', id: ebId } });
       sound(G, 'lit', 1, null, { n: 1 });
     } else {
       f.fifth -= 300;
@@ -710,22 +744,22 @@ function spinner(G, e) {
 }
 
 function addLockLit(G, fromRamp = false) {
-  const f = G.f;
-  if (f.locks + f.locksLit >= 3) return false;
-  f.locksLit = Math.min(3 - f.locks, f.locksLit + 1);
+  const f = G.f, prev = f.locksLit;
+  if (f.locks + prev >= 3) return 0;
+  f.locksLit = Math.min(3 - f.locks, prev + 1);
   if (fromRamp) G.lockChase = G.t;
-  return true;
+  return earnOpp(G, 'lock', prev);
 }
 
 function advanceLockRamps(G, fromRamp = true) {
   const f = G.f;
-  if (!singleBall(G) || f.locks + f.locksLit >= 3) return false;
+  if (!singleBall(G) || f.locks + f.locksLit >= 3) return 0;
   f.lockRamps++;
   if (f.lockRamps >= rampsForLock(f)) {
     f.lockRamps = 0;
     return addLockLit(G, fromRamp);
   }
-  return false;
+  return 0;
 }
 
 // W1-S2-05: extend/cash a 3 s major-shot combo chain (including Ramp/Orbit/Reserve -> Vapors or Arlington Lock) with a cross-table bonus when side !== last.side
@@ -767,9 +801,14 @@ function major(G, name, e) {
         const t = ['woolman', 'rix', 'tower'][Math.min(2, f.towerLevel - 1)];
         dmd(G, 'TOWER LEVEL ' + f.towerLevel, fact(t), 2000, 2, 'tower');
         sound(G, 'towerUp');
-        if (litNow) after(G, 2.1, () => { dmd(G, 'LOCK IS LIT', 'SHOOT THE ARLINGTON', 1500, 2); sound(G, 'lit', 1, null, { n: 0 }); });
+        if (litNow) after(G, 2.1, () => {
+          if (G.scene === 'game' && isOppLive(G, 'lock', litNow)) {
+            dmd(G, 'LOCK IS LIT', 'SHOOT THE ARLINGTON', 1500, 2, null, { opp: { kind: 'lock', id: litNow } });
+            sound(G, 'lit', 1, null, { n: 0 });
+          }
+        });
       } else if (litNow) {
-        dmd(G, 'LOCK IS LIT', 'SHOOT THE ARLINGTON', 1500, 2); sound(G, 'lit', 1, null, { n: 0 });
+        dmd(G, 'LOCK IS LIT', 'SHOOT THE ARLINGTON', 1500, 2, null, { opp: { kind: 'lock', id: litNow } }); sound(G, 'lit', 1, null, { n: 0 });
       } else if (!G.mode && f.towerLevel < 3) {
         dmd(G, 'MOUNTAIN TOWER', (3 - (f.ramps % 3)) + ' MORE FOR NEXT LEVEL', 1100, 1);
       }
@@ -832,7 +871,9 @@ function vapors(G, e) {
   if (f.wizardLit && singleBall(G)) { startValley(G); return kick(2.4); }
   if (f.grandSoakLit && singleBall(G)) { startGrandSoak(G); return kick(2.0); }
   if (f.ebsLit > 0) {
+    const prevEb = f.ebsLit;
     f.ebsLit--; f.fifth = 0; G.player.extraBalls++; G.player.eb++;
+    consumeOpp(G, 'eb', prevEb);
     dmd(G, 'EXTRA BALL', f.ebsLit > 0 ? 'ANOTHER LIT' : '', 2200, 3, 'eb'); sound(G, 'extraBall', 1, undefined, { sw: 'vapors' }); show(G, 'eb', 1500); return kick(2.0);
   }
   if (!G.mode && singleBall(G)) { startMode(G); return kick(2.2); }
@@ -865,13 +906,13 @@ export function mystery(G, forced) {
   }
   const reels = [G.rng.pick(REEL), G.rng.pick(REEL), G.rng.pick(REEL)];
   const f = G.f;
-  let label = m.label, applied = m.id, payId = m.id;
+  let label = m.label, applied = m.id, payId = m.id, opp = null;
   const fallback = () => { score(G, 25000); label = '25,000 POINTS'; applied = payId = 'pts25'; };
   switch (m.id) {
     case 'pts10': score(G, 10000); break;
     case 'pts25': score(G, 25000); break;
     case 'lock':
-      if (singleBall(G) && f.locks + f.locksLit < 3) addLockLit(G, false);
+      if (singleBall(G) && f.locks + f.locksLit < 3) { const id = addLockLit(G, false); if (id) opp = { kind: 'lock', id }; }
       else fallback();
       break;
     case 'heat':
@@ -883,8 +924,8 @@ export function mystery(G, forced) {
         const capped = f.towerLevel >= 3;
         f.ramps++;
         if (!capped && f.ramps % 3 === 0) f.towerLevel = Math.min(3, f.towerLevel + 1);
-        const litNow = singleBall(G) ? advanceLockRamps(G, false) : false;
-        if (capped && litNow) { label = 'LOCK IS LIT'; payId = 'lock'; }
+        const litNow = singleBall(G) ? advanceLockRamps(G, false) : 0;
+        if (capped && litNow) { label = 'LOCK IS LIT'; payId = 'lock'; opp = { kind: 'lock', id: litNow }; }
       } else fallback();
       break;
     case 'save':
@@ -895,9 +936,12 @@ export function mystery(G, forced) {
       if (G.player.bonusX < 5) G.player.bonusX++;
       else fallback();
       break;
-    case 'eb':
-      if (!addEbLit(G)) fallback();
+    case 'eb': {
+      const id = addEbLit(G);
+      if (id) opp = { kind: 'eb', id };
+      else fallback();
       break;
+    }
   }
   dmd(G, 'THE VAPORS', label, 1700, 2, { kind: 'reels', reels });
   sound(G, 'reels');
@@ -905,6 +949,7 @@ export function mystery(G, forced) {
   after(G, 1.8, () => { if (G.scene === 'game') dmd(G, 'HOT SPRINGS', townFact, 1600, 1); });
   // each award has its own short payoff once the reels have stopped, matching the applied reward
   after(G, 1.15, () => {
+    if (opp && (G.scene !== 'game' || !isOppLive(G, opp.kind, opp.id))) return;
     const pay = { pts10: ['payPts', 0], pts25: ['payPts', 1], lock: ['lit', 0], heat: ['payHeat'], tower: ['towerUp'], save: ['saveOn'], bonusx: ['multUp', G.player.bonusX - 1], eb: ['lit', 1] }[payId];
     sound(G, pay[0], 1, null, { n: pay[1] });
   });
@@ -925,9 +970,11 @@ function lockHole(G, e) {
   }
   if (restartMultiball(G, e.ball, h)) return;
   if (f.locksLit > 0 && singleBall(G)) {
+    const prevLit = f.locksLit;
     f.locks++; f.locksLit--;
+    consumeOpp(G, 'lock', prevLit);
     const b = G.w.balls.find((q) => q.id === e.ball);
-    if (f.locks >= 3) { f.locks = 0; f.locksLit = 0; f.lockRamps = 0; startArlington(G, e.ball); return; }
+    if (f.locks >= 3) { f.locks = 0; f.locksLit = 0; f.lockRamps = 0; clearOpp(G, 'lock'); startArlington(G, e.ball); return; }
     score(G, 15000);
     dmd(G, 'BALL ' + f.locks + ' LOCKED', f.locks === 1 ? fact('arlington') : fact('capone'), 2000, 2, 'lock'); sound(G, 'lock', 1, undefined, { sw: 'lock' });
     if (b) removeBall(G.w, b);
@@ -1265,8 +1312,26 @@ function endMode(G, won, tilted = false) {
   cue(G, { k: 'mode', id: m.id, on: false, won });
   sound(G, won ? 'modeWon' : 'modeEnd');
   const wins = winsOf(f);
-  if (wins >= LADDER.ebWins && !f.ebLitByModes) { f.ebLitByModes = true; if (addEbLit(G)) { after(G, 2.3, () => { dmd(G, 'EXTRA BALL IS LIT', 'AT THE VAPORS', 1600, 2); sound(G, 'lit', 1, null, { n: 1 }); }); } }
-  if (wins >= LADDER.wizardWins && !f.wizardLit) { f.wizardLit = true; after(G, 2.3, () => { dmd(G, 'VALLEY OF THE VAPORS', 'IS LIT AT THE VAPORS', 2200, 3); sound(G, 'lit', 1, null, { n: 2 }); }); }
+  if (wins >= LADDER.ebWins && !f.ebLitByModes) {
+    f.ebLitByModes = true;
+    const ebId = addEbLit(G);
+    if (ebId) after(G, 2.3, () => {
+      if (G.scene === 'game' && isOppLive(G, 'eb', ebId)) {
+        dmd(G, 'EXTRA BALL IS LIT', 'AT THE VAPORS', 1600, 2, null, { opp: { kind: 'eb', id: ebId } });
+        sound(G, 'lit', 1, null, { n: 1 });
+      }
+    });
+  }
+  if (wins >= LADDER.wizardWins && !f.wizardLit) {
+    f.wizardLit = true;
+    const wizId = earnOpp(G, 'wizard', 0);
+    after(G, 2.3, () => {
+      if (G.scene === 'game' && isOppLive(G, 'wizard', wizId)) {
+        dmd(G, 'VALLEY OF THE VAPORS', 'IS LIT AT THE VAPORS', 2200, 3, null, { opp: { kind: 'wizard', id: wizId } });
+        sound(G, 'lit', 1, null, { n: 2 });
+      }
+    });
+  }
 }
 
 // ------------------------------------------------------------------------------------------------- multiballs
@@ -1277,6 +1342,7 @@ function addMultiballs(G, n) {
 function startArlington(G, heldBallId) {
   const h = G.T.holes.find((q) => q.name === 'lock');
   G.ball.mbRestart = null;
+  clearOpp(G, 'lock');
   G.mb = { kind: 'arlington', jackpot: 75000 + 25000 * G.f.towerLevel, jackpotLit: true, t0: G.t }; G.f.mbs[0]++;
   dmd(G, 'ARLINGTON MULTIBALL', 'RAMP JACKPOTS', 2600, 3, 'multiball');
   after(G, 2.8, () => dmd(G, 'THE ARLINGTON', fact(G.f.mbs[0] % 2 ? 'arlington' : 'three'), 1800, 1)); sound(G, 'multiball', 1, undefined, { sw: 'lock' }); show(G, 'multiball', 2600);
@@ -1349,6 +1415,7 @@ function startValley(G) {
   const f = G.f;
   G.ball.mbRestart = null;
   f.wizardLit = false;
+  clearOpp(G, 'wizard');
   pauseMode(G);
   G.mb = { kind: 'valley', t0: G.t, end: G.t + WIZARD.secs, mult: 1, total: 0, shots: 0, superCollect: false }; f.mbs[2]++;
   dmd(G, 'VALLEY OF THE VAPORS', 'ALL SHOTS LIT', 3000, 3, 'wizard'); sound(G, 'wizard', 1, undefined, { sw: 'vapors' }); show(G, 'wizard', 3000);
@@ -1523,7 +1590,7 @@ export function gameState(G) {
 export function setGameState(G, s) {
   if (s.scene) G.scene = s.scene;
   if (s.player) Object.assign(G.player, s.player);
-  if (s.features) Object.assign(G.f, s.features);
+  if (s.features) { Object.assign(G.f, s.features); syncOpp(G, 'lock'); syncOpp(G, 'eb'); syncOpp(G, 'wizard'); }
   if (s.ball) Object.assign(G.ball, s.ball);
   if (s.physics) restore(G.w, s.physics);
   if (s.mode === null) G.mode = null;

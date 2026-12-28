@@ -3,7 +3,7 @@
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, BALL_R, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle } from './sim/physics.js';
-import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, HEAT, isBoiling, WIZARD, valleyCollectArmed, multiballRescueActive } from './sim/rules.js';
+import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, HEAT, isBoiling, WIZARD, valleyCollectArmed, multiballRescueActive, isOppLive } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
@@ -997,6 +997,7 @@ const depthOf = (c) => (c && c.y != null ? Math.max(0, Math.min(1, c.y / G.T.hei
 function isLiveTagValid(tag) {
   if (!tag) return true;
   if (G.player.tilted) return false;
+  if (typeof tag === 'object' && tag.kind) return isOppLive(G, tag.kind, tag.id);
   if (tag === 'vaporsEntitle') return !!((G.mb && G.mb.kind === 'soak' && G.mb.superLit) || (G.mode && G.mode.id === 'raid' && G.mode.phase === 2));
   if (tag === 'superLit') return !!(G.mb && G.mb.kind === 'soak' && G.mb.superLit);
   if (tag === 'raidHurry') return !!(G.mode && G.mode.id === 'raid' && G.mode.phase === 2);
@@ -1009,14 +1010,15 @@ function isLiveTagValid(tag) {
 }
 function dmdTag(c) {
   if (!c) return null;
+  if (c.opp) return c.opp;
   if (c.retire) return c.retire;
   if (c.text === 'SUPER JACKPOT LIT') return 'superLit';
   if (c.text === 'HURRY UP' && c.sub === 'SHOOT THE VAPORS') return 'raidHurry';
   if (c.text === 'LOCK IS LIT') return 'lockLit';
-  if (c.text === 'EXTRA BALL LIT') return 'ebLit';
+  if (c.text === 'EXTRA BALL LIT' || c.text === 'EXTRA BALL IS LIT' || (c.text === 'FIFTH SEASON' && c.sub === 'EXTRA BALL IS LIT')) return 'ebLit';
   if (c.text === 'GRAND SOAK LIT') return 'grandSoakLit';
-  if (c.text === 'VALLEY IS LIT') return 'wizardLit';
-  if (c.text === 'MULTIBALL RESTART') return 'mbRestart';
+  if (c.text === 'VALLEY IS LIT' || (c.text === 'VALLEY OF THE VAPORS' && c.sub === 'IS LIT AT THE VAPORS')) return 'wizardLit';
+  if (c.text === 'MULTIBALL RESTART' || c.text === 'RESTART MULTIBALL') return 'mbRestart';
   return null;
 }
 function isDmdValid(c) {
@@ -1028,6 +1030,12 @@ function pruneSpentCues() {
   dmd.prune(isDmdValid);
   for (let i = liveQ.length - 1; i >= 0; i--) {
     if ((G.player.tilted && liveQ[i].kind !== 'flush') || !isLiveTagValid(liveQ[i].tag)) liveQ.splice(i, 1);
+  }
+  if (liveCurTag && !isLiveTagValid(liveCurTag)) {
+    liveCurTag = null;
+    clearTimeout(liveTimer); liveTimer = 0;
+    if (liveQ.length) pumpLive();
+    else live.textContent = '';
   }
 }
 
@@ -1553,8 +1561,8 @@ function syncLane(letter) {
   const spoken = current(live.textContent);
   if (spoken !== live.textContent) live.textContent = spoken;
 }
-const liveQ = []; let liveTimer = 0;
-function clearLive() { clearTimeout(liveTimer); liveTimer = 0; liveQ.length = 0; }
+const liveQ = []; let liveTimer = 0, liveCurTag = null;
+function clearLive() { clearTimeout(liveTimer); liveTimer = 0; liveCurTag = null; liveQ.length = 0; }
 function announce(text, kind = 'prio', tag = null) {
   if (!text) return;
   if (kind === 'flush') {
@@ -1586,6 +1594,7 @@ function pumpLive() {
   while (liveQ.length && !isLiveTagValid(liveQ[0].tag)) liveQ.shift();
   if (!liveQ.length) { liveTimer = 0; return; }
   const next = liveQ.shift();
+  liveCurTag = next.tag || null;
   if (live.textContent === next.text) live.textContent = '';
   live.textContent = next.text;
   liveTimer = setTimeout(pumpLive, 900);
