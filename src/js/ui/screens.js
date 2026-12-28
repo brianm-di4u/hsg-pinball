@@ -263,12 +263,14 @@ export function createScreens(root, app) {
     sync();
     return sync;
   };
+  let lastScreen = null;
   const el = (html, opts = {}) => {
     if (unbind) unbind();
     while (cleanups.length) { try { cleanups.pop()(); } catch { /* ignore */ } }
     root.innerHTML = html; root.hidden = !html;
     const st = document.getElementById('stage'); if (st) st.inert = !!html;
     const co = document.getElementById('coach'); if (co) co.inert = !!html;
+    if (current !== lastScreen) { lastScreen = current; app.onScreenChange?.(current); }
     if (!html) {
       const back = popTrigger(null);
       focusStack.length = 0;

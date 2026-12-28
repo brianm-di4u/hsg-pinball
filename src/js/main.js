@@ -891,6 +891,7 @@ $('#b-menu').addEventListener('click', () => { unlock(); if (demo) screens.title
 
 app.onPortalOpen = () => { input.releaseAll(null, 'blur'); cancelHeldPlunger(); pauseAudio(); };
 app.onPortalClose = () => { input.releaseAll(); input.syncPad(); };
+app.onScreenChange = () => { input.syncPad(); };
 const screens = createScreens($('#screens'), app);
 
 // ------------------------------------------------------------------------------------------------- first-game tips (S2-01)

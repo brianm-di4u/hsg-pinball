@@ -528,4 +528,281 @@ export const tests = [
       t.equal((await t.state()).ball.launched, true, 'tap launch still works cleanly');
     },
   },
+  // ---------------------------------------------------------------------------------------------- W4-P-N02 (Node)
+  {
+    name: 'W4-P-N02 (pin4-held-pad-pause) Node: per-poll trace proves Start+A pauses without same-poll OK, blur/visibility/portal hold zero drift or auto-resume, and fresh flip executes with zero delay',
+    node: true,
+    run(t) {
+      const makeBus = () => {
+        const ls = new Map();
+        return {
+          addEventListener(type, fn) { (ls.get(type) || ls.set(type, []).get(type)).push(fn); },
+          removeEventListener(type, fn) { const a = ls.get(type); if (a) { const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); } },
+          dispatch(type, ev) { for (const fn of [...(ls.get(type) || [])]) fn(ev); },
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 700 }),
+          setPointerCapture() {},
+        };
+      };
+      const mkPad = () => ({
+        id: 'pad-1', index: 0, connected: true,
+        buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+        axes: [0, 0, 0, 0],
+      });
+      const prevWin = globalThis.window, prevDoc = globalThis.document, prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+      const win = makeBus(), doc = makeBus(), target = makeBus();
+      doc.hidden = false;
+      const gp = mkPad();
+      globalThis.window = win;
+      globalThis.document = doc;
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { getGamepads: () => [gp] } });
+      try {
+        const G = freshGame(1, { difficulty: 'standard' });
+        const ITEMS = ['b-resume', 'b-settings', 'b-help', 'b-quit'];
+        let screen = null, paused = false, audioHold = false, focusIdx = 0, clock = 0, owner = null, scrolls = 0;
+        const trace = [];
+        const inp = createInput(target, {
+          menuMode: () => !!screen,
+          menuScroll() { scrolls++; },
+          menu(cmd) {
+            trace.at(-1).menuEvents.push(cmd);
+            if (cmd === 'down') focusIdx = (focusIdx + 1) % ITEMS.length;
+            else if (cmd === 'up') focusIdx = (focusIdx + ITEMS.length - 1) % ITEMS.length;
+            else if (cmd === 'ok' && screen === 'pause' && ITEMS[focusIdx] === 'b-resume') {
+              paused = false; audioHold = false; screen = null; inp.syncPad();
+            }
+          },
+          action(a, down, ts, src) {
+            trace.at(-1).actions.push({ a, down, src });
+            if (a === 'pause' && down) {
+              if (!paused) {
+                paused = true; audioHold = true; owner = null;
+                inp.releaseAll('pause', 'pause');
+                plungerCancel(G);
+                screen = 'pause'; focusIdx = 0;   // intentionally omit extra syncPad here to prove pollPad itself consumes the mode transition poll
+              } else if (screen === 'pause') {
+                paused = false; audioHold = false; screen = null; inp.syncPad();
+              }
+              return;
+            }
+            if (paused || screen) return;
+            if (a === 'plunge') {
+              if (down) { if (owner === null && plunger(G, true)) owner = src; }
+              else if (src === 'blur' || src === 'pause' || (src === 'padLoss' && owner === 'pad')) { owner = null; plungerCancel(G); }
+              else if (owner === src) { owner = null; plunger(G, false); }
+            } else if (a === 'flipL') flipper(G, 'L', down);
+          },
+        });
+        const poll = (ms) => {
+          const rec = { ms, actions: [], menuEvents: [] };
+          trace.push(rec);
+          inp.pollPad(ms);
+          if (!paused) { tick(G); clock += TICK; }
+          rec.screen = screen; rec.paused = paused; rec.audioHold = audioHold;
+          rec.focus = screen ? ITEMS[focusIdx] : 'table';
+          rec.clock = +clock.toFixed(4);
+          rec.ballY = G.w.balls[0] ? +G.w.balls[0].y.toFixed(2) : null;
+          return rec;
+        };
+
+        // Neutral poll registers pad
+        poll(0);
+        // 1. Hold A for 40 ticks to draw plunger
+        gp.buttons[0].pressed = true; gp.buttons[0].value = 1;
+        for (let i = 1; i <= 40; i++) poll(i * 16);
+        t.equal([G.w.plunger.holding, G.w.plunger.pull > 10, paused], [true, true, false], 'pad A drew plunger for 40 ticks');
+        const clockAtPause = +clock.toFixed(4);
+
+        // Press Start while keeping A held -> Pause MUST stay open on b-resume in THAT SAME POLL (zero menu ok!)
+        gp.buttons[9].pressed = true; gp.buttons[9].value = 1;
+        const pPause = poll(700);
+        t.equal([pPause.paused, pPause.screen, pPause.focus, pPause.audioHold, pPause.menuEvents, G.w.plunger.holding, G.w.plunger.pull, G.ball.launched],
+          [true, 'pause', 'b-resume', true, [], false, 0, false], 'Start while holding A opens Pause on b-resume with zero same-poll OK and cancels draw');
+        // Keep BOTH A and Start held for 5 more polls -> zero menu events, zero drift, zero clock advance
+        for (let i = 1; i <= 5; i++) {
+          const r = poll(700 + i * 16);
+          t.equal([r.paused, r.screen, r.focus, r.audioHold, r.clock, r.menuEvents], [true, 'pause', 'b-resume', true, clockAtPause, []], `held A+Start poll ${i}: no drift, launch, or resume`);
+        }
+        // Release A and Start -> still on Pause
+        gp.buttons[0].pressed = false; gp.buttons[0].value = 0;
+        gp.buttons[9].pressed = false; gp.buttons[9].value = 0;
+        const pRel = poll(800);
+        t.equal([pRel.paused, pRel.screen, pRel.focus, pRel.menuEvents], [true, 'pause', 'b-resume', []], 'releasing A+Start stays paused on b-resume');
+        // Deliberate fresh A press -> single OK confirms Resume once
+        gp.buttons[0].pressed = true; gp.buttons[0].value = 1;
+        const pRes = poll(816);
+        t.equal([pRes.paused, pRes.screen, pRes.audioHold, pRes.menuEvents, G.w.plunger.holding], [false, null, false, ['ok'], false], 'deliberate A confirms Resume once without starting plunger draw');
+        // Fresh LB flip on the VERY NEXT poll (even before releasing A!) takes effect with zero extra polling delay
+        gp.buttons[4].pressed = true; gp.buttons[4].value = 1;
+        const pFlip = poll(832);
+        t.equal([G.w.flippers.find((f) => f.side === 'L').held, pFlip.actions.some((a) => a.a === 'flipL' && a.down)], [true, true], 'fresh LB flip takes effect on the very next poll with zero delay');
+        gp.buttons[0].pressed = false; gp.buttons[4].pressed = false;
+        poll(848);
+
+        // 2. Loose return with D-pad Down + stick Left + right-stick held, menu opened by blur + visibility return with A held
+        G.ball.inLane = false; G.ball.launched = true;
+        Object.assign(G.w.balls[0], { x: 250, y: 450, px: 250, py: 450, vx: 0, vy: -100 });
+        gp.buttons[13].pressed = true; gp.axes[0] = -0.8; gp.axes[3] = 0.85;
+        poll(900);
+        // Simulate window blur opening Pause
+        paused = true; audioHold = true; screen = 'pause'; focusIdx = 0;
+        win.dispatch('blur', {});
+        inp.syncPad();
+        scrolls = 0;
+        const clockBlur = +clock.toFixed(4);
+        for (let i = 1; i <= 5; i++) {
+          const r = poll(900 + i * 16);
+          t.equal([r.paused, r.screen, r.focus, r.clock, r.menuEvents, scrolls], [true, 'pause', 'b-resume', clockBlur, [], 0], `blur Pause with held D-pad/sticks poll ${i}: zero drift or scroll`);
+        }
+        // Tab hidden then visible + focus with A held -> never auto-resumes
+        doc.hidden = true; doc.dispatch('visibilitychange', {});
+        gp.buttons[0].pressed = true;
+        doc.hidden = false; doc.dispatch('visibilitychange', {});
+        win.dispatch('focus', {});
+        for (let i = 1; i <= 4; i++) {
+          const r = poll(1000 + i * 16);
+          t.equal([r.paused, r.screen, r.focus, r.audioHold, r.menuEvents], [true, 'pause', 'b-resume', true, []], `visibility/focus return with A held poll ${i}: stays paused on b-resume`);
+        }
+        inp.destroy();
+      } finally {
+        if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+        if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+        if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav); else delete globalThis.navigator;
+      }
+    },
+  },
+  // ---------------------------------------------------------------------------------------------- W4-P-N02 (Browser)
+  {
+    name: 'W4-P-N02 (pin4-held-pad-pause) live browser: Start while holding A stays paused on #b-resume, blur/visibility return never resumes or drifts, fresh confirm acts once & fresh flip has zero lag, and hosted portal close absorbs held pad',
+    viewports: ['desktop'],
+    initScript: () => {
+      window.__pad = { id: 'pad-1', index: 0, connected: true, buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })), axes: [0, 0, 0, 0] };
+      navigator.getGamepads = () => [window.__pad];
+    },
+    async run(t) {
+      await t.waitIdle(30000);
+      await t.page.mouse.click(20, 400);
+      await t.page.waitForFunction(() => window.__game.getState().audio.ctx, null, { timeout: 10000 });
+      await t.game('applySettings', { tipsSeen: true, motion: 'full' });
+
+      // 1. Draw with A for 40 ticks, press Start while holding A -> stays paused on #b-resume, zero launch/clock advance, audio held
+      await t.game('newGame', { seed: 1, balls: 3, difficulty: 'standard' });
+      await t.game('pause');
+      await t.game('step', 30);
+      await t.page.evaluate(() => { window.__pad.buttons[0].pressed = true; window.__pad.buttons[0].value = 1; });
+      await t.waitFrames(3);
+      await t.game('step', 40);
+      t.equal([(await t.state()).physics.plunger.holding, (await t.game('inputInfo')).plungeOwner], [true, 'pad'], 'pad A drawing before Start');
+      await t.game('resume');
+      await t.page.evaluate(() => { window.__pad.buttons[9].pressed = true; window.__pad.buttons[9].value = 1; });
+      await t.waitFrames(6);
+      const p0 = await t.page.evaluate(() => ({
+        s: window.__game.getState(),
+        ti: window.__game.timingInfo(),
+        active: document.activeElement && document.activeElement.id,
+      }));
+      t.equal([p0.s.screen, p0.s.paused, p0.active, p0.s.audio.paused, p0.s.physics.plunger.holding, p0.s.physics.plunger.pull, p0.s.ball.launched],
+        ['pause', true, 'b-resume', true, false, 0, false], 'Start while holding A opens Pause on #b-resume without same-poll dismissal or launch');
+      // Keep both A and Start held for 8 more frames -> clock frozen, no navigation drift
+      await t.waitFrames(8);
+      const p1 = await t.page.evaluate(() => ({
+        s: window.__game.getState(),
+        ti: window.__game.timingInfo(),
+        active: document.activeElement && document.activeElement.id,
+      }));
+      t.equal([p1.s.screen, p1.s.paused, p1.active, p1.ti.clock, p1.s.t], ['pause', true, 'b-resume', p0.ti.clock, p0.s.t], 'holding A+Start keeps Pause open on #b-resume with frozen clock');
+      // Release A and Start -> still paused on #b-resume
+      await t.page.evaluate(() => { window.__pad.buttons[0].pressed = false; window.__pad.buttons[0].value = 0; window.__pad.buttons[9].pressed = false; window.__pad.buttons[9].value = 0; });
+      await t.waitFrames(4);
+      t.equal(await t.page.evaluate(() => [window.__game.getState().screen, document.activeElement && document.activeElement.id]), ['pause', 'b-resume'], 'releasing A+Start keeps Pause open on #b-resume');
+      // Deliberate fresh A confirm (held across resume!) -> resumes play once without starting plunger draw or firing when A lifts
+      await t.page.evaluate(() => { window.__pad.buttons[0].pressed = true; window.__pad.buttons[0].value = 1; });
+      await t.waitFrames(5);
+      const res0 = await t.state();
+      t.equal([res0.screen, res0.paused, res0.audio.paused, res0.physics.plunger.holding, res0.physics.plunger.pull], [null, false, false, false, 0], 'fresh A confirms #b-resume once without drawing plunger while still held');
+      await t.page.evaluate(() => { window.__pad.buttons[0].pressed = false; window.__pad.buttons[0].value = 0; });
+      await t.waitFrames(4);
+      t.equal((await t.state()).ball.launched, false, 'releasing A after confirming Resume does not launch the ball');
+
+      // 2. Loose return with D-pad Down & stick Left held + blur + visibility return with A pressed while hidden -> never auto-resumes or drifts; fresh flip zero lag
+      await t.game('act', 'placeBall', 250, 480, 0, -80);
+      await t.waitFrames(2);
+      await t.page.evaluate(() => { window.__pad.buttons[13].pressed = true; window.__pad.axes[0] = -0.8; });
+      await t.waitFrames(2);
+      await t.page.evaluate(() => { window.dispatchEvent(new Event('blur')); });
+      await t.waitFrames(6);
+      const b0 = await t.page.evaluate(() => ({
+        s: window.__game.getState(),
+        ti: window.__game.timingInfo(),
+        active: document.activeElement && document.activeElement.id,
+      }));
+      t.equal([b0.s.screen, b0.s.paused, b0.active, b0.s.audio.paused], ['pause', true, 'b-resume', true], 'blur with held D-pad/stick opens Pause on #b-resume without navigation drift');
+      // Tab hidden, THEN press A while hidden, THEN return visibility & focus -> must NOT auto-resume play!
+      const hidHold = await t.page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        const duringHidden = window.__game.getState().audio.hold;
+        window.__pad.buttons[0].pressed = true; window.__pad.buttons[0].value = 1;
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('focus'));
+        return duringHidden;
+      });
+      await t.waitFrames(6);
+      const b1 = await t.page.evaluate(() => ({
+        s: window.__game.getState(),
+        ti: window.__game.timingInfo(),
+        active: document.activeElement && document.activeElement.id,
+      }));
+      t.equal([hidHold, b1.s.screen, b1.s.paused, b1.active, b1.s.audio.paused, b1.ti.clock, b1.s.t],
+        [true, 'pause', true, 'b-resume', true, b0.ti.clock, b0.s.t], 'visibility/focus return with A pressed while hidden stays paused on #b-resume');
+      // Release all -> deliberate A resumes -> fresh LB flip takes effect on the polled frame (zero extra lag)
+      await t.page.evaluate(() => {
+        window.__pad.buttons[0].pressed = false; window.__pad.buttons[0].value = 0;
+        window.__pad.buttons[13].pressed = false; window.__pad.axes[0] = 0;
+      });
+      await t.waitFrames(3);
+      await t.page.evaluate(() => { window.__pad.buttons[0].pressed = true; window.__pad.buttons[0].value = 1; });
+      await t.waitFrames(2);
+      await t.page.evaluate(() => { window.__pad.buttons[0].pressed = false; window.__pad.buttons[0].value = 0; });
+      t.equal((await t.state()).screen, null, 'deliberate A resumes after visibility return');
+      await t.game('act', 'clearBalls');
+      const zeroLag = await t.page.evaluate(async () => {
+        const raf = () => new Promise((r) => requestAnimationFrame(r));
+        await raf();
+        window.__pad.buttons[4].pressed = true;
+        await raf();
+        const fL = window.__game.getState().physics.flippers.find((f) => f.side === 'L');
+        window.__pad.buttons[4].pressed = false;
+        return !!(fL && fL.held && fL.theta > 0);
+      });
+      t.equal(zeroLag, true, 'fresh LB flip after resume executes on the exact polled frame with zero extra polling delay');
+
+      // 3. Hosted comparison (hsg-scores-v1) close while holding A & D-pad Down restores opener without firing or drifting
+      const p = t.page, url = p.url(), host = t.origin + '/play/pinball/';
+      const msg = { channel: 'hsg-scores-v1', game: 'pinball' };
+      await p.route(host, (r) => r.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><style>body{margin:0}iframe{border:0;width:100vw;height:100vh;display:block}</style><script>window.inbox=[];addEventListener('message',e=>{if(e.source===document.querySelector('iframe').contentWindow&&e.origin===location.origin&&e.data?.channel==='hsg-scores-v1')inbox.push(e.data)})</script><iframe title="Pinball" src="${url}"></iframe>`,
+      }));
+      await p.goto(host);
+      const fr = p.frames().find((q) => q.url() === url);
+      await fr.waitForFunction(() => window.__game?.isIdle(), null, { timeout: 30000 });
+      await p.evaluate((o) => document.querySelector('iframe').contentWindow.postMessage(o, location.origin), { ...msg, type: 'ready' });
+      await fr.waitForSelector('#b-high-scores', { timeout: 5000 });
+      await fr.locator('#b-high-scores').click();
+      await p.waitForFunction(() => window.inbox.some((m) => m.type === 'open'), null, { timeout: 5000 });
+      const opensBefore = await p.evaluate(() => window.inbox.filter((m) => m.type === 'open').length);
+      // Hold A and D-pad Down before host posts 'closed'
+      await fr.evaluate(() => {
+        window.__pad.buttons[0].pressed = true; window.__pad.buttons[0].value = 1;
+        window.__pad.buttons[13].pressed = true; window.__pad.buttons[13].value = 1;
+      });
+      await p.evaluate((o) => document.querySelector('iframe').contentWindow.postMessage(o, location.origin), { ...msg, type: 'closed' });
+      await fr.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))))));
+      const afterClose = await fr.evaluate(() => ({ active: document.activeElement && document.activeElement.id, inert: document.getElementById('screens').inert }));
+      const opensAfter = await p.evaluate(() => window.inbox.filter((m) => m.type === 'open').length);
+      t.equal([afterClose.active, afterClose.inert, opensAfter], ['b-high-scores', false, opensBefore], 'hosted close with A+D-pad held keeps focus on #b-high-scores without re-opening or drifting');
+      await fr.evaluate(() => { window.__pad.buttons[0].pressed = false; window.__pad.buttons[0].value = 0; window.__pad.buttons[13].pressed = false; window.__pad.buttons[13].value = 0; });
+    },
+  },
 ];
