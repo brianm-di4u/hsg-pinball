@@ -18,7 +18,7 @@ import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed
 import { createView2D, plungerCancelPull } from './gfx/view2d.js';
 import { createView3D } from './gfx/view3d.js';
 import { probeGL, requiredModels } from './gfx/view3d-meta.js';
-import { switchCenters, visualOrigin, kickerAt, autoPullPose } from './gfx/hardware.js';
+import { switchCenters, visualOrigin, ACCENT_RANK, accentRegion, accentDuration, arbitrateAccents, kickerAt, autoPullPose } from './gfx/hardware.js';
 
 const $ = (s) => document.querySelector(s);
 const qs = new URLSearchParams(location.search);
@@ -26,7 +26,7 @@ const TEST = !!window.__TEST__;
 const T = compileTable(spec);
 const SW_AT = switchCenters(T);
 const KICK_AT = Object.fromEntries(kickerAt(T).map((k) => [k.side, k]));
-const PEAK_RANK = { flash: 1, kickback: 1, burst: 2, climax: 3 };
+let lastAccents = [];
 const LAMPS = buildLamps();
 const fmt = (n) => Number(n).toLocaleString('en-US');
 const MAX_DT = 0.1;   // longest real time one frame may simulate (a stall beyond it slows the game instead)
@@ -65,7 +65,7 @@ const unfreezeClock = () => { if (pausedAt != null) { clockBase += performance.n
 const syncClockFreeze = () => { if (uiFrozen()) freezeClock(); else unfreezeClock(); };
 function resetVisualState() {
   timeScale = 1; slowLeft = 0; acc = 0; readyLeft = 0;
-  effects.length = 0; prev.clear(); returningStroke = null; activeAutoPull = null;
+  effects.length = 0; lastAccents = []; prev.clear(); returningStroke = null; activeAutoPull = null;
   hapticAt = 0; hapticPrio = 0;
   hideCalloutNow();
   uiCache.openLane = -1;
@@ -946,13 +946,14 @@ function routeCues() {
         const kind = c.text === 'TILT' ? 'flush' : c.text === 'DANGER' || c.text === 'LAST WARNING' ? 'urgent' : (c.prio || 0) <= 1 ? 'routine' : 'prio';
         announce(msg, kind);
       } break;
-      case 'sound': if (c.name === 'plungerHit') effects.push({ k: 'plungerHit', t: now() }); if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c), demo: true }); else { const hHint = c.name === 'modeStart' && G.mode ? { scene: 'mode', modeId: G.mode.id } : c.name === 'multiball' && G.mb ? { scene: mbScene(G.mb.kind), modeId: G.mb.kind === 'valley' ? null : G.mb.kind } : null; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, ...hHint, yNorm: depthOf(c) }); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name) || BURST_CUES.has(c.name)) { const sw = c.sw || (c.name === 'skill' ? 'lane' + 'SPA'[G.ball.skillLane] : c.name === 'multiball' && G.mb ? (G.mb.kind === 'soak' ? 'vapors' : 'lock') : null); const fxObj = { k: CLIMAX_CUES.has(c.name) ? 'climax' : 'burst', name: c.name, sw, kind: G.mb ? G.mb.kind : null, lane: G.ball.skillLane, t: now() }; const at = visualOrigin(fxObj, SW_AT); if (at) { fxObj.x = at.x; fxObj.y = at.y; } else if (c.x != null) { fxObj.x = c.x; if (c.y != null) fxObj.y = c.y; } effects.push(fxObj); } if (c.name === 'boil' || c.name === 'boilCool') mixState(); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by x, subtle depth attenuation by y; visual payoff position resolves separately via shared visualOrigin (W3-S2-04 / W4-S3-03)
-      case 'flash': { const sw = c.hole || c.name, at = visualOrigin({ ...c, sw }, SW_AT); effects.push({ ...c, sw, ...(at ? { x: at.x, y: at.y } : null), t: now() }); break; }
+      case 'sound': if (c.name === 'plungerHit') effects.push({ k: 'plungerHit', t: now() }); if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c), demo: true }); else { const hHint = c.name === 'modeStart' && G.mode ? { scene: 'mode', modeId: G.mode.id } : c.name === 'multiball' && G.mb ? { scene: mbScene(G.mb.kind), modeId: G.mb.kind === 'valley' ? null : G.mb.kind } : null; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, ...hHint, yNorm: depthOf(c) }); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name) || BURST_CUES.has(c.name)) { const sw = c.sw || (c.name === 'skill' ? 'lane' + 'SPA'[G.ball.skillLane] : c.name === 'multiball' && G.mb ? (G.mb.kind === 'soak' ? 'vapors' : 'lock') : null); const fxObj = { k: CLIMAX_CUES.has(c.name) ? 'climax' : 'burst', name: c.name, sw, cause: c.cause || null, kind: G.mb ? G.mb.kind : null, lane: G.ball.skillLane, t: now() }; const at = visualOrigin(fxObj, SW_AT); if (at) { fxObj.x = at.x; fxObj.y = at.y; } else if (c.x != null) { fxObj.x = c.x; if (c.y != null) fxObj.y = c.y; } effects.push(fxObj); } if (c.name === 'boil' || c.name === 'boilCool') mixState(); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by x, subtle depth attenuation by y; visual payoff position resolves separately via shared visualOrigin (W3-S2-04 / W4-S3-03)
+      case 'flash': { const sw = c.hole || c.name, at = visualOrigin({ ...c, sw }, SW_AT); effects.push({ ...c, sw, cause: c.cause || null, ...(at ? { x: at.x, y: at.y } : null), t: now() }); break; }
       case 'autoPull': if (!reducedMotion() && c.ball != null) activeAutoPull = { ball: c.ball, startT: G.t, dur: c.dur || 0.18, strength: c.strength || 0.82 }; effects.push({ ...c, t: now() }); break;
-      case 'steam': case 'spin': case 'kick': case 'kickPrep': effects.push({ ...c, t: now() }); break;
-      case 'kickback': { const at = KICK_AT[c.side]; effects.push({ ...c, sw: c.side === 'L' ? 'outL' : 'outR', ...(at ? { x: at.x, y: at.y } : null), t: now() }); if (!demo) { haptic('kickback'); if (coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } } break; }   // outlane solenoid flasher, camera kick & haptic (W3-S4-09 / W4-S2-02)
+      case 'steam': effects.push({ ...c, sw: 'bumper' + ((c.i | 0) + 1), cause: c.cause || null, t: now() }); break;
+      case 'spin': case 'kick': case 'kickPrep': effects.push({ ...c, t: now() }); break;
+      case 'kickback': { const at = KICK_AT[c.side]; effects.push({ ...c, sw: c.side === 'L' ? 'outL' : 'outR', cause: c.cause || null, ...(at ? { x: at.x, y: at.y } : null), t: now() }); if (!demo) { haptic('kickback'); if (coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } } break; }   // outlane solenoid flasher, camera kick & haptic (W3-S4-09 / W4-S2-02)
       case 'nudge': if (!demo && !reducedMotion()) effects.push({ k: 'shake', dir: NUDGE_DIR[c.dir] || c.dir || 'nudgeU', t: now() }); break;   // W4-S2-02: only live nudges shake the camera (never tilted or bonus)
-      case 'search': effects.push({ ...c, t: now() }); if (!demo) haptic('kick'); break;   // W4-S2-02 / W4-S4-03: ball search solenoid twitch + haptic (ballSearch audio emitted from rules.js)
+      case 'search': effects.push({ ...c, cause: c.cause || null, t: now() }); if (!demo) haptic('kick'); break;   // W4-S2-02 / W4-S4-03: ball search solenoid twitch + haptic (ballSearch audio emitted from rules.js)
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowLeft = (c.ms || 500) / 1000; if (!demo) slowmoDip(c.ms || 500); } break;
       case 'mode': if (!demo) { if (c.on && c.id === 'derby') sfx('derbyBugle'); if (G.mb) startMusic(mbScene(G.mb.kind), G.mb.kind === 'valley' ? null : G.mb.kind); else if (c.on) startMusic('mode', c.id, { fade: 0.7, quantize: 'half' }); else startMusic('main', null); mixState(); } break;
       case 'mb': if (!demo) { if (c.on) startMusic(mbScene(c.kind), c.kind === 'valley' ? null : c.kind, { now: true, fade: 0.6 }); else startMusic(G.mode ? 'mode' : 'main', G.mode ? G.mode.id : null); mixState(); } break;
@@ -964,55 +965,84 @@ function routeCues() {
   }
   G.cues.length = 0;
   if (effects.length === start) return;
-  // W3-S2-04 / W3-S4-01 / W4-S4-08: coalesce same-hit peaks per switch (climax > burst > flash) so one strike produces
-  // one leading peak without dropping kinetic recoil/nameFlash, while preserving distinct simultaneous hits and priority.
-  const bestBySw = Object.create(null);
+  // W3-S2-04 / W4-S3-04: fold same-cause and same-switch peaks on this tick (climax > burst/kickback > flash)
+  // so one contact produces one leading peak without dropping kinetic recoil/nameFlash.
+  const bestByKey = Object.create(null);
   for (let i = start; i < effects.length; i++) {
-    const e = effects[i], r = PEAK_RANK[e.k] || 0;
-    if (!r || !e.sw) continue;
-    const prev = bestBySw[e.sw];
-    if (!prev || r >= prev.r) {
-      if (prev) prev.e.coalesced = true;
-      bestBySw[e.sw] = { e, r };
-    } else e.coalesced = true;
+    const e = effects[i], r = ACCENT_RANK[e.k] || 0;
+    const sw = e.sw || e.hole || e.name || '';
+    if (sw) e.region = accentRegion(sw);
+    if (!r) continue;
+    const keys = [];
+    if (e.cause) keys.push('c:' + e.cause);
+    if (sw) keys.push('s:' + sw);
+    let lost = false;
+    for (const key of keys) {
+      const prev = bestByKey[key];
+      if (prev && r < prev.r) { lost = true; break; }
+    }
+    if (lost) { e.coalesced = true; continue; }
+    for (const key of keys) {
+      const prev = bestByKey[key];
+      if (prev && prev.e !== e) prev.e.coalesced = true;
+      bestByKey[key] = { e, r };
+    }
   }
   if (effects.length - start > 1) {
     const slice = effects.slice(start);
-    slice.sort((a, b) => (a.coalesced ? 0 : PEAK_RANK[a.k] || 0) - (b.coalesced ? 0 : PEAK_RANK[b.k] || 0));
+    slice.sort((a, b) => (a.coalesced ? 0 : ACCENT_RANK[a.k] || 0) - (b.coalesced ? 0 : ACCENT_RANK[b.k] || 0));
     for (let k = 0; k < slice.length; k++) effects[start + k] = slice[k];
   }
   const still = reducedMotion();
+  const heldCause = Object.create(null), heldSw = Object.create(null);
   for (let i = start; i < effects.length; i++) {
     const e = effects[i];
     if (still) e.still = true;
-    // A fixed Reduced accent spans a third of a second. Each fresh
-    // strike on that cap extends the same light without another peak.
-    if (e.k !== 'steam' && !(e.k === 'flash' && /^bumper/.test(e.name))) continue;
-    e.until = e.t + (still ? 1 / 3 : 0.18);
-    if (still) continue;
-    // Full keeps the spring stroke and immediate body light. Hold a
-    // rapid second contact, or a third peak until the first is a second
-    // old. Contacts inside an existing hold do not spend another peak.
-    let peaks = 0;
+    const rank = ACCENT_RANK[e.k] || 0, dur = accentDuration(e);
+    if (dur) e.until = e.t + (still ? 1 / 3 : dur);
+    if (still || !rank || e.coalesced) continue;
+    // W4-S3-02 / W4-S3-04: hold rapid same-switch repeats (< 1/3 s) and merge regional retriggers to <= 3 visible peaks/s per region.
+    let regPeaks = 0;
     for (let j = i - 1; j >= 0; j--) {
       const p = effects[j], age = e.t - p.t;
       if (age >= 1) break;
-      if (age < 0 || p.k !== e.k || p.name !== e.name || p.i !== e.i || p.still) continue;
-      if (p.heldLight && e.t < p.until) {
-        e.joined = e.heldLight = true;
-        e.until = Math.max(p.until, e.t + 1 / 3);
-        break;
+      const pRank = ACCENT_RANK[p.k] || 0;
+      if (age < 0 || !pRank || p.still || p.coalesced) continue;
+      const sameSw = !!(e.sw && p.sw === e.sw);
+      const sameReg = !!(e.region && p.region === e.region);
+      if (!sameSw && !sameReg) continue;
+      if (sameSw && p.heldLight && e.t < p.until) {
+        if (!(rank === 3 && pRank < 3 && regPeaks < 2)) {
+          e.joined = e.heldLight = true;
+          e.until = Math.max(p.until, e.t + 1 / 3);
+          break;
+        }
       }
       if (p.joined) continue;
-      if (++peaks === 2) {
+      if (sameReg && ++regPeaks === 2) {
         e.heldLight = true;
         e.until = Math.max(e.t + 1 / 3, p.t + 1);
         break;
       }
-      if (age < 1 / 3) {
+      if (sameSw && age < 1 / 3 && !(rank === 3 && pRank < 3)) {
         p.heldLight = e.heldLight = true;
         e.until = e.t + 1 / 3;
       }
+    }
+    if (e.heldLight) {
+      if (e.cause) heldCause[e.cause] = e;
+      if (e.sw) heldSw[e.sw] = e;
+    }
+  }
+  // Propagate heldLight to subordinate steam puffs & coalesced bumper flashes from the same contact so held trains emit zero extra puffs and keep steady bumper caps.
+  for (let i = start; i < effects.length; i++) {
+    const e = effects[i];
+    const owner = (e.cause && heldCause[e.cause]) || (e.sw && heldSw[e.sw]) || null;
+    if (e.k === 'steam') {
+      e.until = e.t + (still ? 1 / 3 : 0.18);
+      if (!still && owner) { e.heldLight = true; e.until = owner.until; }
+    } else if (e.coalesced && e.k === 'flash' && /^bumper/.test(e.name || '') && owner) {
+      e.heldLight = true; e.until = owner.until;
     }
   }
 }
@@ -1773,9 +1803,11 @@ function render(alpha, still = false) {
     }
   }
   toastFrame(0);
+  const accents = arbitrateAccents(effects, t, reduced);
+  lastAccents = accents;
   if (TEST && !still) drawnSeat = interp.balls.find((b) => b.id === (interp.autoPull ? interp.autoPull.ball : G.ball.serveId));
   if (view && !still) drawn++;
-  if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, demo, reduced, timeScale, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
+  if (view && !still) view.draw(G, alpha, lampOn, interp, { t, effects, accents, demo, reduced, timeScale, highlight: app.settings.ballGlow, rim: app.settings.litRim, rimOn, debug: qs.get('debug') === 'physics' });
   syncRowStrip();
   while (effects.length && t - effects[0].t > 2) effects.shift();
   // Rotate the opening receipt in place without restarting its timer or replacing the first-mode subtitle.
@@ -1967,6 +1999,7 @@ window.__game = {
   floorAt(x, y) { return view && view.floorAt ? view.floorAt(x, y) : null; },   // tests: the painted floor's colour at (x, y) table mm (W2-S3-13)
   glowInfo() { return view && view.glowInfo ? view.glowInfo() : null; },
   vfxInfo() { return view && view.vfxInfo ? view.vfxInfo() : null; },
+  accentInfo() { return lastAccents.map((a) => ({ k: a.e.k, name: a.e.name || null, sw: a.sw || null, cause: a.e.cause || null, rank: a.rank, role: a.role, t: +a.e.t.toFixed(4) })); },
   landmarkInfo() { return view && view.landmarkInfo ? view.landmarkInfo() : null; },
   solidPoints(lo, hi) { return view && view.solidPoints ? view.solidPoints(lo, hi) : null; },   // tests: corner points of the 3D table's solid parts inside a box (table mm)
   hardwareInfo() { return view && view.hardwareInfo ? view.hardwareInfo() : null; },

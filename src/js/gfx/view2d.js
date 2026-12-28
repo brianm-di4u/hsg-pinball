@@ -5,7 +5,7 @@ import { valleyCollectArmed, multiballRescueActive } from '../sim/rules.js';
 import { chaseStates, chasePath, thermal, springHeat, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, RESCUE_MARK, IDLE_ARROW } from '../sim/lamps.js';
 import { allLabels, labelScale, NAME_TAG, nameTagLayout } from '../sim/labels.js';
 import { shape, shapePath, paintLabels, paintPlayfield, paintInsert, DISPLAY_FONT } from './playfield.js';
-import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, APRON, apronParts, drainDropZ, PLUNGER, plungerSpan, rampMouth, rampFloorStrip, wireTies, GATE, LIP, pathZ, gateOpen, CAP_EMBLEMS, CAP_COMPACT_PX, CAP_STYLE, drawCapEmblem, switchCenters, visualOrigin } from './hardware.js';
+import { kickerAt, KICKER, TOYS, ROW_CURB, TOWER_ROCK, vaporsAt, APRON, apronParts, drainDropZ, PLUNGER, plungerSpan, rampMouth, rampFloorStrip, wireTies, GATE, LIP, pathZ, gateOpen, CAP_EMBLEMS, CAP_COMPACT_PX, CAP_STYLE, drawCapEmblem, switchCenters, visualOrigin, arbitrateAccents } from './hardware.js';
 import { CX, VAP, BATHHOUSES } from '../sim/table-spa-city.js';
 
 export { shape, CAP_EMBLEMS };
@@ -695,12 +695,13 @@ export function createView2D(canvas, T, lamps) {
       }
       const col = sg.mask === 1 ? ({ [K.RUBBER]: PALETTE_2D.rubber, [K.SLING]: PALETTE_2D.sling, [K.TARGET]: PALETTE_2D.target }[sg.kind] || PALETTE_2D.wall)
         : (sg.mask & 2) ? PALETTE_2D.rampRail : PALETTE_2D.wall;
-      g.strokeStyle = col; g.lineWidth = M(1, sg.r * 2 * s);
       const slSide = segSlingSide.get(i), bow = slSide ? d.slingBow[slSide] : 0;
+      const tHit = sg.kind === K.TARGET && sg.name ? d.targetHitK[sg.name] || 0 : 0;
+      g.strokeStyle = tHit > 0.15 ? '#fff4d2' : col; g.lineWidth = M(1, sg.r * 2 * s);
       if (bow > 0.05) {
         g.beginPath(); g.moveTo(X(sg.ax), Y(sg.ay)); g.quadraticCurveTo(X((sg.ax + sg.bx) / 2 + sg.nx * bow * 2), Y((sg.ay + sg.by) / 2 + sg.ny * bow * 2), X(sg.bx), Y(sg.by)); g.stroke();
-      } else if (sg.kind === K.TARGET && sg.name && d.targetHitK[sg.name] && !d.reduced) {
-        const rec = 2.2 * d.targetHitK[sg.name], nx = sg.ny < 0 ? -sg.nx : sg.nx, ny = sg.ny < 0 ? -sg.ny : sg.ny;
+      } else if (tHit && !d.reduced) {
+        const rec = 2.2 * tHit, nx = sg.ny < 0 ? -sg.nx : sg.nx, ny = sg.ny < 0 ? -sg.ny : sg.ny;
         g.beginPath(); g.moveTo(X(sg.ax + nx * rec), Y(sg.ay + ny * rec)); g.lineTo(X(sg.bx + nx * rec), Y(sg.by + ny * rec)); g.stroke();
       } else {
         g.beginPath(); g.moveTo(X(sg.ax), Y(sg.ay)); g.lineTo(X(sg.bx), Y(sg.by)); g.stroke();
@@ -1317,31 +1318,31 @@ export function createView2D(canvas, T, lamps) {
         outline(-FLIPPER_2D.inset); ctx.fillStyle = FLIPPER_2D.body; ctx.fill();
         outline(-FLIPPER_2D.inset - 1.6); ctx.strokeStyle = FLIPPER_2D.gold; ctx.lineWidth = Math.max(1, 0.9 * s); ctx.stroke();
       }
-      // W4-S3-02: mirror crisp snap-out rings and hit flashes from opts.effects in 2D fallback
+      // W4-S3-02 / W4-S3-04: consume single arbitrated accent list (<=2 distinct switch accents, sole expanding peak ring)
       // W1-S5-03: reflect localized impact light onto adjacent static metal rails and nearby steel balls (clipped to metal edges, settled with source)
       let vfxActive = 0, vfxRings = 0, vfxAt = null;
       spills2d.length = 0; seenSw2d.length = 0; spillRails2d.length = 0;
-      if (fx.length) {
+      const accents2d = opts.accents || arbitrateAccents(fx, tNow, reduced);
+      if (accents2d.length) {
         ctx.save();
-        for (let i = fx.length - 1; i >= 0; i--) {
-          const e = fx[i], age = tNow - e.t, sp = age >= 0 && impactSpec(e, th);
-          if (!sp || age >= sp[0] || (e.sw && seenSw2d.includes(e.sw))) continue;
-          const [dur, col, kind] = sp, isClimax = kind === 1, isKb = kind === 2, isFlash = kind === 0;
+        for (let ai = 0; ai < accents2d.length; ai++) {
+          const item = accents2d[ai], e = item.e, age = tNow - e.t, sp = age >= 0 && impactSpec(e, th);
+          if (!sp || age >= sp[0]) continue;
+          const [dur, col, kind] = sp, isClimax = kind === 1, isKb = kind === 2, isFlash = kind === 0, isPeak = item.role === 'peak';
           const pos = effectPos(e);
           if (!pos) continue;
-          if (e.sw) seenSw2d.push(e.sw);
-          const u = age / dur, k = snapFade(u), ex = snapOut(u);
+          const u = age / dur, k = snapFade(u), ex = snapOut(u), gain = isPeak ? 1 : 0.72;
           vfxActive++;
           if (!vfxAt) vfxAt = [+pos.x.toFixed(1), +pos.y.toFixed(1)];
           if (spills2d.length < 6) {
-            spills2d.push({ x: pos.x, y: pos.y, col, k, sw: e.sw || e.name || null });
+            spills2d.push({ x: pos.x, y: pos.y, col, k: k * gain, sw: e.sw || e.name || null });
             const near = nearRailsAt(pos.x, pos.y);
             if (near.length) {
               ctx.lineCap = 'round';
               const d0 = near[0].d || 0;
               for (let ni = 0; ni < near.length; ni++) {
-                const m = near[ni], att = ni === 0 ? 1 : Math.max(0.32, 0.58 - (m.d - d0) / 140);
-                const a1 = (reduced ? 0.26 : 0.38) * k * att, a2 = (reduced ? 0.18 : 0.28) * k * att;
+                const m = near[ni], att = ni === 0 ? 1 : Math.max(0.3, 0.58 - (m.d - d0) / 140);
+                const a1 = (reduced ? 0.26 : 0.38) * k * gain * att, a2 = (reduced ? 0.18 : 0.28) * k * gain * att;
                 ctx.beginPath(); ctx.moveTo(X(m.ax), Y(m.ay)); ctx.lineTo(X(m.bx), Y(m.by));
                 ctx.strokeStyle = col; ctx.globalAlpha = a1; ctx.lineWidth = Math.max(1.2, Math.min(m.sg.r * 2, 4.4) * s); ctx.stroke();
                 ctx.strokeStyle = '#fff8e6'; ctx.globalAlpha = a2; ctx.lineWidth = Math.max(0.8, 1.1 * s); ctx.stroke();
@@ -1374,13 +1375,13 @@ export function createView2D(canvas, T, lamps) {
           const isBump = /^bumper/.test(swKey), isHole = swKey === 'lock' || swKey === 'vapors' || !!e.hole;
           const baseR = isClimax ? (isBump ? 27 : isHole ? 24 : 38) : isKb ? 26 : isBump ? 26 : isHole ? 21 : 18;
           if (isBump || isHole) {
-            ctx.strokeStyle = col; ctx.globalAlpha = (isClimax ? 0.5 : 0.42) * k; ctx.lineWidth = Math.max(2, (isClimax ? 7.5 : 6.5) * s);
+            ctx.strokeStyle = col; ctx.globalAlpha = (isClimax ? 0.5 : 0.42) * k * gain; ctx.lineWidth = Math.max(2, (isClimax ? 7.5 : 6.5) * s);
             ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), baseR * (reduced ? 1.08 : 1.04 + 0.32 * ex) * s, 0, Math.PI * 2); ctx.stroke();
           } else {
-            ctx.fillStyle = col; ctx.globalAlpha = (isClimax ? 0.45 : 0.35) * k;
+            ctx.fillStyle = col; ctx.globalAlpha = (isClimax ? 0.45 : 0.35) * k * gain;
             ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), baseR * (reduced ? 1 : 0.75 + 0.55 * ex) * s, 0, Math.PI * 2); ctx.fill();
           }
-          if (!reduced) {
+          if (!reduced && isPeak) {
             vfxRings++;
             ctx.strokeStyle = col; ctx.globalAlpha = (isClimax ? 0.9 : 0.8) * k; ctx.lineWidth = Math.max(1.5, (isClimax ? 3.2 : 2.4) * s);
             ctx.beginPath(); ctx.arc(X(pos.x), Y(pos.y), (baseR * (isBump || isHole ? 1.02 : 0.7) + baseR * 1.15 * ex) * s, 0, Math.PI * 2); ctx.stroke();

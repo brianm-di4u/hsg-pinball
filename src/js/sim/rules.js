@@ -215,7 +215,8 @@ function resetPlayer(G) {
 }
 
 // ------------------------------------------------------------------------------------------------- cues
-function cue(G, c) { G.cues.push({ t: G.t, ...c }); }
+let evCause = null;
+function cue(G, c) { G.cues.push(evCause ? { t: G.t, cause: evCause, ...c } : { t: G.t, ...c }); }
 function dmd(G, text, sub = '', ms = 1600, prio = 1, anim = null, extra = null) { cue(G, { k: 'dmd', text, sub, ms, prio, anim, ...extra }); G.callouts.push(text); if (G.callouts.length > 8) G.callouts.shift(); }
 // A sound cue. x/y is where it happened on the table (panned by x, subtle depth attenuation by y); the cues of things
 // the ball does take the event's x/y (evX, evY) unless given one. o: { n, m } the step of a ladder or countdown and the mode.
@@ -412,7 +413,10 @@ export function tick(G) {
   step(G.w);
   G.t = G.w.time;
   const evs = G.w.events.splice(0);
-  for (const e of evs) handle(G, e);
+  for (let ei = 0; ei < evs.length; ei++) {
+    evCause = `${G.w.tick}:${ei}`;
+    try { handle(G, evs[ei]); } finally { evCause = null; }
+  }
   // timers
   if (G.timers.length) {
     const due = G.timers.filter((q) => q.at <= G.t);

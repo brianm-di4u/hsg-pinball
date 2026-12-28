@@ -438,3 +438,66 @@ export function visualOrigin(e, swAt, opts = null) {
   if (e.name && swAt[e.name]) return swAt[e.name];
   return (opts && opts.fallback) || null;
 }
+
+/** W4-S3-04: single shared accent priority, region mapping, duration, and admission arbitrator for 3D and 2D draws. */
+export const ACCENT_RANK = { search: 1, flash: 1, kickback: 2, burst: 2, climax: 3 };
+export function accentRegion(sw) {
+  const s = sw || '';
+  if (/^bumper/.test(s)) return 'springs';
+  if (/^bh(Superior|Hale|Maurice|Fordyce)$/.test(s)) return 'rowL';
+  if (/^bh(Quapaw|Ozark|Buckstaff|Lamar)$/.test(s)) return 'rowR';
+  if (/^sling/.test(s)) return 'slings';
+  if (/^lane/.test(s)) return 'lanes';
+  if (/^(out|in)[LR]$/.test(s)) return 'apron';
+  if (s === 'lock' || s === 'vapors') return s;
+  if (s === 'rampMade' || s === 'rampEnter') return 'ramp';
+  if (s === 'orbitTop' || s === 'reserve') return 'upper';
+  return s || 'table';
+}
+export function accentDuration(e) {
+  if (!e) return 0;
+  const k = e.k, n = e.name || '';
+  if (k === 'climax' || k === 'burst') return 0.26;
+  if (k === 'kickback') return 0.30;
+  if (k === 'search') return 0.16;
+  if (k === 'flash') return n[0] === 'b' && n[1] === 'h' ? 0.25 : n[0] === 'b' ? 0.18 : 0.20;
+  return 0;
+}
+/** Arbitrate live effects once before both 3D and 2D draws: highest rank wins slot 0 ('peak'), at most 2 distinct switch accents. */
+export function arbitrateAccents(fx, t, reduced = false) {
+  const cands = [], seenCause = Object.create(null);
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const e = fx[i], rank = ACCENT_RANK[e.k] || 0;
+    if (!rank || e.coalesced || e.heldLight) continue;
+    if (reduced) {
+      if (e.k === 'flash' && /^bumper/.test(e.name || '')) continue;
+    } else if (e.still) {
+      continue;
+    }
+    const dur = accentDuration(e), age = t - e.t;
+    if (!dur || age < 0 || age >= dur) continue;
+    if (e.cause) {
+      const prev = seenCause[e.cause];
+      if (prev) {
+        if (rank > prev.rank) { prev.e = e; prev.rank = rank; prev.dur = dur; prev.age = age; prev.idx = i; }
+        continue;
+      }
+      const item = { e, rank, dur, age, idx: i };
+      seenCause[e.cause] = item;
+      cands.push(item);
+    } else {
+      cands.push({ e, rank, dur, age, idx: i });
+    }
+  }
+  cands.sort((a, b) => (b.rank - a.rank) || (b.e.t - a.e.t) || (b.idx - a.idx));
+  const out = [], seenSw = Object.create(null);
+  for (const c of cands) {
+    const sw = c.e.sw || c.e.hole || c.e.name || '';
+    if (sw && seenSw[sw]) continue;
+    if (sw) seenSw[sw] = true;
+    out.push({ e: c.e, rank: c.rank, dur: c.dur, age: c.age, sw, role: out.length === 0 ? 'peak' : 'accent' });
+    if (out.length === 2) break;
+  }
+  return out;
+}
+

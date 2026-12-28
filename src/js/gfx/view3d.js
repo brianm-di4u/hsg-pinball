@@ -8,7 +8,7 @@ import { paintPlayfield, paintLabels, paintPullScale, PULL_SCALE, DISPLAY_FONT, 
 import { allLabels, labelScale, LABEL_MIN_PX, NAME_TAG, nameTagLayout, nameFlashAt } from '../sim/labels.js';
 import { chaseStates, chasePath, CHASE, thermal, springHeat, POOL_WARM, rowWanted, rowLiveMask, rowOpenHintMask, ROW_HINT_TAG, VALLEY_COLLECT_RING, RESCUE_MARK } from '../sim/lamps.js';
 import { CX, BATHHOUSES, VAP } from '../sim/table-spa-city.js';
-import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, KICK_SOCKET, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, CAP_EMBLEMS, CAP_COMPACT_PX, CAP_STYLE, drawCapEmblem, trailOutline, switchCenters, visualOrigin } from './hardware.js';
+import { pathZ, wireBrackets, rolloverWires, HOOD, GATE, gateMount, gateOpen, rampPosts, TOYS, towerDrops, flanges, wireTies, entryPosts, ENTRY, rampMouth, rampFloorStrip, APRON, apronParts, drainDropZ, LIP, LOCK_LAMP, PLUNGER, plungerSpan, KICKER, KICK_SOCKET, kickerAt, ROW_CURB, rowCurbs, TOWER_ROCK, ARL_TERRACE, BUMPER_COLLAR, collarEdge, CAP_EMBLEMS, CAP_COMPACT_PX, CAP_STYLE, drawCapEmblem, trailOutline, switchCenters, visualOrigin, arbitrateAccents } from './hardware.js';
 import { FOV, AIM, pitchFor, cameraFor } from './camera.js';
 import { mulberry32 } from '../sim/rng.js';
 import { snapOut, snapFade, SPINNER_PENDULUM, spinnerStep, PLUNGER_ANIM, plungerCancelPull, ROW_PAD, exposedReturn, returnArcs, GLASS_CORNERS, glassCornerLayers, makeNearRails, impactSpec } from './view2d.js';
@@ -2378,14 +2378,12 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         if (b.skirt) b.skirt.position.y = still ? 0 : -Math.max(hit ? bumperSkirtK(t - hit.t) : 0, srchK * 0.4) * BUMPER_SKIRT.drop / 1000;
         if (b.ring) { b.ring.material.opacity = k * 0.85; b.ring.scale.setScalar(fixed ? 1 : hit ? 0.72 + 1.15 * snapOut(u) : 1 + srchK * 0.3); }
       });
-      // flashers follow newest big events (W4-S2-02: newest-first so 3-hit bursts never drop the newest hit; W4-S3-02 snapOut/snapFade + exact flashAt; W3-S2-04: skip coalesced peaks & dedup per switch)
+      // W4-S3-04: consume single arbitrated accent list (highest priority peak in slot 0, <=2 distinct switch accents)
       bigBuf.length = 0;
+      const accents = o.accents || arbitrateAccents(fx, t, o.reduced);
       const big = bigBuf, wantFlash = Math.max(flashers.length, Q.glow ? 1 : 0);
-      for (let i = fx.length - 1; i >= 0 && big.length < wantFlash; i--) {
-        const e = fx[i], age = t - e.t;
-        if (age < 0 || e.still || e.heldLight || e.coalesced) continue;
-        if (e.sw && big.some((q) => q.sw === e.sw)) continue;
-        if (((e.k === 'flash' || e.k === 'kickback') && age < FL.hit.s) || ((e.k === 'climax' || e.k === 'burst') && age < FL.big.s) || (e.k === 'search' && age < FL.search.s)) big.push(e);
+      if (!o.reduced) {
+        for (let i = 0; i < accents.length && big.length < wantFlash; i++) big.push(accents[i].e);
       }
       for (const k of kickers) {   // the kicker's own glow: up at once, out over flashS (held steady, then off, under reduced motion) + search solenoid twitch
         const e = lastFx(fx, (q) => q.k === 'kickback' && q.side === k.side && t - q.t >= 0 && t - q.t < KICKER.flashS);
@@ -2410,14 +2408,14 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         glowSprite.scale.setScalar((isBig ? (isHole ? 140 : 185) : 150) * (0.72 + 0.45 * snapOut(u)));
         glowSprite.visible = true;
       } else glowSprite.visible = false;
-      // W4-S3-02: pooled spark bursts (<= 48 active sparks, 1 draw call, zero per-frame allocations, off under reduced motion)
+      // W4-S3-02 / W4-S3-04: pooled spark bursts driven strictly from arbitrated accents (<= 48 active sparks, 1 draw call, zero per-frame allocations)
       if (o.reduced) {
         if (spActive > 0) view.clearSparks();
       } else {
         const hdr2 = Q.bloom ? 1.15 : 0.92, hdr3 = Q.bloom ? 1.65 : 0.95;
-        for (let i = fx.length - 1; i >= 0; i--) {
-          const e = fx[i];
-          if (e.still || e.heldLight || e.coalesced || e.sparked || t - e.t < 0 || t - e.t > 0.15) continue;
+        for (let i = 0; i < accents.length; i++) {
+          const e = accents[i].e;
+          if (e.sparked || t - e.t < 0 || t - e.t > 0.15) continue;
           if (e.k === 'climax' || e.k === 'burst') {
             e.sparked = true;
             const pos = flashAt(e), isBump = /^bumper/.test(e.sw || e.name || '');
@@ -2452,20 +2450,19 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         spGeo.setDrawRange(0, out);
         if (out > 0) { spGeo.attributes.position.needsUpdate = true; spGeo.attributes.color.needsUpdate = true; }
       }
-      // W1-S5-03 / W3-S2-04 / W4-S3-03: localized impact specular catch clipped tightly to static metal rails with dimmer neighboring recess
+      // W1-S5-03 / W3-S2-04 / W4-S3-03 / W4-S3-04: localized impact specular catch from arbitrated accents, clipped tightly to static metal rails with dimmer neighboring recess
       {
         let sc = 0;
         seenSw3d.length = 0; spPts.length = 0;
         const gain = o.reduced ? 0.36 : Q.bloom ? 0.82 : 0.6;
-        for (let i = fx.length - 1; i >= 0 && sc < 6; i--) {
-          const e = fx[i], age = t - e.t, sp = age >= 0 && impactSpec(e, th);
-          if (!sp || age >= sp[0] || (e.sw && seenSw3d.includes(e.sw))) continue;
-          if (e.sw) seenSw3d.push(e.sw);
+        for (let i = 0; i < accents.length && sc < 6; i++) {
+          const e = accents[i].e, age = t - e.t, sp = age >= 0 && impactSpec(e, th);
+          if (!sp || age >= sp[0]) continue;
           const pos = flashAt(e), near = nr3(pos.x, pos.y);
           if (!near.length) continue;
           const base = snapFade(age / sp[0]) * gain, d0 = near[0].d || 0;
           for (let ni = 0; ni < near.length && sc < 6; ni++) {
-            const sg = near[ni], att = ni === 0 ? 1 : Math.max(0.32, 0.58 - (sg.d - d0) / 140), lv = base * att;
+            const sg = near[ni], att = ni === 0 ? 1 : Math.max(0.3, 0.58 - (sg.d - d0) / 140), lv = base * att;
             tmpC.set(sp[1]).multiplyScalar(lv);
             spMesh.setMatrixAt(sc, tmpM.compose(P(sg.mx, sg.my, sg.z, tmpA), tmpQ.setFromEuler(tmpE.set(0, sg.ang, 0)), tmpS.set(Math.min(sg.len, 34), 1, 3.8)));
             spMesh.setColorAt(sc, tmpC);
@@ -2505,18 +2502,20 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       P(plX, pl.y - visPull - PLUNGER.tip / 2, PLUNGER.z, plungerTip.position);
       P(plX, (ps.from + ps.to) / 2, PLUNGER.z, plungerRod.position); plungerRod.scale.y = ps.len;
       P(plX, (ps.from + ps.to) / 2, PLUNGER.z, plungerSpring.position); plungerSpring.scale.y = ps.squeeze;
-      // steam: rises from the springs, immediately force-respawns 6-10 particles on bumper hits with fade-in/out; a still veil under reduced motion
+      // the springs warm from 100 F to 143 F: steam stays subordinate and recycles strictly inside its visible drawRange (W4-S3-04)
+      const heat = G.f ? Math.max(0, Math.min(1, (G.f.springTemp - 100) / 43)) : 0, boiling = !!(G.f && G.f.boilUntil > G.t), SM = AMBIENT.steam;
+      const steamShown = Math.max(1, Math.ceil(Q.steam * (boiling ? 1 : SM.countCold + (1 - SM.countCold) * heat)));
       if (o.reduced) { if (!veil) layVeil(); }
       else {
         veil = false;
-        const poolN = Math.max(1, Q.steam), puffN = Math.min(8, Math.max(6, Math.floor(poolN / 4)));
+        const puffN = Math.min(8, Math.max(6, Math.floor(Q.steam / 4)), steamShown);
         for (let i = fx.length - 1; i >= 0; i--) {
           const e = fx[i];
           if (e.k !== 'steam' || e.still || e.heldLight || e.puffed || t - e.t < 0 || t - e.t > 0.25) continue;
           e.puffed = true;
           const srcIdx = Math.max(0, Math.min(steamSources.length - 1, e.i | 0));
           for (let k = 0; k < puffN; k++) {
-            const idx = steamCursor % poolN; steamCursor = (steamCursor + 1) % poolN;
+            const idx = steamCursor % steamShown; steamCursor = (steamCursor + 1) % steamShown;
             sSrc[idx] = srcIdx; sLife[idx] = 0.01 + steamRnd() * 0.05;
             steamPuffs++;
           }
@@ -2529,10 +2528,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         sGeo.attributes.position.needsUpdate = true;
         sGeo.attributes.color.needsUpdate = true;
       }
-      // the springs warm from 100 F to 143 F: the steam thickens and more of it rises (a boil is the most)
-      const heat = G.f ? Math.max(0, Math.min(1, (G.f.springTemp - 100) / 43)) : 0, boiling = !!(G.f && G.f.boilUntil > G.t), SM = AMBIENT.steam;
       steam.material.opacity = boiling ? SM.boil : SM.cold + (SM.hot - SM.cold) * heat;
-      sGeo.setDrawRange(0, Math.ceil(Q.steam * (boiling ? 1 : SM.countCold + (1 - SM.countCold) * heat)));
+      sGeo.setDrawRange(0, steamShown);
       // the lake: the two layers of light drift past each other (still under reduced motion, hidden on the lowest tier)
       for (const r of ripple) {
         r.mesh.visible = tierName !== 'low';

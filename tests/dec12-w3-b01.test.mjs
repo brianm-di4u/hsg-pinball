@@ -577,5 +577,236 @@ export const tests = [
       await t.game('applySettings', { tier: 'auto', motion: 'full', tipsSeen: true });
     },
   },
+
+  // ----------------------------------------------------------------------------------------------- W4-S3-04 (Node: cause tagging + pure arbitrateAccents)
+  {
+    name: 'W4-S3-04 [pin-boil-admission] node: rules.js tags cues per contact cause, immediate 143F/2x applies, and shared arbitrateAccents prioritizes threshold peak over later routine hit with <=2 switch accents',
+    node: true,
+    async run(t) {
+      t.expect(typeof HW.arbitrateAccents === 'function' && typeof HW.accentRegion === 'function' && !!HW.ACCENT_RANK,
+        'hardware.js exports ACCENT_RANK, accentRegion, and arbitrateAccents');
+
+      // 1. Single 140F bumper1 hit + simultaneous bhSuperior hit on same tick -> distinct deterministic causes, 143F + 2x applied immediately
+      const G = createGame(T, { seed: 1212 });
+      newGame(G, { seed: 1212 });
+      G.ball.inLane = false; G.ball.launched = true;
+      G.w.balls[0].x = 246; G.w.balls[0].y = 420;
+      G.cues.length = 0;
+      G.f.springTemp = 140; G.f.boilUntil = 0;
+      const s0 = G.player.score;
+      G.w.events.push(
+        { t: 'bumper', sw: T.sw.bumper1, speed: 900, dir: 1, ball: G.w.balls[0].id, x: SW_AT.bumper1.x, y: SW_AT.bumper1.y },
+        { t: 'target', sw: T.sw.bhSuperior, speed: 900, dir: 1, ball: G.w.balls[0].id, x: SW_AT.bhSuperior.x, y: SW_AT.bhSuperior.y },
+      );
+      tick(G);
+      const cues = G.cues.splice(0);
+      const boilSnd = cues.find((c) => c.k === 'sound' && c.name === 'boil');
+      const bumpFl = cues.find((c) => c.k === 'flash' && c.name === 'bumper1');
+      const bumpSt = cues.find((c) => c.k === 'steam');
+      const supFl = cues.find((c) => c.k === 'flash' && c.name === 'bhSuperior');
+      t.equal(G.f.springTemp, 143, '140F bumper hit reaches 143F immediately');
+      t.expect(G.f.boilUntil > G.t, 'Boil multiplier active immediately');
+      // bumper1 scores (500 + 10*143)*2 = 3860, bhSuperior unhit scores 3000*2 = 6000 -> total 9860
+      t.equal(G.player.score - s0, 9860, '2x Boil multiplier applied immediately to threshold bumper and same-tick target');
+      t.expect(!!boilSnd.cause && boilSnd.cause === bumpFl.cause && boilSnd.cause === bumpSt.cause,
+        `same-contact boil/flash/steam share one deterministic cause (${JSON.stringify([boilSnd.cause, bumpFl.cause, bumpSt.cause])})`);
+      t.expect(!!supFl.cause && supFl.cause !== boilSnd.cause,
+        `adjacent contact on same tick gets distinct cause (${supFl.cause} !== ${boilSnd.cause})`);
+
+      // 2. Pure arbitrateAccents: same-cause fold, priority over later routine hit (16 ms later), <=2 switch cap, Reduced parity
+      const fx = [
+        { k: 'climax', name: 'boil', sw: 'bumper1', cause: '1:0', t: 10.0 },
+        { k: 'flash', name: 'bumper1', sw: 'bumper1', cause: '1:0', t: 10.0 },
+        { k: 'flash', name: 'bhSuperior', sw: 'bhSuperior', cause: '2:0', t: 10.016 },
+        { k: 'flash', name: 'bhLamar', sw: 'bhLamar', cause: '2:1', t: 10.016 },
+        { k: 'flash', name: 'slingL', sw: 'slingL', cause: '2:2', t: 10.016 },
+      ];
+      const admitted = HW.arbitrateAccents(fx, 10.02, false);
+      t.equal(admitted.length, 2, 'arbitrateAccents caps 4 overlapping switches at <=2 switch accents');
+      t.equal([admitted[0].e.name, admitted[0].sw, admitted[0].role], ['boil', 'bumper1', 'peak'],
+        'threshold boil at t=10.0 keeps slot 0 (sole peak) over later routine hits at t=10.016');
+      t.equal(admitted[1].role, 'accent', 'slot 1 is subordinate accent');
+      t.expect(admitted[1].sw !== 'bumper1', 'same-cause bumper1 flash folded into boil peak (never takes slot 1)');
+
+      // Reduced: routine bumper flash omitted, climax/target steady retained; still flag never replays in Full
+      const redAdmitted = HW.arbitrateAccents([
+        { k: 'flash', name: 'bumper1', sw: 'bumper1', still: true, t: 10.0 },
+        { k: 'flash', name: 'bhSuperior', sw: 'bhSuperior', still: true, t: 10.0 },
+      ], 10.02, true);
+      t.equal(redAdmitted.map((a) => a.sw), ['bhSuperior'], 'Reduced omits routine bumper flash while keeping target steady accent');
+      t.equal(HW.arbitrateAccents([{ k: 'flash', name: 'bumper1', sw: 'bumper1', still: true, t: 10.0 }], 10.02, false).length, 0,
+        'still-tagged Reduced effects never replay on return to Full');
+    },
+  },
+
+  // ----------------------------------------------------------------------------------------------- W4-S3-04 (Browser: single Boil, +16 ms routine overlap, 4-switch burst, regional <=3 peaks/s cap, muted & Reduced across tiers)
+  {
+    name: 'W4-S3-04 [pin-boil-admission] browser: Boil threshold peak survives overlapping routine target on High/Medium/Low/2D, caps 4-way hits to <=2 accents/1 peak/<=48 sparks, merges regional retriggers <=3 peaks/s, and matches muted & Reduced',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await t.waitIdle(30000);
+      const hasGL = (await t.state()).view === '3d';
+      const tiers = hasGL ? (t.viewport === 'desktop' ? ['2d', 'high', 'medium', 'low'] : ['2d', 'medium']) : ['2d'];
+
+      for (const tier of tiers) {
+        const is2d = tier === '2d';
+        await t.game('applySettings', { tier, motion: 'full', highlight: false, tipsSeen: true, callouts: false, sound: false, music: false, ambience: false });
+        await t.waitIdle(30000);
+        await t.waitFrames(2);
+        if (!is2d && (await t.state()).view !== '3d') continue;
+
+        const r = await t.page.evaluate(({ is2d, tier, swAt }) => {
+          const g = window.__game;
+          const prep = (ms) => {
+            g.newGame({ seed: 1212, balls: 3, difficulty: 'standard' });
+            g.pause();
+            g.act('clock', ms);
+            g.act('clearBalls');
+            g.act('placeBall', 246, 420, 0, 0, 1);
+            g.step(1);
+            g.act('clock', ms + 800);
+            g.step(0);
+          };
+          const snap = () => ({
+            accents: g.accentInfo ? g.accentInfo() : null,
+            v: g.vfxInfo(),
+            hw: is2d ? null : g.hardwareInfo().flash,
+            vis: is2d ? null : g.timingInfo().visual,
+            gfx: is2d ? null : g.getState().gfx,
+            st: g.getState(),
+          });
+
+          // 1. Single 140F threshold bumper1 -> Boil (143F + 2x immediately)
+          prep(500000);
+          g.setState({ features: { springTemp: 140, boilUntil: 0 } });
+          const s0 = g.getState().player.score;
+          g.act('switch', 'bumper1', 'bumper', swAt.bumper1.x);
+          g.step(1);
+          const single = { scoreDelta: g.getState().player.score - s0, ...snap() };
+
+          // 2. 16 ms later: routine target bhSuperior hits while Boil is active!
+          g.act('clock', 500816);
+          g.act('switch', 'bhSuperior', 'target', swAt.bhSuperior.x);
+          g.step(1);
+          const overlap16 = snap();
+
+          // Fade check at +360 ms
+          g.act('clock', 501200); g.step(0);
+          const faded = snap();
+
+          // 3. 4 simultaneous distinct switches (bumper1 boil + bhSuperior + bhLamar + slingL)
+          prep(510000);
+          g.setState({ features: { springTemp: 140, boilUntil: 0 } });
+          g.act('switch', 'bumper1', 'bumper', swAt.bumper1.x);
+          g.act('switch', 'bhSuperior', 'target', swAt.bhSuperior.x);
+          g.act('switch', 'bhLamar', 'target', swAt.bhLamar.x);
+          g.act('switch', 'slingL', 'sling', swAt.slingL.x);
+          g.step(1);
+          const fourWay = snap();
+
+          // 4. Repeated 6-hit springs run within 0.6 s (bumper1/2/3 alternating every 120 ms) -> regional <=3 visible peaks/s + steady cap + steam subordinate
+          prep(520000);
+          const bNames = ['bumper1', 'bumper2', 'bumper3'];
+          let peakSteps = 0, prevSparks = 0, prevPuffs = 0;
+          const runTrace = [];
+          for (let k = 0; k < 6; k++) {
+            const ms = 520800 + k * 120, bn = bNames[k % 3];
+            g.act('clock', ms);
+            g.act('switch', bn, 'bumper', swAt[bn].x);
+            g.step(1);
+            const cur = snap();
+            const isFreshPeak = cur.accents && cur.accents.some((a) => a.sw === bn && Math.abs(a.t - ms / 1000) < 0.005);
+            if (isFreshPeak) peakSteps++;
+            runTrace.push({ k, bn, fresh: !!isFreshPeak, active: is2d ? cur.v.active : (tier === 'high' ? cur.hw.lights.length : (cur.hw.glow ? 1 : 0)), puffs: is2d ? 0 : cur.v.steamPuffs, shown: is2d ? 0 : cur.gfx.steam.shown });
+            prevSparks = is2d ? 0 : cur.v.sparks.active;
+            prevPuffs = is2d ? 0 : cur.v.steamPuffs;
+          }
+
+          // 5. Reduced motion + muted at 140F -> same 143F/2x score, zero flashers/glow/sparks/rings
+          g.applySettings({ motion: 'reduced', sound: false, music: false, ambience: false });
+          prep(530000);
+          g.setState({ features: { springTemp: 140, boilUntil: 0 } });
+          const s0r = g.getState().player.score;
+          g.act('switch', 'bumper1', 'bumper', swAt.bumper1.x);
+          g.step(1);
+          const redSingle = { scoreDelta: g.getState().player.score - s0r, ...snap() };
+          g.applySettings({ motion: 'full' });
+
+          return { single, overlap16, faded, fourWay, peakSteps, runTrace, redSingle };
+        }, { is2d, tier, swAt: SW_AT });
+
+        const bp1 = [SW_AT.bumper1.x, SW_AT.bumper1.y];
+        const sup = [SW_AT.bhSuperior.x, SW_AT.bhSuperior.y];
+
+        // 1. Single Boil check
+        t.equal(r.single.st.features.springTemp, 143, `${t.viewport}/${tier} single: reaches 143F`);
+        t.equal(r.single.scoreDelta, 3860, `${t.viewport}/${tier} single: 2x Boil multiplier applied immediately (3860)`);
+        t.expect(r.single.accents && r.single.accents.length === 1 && r.single.accents[0].name === 'boil' && r.single.accents[0].role === 'peak',
+          `${t.viewport}/${tier} single: 1 arbitrated peak (boil): ${JSON.stringify(r.single.accents)}`);
+        if (is2d) {
+          t.equal([r.single.v.active, r.single.v.rings], [1, 1], `${t.viewport}/2d single: 1 accent, 1 ring`);
+          t.expect(dist(r.single.v.lastAt, bp1) <= BALL_R, `${t.viewport}/2d single: anchored at bumper1`);
+        } else {
+          t.equal(r.single.v.sparks.active, 16, `${t.viewport}/${tier} single: strictly 16 sparks (no 16+8 stacking)`);
+          const orig = tier === 'high' ? r.single.hw.lights[0] : r.single.hw.glow;
+          t.expect(!!orig && dist(orig, bp1) <= BALL_R, `${t.viewport}/${tier} single: light/glow anchored at bumper1`);
+          if (tier === 'high') t.equal(r.single.hw.lights.length, 1, `${t.viewport}/high single: strictly 1 flasher`);
+        }
+
+        // 2. Overlapping routine target 16 ms later -> Boil MUST keep slot 0 peak & sole Medium/Low glow; bhSuperior keeps its switch response!
+        t.equal(r.overlap16.accents.length, 2, `${t.viewport}/${tier} overlap16: 2 arbitrated accents`);
+        t.equal([r.overlap16.accents[0].name, r.overlap16.accents[0].sw, r.overlap16.accents[0].role], ['boil', 'bumper1', 'peak'],
+          `${t.viewport}/${tier} overlap16: boil keeps slot 0 peak over later bhSuperior`);
+        t.equal([r.overlap16.accents[1].sw, r.overlap16.accents[1].role], ['bhSuperior', 'accent'],
+          `${t.viewport}/${tier} overlap16: bhSuperior takes slot 1 accent`);
+        if (is2d) {
+          t.equal([r.overlap16.v.active, r.overlap16.v.rings], [2, 1], `${t.viewport}/2d overlap16: <=2 accents, strictly 1 expanding peak ring`);
+          t.expect(dist(r.overlap16.v.lastAt, bp1) <= BALL_R, `${t.viewport}/2d overlap16: boil leads lastAt (${JSON.stringify(r.overlap16.v.lastAt)})`);
+          t.expect(r.overlap16.v.targetHits.includes('bhSuperior'), `${t.viewport}/2d overlap16: bhSuperior keeps local switch response`);
+          t.equal([r.faded.v.active, r.faded.v.rings], [0, 0], `${t.viewport}/2d faded: settles cleanly`);
+        } else if (tier === 'high') {
+          t.equal(r.overlap16.hw.lights.length, 2, `${t.viewport}/high overlap16: 2 flashers (peak + accent)`);
+          t.expect(dist(r.overlap16.hw.lights[0], bp1) <= BALL_R && dist(r.overlap16.hw.lights[1], sup) <= BALL_R,
+            `${t.viewport}/high overlap16: flasher[0]=boil, flasher[1]=bhSuperior (${JSON.stringify(r.overlap16.hw.lights)})`);
+          t.expect(r.overlap16.vis.targetGlow.bhSuperior > 0, `${t.viewport}/high overlap16: bhSuperior keeps target glow`);
+        } else {
+          t.expect(!!r.overlap16.hw.glow && dist(r.overlap16.hw.glow, bp1) <= BALL_R,
+            `${t.viewport}/${tier} overlap16: routine bhSuperior NEVER steals sole glow from Boil (got ${JSON.stringify(r.overlap16.hw.glow)})`);
+          t.expect(r.overlap16.vis.targetGlow.bhSuperior > 0, `${t.viewport}/${tier} overlap16: bhSuperior still keeps its own target switch glow`);
+        }
+
+        // 3. 4 simultaneous switches -> strictly <=2 accents, 1 peak, <=48 sparks (<=24, NOT 35!)
+        t.equal(r.fourWay.accents.length, 2, `${t.viewport}/${tier} fourWay: strictly capped at 2 arbitrated accents`);
+        t.equal(r.fourWay.accents[0].name, 'boil', `${t.viewport}/${tier} fourWay: boil leads`);
+        if (is2d) {
+          t.equal([r.fourWay.v.active, r.fourWay.v.rings], [2, 1], `${t.viewport}/2d fourWay: strictly 2 active accents and 1 peak ring (not 4)`);
+          t.expect(r.fourWay.v.targetHits.includes('bhSuperior') && r.fourWay.v.targetHits.includes('bhLamar'),
+            `${t.viewport}/2d fourWay: further targets still show steady local switch response`);
+        } else {
+          t.expect(r.fourWay.v.sparks.active <= 24 && r.fourWay.v.sparks.active <= 48,
+            `${t.viewport}/${tier} fourWay: sparks spawn only from <=2 arbitrated accents (${r.fourWay.v.sparks.active} <= 24, not 35)`);
+          t.expect(r.fourWay.vis.targetGlow.bhSuperior > 0 && r.fourWay.vis.targetGlow.bhLamar > 0,
+            `${t.viewport}/${tier} fourWay: further targets keep steady local target emissive`);
+        }
+
+        // 4. Repeated 6-hit springs run in 0.6 s -> <=3 visible peaks/s per region!
+        t.expect(r.peakSteps <= 3, `${t.viewport}/${tier} 6-hit springs run capped at <=3 visible peaks/s (got ${r.peakSteps}: ${JSON.stringify(r.runTrace)})`);
+
+        // 5. Reduced + muted parity
+        t.equal([r.redSingle.st.features.springTemp, r.redSingle.scoreDelta], [143, 3860],
+          `${t.viewport}/${tier} reduced/muted: identical 143F and 3860 score delta`);
+        if (is2d) {
+          t.equal([r.redSingle.v.rings, r.redSingle.v.shake[0], r.redSingle.v.shake[1]], [0, 0, 0],
+            `${t.viewport}/2d reduced: zero expanding rings and zero shake`);
+        } else {
+          t.equal([r.redSingle.hw.lights.length, r.redSingle.hw.glow, r.redSingle.v.sparks.active], [0, null, 0],
+            `${t.viewport}/${tier} reduced: zero flashers, glow sprite, and sparks`);
+        }
+      }
+      await t.game('act', 'clock', null);
+      await t.game('applySettings', { tier: 'auto', motion: 'full', tipsSeen: true });
+    },
+  },
 ];
+
 
