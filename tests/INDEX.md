@@ -285,6 +285,8 @@ Helper files (not test suites):
 - `tests/dec12-w3-b05.test.mjs` — W4-S1-02 swept drawn-bat / field-steel phase resolution across 3D & 2D (approach side, <=1 CSS px penetration, keyboard & lower touch, mirror/near-miss/cradle/release/reversals, untouched sim/free-flight); W4-S1-04 flat saucer contact-shadow ease-in, held-ID & hole-matched kickPrep release-side lip mark, steady reduced-motion cue & READY freeze parity
 - `tests/dec12-w3-b06.test.mjs` — W5-S4-04 live-state DMD/callout/#live opportunity retirement across active, queued, dequeue, and Pause; W5-S5-04 static non-color plunger release-band cues; W5-S3-05 Arlington clear-space callout docking and single reading order
 - `tests/dec12-w3-b08.test.mjs` — W5-P-N01 (merged W6-S2-03) Records rotation & two-tab storage session preservation: selected/focused day & uncut detail, section-anchored Scrapbook/Goals/Overview reading position, focusable #rp-a/b/c sections with unclipped inset dual-ring focus, sticky-detail >=44x44 live clearance at 320px/130%, and Back opener focus restore
+- `tests/dec12-w3-b09.test.mjs` — W6-S5-03 (CD-WF6-33) serve- and step-bound `#live` launch/coach prompt expiry across queue and active DOM node: fast skip + 600 ms launch, unskipped launch (queued & active), pause during charge, serve change, and single urgent warning delivery
+
 
 
 

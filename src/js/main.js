@@ -47,7 +47,8 @@ const app = {
   announce: (text, kind = 'urgent') => announce(text, kind),
 };
 
-let G = createGame(T, { seed: TEST ? 1 : (Date.now() & 0xffff) });
+let G = createGame(T, { seed: TEST ? 1 : (Date.now() & 0xffff) }), gameGen = 0;
+const serveTag = (kind = 'launch') => ({ serve: kind, gen: gameGen, ball: G.player.ball, serveId: G.ball.serveId });
 let beat = [], personalBeat = false;   // the high-score table of the game being played, best first: shows Hot Springs cues until the player sets a personal score, then the next score to pass (S3-13 / W1-S1-13)
 function refreshBeat() {
   beat = G.settings.practice ? [] : loadScores(G.player.ballsPerGame, G.difficulty);   // a practice game is not ranked, so it has nothing to beat (W1-P-N05: by balls and difficulty)
@@ -376,10 +377,10 @@ function startDemo() {
   lastScore = 0;
   demo = true;
   abandonOver();   // a finished game's entry or game-over card must not open over the title
-  G = createGame(T, { seed: TEST ? 3 : (Date.now() & 0xffff) });
+  G = createGame(T, { seed: TEST ? 3 : (Date.now() & 0xffff) }); gameGen++;
   newGame(G, { balls: 3, practice: true });
   bot = createBot(G, { skill: 0.9, seed: 11 });
-  G.cues.length = 0;
+  G.cues.length = 0; pruneLive();
   document.body.dataset.scene = 'title';
   applyAudioMix('title'); startMusic('title');
 }
@@ -449,7 +450,7 @@ app.start = (resume = null, o = {}) => {
   demo = false; bot = null; paused = false;
   const today = todayKey();
   const daily = resume ? (resume.daily === today ? resume.daily : null) : o.daily ? today : null;   // the daily table: dealt from the date, fixed rules (W6-P-N03: demote stale daily resume)
-  G = createGame(T, { seed: daily ? dailySeed(daily) : TEST ? 1 : (Date.now() & 0xffffff) });
+  G = createGame(T, { seed: daily ? dailySeed(daily) : TEST ? 1 : (Date.now() & 0xffffff) }); gameGen++;
   G.daily = daily; G.earnedNow = [];
   const fixed = daily && !resume ? DAILY_OPTS : null;
   // the ladder starts at a different mode each game (CL-02): by the count of games started, or by the date on a daily table; a resumed game has its own
@@ -661,7 +662,7 @@ function pause(note = '') {
   if (demo || paused || G.scene === 'over') return;
   frozenAlpha = lastAlpha;
   paused = true; acc = 0; readyLeft = 0; readyWait = false; readyWake = false; pauseAudio();
-  clearLive();   // W5-S5-05: silence stale gameplay callout backlog on pause
+  clearLive(); pruneLive();   // W5-S5-05 / W6-S5-03 (CD-WF6-33): flush stale queue and retire active launch/coach prompt on pause
   clearPlungeOwner();
   input.releaseAll('pause', 'pause');   // W4-S2-01: flush touches/mice Maps and resync pad.prev on pause
   // keys released while paused never reach the game, so let go of everything now
@@ -903,9 +904,10 @@ window.addEventListener('blur', () => {
 muteBtn.addEventListener('click', () => { unlock(); app.toggleMute(); tableEl.focus({ preventScroll: true }); });
 $('#b-menu').addEventListener('click', () => { unlock(); if (demo) screens.title(); else pause(); });
 
-app.onPortalOpen = () => { input.releaseAll(null, 'blur'); cancelHeldPlunger(); pauseAudio(); };
+app.onPortalOpen = () => { input.releaseAll(null, 'blur'); cancelHeldPlunger(); pauseAudio(); pruneLive(); };
 app.onPortalClose = () => { input.releaseAll(); input.syncPad(); if (!paused && !document.hidden) resumeAudio(); };
 app.onScreenChange = (cur) => {
+  if (cur) pruneLive();
   if (cur && cur !== 'pause') {
     input.releaseAll(null, 'menu');
     if (plungeOwner !== null) cancelHeldPlunger();
@@ -923,6 +925,7 @@ const screens = createScreens($('#screens'), app);
 // counts as seen. The reserved apron or cabinet rail stays clear of the entire playfield.
 const coachEl = $('#coach'), coachSkip = $('#coach-skip');
 coachEl.addEventListener('animationend', (e) => { if (e.animationName === 'coach-swap') coachEl.classList.remove('swap'); });
+const coachTag = (id = coach.stepId) => ({ coach: id, step: coach.step, dev: coach.kind, gen: gameGen, ball: G.player.ball, serveId: G.ball.serveId, launch: id === 'plunge' });
 const coach = createCoach({
   show(text, id) {
     const swapped = !coachEl.hidden && coachEl.dataset.step !== id;
@@ -932,10 +935,16 @@ const coach = createCoach({
     const vis = !paused && !screens.current; uiCache.coach = vis; coachEl.hidden = !vis; document.body.classList.toggle('coaching', vis);
     if (vis && swapped && !reducedMotion()) { coachEl.classList.remove('swap'); void coachEl.offsetWidth; coachEl.classList.add('swap'); }
     else if (!vis || reducedMotion()) coachEl.classList.remove('swap');
+    for (const q of liveQ) if (q.tag && q.tag.coach === id && q.tag.gen === gameGen) { q.text = text; q.tag.dev = coach.kind; }
+    if (liveCurTag && liveCurTag.coach === id && liveCurTag.gen === gameGen && liveCurTag.dev !== coach.kind) {
+      liveCurTag.dev = coach.kind;
+      if (isLiveTagValid(liveCurTag)) live.textContent = text;
+    }
+    pruneLive();
   },
-  hide() { coachEl.hidden = true; coachEl.classList.remove('swap'); uiCache.coach = false; document.body.classList.remove('coaching'); $('#b-launch').classList.remove('coached'); },
-  say(text) { announce(text); },
-  done() { app.applySettings({ tipsSeen: true }); },
+  hide() { coachEl.hidden = true; coachEl.classList.remove('swap'); uiCache.coach = false; document.body.classList.remove('coaching'); $('#b-launch').classList.remove('coached'); pruneLive(); },
+  say(text) { announce(text, 'prio', coachTag()); },
+  done() { pruneLive(); app.applySettings({ tipsSeen: true }); },
 });
 coach.kind = app.touch ? 'touch' : 'key';
 coachSkip.addEventListener('click', () => { coach.skip(); tableEl.focus({ preventScroll: true }); });
@@ -943,7 +952,7 @@ app.showTipsAgain = () => { app.applySettings({ tipsSeen: false }); };
 let coachLastBath = 0, coachLastLocks = 0, coachLastSpa = false, coachLastMode = false, coachOutlaneSeen = false;
 function coachStep() { return coach.active && !paused && !screens.current ? coach.stepId : null; }
 function coachFrame() {
-  if (!coach.active && !coach.armed && !app.settings.tipsSeen && !demo && !paused && G.scene === 'game' && !screens.current && launchReady(G)) {
+  if (!coach.active && !coach.armed && !app.settings.tipsSeen && !demo && !paused && G.scene === 'game' && !screens.current && launchReady(G) && !G.cues.some((c) => c.k === 'serve')) {
     coachLastBath = G.f.bathHits; coachLastLocks = G.f.locks; coachLastSpa = G.f.spa.some(Boolean); coachLastMode = !!G.mode; coachOutlaneSeen = false;
     coach.start(G.t, G.player.ball);
   }
@@ -965,6 +974,7 @@ function coachFrame() {
   coach.poll({ t: G.t, lane: inLane, balls: G.w.balls.length, ball: G.player.ball, inMode, lockReady, busy: occupied });
   const show = coach.active && !paused && !screens.current;
   if (show !== uiCache.coach) { uiCache.coach = show; coachEl.hidden = !show; document.body.classList.toggle('coaching', show); }
+  pruneLive();
 }
 // Stay in the table's input subtree on the portrait apron and in the button rail on wide screens.
 function dockCoach() {
@@ -1009,6 +1019,11 @@ function isLiveTagValid(tag, game = G) {
   const g = game && game.player ? game : G;
   if (g.scene !== 'game' || g.player.tilted) return false;
   if (typeof tag === 'object') {
+    if (tag.coach) {
+      if (demo || paused || screens.current || screens.sharing || tag.gen !== gameGen || !coach.active || coach.skipped || coach.stepId !== tag.coach || coach.step !== tag.step) return false;
+      return tag.launch ? g.player.ball === tag.ball && g.ball.serveId === tag.serveId && launchReady(g) : true;
+    }
+    if (tag.serve === 'launch') return !demo && !paused && !screens.current && !screens.sharing && tag.gen === gameGen && g.player.ball === tag.ball && g.ball.serveId === tag.serveId && launchReady(g);
     if (tag.kind) return isOppLive(g, tag.kind, tag.id);
     if (tag.scene === 'mode') return !!(g.mode && g.mode.id === tag.id && g.mode.paused == null);
     if (tag.scene === 'multiball') return !!(g.mb && !g.mb.cooldown && g.mb.kind !== 'valley' && (!tag.id || g.mb.kind === tag.id));
@@ -1054,8 +1069,7 @@ function isDmdValid(c, game = G) {
   if (g.player.tilted && (c.prio || 0) < 4 && c.text !== 'TILT' && c.text !== 'GAME OVER' && c.text !== 'NO BONUS') return false;
   return isLiveTagValid(dmdTag(c), g);
 }
-function pruneSpentCues() {
-  if (dmd.prune(isDmdValid)) dmdPruned = true;
+function pruneLive() {
   for (let i = liveQ.length - 1; i >= 0; i--) {
     if ((G.player.tilted && liveQ[i].kind !== 'flush') || !isLiveTagValid(liveQ[i].tag)) liveQ.splice(i, 1);
   }
@@ -1065,6 +1079,10 @@ function pruneSpentCues() {
     if (liveQ.length) pumpLive();
     else live.textContent = '';
   }
+}
+function pruneSpentCues() {
+  if (dmd.prune(isDmdValid)) dmdPruned = true;
+  pruneLive();
 }
 
 function routeCues() {
@@ -1100,7 +1118,7 @@ function routeCues() {
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowLeft = (c.ms || 500) / 1000; if (!demo) slowmoDip(c.ms || 500); } break;
       case 'mode': if (!demo) { if (c.on && c.id === 'derby') sfx('derbyBugle'); applyAudioMix(); if (G.mb && !G.mb.cooldown) startMusic(mbScene(G.mb.kind), G.mb.kind === 'valley' ? null : G.mb.kind); else if (c.on) startMusic('mode', c.id, { fade: 0.7, quantize: 'half' }); else startMusic('main', null); checkGoals(); } break;
       case 'mb': if (!demo) { applyAudioMix(); if (c.on) startMusic(mbScene(c.kind), c.kind === 'valley' ? null : c.kind, { now: true, fade: 0.6 }); else startMusic(G.mode ? 'mode' : 'main', G.mode ? G.mode.id : null); checkGoals(); } break;
-      case 'serve': flushDmd(); if (!demo) { unduckMusic('bonus'); announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.', 'prio'); if (!c.resumed) saveBoundary(); } break;
+      case 'serve': flushDmd(); if (!demo) { pruneLive(); unduckMusic('bonus'); announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.', 'prio', serveTag()); if (!c.resumed) saveBoundary(); } break;
       case 'bonus': flushDmd(); if (!demo) { announce('Ball ' + G.player.ball + ' over. Bonus ' + fmt(c.total) + '. Score ' + fmt(G.player.score), 'prio'); duckMusic(6, Math.round(Math.max(0.8, (c.until - c.t0) || 2.6) * 1000), 'bonus'); } break;
       case 'over': flushDmd(); if (!demo) { unduckMusic('bonus'); announce('Game over. Final score ' + fmt(c.score), 'urgent'); gameOverFlow(c); } else setTimeout(() => demo && startDemo(), 1500); break;
       case 'tilt': flushDmd(); activeAutoPull = null; G.w.pending.length = 0; input.flushSides(); if (!demo) { if (!live.textContent.startsWith('TILT')) clearLive(); else liveQ.length = 0; } effects.push({ k: 'tilt', t: now() }); break;
@@ -1590,7 +1608,7 @@ function clearLive(clearText = false) {
   if (clearText) { liveCurTag = null; live.textContent = ''; }
 }
 function announce(text, kind = 'prio', tag = null) {
-  if (!text) return;
+  if (!text || (tag && !isLiveTagValid(tag))) return;
   if (kind === 'flush') {
     clearLive(false);
     liveCurTag = tag || null;
@@ -1619,7 +1637,11 @@ function announce(text, kind = 'prio', tag = null) {
 }
 function pumpLive() {
   while (liveQ.length && !isLiveTagValid(liveQ[0].tag)) liveQ.shift();
-  if (!liveQ.length) { liveTimer = 0; return; }
+  if (!liveQ.length) {
+    liveTimer = 0;
+    if (liveCurTag && !isLiveTagValid(liveCurTag)) { liveCurTag = null; live.textContent = ''; }
+    return;
+  }
   const next = liveQ.shift();
   liveCurTag = next.tag || null;
   if (live.textContent === next.text) live.textContent = '';
@@ -1807,6 +1829,7 @@ function syncAsyncPlunge() {
     prev.set('pl', pl.pull);
     for (const b of G.w.balls) if (!b.held && b.layer === LAYER.FIELD && b.x >= pl.x0 - 2 && b.x <= pl.x1 + 2) prev.set(b.id, [b.x, b.y, b.z]);
     activeAutoPull = null;
+    pruneLive();
     toastFrame(0);
   }
 }
@@ -2162,7 +2185,7 @@ window.__game = {
     s.audio = { dips: audio.dips, ctx: !!audio.ctx, state: audio.ctx ? audio.ctx.state : null, hold: audio.hold, paused: audio.paused, played: [...audio.played], audible: [...audio.audible], demoPlayed: [...audio.demoPlayed], pans: { ...audio.pans }, depths: { ...audio.depths }, roll: { ...audio.roll }, charge: { ...audio.charge }, lastDuck: audio.lastDuck ? { ...audio.lastDuck } : null, ...audioNow() };
     return s;
   },
-  setState(s) { setGameState(G, s); if (s && s.physics) { frozenAlpha = null; prev.delete('fa'); prev.set('fl', G.w.flippers.map((f) => f.angle)); prev.set('pl', G.w.plunger.pull); for (const b of G.w.balls) prev.set(b.id, [b.x, b.y, b.z]); } return true; },
+  setState(s) { setGameState(G, s); if (s && s.physics) { frozenAlpha = null; prev.delete('fa'); prev.set('fl', G.w.flippers.map((f) => f.angle)); prev.set('pl', G.w.plunger.pull); for (const b of G.w.balls) prev.set(b.id, [b.x, b.y, b.z]); } pruneLive(); return true; },
   dmdRows() { return Array.from({ length: 32 }, (_, y) => Array.from(dmd.buf.slice(y * 128, y * 128 + 128)).join('')); },   // tests: the display's dots, a row of 0-3 levels each (W1-S3-01)
   progress() { return app.progress(); },
   scores(balls, difficulty) { return loadScores(balls ?? app.scoresBalls(), difficulty ?? app.scoresDiff()); },
@@ -2276,7 +2299,7 @@ window.__game = {
     else if (name === 'over') { if (demo) app.start(); api.endMode(G, false); G.scene = 'over'; applyAudioMix('results'); startMusic('results'); screens.over(G.player.score, 0, false, null, false, didOf(), nextRunOf()); }
     return screens.current || G.scene;
   },
-  newGame(o = {}) { if (o.balls) app.settings.balls = o.balls; if (o.difficulty) app.settings.difficulty = o.difficulty; app.start(); if (o.seed != null) { resetVisualState(); G = createGame(T, { seed: o.seed }); newGame(G, { balls: o.balls || 3, practice: o.practice != null ? !!o.practice : app.settings.practice, difficulty: app.settings.difficulty, seed: o.seed }); refreshBeat(); lastScore = G.player.score; dmd.queue.length = 0; dmd.cur = null; } return true; },
+  newGame(o = {}) { if (o.balls) app.settings.balls = o.balls; if (o.difficulty) app.settings.difficulty = o.difficulty; app.start(); if (o.seed != null) { resetVisualState(); G = createGame(T, { seed: o.seed }); gameGen++; newGame(G, { balls: o.balls || 3, practice: o.practice != null ? !!o.practice : app.settings.practice, difficulty: app.settings.difficulty, seed: o.seed }); refreshBeat(); lastScore = G.player.score; dmd.queue.length = 0; dmd.cur = null; } return true; },
   act(name, ...a) {
     const w = G.w;
     switch (name) {
@@ -2284,7 +2307,7 @@ window.__game = {
       case 'flipAt': { const t0 = w.tick * TICK; flipper(G, a[0], true, t0 + a[1] / 1000); flipper(G, a[0], false, t0 + (a[1] + (a[2] || 250)) / 1000); return true; }
       case 'plunge': autoPlunge(w, a[0] ?? 0.85); syncAsyncPlunge(); return true;
       case 'nudge': nudge(G, a[0] || 'up'); return true;
-      case 'placeBall': { const b = w.balls.find((q) => !q.held) || addBall(w, 0, 0); Object.assign(b, { x: a[0], y: a[1], px: a[0], py: a[1], vx: a[2] || 0, vy: a[3] || 0, layer: a[4] || LAYER.FIELD, held: null }); prev.set(b.id, [b.x, b.y, b.z]); G.ball.inLane = false; return b.id; }
+      case 'placeBall': { const b = w.balls.find((q) => !q.held) || addBall(w, 0, 0); Object.assign(b, { x: a[0], y: a[1], px: a[0], py: a[1], vx: a[2] || 0, vy: a[3] || 0, layer: a[4] || LAYER.FIELD, held: null }); prev.set(b.id, [b.x, b.y, b.z]); G.ball.inLane = false; pruneLive(); return b.id; }
       case 'addBall': return addBall(w, a[0], a[1], a[2] || 0, a[3] || 0).id;
       case 'clearBalls': for (const b of [...w.balls]) removeBall(w, b); return true;
       case 'clock': renderClock = a[0] == null ? null : a[0] / 1000; return true;
