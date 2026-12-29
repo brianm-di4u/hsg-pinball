@@ -71,6 +71,7 @@ Helper files (not test suites):
 - `tests/pipeline-w6-b01.test.mjs` — Ruling 86 `audioList().cues` completeness
 - `tests/pipeline-w6-b06.test.mjs` — W6-S5-02 Tier-2 mode-start cue, W6-S6-10 wizard/achieve ceilings
 - `tests/pipeline-w7-b01.test.mjs` — W6-S5-04 ordered Tier-1 award ladder (`valleyCollect`/`valleySuperCollect`), CD-WF6-22
+- `tests/dec12-w3-b07.test.mjs` — W4-S5-01 opening-bar destination mix state (`ENTRY_INTENSITY`/`sceneMix`), Arlington/Valley Bar 0 kit & lift, calm Title/Results across 40+ frames & hosted share close, offline `cueRender` entry state
 
 ## Inserts, lamps, light shows & contrast
 - `tests/m3.test.mjs` — AC23 lamp brightness at GPU upload, AC24 light shows

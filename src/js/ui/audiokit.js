@@ -104,7 +104,7 @@ export function makeAudioKit(ctx, out, opt = {}) {
     }
     bus.gain.setValueAtTime(0.0001, at); bus.gain.linearRampToValueAtTime(1, at + Math.max(fade, 0.02));
     const barDur = (60 / (score.bpm * (1 + 0.06 * inten))) * (score.beats || 4);
-    return { score, bus, lp, inp, nodes, bars: buildBars(score), at, t: at, fade, full: at + Math.max(fade, 0.02), barDur, bar: 0, mem: {}, rh: {}, prev: 4, dir: 1, sigs: new Set(), pitches: new Set(), notes: 0 };
+    return { score, bus, lp, inp, nodes, bars: buildBars(score), at, t: at, fade, full: at + Math.max(fade, 0.02), barDur, bar: 0, mem: {}, rh: {}, prev: 4, dir: 1, sigs: new Set(), pitches: new Set(), notes: 0, log: [] };
   }
   function genMotif(m, B, spbar, spb) {
     const s = m.score, L = s.lead, classes = L.classes || [0, 1, 2, 4, 5], lo = L.lo ?? -2, hi = L.hi ?? 9;
@@ -165,7 +165,9 @@ export function makeAudioKit(ctx, out, opt = {}) {
       }
     }
     if (s.comp) for (const b of s.comp.at || [1, 3]) { const st = Math.round(b * spb); for (const d of chord) voice(m, at(st), fold(deg(d), s.key + 12 * (s.comp.oct || 0)), beat * (s.comp.len || 0.4), INST[s.comp.inst || 'piano'], (s.comp.gain ?? 0.04), s.comp.pan || 0, false); }
-    for (const P of [s.perc, inten > 0.5 ? s.perc2 : null]) if (P) for (const key of Object.keys(DRUM)) for (const b of P[key] || []) DRUM[key](m, at(Math.round(b * spb)), (P.gain ?? 0.5) * 0.3, P.pan && P.pan[key]);
+    const perc2 = !!(s.perc2 && inten > 0.5), drums = [], lead = [];
+    for (const [layer, P] of [[0, s.perc], [1, perc2 ? s.perc2 : null]]) if (P) for (const key of Object.keys(DRUM)) for (const b of P[key] || []) { const dt = at(Math.round(b * spb)); DRUM[key](m, dt, (P.gain ?? 0.5) * 0.3, P.pan && P.pan[key]); drums.push([key, +dt.toFixed(4), layer]); }
+    let lift = false;
     if (s.lead) {
       // W4-S5-04: refresh B-section motifs every 2 AABA choruses so long sessions stay melodically fresh
       const chorus = Math.floor(m.bar / m.bars.length);
@@ -176,9 +178,12 @@ export function makeAudioKit(ctx, out, opt = {}) {
       }
       const L = s.lead, key = B.label + ':' + B.i; let mot = m.mem[key];
       if (!mot) mot = m.mem[key] = genMotif(m, B, spbar, spb); else if (rnd() < (L.vary ?? 0.3)) mot = varyMotif(m, mot, B, spbar);
-      for (const n of mot) { const midi = deg(n.d) + 12 * ((L.oct ?? 1) + (inten > 0.8 && L.lift ? 1 : 0)); voice(m, at(n.st), midi, n.len * step * 0.92, INST[L.inst || 'mallet'], (L.gain ?? 0.09) * (1 + 0.2 * inten) * rr(0.88, 1), L.pan ?? rr(-0.25, 0.25), false); m.pitches.add(midi); m.notes++; }
+      lift = !!(inten > 0.8 && L.lift);
+      for (const n of mot) { const nt = at(n.st), midi = deg(n.d) + 12 * ((L.oct ?? 1) + (lift ? 1 : 0)); voice(m, nt, midi, n.len * step * 0.92, INST[L.inst || 'mallet'], (L.gain ?? 0.09) * (1 + 0.2 * inten) * rr(0.88, 1), L.pan ?? rr(-0.25, 0.25), false); m.pitches.add(midi); m.notes++; lead.push([+nt.toFixed(4), midi]); }
       m.sigs.add(mot.map((n) => n.st + '.' + n.d).join(' '));
     }
+    m.log.push({ bar: m.bar, t0: +t0.toFixed(4), barDur: +barDur.toFixed(4), inten: +inten.toFixed(3), perc2, lift, drums, lead });
+    if (m.log.length > 8) m.log.shift();
     m.lp.frequency.setTargetAtTime((s.lp || 4200) * (1 + 0.6 * inten), t0, 0.4);
     return barDur;
   }
@@ -275,7 +280,7 @@ export function makeAudioKit(ctx, out, opt = {}) {
     intensity(x) { inten = Math.max(0, Math.min(1, x)); },
     get score() { return cur && cur.score; },
     // For tests: how much the lead has really varied so far.
-    info() { return cur ? { bars: cur.bar, at: cur.at, next: cur.t, fade: cur.fade, barDur: cur.barDur, formBars: cur.bars.length, distinctBars: cur.sigs.size, notes: cur.notes, pitches: cur.pitches.size, memKeys: Object.keys(cur.mem).length, memResets } : null; },
+    info() { return cur ? { bars: cur.bar, at: cur.at, next: cur.t, fade: cur.fade, barDur: cur.barDur, formBars: cur.bars.length, distinctBars: cur.sigs.size, notes: cur.notes, pitches: cur.pitches.size, memKeys: Object.keys(cur.mem).length, memResets, barLog: cur.log } : null; },
   };
 
   // ---------------------------------------------------------------------------------------------- ambience
@@ -333,7 +338,7 @@ export function makeAudioKit(ctx, out, opt = {}) {
     },
     stop(fade = 1.5) { amb.play(null, { fade }); },
     level(v) { aLevel = v; if (!held) ambBus.gain.setTargetAtTime(v, ctx.currentTime, 0.05); },
-    set(name, v, tc = 0.5) { params[name] = v; if (scene) applyParam(scene, name, v, ctx.currentTime, tc); },
+    set(name, v, tc = 0.5, t = ctx.currentTime) { params[name] = v; if (scene) applyParam(scene, name, v, t, tc); },
     get scene() { return scene && scene.def; },
   };
 

@@ -271,3 +271,28 @@ export const SCENES = {
 // Levels the game ships at (the kit's own buses; the volume slider is the master after them)
 export const MUSIC_LEVEL = 0.4;   // the scores are written at the kit's usual weight; this brings the loudest piece to a peak of about 0.13
 export const AMBIENCE_LEVEL = 1;
+
+// W4-S5-01 (CD-WF4-16): canonical entry intensities and pure destination mix state, decoupled from checkGoals().
+export const ENTRY_INTENSITY = { title: 0, results: 0, main: 0.2, mode: 0.6, multiball: 0.7, wizard: 1 };
+export function sceneMix(s = {}) {
+  const tgt = s.target || null;
+  if (s.demo || s.scene === 'over' || tgt === 'title' || tgt === 'results') return { intensity: 0, steam: 0, crowd: 0, raid2: 0 };
+  const f = s.f || {}, m = s.mode || null, mb = s.mb || null, t = s.t || 0;
+  let intensity;
+  if (mb && !mb.cooldown) intensity = mb.kind === 'valley' ? ENTRY_INTENSITY.wizard : ENTRY_INTENSITY.multiball;
+  else if (s.mbRestartUntil != null && t <= s.mbRestartUntil) intensity = 1;
+  else if (m) intensity = (m.id === 'raid' && m.phase === 2) || (s.modeLeft != null && s.modeLeft < 10) ? 1 : ENTRY_INTENSITY.mode;
+  else intensity = Math.min(0.9, ENTRY_INTENSITY.main + 0.12 * (Array.isArray(f.modesPlayed) ? f.modesPlayed.reduce((a, b) => a + b, 0) : 0));
+  if (f.boilUntil > t) intensity = Math.max(intensity, 0.75);
+  const clamp01 = (v) => +Math.max(0, Math.min(1, v)).toFixed(3);
+  const steam = clamp01(f.boilUntil > t ? 1 : ((f.springTemp ?? 100) - 100) / 43);
+  let crowd = 0;
+  if (m && m.id === 'derby' && m.data && Array.isArray(m.data.horses)) {
+    const lead = Math.max(...m.data.horses) / 100;
+    const dur = s.surgeSecs || 3;
+    const surging = Array.isArray(m.data.surge) && m.data.surge.some((st, i) => (t >= st && t < st + dur) || (m.data.surge2 && t >= m.data.surge2[i] && t < m.data.surge2[i] + dur));
+    crowd = clamp01(lead + (surging ? 0.2 : 0));
+  }
+  return { intensity: +intensity.toFixed(3), steam, crowd, raid2: m && m.id === 'raid' && m.phase === 2 ? 1 : 0 };
+}
+

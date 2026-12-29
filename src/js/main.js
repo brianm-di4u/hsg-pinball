@@ -13,6 +13,7 @@ import { createInput, applyKeys, customKeys, keyName, KEYS } from './ui/input.js
 import { createScreens } from './ui/screens.js';
 import { createCoach, setTipKeys } from './ui/coach.js';
 import { audio, unlock, sfx, setVolumes, startMusic, resetMusic, musicIntensity, duckMusic, unduckMusic, ambienceParam, audioList, audioNow, audioRender, cueRender, duckRender, rideRender, rollRender, setRoll, setCharge, chargeRender, pauseAudio, suspendAudio, unsuspendAudio, resumeAudio, slowmoDip } from './ui/audio.js';
+import { sceneMix } from './ui/music.js';
 import { store, loadSettings, saveSettings, loadScores, hasPersonalScore, qualifies, finishRecord, commitPending, saveLock, loadResume, saveResume, storageWritable, claimResume, newId, loadStats, saveStats, loadDaily, commitFinish, reconcileFinishes, newerSave, refreshNewer, storageFailed, onSaveFailure, isSaveKey, isFinKey, recoverPending, savePending, clearPending } from './save.js';
 import { gameTally, addTally, newlyEarned, goalById, rankOf, todayKey, dailySeed, DAILY_OPTS, streakOf, setToday, bestWinsOf } from './progress.js';
 import { createView2D, plungerCancelPull } from './gfx/view2d.js';
@@ -380,7 +381,7 @@ function startDemo() {
   bot = createBot(G, { skill: 0.9, seed: 11 });
   G.cues.length = 0;
   document.body.dataset.scene = 'title';
-  startMusic('title'); musicIntensity(0);
+  applyAudioMix('title'); startMusic('title');
 }
 
 // copy back only the saved values that have the same shape as a fresh game's (storage anyone can edit)
@@ -502,7 +503,7 @@ app.start = (resume = null, o = {}) => {
   screens.close();
   document.body.dataset.scene = 'game';
   if (!resume) resetMusic();   // W4-S5-04: clear audiokit's session motif cache on fresh games
-  startMusic('main', null, true); mixState();   // a new game's music does not wait for the title's bar to end
+  applyAudioMix('main'); startMusic('main', null, true);   // W4-S5-01: set destination mix before opening bar (no wait for title's bar)
   abandonOver();
   tableEl.focus({ preventScroll: true });
 };
@@ -676,7 +677,7 @@ const autoPause = () => { if (!demo && !paused && ((G.scene === 'game' && (G.w.b
 window.addEventListener('blur', autoPause);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { autoPause(); suspendAudio(); }
-  else if (!paused) resumeAudio();
+  else if (!paused && !screens.sharing) resumeAudio();
   else unsuspendAudio();
 });
 
@@ -803,7 +804,7 @@ const input = createInput(tableEl, {
   wingsActive() { return !touchChip(); },   // the cabinet panels stand beside the table, not over it
   action(a, down, ts, src) {
     if (screens.sharing) return;
-    unlock();
+    if (src === 'key' || src === 'touch' || src === 'mouse' || src === 'pad') unlock();
     if (src === 'key' || src === 'touch' || src === 'pad') coach.setKind(src);
     if (a === 'tips') { if (down) coach.skip(); return; }
     if (a === 'mute') { if (down) app.toggleMute(); return; }
@@ -903,7 +904,7 @@ muteBtn.addEventListener('click', () => { unlock(); app.toggleMute(); tableEl.fo
 $('#b-menu').addEventListener('click', () => { unlock(); if (demo) screens.title(); else pause(); });
 
 app.onPortalOpen = () => { input.releaseAll(null, 'blur'); cancelHeldPlunger(); pauseAudio(); };
-app.onPortalClose = () => { input.releaseAll(); input.syncPad(); };
+app.onPortalClose = () => { input.releaseAll(); input.syncPad(); if (!paused && !document.hidden) resumeAudio(); };
 app.onScreenChange = (cur) => {
   if (cur && cur !== 'pause') {
     input.releaseAll(null, 'menu');
@@ -1087,7 +1088,7 @@ function routeCues() {
   for (const c of G.cues) {
     switch (c.k) {
       case 'dmd': if (c.openLane && G.ball.inLane) c.text = 'BALL 1 · LANE ' + 'SPA'[G.ball.skillLane]; if (!demo) { noteFact(c.sub); noteFact(c.text); } dmdCues.push(c); break;
-      case 'sound': if (c.name === 'plungerHit') effects.push({ k: 'plungerHit', t: now() }); if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c), demo: true }); else { const hHint = c.name === 'modeStart' && G.mode ? { scene: 'mode', modeId: G.mode.id } : c.name === 'multiball' && G.mb ? { scene: mbScene(G.mb.kind), modeId: G.mb.kind === 'valley' ? null : G.mb.kind } : null; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, ...hHint, yNorm: depthOf(c) }); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name) || BURST_CUES.has(c.name)) { const sw = c.sw || (c.name === 'skill' ? 'lane' + 'SPA'[G.ball.skillLane] : c.name === 'multiball' && G.mb ? (G.mb.kind === 'soak' ? 'vapors' : 'lock') : null); const fxObj = { k: CLIMAX_CUES.has(c.name) ? 'climax' : 'burst', name: c.name, sw, cause: c.cause || null, kind: G.mb ? G.mb.kind : null, lane: G.ball.skillLane, t: now() }; const at = visualOrigin(fxObj, SW_AT); if (at) { fxObj.x = at.x; fxObj.y = at.y; } else if (c.x != null) { fxObj.x = c.x; if (c.y != null) fxObj.y = c.y; } effects.push(fxObj); } if (c.name === 'boil' || c.name === 'boilCool') mixState(); if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by x, subtle depth attenuation by y; visual payoff position resolves separately via shared visualOrigin (W3-S2-04 / W4-S3-03)
+      case 'sound': if (c.name === 'plungerHit') effects.push({ k: 'plungerHit', t: now() }); if (demo) sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, yNorm: depthOf(c), demo: true }); else { const hHint = c.name === 'modeStart' && G.mode ? { scene: 'mode', modeId: G.mode.id } : c.name === 'multiball' && G.mb ? { scene: mbScene(G.mb.kind), modeId: G.mb.kind === 'valley' ? null : G.mb.kind } : null; sfx(c.name, c.v, c.x == null ? 0 : (c.x / G.T.width) * 2 - 1, { ...c, ...hHint, yNorm: depthOf(c) }); if (c.name !== 'flip') haptic(c.name, c.v); if (CLIMAX_CUES.has(c.name) || BURST_CUES.has(c.name)) { const sw = c.sw || (c.name === 'skill' ? 'lane' + 'SPA'[G.ball.skillLane] : c.name === 'multiball' && G.mb ? (G.mb.kind === 'soak' ? 'vapors' : 'lock') : null); const fxObj = { k: CLIMAX_CUES.has(c.name) ? 'climax' : 'burst', name: c.name, sw, cause: c.cause || null, kind: G.mb ? G.mb.kind : null, lane: G.ball.skillLane, t: now() }; const at = visualOrigin(fxObj, SW_AT); if (at) { fxObj.x = at.x; fxObj.y = at.y; } else if (c.x != null) { fxObj.x = c.x; if (c.y != null) fxObj.y = c.y; } effects.push(fxObj); } if (c.name === 'boil' || c.name === 'boilCool') { applyAudioMix(); checkGoals(); } if (c.name === 'outlane' && coach.armed) { coachOutlaneSeen = true; coach.trigger('nudge', G.t, !!G.mode || !toastEl.hidden); } if (c.name === 'modeHit' && coach.active) coach.note('modeHit'); } break;   // pan by x, subtle depth attenuation by y; visual payoff position resolves separately via shared visualOrigin (W3-S2-04 / W4-S3-03)
       case 'flash': { const sw = c.hole || c.name, at = visualOrigin({ ...c, sw }, SW_AT); effects.push({ ...c, sw, cause: c.cause || null, ...(at ? { x: at.x, y: at.y } : null), t: now() }); break; }
       case 'autoPull': if (!reducedMotion() && c.ball != null) activeAutoPull = { ball: c.ball, startT: G.t, dur: c.dur || 0.18, strength: c.strength || 0.82 }; effects.push({ ...c, t: now() }); break;
       case 'steam': effects.push({ ...c, sw: 'bumper' + ((c.i | 0) + 1), cause: c.cause || null, t: now() }); break;
@@ -1097,8 +1098,8 @@ function routeCues() {
       case 'nudge': if (!demo && !reducedMotion()) effects.push({ k: 'shake', dir: NUDGE_DIR[c.dir] || c.dir || 'nudgeU', t: now() }); break;   // W4-S2-02: only live nudges shake the camera (never tilted or bonus)
       case 'search': effects.push({ ...c, cause: c.cause || null, t: now() }); if (!demo) haptic('kick'); break;   // W4-S2-02 / W4-S4-03: ball search solenoid twitch + haptic (ballSearch audio emitted from rules.js)
       case 'slowmo': if (!c.others && !reducedMotion() && (!TEST || window.__game.slowmo)) { timeScale = 0.35; slowLeft = (c.ms || 500) / 1000; if (!demo) slowmoDip(c.ms || 500); } break;
-      case 'mode': if (!demo) { if (c.on && c.id === 'derby') sfx('derbyBugle'); if (G.mb) startMusic(mbScene(G.mb.kind), G.mb.kind === 'valley' ? null : G.mb.kind); else if (c.on) startMusic('mode', c.id, { fade: 0.7, quantize: 'half' }); else startMusic('main', null); mixState(); } break;
-      case 'mb': if (!demo) { if (c.on) startMusic(mbScene(c.kind), c.kind === 'valley' ? null : c.kind, { now: true, fade: 0.6 }); else startMusic(G.mode ? 'mode' : 'main', G.mode ? G.mode.id : null); mixState(); } break;
+      case 'mode': if (!demo) { if (c.on && c.id === 'derby') sfx('derbyBugle'); applyAudioMix(); if (G.mb && !G.mb.cooldown) startMusic(mbScene(G.mb.kind), G.mb.kind === 'valley' ? null : G.mb.kind); else if (c.on) startMusic('mode', c.id, { fade: 0.7, quantize: 'half' }); else startMusic('main', null); checkGoals(); } break;
+      case 'mb': if (!demo) { applyAudioMix(); if (c.on) startMusic(mbScene(c.kind), c.kind === 'valley' ? null : c.kind, { now: true, fade: 0.6 }); else startMusic(G.mode ? 'mode' : 'main', G.mode ? G.mode.id : null); checkGoals(); } break;
       case 'serve': flushDmd(); if (!demo) { unduckMusic('bonus'); announce('Ball ' + G.player.ball + ' of ' + G.player.ballsPerGame + '. ' + (G.player.ball === 1 && !G.player.score ? 'First mode: ' + MODES[nextModeIndex(G.f)].name.toLowerCase() + '. ' : '') + 'Launch is ready.', 'prio'); if (!c.resumed) saveBoundary(); } break;
       case 'bonus': flushDmd(); if (!demo) { announce('Ball ' + G.player.ball + ' over. Bonus ' + fmt(c.total) + '. Score ' + fmt(G.player.score), 'prio'); duckMusic(6, Math.round(Math.max(0.8, (c.until - c.t0) || 2.6) * 1000), 'bonus'); } break;
       case 'over': flushDmd(); if (!demo) { unduckMusic('bonus'); announce('Game over. Final score ' + fmt(c.score), 'urgent'); gameOverFlow(c); } else setTimeout(() => demo && startDemo(), 1500); break;
@@ -1193,28 +1194,18 @@ function routeCues() {
 
 // the piece for a multiball: the wizard mode has its own
 const mbScene = (kind) => (kind === 'valley' ? 'wizard' : 'multiball');
-// what the music and ambience follow in play: modes played, the Raid hurry-up, the last seconds of a mode, multiball,
-// the spring temperature and the Derby race. Called on mode and multiball changes and a few times a second.
-function mixState() {
-  if (demo || !G) return;
-  const f = G.f, m = G.mode;
-  let x;
-  if (G.mb && !G.mb.cooldown) x = G.mb.kind === 'valley' ? 1 : 0.7;
-  else if (G.ball.mbRestart && G.t <= G.ball.mbRestart.until) x = 1;
-  else if (m) x = (m.id === 'raid' && m.phase === 2) || modeLeft(G) < 10 ? 1 : 0.6;
-  else x = Math.min(0.9, 0.2 + 0.12 * f.modesPlayed.reduce((a, b) => a + b, 0));
-  if (f.boilUntil > G.t) x = Math.max(x, 0.75);
-  musicIntensity(x);
-  checkGoals();
-  ambienceParam('steam', f.boilUntil > G.t ? 1 : (f.springTemp - 100) / 43);
-  let crowd = 0;
-  if (m && m.id === 'derby' && m.data && Array.isArray(m.data.horses)) {
-    const lead = Math.max(...m.data.horses) / 100;
-    const surging = Array.isArray(m.data.surge) && m.data.surge.some((st, i) => (G.t >= st && G.t < st + DERBY.surgeSecs) || (m.data.surge2 && G.t >= m.data.surge2[i] && G.t < m.data.surge2[i] + DERBY.surgeSecs));
-    crowd = Math.min(1, lead + (surging ? 0.2 : 0));
-  }
-  ambienceParam('crowd', crowd);
-  ambienceParam('raid2', m && m.id === 'raid' && m.phase === 2 ? 1 : 0);
+// what the music and ambience follow: pure sceneMix() keeps title & results calm and applies destination state before opening bars (W4-S5-01).
+function applyAudioMix(target = null) {
+  const mix = sceneMix({
+    demo, scene: G ? G.scene : null, target, f: G ? G.f : null, mode: G ? G.mode : null, mb: G ? G.mb : null, t: G ? G.t : 0,
+    mbRestartUntil: G && G.ball && G.ball.mbRestart ? G.ball.mbRestart.until : null,
+    modeLeft: G && G.mode ? modeLeft(G) : null,
+    surgeSecs: DERBY.surgeSecs,
+  });
+  musicIntensity(mix.intensity);
+  ambienceParam('steam', mix.steam);
+  ambienceParam('crowd', mix.crowd);
+  ambienceParam('raid2', mix.raid2);
 }
 
 // ------------------------------------------------------------------------------------------------- records and goals
@@ -1435,7 +1426,7 @@ function gameOverFlow(c) {
   // W5-S1-01: clear stale non-Game-Over DMD callouts immediately on G.scene = 'over'
   dmd.queue = dmd.queue.filter((q) => q.text === 'GAME OVER');
   if (dmd.cur && dmd.cur.text !== 'GAME OVER') dmd.cur = null;
-  startMusic('results'); musicIntensity(0);
+  applyAudioMix('results'); startMusic('results');
   // W6-S6-04 / W1-S3-14: freeze one finish identity before local records, initials, and optional sharing
   const p = G.settings.practice ? null : (G.finish ||= finishRecord(c.score, c.difficulty, c.balls, G.daily || null));
   const finished = p ? Object.freeze({ score: p.score, difficulty: p.difficulty, balls: p.balls, daily: p.daily, runId: p.runId }) : null;
@@ -1904,7 +1895,7 @@ function frame(ts) {
   if (frameNo % (view && view.tier === 'low' ? 4 : 1) === 0) setRoll(G.w.balls, G.T.width, running && !demo && G.scene === 'game');
   const skillBand = G.ball.inLane && G.ball.skillLane >= 0 ? SKILL_LANES[G.ball.skillLane] : null;
   setCharge(G.w.plunger.pull / G.w.plunger.maxPull, running && !demo && !paused && launchReady(G) && G.w.plunger.holding, skillBand);
-  if (frameNo % 20 === 0) mixState();
+  if (frameNo % 20 === 0) { applyAudioMix(); if (!demo && G) checkGoals(); }
   coachFrame();
   toastFrame(dt);
   if (!playFrozen()) calloutExitFrame(dt);
@@ -2272,7 +2263,7 @@ window.__game = {
   isIdle() { return !loading && (!view || !view.busy || !view.busy()); },
   get boundaryPending() { return boundaryPending; },
   get pendingClear() { return pendingClear; },
-  step(n = 1, alpha = 1) { const a = Math.max(0, Math.min(1, alpha)); for (let i = 0; i < n; i++) stepOneTick(); mixState(); if (this.paused) frozenAlpha = a; render(a); return G.w.tick; },
+  step(n = 1, alpha = 1) { const a = Math.max(0, Math.min(1, alpha)); for (let i = 0; i < n; i++) stepOneTick(); applyAudioMix(); if (!demo && G) checkGoals(); if (this.paused) frozenAlpha = a; render(a); return G.w.tick; },
   pause() { this.paused = true; return true; },
   resume() { this.paused = false; if (!playFrozen()) frozenAlpha = null; lastNow = performance.now(); return true; },
   scene(name) {
@@ -2284,7 +2275,7 @@ window.__game = {
     else if (name === 'credits') screens.credits('title');
     else if (name === 'records') screens.records('title');
     else if (name === 'pause') { if (demo) app.start(); pause(); }
-    else if (name === 'over') { if (demo) app.start(); api.endMode(G, false); G.scene = 'over'; screens.over(G.player.score, 0, false, null, false, didOf(), nextRunOf()); }
+    else if (name === 'over') { if (demo) app.start(); api.endMode(G, false); G.scene = 'over'; applyAudioMix('results'); startMusic('results'); screens.over(G.player.score, 0, false, null, false, didOf(), nextRunOf()); }
     return screens.current || G.scene;
   },
   newGame(o = {}) { if (o.balls) app.settings.balls = o.balls; if (o.difficulty) app.settings.difficulty = o.difficulty; app.start(); if (o.seed != null) { resetVisualState(); G = createGame(T, { seed: o.seed }); newGame(G, { balls: o.balls || 3, practice: o.practice != null ? !!o.practice : app.settings.practice, difficulty: app.settings.difficulty, seed: o.seed }); refreshBeat(); lastScore = G.player.score; dmd.queue.length = 0; dmd.cur = null; } return true; },
