@@ -1554,21 +1554,19 @@ window.addEventListener('storage', (e) => {
   const nowNewer = refreshNewer();
   const becameNewer = !knownNewer && nowNewer;
   knownNewer = nowNewer;
-  if (!nowNewer && (e.key === null || e.key === 'hsg-pinball:daily' || e.key === 'hsg-pinball:stats' || isFinKey(e.key))) {
-    reconcileFinishes();
-  }
-  if (isFinKey(e.key)) return;
-  if (e.key === null || e.key === 'hsg-pinball:stats') app.stats = loadStats();
+  const reconciled = !nowNewer && (e.key === null || e.key === 'hsg-pinball:daily' || e.key === 'hsg-pinball:stats' || isFinKey(e.key)) ? reconcileFinishes() : false;
+  if (isFinKey(e.key) && !reconciled) return;
+  if (e.key === null || e.key === 'hsg-pinball:stats' || reconciled) app.stats = loadStats();
   if (e.key === null || e.key === 'hsg-pinball:settings') {
     const prev = app.settings;
     app.settings = loadSettings();
     syncSettingsEffects(prev);
   }
-  if (!demo && G && !G.settings.practice && (e.key === null || e.key === 'hsg-pinball:scores' || e.key === 'hsg-pinball:scores5' || e.key === 'hsg-pinball:stats')) {
+  if (!demo && G && !G.settings.practice && (e.key === null || e.key === 'hsg-pinball:scores' || e.key === 'hsg-pinball:scores5' || e.key === 'hsg-pinball:stats' || reconciled)) {
     refreshBeat();
   }
   if (screens.current === 'title') screens.title();
-  else if (screens.current === 'records' && (e.key === null || e.key === 'hsg-pinball:stats' || e.key === 'hsg-pinball:daily' || e.key === 'hsg-pinball:resume')) screens.records();
+  else if (screens.current === 'records' && (e.key === null || e.key === 'hsg-pinball:stats' || e.key === 'hsg-pinball:daily' || e.key === 'hsg-pinball:resume' || reconciled)) screens.records();
   else if (becameNewer && screens.current === 'settings') screens.settings(paused ? 'pause' : 'title');
 });
 const logOnce = (what, e) => { if (errorsLogged++ === 0) console.error('Spa City Pinball: ' + what, e); };

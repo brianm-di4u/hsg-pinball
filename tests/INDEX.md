@@ -284,6 +284,7 @@ Helper files (not test suites):
 - `tests/dec12-w3-b04.test.mjs` — W4-S4-02 (merged W4-S5-04) order-independent strongest-active music duck arbitration, longer shallow tails, live-equivalent ducked renders & bonus pause/skip; W4-S4-01 per-earning opportunity token binding & spent-opportunity retirement (lock, extra ball, Valley)
 - `tests/dec12-w3-b05.test.mjs` — W4-S1-02 swept drawn-bat / field-steel phase resolution across 3D & 2D (approach side, <=1 CSS px penetration, keyboard & lower touch, mirror/near-miss/cradle/release/reversals, untouched sim/free-flight); W4-S1-04 flat saucer contact-shadow ease-in, held-ID & hole-matched kickPrep release-side lip mark, steady reduced-motion cue & READY freeze parity
 - `tests/dec12-w3-b06.test.mjs` — W5-S4-04 live-state DMD/callout/#live opportunity retirement across active, queued, dequeue, and Pause; W5-S5-04 static non-color plunger release-band cues; W5-S3-05 Arlington clear-space callout docking and single reading order
+- `tests/dec12-w3-b08.test.mjs` — W5-P-N01 (merged W6-S2-03) Records rotation & two-tab storage session preservation: selected/focused day & uncut detail, section-anchored Scrapbook/Goals/Overview reading position, focusable #rp-a/b/c sections with unclipped inset dual-ring focus, sticky-detail >=44x44 live clearance at 320px/130%, and Back opener focus restore
 
 
 

@@ -589,7 +589,7 @@ body.closeup .table { width: 100vw; }
 }
 /* long dialogs (Help, Records, Settings): the body is its own scroll area, ending above the pinned footer button */
 .screen.dialog.wide, .screen.dialog.scroll-dialog { overflow: hidden; overflow: clip; display: flex; flex-direction: column; }
-.screen.dialog.wide .cols, .screen.dialog.scroll-dialog .form { padding-bottom: 40px !important; -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); overflow-y: auto; min-height: 0; flex: 1; margin-right: -8px; padding-right: 8px; }
+.screen.dialog.wide .cols, .screen.dialog.scroll-dialog .form { padding-bottom: 40px !important; -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); overflow-y: auto; min-height: 0; flex: 1; margin-inline: -6px -8px; padding-inline: 6px 8px; }
 .screen.dialog.fits .cols, .screen.dialog.fits .form, .screen.dialog.at-end .cols, .screen.dialog.at-end .form { -webkit-mask-image: none; mask-image: none; }
 .screen.dialog.wide .menu::before, .screen.dialog.scroll-dialog .menu::before { content: 'Scroll for more ▾'; display: block; text-align: center; font-size: 0.78em; color: var(--muted); margin-bottom: 6px; }
 .screen.dialog.wide.fits .menu::before, .screen.dialog.wide.at-end .menu::before, .screen.dialog.scroll-dialog.fits .menu::before, .screen.dialog.scroll-dialog.at-end .menu::before { display: none; }
@@ -861,6 +861,8 @@ select:hover:focus-visible, .cal-btn:hover:focus-visible { outline: 3px solid va
 .btn.primary:active:focus-visible, .btn.primary:hover:active:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: var(--focus-offset); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), inset 0 2px 5px rgba(80, 48, 0, 0.38), 0 0 0 2px var(--focus-cutout), var(--focus-halo); }
 select:active:focus-visible, select:hover:active:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: var(--focus-offset); box-shadow: inset 0 1px 0 rgba(255, 243, 207, 0.24), inset 0 2px 5px rgba(0, 0, 0, 0.4), 0 0 0 2px var(--focus-cutout), var(--focus-halo); }
 .cal-btn[aria-pressed="true"]:focus-visible, .cal-btn[aria-pressed="true"]:hover:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: var(--focus-offset); box-shadow: inset 0 0 0 2px #1d1405, 0 0 0 2px var(--focus-cutout), var(--focus-halo); }
+.rp:focus { outline: none; }
+.screen.dialog.wide .cols:focus-visible, .screen.dialog.scroll-dialog .form:focus-visible, .rp:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: -3px; border-radius: 8px; box-shadow: inset 0 0 0 5px var(--focus-cutout), var(--focus-halo); }
 .screen h2[tabindex="-1"]:focus { outline: none; }
 .screen h2[tabindex="-1"]:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 4px; border-radius: 4px; box-shadow: 0 0 0 2px var(--focus-cutout); }
 
@@ -894,6 +896,7 @@ select:active:focus-visible, select:hover:active:focus-visible { outline: 3px so
   .btn.launch.ready.in-band::before, .btn.launch.ready.in-band::after { border-color: #ffffff; }
   #gauge.in-band::after { background: #ffffff; color: #000000; }
   .btn:focus-visible, .cal-btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .form:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid #ffffff; outline-offset: 3px; box-shadow: 0 0 0 2px #000000; }
+  .screen.dialog.wide .cols:focus-visible, .screen.dialog.scroll-dialog .form:focus-visible, .rp:focus-visible { outline: 3px solid #ffffff; outline-offset: -3px; box-shadow: inset 0 0 0 5px #000000; }
 }
 @media (forced-colors: active) {
   .btn, select, input, .screen, .boot-error, .save-notice, .mode-grid li, .dmd-frame, .bar, .chips li, .cal li, .callout, .toast, .coach, .run-badge, .disclosure-sum, .insert-legend li, .rs-tag {
@@ -906,6 +909,7 @@ select:active:focus-visible, select:hover:active:focus-visible { outline: 3px so
   #gauge.in-band { border: 2px solid Highlight; }
   .mode-grid li.on, .ini.on { border-color: Highlight; outline: 2px solid Highlight; }
   .btn:focus-visible, .cal-btn:focus-visible, select:focus-visible, input:focus-visible, .cols:focus-visible, .form:focus-visible, .disclosure-sum:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
+  .screen.dialog.wide .cols:focus-visible, .screen.dialog.scroll-dialog .form:focus-visible, .rp:focus-visible { outline: 3px solid Highlight; outline-offset: -3px; }
   .mode-grid::before { background: ButtonText; }
   .mode-grid::after { border-color: ButtonText; background: Canvas; }
   .mode-grid.eb-done::after { background: Highlight; }

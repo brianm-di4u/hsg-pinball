@@ -226,7 +226,11 @@ export function createScreens(root, app) {
     const first = list[0], last = list[list.length - 1], active = document.activeElement;
     if (!list.includes(active)) {
       e.preventDefault();
-      if (e.shiftKey) { last.focus({ preventScroll: true }); return; }
+      if (e.shiftKey) {
+        const prev = active && root.contains(active) ? [...list].reverse().find((n) => active.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING) : null;
+        (prev || last).focus({ preventScroll: true });
+        return;
+      }
       const next = (active && root.contains(active) && list.find((n) => active.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) || first;
       next.focus({ preventScroll: true });
     } else if (e.shiftKey && active === first) {
@@ -237,9 +241,10 @@ export function createScreens(root, app) {
       first.focus({ preventScroll: true });
     }
   });
-  const pushTrigger = (from) => {
+  const pushTrigger = (from, fallbackId = null) => {
     const active = document.activeElement;
-    if (from && active && root.contains(active) && active.id) focusStack.push({ screen: from, id: active.id });
+    if (from && fallbackId) focusStack.push({ screen: from, id: fallbackId });
+    else if (from && active && root.contains(active) && active.id) focusStack.push({ screen: from, id: active.id });
     else if (!from && active && active !== document.body && !root.contains(active)) focusStack.push({ screen: null, el: active });
   };
   const popTrigger = (targetScreen) => {
@@ -249,8 +254,9 @@ export function createScreens(root, app) {
     return null;
   };
   // shared flex-body scroll cue + ResizeObserver helper for overflowing dialogs (Settings, Help, Records: W5-S3-05)
-  const bindScrollCue = (sec, body) => {
+  const bindScrollCue = (sec, body, onSync = null) => {
     const sync = () => {
+      if (onSync) onSync();
       const ok = body.scrollHeight <= body.clientHeight + 1;
       sec.classList.toggle('fits', ok);
       sec.classList.toggle('at-end', ok || body.scrollTop + body.clientHeight >= body.scrollHeight - 2);
@@ -453,7 +459,7 @@ export function createScreens(root, app) {
       }
       on('#b-rules-chip', () => S.settings('title', app.settings.practice ? '#s-practice' : '#s-balls'));
       on('#b-credits', () => S.credits('title'));
-      on('#b-records', () => S.records('title'));
+      on('#b-records', () => S.records('title', 'b-records'));
       on('#b-help', () => S.help('title'));
       on('#b-scores', () => S.scores('title'));
       on('#b-settings', () => S.settings('title'));
@@ -815,28 +821,53 @@ export function createScreens(root, app) {
       if (back === 'over') on('#b-again', () => app.restart());
       on('#b-back', () => (back === 'over' ? app.quit() : S.title()), back === 'over' ? 'ui' : 'uiBack');
     },
-    records(back) {
+    records(back, openerId = null) {
       const refresh = current === 'records';
-      let prevFocus = null;
+      const secItems = (sec, tab) => (sec ? [...sec.querySelectorAll(tab === 'b' ? '.goals li' : tab === 'c' ? '#r-scrapbook li' : 'h3, .cal-wrap')] : []);
+      const captureAnchor = (body, tab) => {
+        const sec = root.querySelector('#rp-' + tab);
+        if (!body || !sec) return null;
+        const bTop = body.getBoundingClientRect().top;
+        const secTop = sec.getBoundingClientRect().top - bTop + body.scrollTop;
+        const rel = Math.max(0, Math.round(body.scrollTop - secTop));
+        if (rel <= 8) return { tab, rel: 0, idx: -1, delta: 0 };
+        const items = secItems(sec, tab);
+        for (let i = 0; i < items.length; i++) {
+          const r = items[i].getBoundingClientRect();
+          if (r.height > 0 && r.bottom > bTop + 4) return { tab, rel, idx: i, delta: Math.max(0, Math.round(bTop - r.top)) };
+        }
+        return { tab, rel, idx: -1, delta: 0 };
+      };
+      const mq = matchMedia('(max-aspect-ratio: 4 / 5)');
+      const portrait = mq.matches;
+      let prevFocus = null, crossed = false;
       if (!refresh) {
-        if (current === 'title' || current === 'pause') pushTrigger(current);
+        if (current === 'title' || current === 'pause') pushTrigger(current, openerId);
         recBack = back || 'title';
-        recState = { tab: 'a', day: null, scrollTop: 0 };
+        recState = { tab: 'a', day: null, scrollTop: 0, portrait, anchor: null, tabFocus: null };
       } else {
         if (back) recBack = back;
-        if (!recState) recState = { tab: 'a', day: null, scrollTop: 0 };
+        if (!recState) recState = { tab: 'a', day: null, scrollTop: 0, portrait, anchor: null, tabFocus: null };
+        crossed = recState.portrait !== null && recState.portrait !== portrait;
         const prevSec = root.querySelector('.records-screen'), prevBody = root.querySelector('.records-screen .cols');
         if (prevSec && prevSec.dataset.tab) recState.tab = prevSec.dataset.tab;
         const prevPressed = root.querySelector('.cal-btn[aria-pressed="true"]');
         if (prevPressed) recState.day = prevPressed.dataset.day;
-        if (prevBody) recState.scrollTop = prevBody.scrollTop;
         const act = document.activeElement;
         if (act && root.contains(act)) {
           if (act.matches('.cal-btn[data-day]')) prevFocus = { kind: 'day', day: act.dataset.day };
           else if (act.matches('.rec-tabs [role=tab]')) prevFocus = { kind: 'tab', tab: act.dataset.tab };
-          else if (act.id) prevFocus = { kind: 'id', id: act.id };
+          else if (act.matches('.rp[id^="rp-"]')) prevFocus = { kind: 'panel', tab: act.id.slice(3) };
           else if (act.classList.contains('cols')) prevFocus = { kind: 'cols' };
+          else if (act.id) prevFocus = { kind: 'id', id: act.id };
         }
+        if (prevFocus && prevFocus.kind === 'panel') recState.tab = prevFocus.tab;
+        // On breakpoint change, CSS already reflowed before matchMedia 'change' fired: keep the live pre-rotation scroll/anchor.
+        if (prevBody && !crossed) {
+          recState.scrollTop = prevBody.scrollTop;
+          recState.anchor = captureAnchor(prevBody, recState.tab || 'a');
+        }
+        recState.portrait = portrait;
       }
       current = 'records';
       const P = app.recordsProgress ? app.recordsProgress() : app.progress(), st = P.stats, r = P.rank, d = P.daily;
@@ -860,8 +891,6 @@ export function createScreens(root, app) {
         }
       }
       const todayRec = d.days[P.today];
-      const mq = matchMedia('(max-aspect-ratio: 4 / 5)');
-      const portrait = mq.matches;
       const activeTab = recState && ['a', 'b', 'c'].includes(recState.tab) ? recState.tab : 'a';
       const tabBtn = (id, label) => {
         const onTab = activeTab === id;
@@ -876,7 +905,7 @@ export function createScreens(root, app) {
         </div>` : ''}
         <div class="cols" tabindex="0" role="region" aria-label="Records">
           <div>
-            <div class="rp rp-a" id="rp-a"${portrait ? ' role="tabpanel" aria-labelledby="rt-a"' : ''}>
+            <div class="rp rp-a" id="rp-a" tabindex="-1"${portrait ? ' role="tabpanel" aria-labelledby="rt-a"' : ' role="region" aria-label="Overview"'}>
             ${P.inProgress ? `<p class="small live-note" id="r-live-note">${P.inProgress === 'active' ? 'Includes your game in progress.' : 'Includes your saved game in progress.'}</p>` : ''}
             <h3>Rank</h3>
             <p class="rank-name"><b id="r-rank">${esc(r.name)}</b> <span class="small">(${r.i + 1} of ${RANKS.length})</span></p>
@@ -897,12 +926,12 @@ export function createScreens(root, app) {
             </div>
           </div>
           <div>
-            <div class="rp rp-b" id="rp-b"${portrait ? ' role="tabpanel" aria-labelledby="rt-b"' : ''}>
+            <div class="rp rp-b" id="rp-b" tabindex="-1"${portrait ? ' role="tabpanel" aria-labelledby="rt-b"' : ' role="region" aria-label="Goals"'}>
             <h3>Goals (${nGoals} of ${GOALS.length})</h3>
             <ul class="goals">${GOALS.map((g) => `<li class="${have(g.id) ? 'got' : 'todo'}">${ico(have(g.id) ? 'pipOn' : 'pip')}<b>${esc(g.name)}</b> <span class="small">${have(g.id) ? 'earned ' + niceDate(have(g.id)) : 'not yet'}</span><br><span class="small">${esc(g.text)}</span></li>`).join('')}</ul>
             <p class="small">Practice games are not recorded. Records stay in this browser.</p>
             </div>
-            <div class="rp rp-c" id="rp-c"${portrait ? ' role="tabpanel" aria-labelledby="rt-c"' : ''}>
+            <div class="rp rp-c" id="rp-c" tabindex="-1"${portrait ? ' role="tabpanel" aria-labelledby="rt-c"' : ' role="region" aria-label="Hot Springs Scrapbook"'}>
             <h3>Hot Springs Scrapbook (${nFacts} of ${factKeys.length})</h3>
             <p class="small">Sourced town facts spotted on the display during ranked games.</p>
             <ul class="scrapbook" id="r-scrapbook">${factKeys.map((k, i) => seenFacts.has(k) ? `<li class="got">${ico('pipOn')}<b>${esc(FACTS[k].text)}</b></li>` : `<li class="todo">${ico('pip')}Fact #${i + 1} · not yet discovered · <span class="where">found ${esc(FACT_WHERE[k] || 'in play')}</span></li>`).join('')}</ul>
@@ -912,7 +941,31 @@ export function createScreens(root, app) {
         <div class="menu"><button type="button" id="b-back" class="btn primary" autofocus>Back</button></div>
       </section>`, { noFocus: refresh });
       const sec = root.querySelector('.screen'), body = root.querySelector('.cols');
-      const fits = bindScrollCue(sec, body);
+      const cal = root.querySelector('.cal');
+      const calDetail = root.querySelector('#r-cal-detail');
+      const calBtns = [...root.querySelectorAll('.cal-btn')];
+      const syncStickyPad = () => {
+        const dh = calDetail && calDetail.offsetHeight ? calDetail.offsetHeight + 10 : 12;
+        body.style.scrollPaddingTop = dh + 'px';
+      };
+      const revealCalBtn = (btn) => {
+        if (!btn || !isVisible(btn)) return;
+        syncStickyPad();
+        btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const br = body.getBoundingClientRect(), rb = btn.getBoundingClientRect();
+        const dr = calDetail && calDetail.offsetHeight ? calDetail.getBoundingClientRect() : null;
+        const minTop = Math.max(br.top + 6, dr && dr.bottom > br.top && dr.top <= br.top + 2 ? dr.bottom + 6 : br.top + 6);
+        if (rb.top < minTop) body.scrollTop = Math.max(0, body.scrollTop - Math.ceil(minTop - rb.top));
+        else if (rb.bottom > br.bottom - 6) body.scrollTop += Math.ceil(rb.bottom - (br.bottom - 6));
+      };
+      const fits = bindScrollCue(sec, body, syncStickyPad);
+      const trackScroll = () => {
+        if (mq.matches !== recState.portrait) return;
+        recState.scrollTop = body.scrollTop;
+        recState.anchor = captureAnchor(body, recState.tab || 'a');
+      };
+      body.addEventListener('scroll', trackScroll, { passive: true });
+      onClean(() => body.removeEventListener('scroll', trackScroll));
       const onMq = () => { if (current === 'records') S.records(); };
       mq.addEventListener('change', onMq);
       onClean(() => mq.removeEventListener('change', onMq));
@@ -920,6 +973,8 @@ export function createScreens(root, app) {
         const tabs = [...root.querySelectorAll('.rec-tabs [role=tab]')];
         const showTab = (id, focus = false) => {
           recState.tab = id;
+          recState.tabFocus = null;
+          recState.anchor = { tab: id, rel: 0, idx: -1, delta: 0 };
           sec.dataset.tab = id;
           for (const b of tabs) { const active = b.dataset.tab === id; b.setAttribute('aria-selected', String(active)); b.tabIndex = active ? 0 : -1; b.classList.toggle('active', active); if (active && focus) b.focus(); }
           body.scrollTop = 0; recState.scrollTop = 0; fits();
@@ -931,9 +986,6 @@ export function createScreens(root, app) {
           e.preventDefault(); showTab(tabs[(tabs.findIndex((b) => b.dataset.tab === sec.dataset.tab) + k + tabs.length) % tabs.length].dataset.tab, true);
         });
       }
-      const cal = root.querySelector('.cal');
-      const calDetail = root.querySelector('#r-cal-detail');
-      const calBtns = [...root.querySelectorAll('.cal-btn')];
       const showDay = (btn, select) => {
         const k = btn.dataset.day, rec = d.days[k];
         if (!rec || !calDetail) return;
@@ -942,11 +994,12 @@ export function createScreens(root, app) {
           recState.day = k;
           for (const q of calBtns) q.setAttribute('aria-pressed', String(q === btn));
         }
+        syncStickyPad();
         fits();
       };
       for (const b of calBtns) {
-        b.addEventListener('click', () => { app.sfx('uiStep'); showDay(b, true); });
-        b.addEventListener('focus', () => showDay(b, false));
+        b.addEventListener('click', () => { app.sfx('uiStep'); recState.tab = 'a'; recState.tabFocus = null; showDay(b, true); revealCalBtn(b); });
+        b.addEventListener('focus', () => { recState.tab = 'a'; recState.tabFocus = null; showDay(b, false); });
       }
       if (cal && calBtns.length > 1) {
         cal.addEventListener('keydown', (e) => {
@@ -965,8 +1018,8 @@ export function createScreens(root, app) {
           if (next < 0) return;
           e.preventDefault();
           const target = calBtns[next];
-          target.focus();
-          target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          target.focus({ preventScroll: true });
+          revealCalBtn(target);
         });
       }
       if (recState && recState.day) {
@@ -975,22 +1028,56 @@ export function createScreens(root, app) {
         else recState.day = null;
       }
       if (refresh) {
-        if (recState && recState.scrollTop > 0) body.scrollTop = Math.min(recState.scrollTop, Math.max(0, body.scrollHeight - body.clientHeight));
-        if (!portal.open) {
-          let f = null;
-          if (prevFocus) {
-            if (prevFocus.kind === 'day') f = calBtns.find((b) => b.dataset.day === prevFocus.day);
-            else if (prevFocus.kind === 'tab') f = portrait ? root.querySelector(`#rt-${prevFocus.tab}`) : body;
-            else if (prevFocus.kind === 'id') f = root.querySelector('#' + CSS.escape(prevFocus.id));
-            else if (prevFocus.kind === 'cols') f = body;
-          }
-          if (!f || !isVisible(f)) f = (recState && recState.day ? calBtns.find((b) => b.dataset.day === recState.day && isVisible(b)) : null) || root.querySelector('#b-back');
-          if (f && isVisible(f)) {
-            f.focus({ preventScroll: true });
-            if (f.classList && f.classList.contains('cal-btn')) f.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        let f = null;
+        if (prevFocus) {
+          if (prevFocus.kind === 'day') {
+            f = calBtns.find((b) => b.dataset.day === prevFocus.day && isVisible(b));
+            recState.tabFocus = null;
+          } else if (prevFocus.kind === 'tab') {
+            if (portrait) { f = root.querySelector(`#rt-${prevFocus.tab}`); recState.tabFocus = null; }
+            else { f = root.querySelector(`#rp-${prevFocus.tab}`) || body; recState.tabFocus = prevFocus.tab; }
+          } else if (prevFocus.kind === 'panel') {
+            if (portrait && recState.tabFocus === prevFocus.tab) { f = root.querySelector(`#rt-${prevFocus.tab}`); recState.tabFocus = null; }
+            else { f = root.querySelector(`#rp-${prevFocus.tab}`) || body; }
+          } else if (prevFocus.kind === 'cols') {
+            f = body; recState.tabFocus = null;
+          } else if (prevFocus.kind === 'id') {
+            f = root.querySelector('#' + CSS.escape(prevFocus.id)); recState.tabFocus = null;
           }
         }
+        if (!f || !isVisible(f)) {
+          if (activeTab === 'a' && recState.day) f = calBtns.find((b) => b.dataset.day === recState.day && isVisible(b));
+          if (!f || !isVisible(f)) f = portrait ? (root.querySelector(`#rt-${activeTab}`) || body) : (root.querySelector(`#rp-${activeTab}`) || body);
+          if (!f || !isVisible(f)) f = root.querySelector('#b-back');
+        }
+        const maxS = Math.max(0, body.scrollHeight - body.clientHeight);
+        if (!crossed || (activeTab === 'a' && f && f.classList && f.classList.contains('cal-btn'))) {
+          body.scrollTop = Math.min(recState.scrollTop || 0, maxS);
+        } else {
+          const tSec = root.querySelector('#rp-' + activeTab);
+          if (tSec) {
+            const bTop = body.getBoundingClientRect().top;
+            const secTop = tSec.getBoundingClientRect().top - bTop + body.scrollTop;
+            const anc = recState.anchor && recState.anchor.tab === activeTab ? recState.anchor : null;
+            const items = anc && anc.idx >= 0 ? secItems(tSec, activeTab) : null;
+            if (items && items.length) {
+              const item = items[Math.min(anc.idx, items.length - 1)];
+              const itemTop = item.getBoundingClientRect().top - bTop + body.scrollTop;
+              body.scrollTop = Math.max(0, Math.min(maxS, Math.round(itemTop + Math.max(0, anc.delta || 0))));
+            } else {
+              body.scrollTop = Math.max(0, Math.min(maxS, Math.round(secTop + (anc ? anc.rel : 0))));
+            }
+          } else {
+            body.scrollTop = Math.min(recState.scrollTop || 0, maxS);
+          }
+        }
+        if (f && f.classList && f.classList.contains('cal-btn') && f.dataset.day !== recState.day) showDay(f, false);
+        if (!portal.open && f && isVisible(f)) {
+          f.focus({ preventScroll: true });
+          if (f.classList && f.classList.contains('cal-btn')) revealCalBtn(f);
+        }
       }
+      syncStickyPad();
       fits();
       portal.mountView(() => {
         const picked = root.querySelector('.cal-btn[aria-pressed="true"]');
