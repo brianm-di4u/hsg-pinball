@@ -1188,7 +1188,7 @@ function routeCues() {
         break;
       }
       if (sameSw && age < 1 / 3 && !(rank === 3 && pRank < 3)) {
-        p.heldLight = e.heldLight = true;
+        p.heldLight = e.heldLight = e.joined = true;
         e.until = e.t + 1 / 3;
       }
     }

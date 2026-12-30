@@ -636,6 +636,8 @@ export const tests = [
       t.equal(redAdmitted.map((a) => a.sw), ['bhSuperior'], 'Reduced omits routine bumper flash while keeping target steady accent');
       t.equal(HW.arbitrateAccents([{ k: 'flash', name: 'bumper1', sw: 'bumper1', still: true, t: 10.0 }], 10.02, false).length, 0,
         'still-tagged Reduced effects never replay on return to Full');
+      t.equal([HW.accentRegion('slingL'), HW.accentRegion('slingR'), HW.accentRegion('bumper1'), HW.accentRegion('bumper2')],
+        ['slingL', 'slingR', 'springs', 'springs'], 'opposite-side slingshots map to distinct regions while bumpers share springs');
     },
   },
 

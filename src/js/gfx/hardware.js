@@ -446,7 +446,7 @@ export function accentRegion(sw) {
   if (/^bumper/.test(s)) return 'springs';
   if (/^bh(Superior|Hale|Maurice|Fordyce)$/.test(s)) return 'rowL';
   if (/^bh(Quapaw|Ozark|Buckstaff|Lamar)$/.test(s)) return 'rowR';
-  if (/^sling/.test(s)) return 'slings';
+  if (/^sling/.test(s)) return s;
   if (/^lane/.test(s)) return 'lanes';
   if (/^(out|in)[LR]$/.test(s)) return 'apron';
   if (s === 'lock' || s === 'vapors') return s;
