@@ -267,6 +267,8 @@ export const tests = [
         'main.css defines static flanking brackets (::before/::after) on .btn.launch.ready.in-band');
       t.expect(/#gauge\.in-band::after/.test(css) && /\[REL\]/.test(css),
         'main.css defines static [REL] cue on #gauge.in-band::after');
+      // CD-WF0-03: no 800/900 faux-bold weights against bundled Rokkitt 700
+      t.equal([...css.matchAll(/\b(800|900)\b/g)], [], 'CD-WF0-03: main.css contains zero 800/900 faux-bold weights');
       // CD-WF5-11: no CSS animation on any .in-band rule
       const inBandBlocks = css.match(/[^{}]*\.in-band[^{}]*\{[^}]*\}/g) || [];
       t.expect(inBandBlocks.length >= 4, 'at least 4 .in-band CSS blocks exist: ' + inBandBlocks.length);
