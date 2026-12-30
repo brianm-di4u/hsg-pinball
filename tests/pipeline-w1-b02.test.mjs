@@ -194,7 +194,7 @@ export const tests = [
       await t.game('act', 'endMode', false);
       await g(() => window.__game.setState({ ball: { saveUntil: 0 } }));
       h = await read();
-      t.equal(h.pill.text, 'Arlington Multiball', 'a multiball alone has its whole name');
+      t.equal(h.pill.text, 'Arlington Multiball · Ramp JP lit', 'a multiball alone has its whole name and live ramp jackpot status (W5-S3-05)');
       await still(t);
       for (const [f, want] of [[{ ebLit: true }, 'Extra Ball'], [{ grandSoakLit: true }, 'Grand Soak'], [{ wizardLit: true }, 'Valley'], [{ wizardLit: false, grandSoakLit: false, ebLit: false, nextMode: 1 }, 'Derby']]) {
         await g((x) => window.__game.setState({ features: x }), f);
