@@ -899,6 +899,18 @@ export const tests = [
         t.expect(Math.abs(afterRed.ti.dmdLeft - pre3.ti.dmdLeft) <= 25,
           `Reduced + mute preserves remaining ms: pre=${pre3.ti.dmdLeft}, after=${afterRed.ti.dmdLeft}`);
         await t.page.click('#b-mute');
+        // 4. Deterministic window.__game.step(n) advances playClock in 1:1 lockstep with G.t when test-paused & unfrozen (W2-S3-03 / W3-S5-01)
+        const stepCheck = await t.page.evaluate(() => {
+          const g = window.__game;
+          g.pause();
+          const c0 = g.timingInfo().clock, t0 = g.getState().t;
+          g.step(24);
+          const out = { dc: +(g.timingInfo().clock - c0).toFixed(4), dt: +(g.getState().t - t0).toFixed(4) };
+          g.resume();
+          return out;
+        });
+        t.expect(Math.abs(stepCheck.dc - stepCheck.dt) <= 0.002 && stepCheck.dc >= 0.19,
+          `step(24) advances playClock in 1:1 lockstep with G.t: ${JSON.stringify(stepCheck)}`);
         if (shotDir) {
           // Capture clean mid-READY visual proof with extended readyMs (non-blocking)
           await t.page.setViewportSize(origVp);

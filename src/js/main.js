@@ -1897,7 +1897,7 @@ function frame(ts) {
     if (readyLeft < 0.0005) readyLeft = 0;
   }
   const running = !paused && !resting && !ready && !screens.sharing && !(TEST && window.__game.paused);
-  if (!playFrozen() && !resting && !ready) playClock += dt;   // W4-S1-06: advance play clock in 1:1 lockstep with capped frame dt; stays frozen through Pause, READY, modals, and share portal
+  if (!playFrozen() && !resting && !ready) playClock += running ? dt : rawDt;   // W4-S1-06: advance play clock in 1:1 lockstep with capped frame dt while live (rawDt while test-paused); stays frozen through Pause, READY, modals, and share portal
   if (running) {
     readyWake = false;
     // W4-S2-03: pause-safe visual relief countdown with smooth 180 ms ease-out; physics & autoLaunch stay at 1.0x (CD-WF4-01)
@@ -2284,7 +2284,7 @@ window.__game = {
   isIdle() { return !loading && (!view || !view.busy || !view.busy()); },
   get boundaryPending() { return boundaryPending; },
   get pendingClear() { return pendingClear; },
-  step(n = 1, alpha = 1) { const a = Math.max(0, Math.min(1, alpha)); for (let i = 0; i < n; i++) stepOneTick(); applyAudioMix(); if (!demo && G) checkGoals(); if (this.paused) frozenAlpha = a; render(a); return G.w.tick; },
+  step(n = 1, alpha = 1) { const a = Math.max(0, Math.min(1, alpha)), sc = this.paused && !playFrozen() && renderClock == null; for (let i = 0; i < n; i++) { if (sc) playClock += TICK; stepOneTick(); } applyAudioMix(); if (!demo && G) checkGoals(); if (this.paused) frozenAlpha = a; render(a); return G.w.tick; },
   pause() { this.paused = true; return true; },
   resume() { this.paused = false; if (!playFrozen()) frozenAlpha = null; lastNow = performance.now(); return true; },
   scene(name) {
