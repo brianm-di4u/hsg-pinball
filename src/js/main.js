@@ -958,8 +958,8 @@ function coachFrame() {
   }
   if (!coach.active && !coach.armed) return;
   if (demo) { coach.disarm(); return; }
-  // W1-S4-03 / W1-S5-02 / W2-P-N01 / Ruling 45: contextual event triggers across the newcomer's first game; defer later tips when cabinet space is occupied by a goal toast and revalidate live single-ball lock availability
-  const inMode = !!G.mode, inLane = G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150), occupied = !toastEl.hidden, defer = inMode || inLane || !G.w.balls.length || occupied;
+  // W1-S4-03 / W1-S5-02 / W2-P-N01 / W2-S4-02 / Ruling 45: contextual event triggers across the newcomer's first game; defer later tips when cabinet space is occupied by a goal toast and revalidate live single-ball lock availability
+  const inMode = !!G.mode, manual = G.ball.inLane, inShooter = G.w.balls.some((b) => !b.held && b.x > 480 && b.y < 150), inLane = manual || inShooter, occupied = !toastEl.hidden, defer = inMode || inLane || !G.w.balls.length || occupied;
   const liveBalls = G.w.balls.filter((b) => !(b.held && b.held.drained)).length;
   const lockReady = !G.mb && liveBalls <= 1 && (G.f.locksLit > 0 || !!G.f.lockLit);
   if (!coachLastSpa && G.f.spa.some(Boolean)) { coachLastSpa = true; coach.trigger('lane', G.t, defer); }
@@ -971,7 +971,7 @@ function coachFrame() {
   if (!coachOutlaneSeen && G.w.balls.some((b) => !b.held && b.layer === LAYER.FIELD && b.y > 140 && b.y < 320 && (b.x < 75 || b.x > G.T.width - 75) && b.vy < -60)) {
     coachOutlaneSeen = true; coach.trigger('nudge', G.t, defer);
   }
-  coach.poll({ t: G.t, lane: inLane, balls: G.w.balls.length, ball: G.player.ball, inMode, lockReady, busy: occupied });
+  coach.poll({ t: G.t, lane: inLane, balls: G.w.balls.length, ball: G.player.ball, inMode, lockReady, busy: occupied, manual, returned: !manual && inShooter });
   const show = coach.active && !paused && !screens.current;
   if (show !== uiCache.coach) { uiCache.coach = show; coachEl.hidden = !show; document.body.classList.toggle('coaching', show); }
   pruneLive();

@@ -288,6 +288,7 @@ Helper files (not test suites):
 - `tests/dec12-w3-b09.test.mjs` — W6-S5-03 (CD-WF6-33) serve- and step-bound `#live` launch/coach prompt expiry across queue and active DOM node: fast skip + 600 ms launch, unskipped launch (queued & active), pause during charge, serve change, and single urgent warning delivery
 - `tests/dec12-w4-b01.test.mjs` — W1-S2-04 (merged W1-S4-04) mode bonus union of `modesPlayed` and `held` index across six-played held retry, first-time hold, win/timeout/tilt, `5×` multiplier, Valley round banking, and displayed Help schedule
 - `tests/dec12-w4-b02.test.mjs` — W1-S3-07 shared `derbySurging` predicate across `tickMode`, `derbyScreen`, `sceneMix` crowd updates, reduced motion, and pause shifts; W1-S3-03 `tools/balance.mjs` duration split (`live`, `replacement` serve/refeed, `cradle`, `multiball`, `extraBall`) and Standard 0.8 short-session verification
+- `tests/dec12-w4-b03.test.mjs` — W2-S4-02 (`pb-coach-idle-serve`) patient 61 s first serve across lane change, cancelled pull, pause/resume, mid-lane ascent vs real shooter-lane departure, flip, returned ball save vs new manual serve distinction, and voluntary Skip on desktop (`1280×800`) and small phone (`320×568`)
 
 
 

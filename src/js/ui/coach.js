@@ -118,20 +118,21 @@ export function createCoach(host) {
     const ctx = CONTEXT_TIPS[c.stepId];
     if (ctx && what === ctx.clearOn) c.acted = true;
   };
-  c.poll = ({ t, lane, balls, ball, inMode = false, lockReady = true, busy = false }) => {
+  c.poll = ({ t, lane, balls, ball, inMode = false, lockReady = true, busy = false, manual, returned }) => {
+    const inLane = !!(lane || manual);
     if (!lockReady) dropPending('lock');
     if (!c.active) {
-      if (c.armed && !c.skipped && c.pending.length && !lane && balls > 0 && !busy) popNext(t, inMode, lockReady);
+      if (c.armed && !c.skipped && c.pending.length && !inLane && balls > 0 && !busy) popNext(t, inMode, lockReady);
       return;
     }
     if (c.step < 0) {
       if (c.stepId === 'lock' && (!lockReady || inMode)) {
         c.stop();
-        if (c.armed && !c.skipped && c.pending.length && !lane && balls > 0 && !busy) popNext(t, inMode, lockReady);
+        if (c.armed && !c.skipped && c.pending.length && !inLane && balls > 0 && !busy) popNext(t, inMode, lockReady);
         return;
       }
       // Contextual event-triggered tip: survives saves, kickbacks and ball drains by pausing dwell while in shooter lane
-      if (lane) { if (c.laneSince == null) c.laneSince = t; return; }
+      if (inLane) { if (c.laneSince == null) c.laneSince = t; return; }
       if (c.laneSince != null) { c.t0 += Math.max(0, t - c.laneSince); c.laneSince = null; }
       const age = t - c.t0, ctx = CONTEXT_TIPS[c.stepId];
       if ((c.acted && age > 0.7) || age > ctx.until) {
@@ -141,10 +142,10 @@ export function createCoach(host) {
       return;
     }
     const s = STEPS[c.step];
-    // W2-S4-01 / W1-S4-03: Ball-1 saves/kickbacks preserve opening tips 2-4 and pause dwell. On a genuine Ball-2 serve,
-    // the opening sequence hands off cleanly (done(false)), while `armed` stays true so contextual tips still fire on Balls 2-3.
-    if (c.step > 0 && lane) {
-      if (ball == null || ball > c.startBall) { c.step = STEPS.length; c.stop(); host.done(false); return; }
+    // W2-S4-01 / W1-S4-03 / W2-S4-02: Ball-1 saves/kickbacks (returned balls) preserve opening tips 2-4 and pause dwell;
+    // any subsequent manual serve (Ball 2+ or Extra Ball) hands off cleanly (done(false)) while `armed` stays true for contextual tips.
+    if (c.step > 0 && inLane) {
+      if (manual === true || returned === false || ball == null || ball > c.startBall) { c.step = STEPS.length; c.stop(); host.done(false); return; }
       if (c.laneSince == null) c.laneSince = t;
       return;
     }
@@ -153,7 +154,7 @@ export function createCoach(host) {
     // Once a ball is in play and the player starts a mode, yield the top HUD to the mode callout instead of hiding it behind onboarding.
     if (c.modeStarted && age > 0.7) { c.step = STEPS.length; c.stop(); host.done(false); return; }
     let next = false;
-    if (s.until === 'launch') next = !lane && balls > 0 && age > 0.3;
+    if (s.until === 'launch') next = !inLane && balls > 0 && age > 0.3;
     else if (s.until === 'flip') next = (c.flipped && age > 0.7) || age > s.max;
     else next = (c.acted && age > 0.7) || age > s.until;
     if (!next) return;
