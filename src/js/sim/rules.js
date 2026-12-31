@@ -87,7 +87,8 @@ const soakAimed = (at, dir = 1) => { for (let k = 0; k < 8 && !soakPair(at).some
 // won mode 15,000 and a mode that was only played 5,000 (it was 15,000 for every one played); a tilt does not count a mode.
 export const LADDER = { ebWins: 2, wizardWins: 4, bonusWon: 15000, bonusPlayed: 5000 };
 const winsOf = (f) => f.modesWon.reduce((a, b) => a + b, 0);
-const modeBonusOf = (f) => winsOf(f) * LADDER.bonusWon + (f.modesPlayed.reduce((a, b) => a + b, 0) + (f.held ? 1 : 0) - winsOf(f)) * LADDER.bonusPlayed;
+// W1-S2-04: count each mode slot at most once (union of modesPlayed and held index) so a held retry never pays as a 7th mode
+const modeBonusOf = (f) => f.modesPlayed.reduce((s, p, i) => s + (f.modesWon[i] ? LADDER.bonusWon : p || (f.held && f.held.i === i) ? LADDER.bonusPlayed : 0), 0);
 export const COMBO_MAX = 5;   // the most a combo pays: 20,000 x 5 = 100,000 (a 6-way); another major shot inside the 3 s window keeps paying that
 export const COMBO_CROSS_BONUS = 10000;   // W1-S2-05: cross-table bonus when side !== last.side (still capped at 20,000 x COMBO_MAX unboiled; 2x during Boil)
 export const BONUS_STEP = 0.45;   // S5-16: the display shows one part of the end-of-ball bonus every 0.45 s, and the count is sounded on the same beat
