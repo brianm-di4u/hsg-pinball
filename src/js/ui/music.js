@@ -4,6 +4,8 @@
 // seconds before it repeats, and the lead varies on every return. Chord roots are scale degrees (0 = I).
 // Chords share one rule: sevenths on the degrees listed.
 
+import { derbySurging } from '../sim/rules.js';
+
 const ALL7 = [0, 1, 2, 3, 4, 5];
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 const MINOR = [0, 2, 3, 5, 7, 8, 10];
@@ -289,8 +291,7 @@ export function sceneMix(s = {}) {
   let crowd = 0;
   if (m && m.id === 'derby' && m.data && Array.isArray(m.data.horses)) {
     const lead = Math.max(...m.data.horses) / 100;
-    const dur = s.surgeSecs || 3;
-    const surging = Array.isArray(m.data.surge) && m.data.surge.some((st, i) => (t >= st && t < st + dur) || (m.data.surge2 && t >= m.data.surge2[i] && t < m.data.surge2[i] + dur));
+    const surging = s.derbySurging ?? derbySurging(m, t, null, s.surgeSecs || 3);
     crowd = clamp01(lead + (surging ? 0.2 : 0));
   }
   return { intensity: +intensity.toFixed(3), steam, crowd, raid2: m && m.id === 'raid' && m.phase === 2 ? 1 : 0 };

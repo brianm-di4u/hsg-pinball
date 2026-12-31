@@ -3,7 +3,7 @@
 import { compileTable } from './sim/table.js';
 import { spec } from './sim/table-spa-city.js';
 import { TICK, BALL_R, autoPlunge, addBall, LAYER, removeBall, SKILL_LANES, flipperDrawAngle, resolveFlipperBall } from './sim/physics.js';
-import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, HEAT, isBoiling, WIZARD, valleyCollectArmed, multiballRescueActive, isOppLive } from './sim/rules.js';
+import { createGame, newGame, tick, flipper, plunger, plungerCancel, nudge, gameState, setGameState, mystery, api, launchReady, LADDER, EB_CAP, MODES, nextModeIndex, rampsForLock, BONUS_STEP, modeLeft, DIFFICULTY, heldFrom, DERBY, derbySurging, HEAT, isBoiling, WIZARD, valleyCollectArmed, multiballRescueActive, isOppLive } from './sim/rules.js';
 import { makeRng } from './sim/rng.js';
 import { createBot } from './sim/bot.js';
 import { buildLamps, lampStates } from './sim/lamps.js';
@@ -1219,6 +1219,7 @@ function applyAudioMix(target = null) {
     mbRestartUntil: G && G.ball && G.ball.mbRestart ? G.ball.mbRestart.until : null,
     modeLeft: G && G.mode ? modeLeft(G) : null,
     surgeSecs: DERBY.surgeSecs,
+    derbySurging: !!(G && G.mode && derbySurging(G.mode, G.t)),
   });
   musicIntensity(mix.intensity);
   ambienceParam('steam', mix.steam);
@@ -1694,7 +1695,7 @@ function derbyScreen(d, s) {
   for (let k = 0; k < 4; k++) {
     const y = 8 + k * 4, x = 2 + Math.round((Math.min(100, h[k]) / 100) * 118);
     for (let q = 2; q < 122; q += 4) d.px(q, y + 1, 1);
-    const surging = k > 0 && G.t >= m.data.surge[k - 1] && G.t < m.data.surge[k - 1] + DERBY.surgeSecs;
+    const surging = k > 0 && derbySurging(m, G.t, k - 1);
     if (surging) for (let q = 1; q <= 4; q++) d.px(x - 1 - q, y + (q % 2), 1);
     d.rect(x - (k ? 1 : 2), y, k ? 3 : 4, 2, k === 0 || surging ? 3 : 2, true);
   }

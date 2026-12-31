@@ -68,6 +68,18 @@ export const RAID_HURRY_SECS = 12;
 // W1-S2-06: paceVar was 0.4 (a rival anywhere from 0.6x to 1.4x, a finish time spread of 15 s and more that nothing on the table told);
 // at 0.19 the race is decided by the shots and the surges, which the display shows.
 export const DERBY = { base: 1.5, spread: 1.2, surgeRate: 4, surgeSecs: 3, surgeFrom: 6, surgeTo: 34, paceVar: 0.19 };   // base 1.25, surgeRate 0 and paceVar 0 were the values before S3-07
+/** W1-S3-07: single predicate for whether Derby rival k (0..2, or any rival when k == null) is in an active surge window (surge or surge2) at time t. */
+export function derbySurging(m, t, k = null, dur = DERBY.surgeSecs) {
+  if (!m || m.id !== 'derby' || m.paused != null || !m.data) return false;
+  if (m.t0 != null && t < m.t0) return false;
+  const s1 = Array.isArray(m.data.surge) ? m.data.surge : null, s2 = Array.isArray(m.data.surge2) ? m.data.surge2 : null;
+  if (!s1 && !s2) return false;
+  const hit = (a, i) => a != null && a[i] != null && t >= a[i] && t < a[i] + dur;
+  if (k != null) return hit(s1, k) || hit(s2, k);
+  const n = Math.max(s1 ? s1.length : 0, s2 ? s2.length : 0);
+  for (let i = 0; i < n; i++) if (hit(s1, i) || hit(s2, i)) return true;
+  return false;
+}
 // Bathhouse Soak (W1-S2-06): two neighbouring houses are lit and the pair steps one house along the Row, north to south (Superior to
 // Lamar, then back to Superior), every `dwell` seconds; for the last `warn` seconds before a step the pair blinks. A bath moves the pair on
 // to the houses south of the one hit. It used to light one house picked at random every 3 s, with 6 baths to make.
@@ -1259,9 +1271,7 @@ function tickMode(G) {
   if (M.id === 'derby') {
     const h = m.data.horses;
     for (let k = 1; k < 4; k++) {
-      const s1 = G.t >= m.data.surge[k - 1] && G.t < m.data.surge[k - 1] + DERBY.surgeSecs;
-      const s2 = m.data.surge2 && G.t >= m.data.surge2[k - 1] && G.t < m.data.surge2[k - 1] + DERBY.surgeSecs;
-      const surging = s1 || s2;
+      const surging = derbySurging(m, G.t, k - 1);
       h[k] = Math.min(100, h[k] + (DERBY.base + G.rng.next() * DERBY.spread + (surging ? DERBY.surgeRate : 0)) * m.data.pace[k - 1] * (1 + ROUND.rivals * roundOf(G)) * TICK);
     }
     const rank = h.slice(1).filter((x) => x > h[0]).length;
