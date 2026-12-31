@@ -22,7 +22,7 @@ import { spec } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, flipper, MODES, STANDARD } from '../src/js/sim/rules.js';
 import { createBot, AIM } from '../src/js/sim/bot.js';
 import { BATHHOUSES } from '../src/js/sim/table-spa-city.js';
-import { TICK, setFlipper } from '../src/js/sim/physics.js';
+import { TICK, LAYER, setFlipper } from '../src/js/sim/physics.js';
 import { aimWindows, rollShot } from './shot-map.mjs';
 
 export const TARGETS = { ballMin: 35, ballMax: 90, sideMax: 0.35, reachMin: 0.2, rotatedReachMin: 0.1,
@@ -102,6 +102,28 @@ export function classifyRoute(swName) {
 export function drainSide(x) {
   return x == null ? 'other' : x < 60 ? 'outL' : x > 425 ? 'outR' : x > 180 && x < 305 ? 'center' : 'other';
 }
+// W1-S3-03: split ball duration into mutually exclusive tick phases (live, replacement, cradle, multiball) plus regulation vs extra-ball turns
+export function inShooterCorridor(b) {
+  return !!(b && !b.held && b.layer === LAYER.FIELD && b.x > 479 && b.y < 872);
+}
+export function isCradled(G) {
+  const flips = G && G.w && G.w.flippers;
+  if (!flips) return false;
+  for (const f of flips) {
+    if (!f.held) continue;
+    for (const b of G.w.balls) {
+      if (!b.held && b.layer === LAYER.FIELD && Math.hypot(b.x - f.x, b.y - f.y) < f.len + 28 && Math.hypot(b.vx, b.vy) < 400) return true;
+    }
+  }
+  return false;
+}
+export function classifyBallTick(G) {
+  const balls = (G && G.w && G.w.balls) || [];
+  if ((G && G.mb) || balls.length > 1) return 'multiball';
+  if (balls.length === 0 || balls.every(inShooterCorridor)) return 'replacement';
+  if (isCradled(G)) return 'cradle';
+  return 'live';
+}
 const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(p * (s.length - 1))] : 0; };
 
@@ -122,6 +144,8 @@ export function tallyCue(agg, g, c) {
 export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls = 3, rotate = false } = {}) {
   const agg = { skill, games, difficulty: difficulty || 'standard', drains: { outL: 0, outR: 0, center: 0, other: 0 }, drainRoutes: {}, scores: [], ballTimes: [], gameTimes: [], cues: {}, mbs: {}, aim: {}, shots: {}, historicalAim: {}, historicalShots: {}, saves: 0, kickbacks: 0, autoFeeds: 0, outlaneHits: 0, tilts: 0, searches: 0, capped: 0,
     reach: Object.fromEntries([...MODES.map((m) => m.id), 'arlington', 'soak multiball', 'valley'].map((k) => [k, 0])), ...emptyTally(), winsPerGame: [], boilGames: 0 };
+  const emptyPhase = () => ({ total: 0, live: 0, replacement: 0, serve: 0, refeed: 0, cradle: 0, multiball: 0 });
+  const dur = { balls: 0, ...emptyPhase(), regBalls: 0, ebBalls: 0, reg: emptyPhase(), eb: emptyPhase() };
   for (let g = 0; g < games; g++) {
     const G = createGame(T, { seed: seed + g });
     if (difficulty) G.settings.difficulty = difficulty;
@@ -152,9 +176,17 @@ export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls 
     });
     const bot = createBot(G, { skill, seed: 99 + g, onFlip: (f) => recordAttempt(aimed, f, G.t) });
     const gt = gameTally(), seen = gt.seen;
-    let ballStart = 0, ticks = 0;
+    let ballStart = 0, ticks = 0, isExtraBall = false, cur = emptyPhase();
     while (G.scene !== 'over' && ticks < 60 * 60 / TICK) {
-      bot(); tick(G); ticks++;
+      bot();
+      const phase = G.scene === 'game' ? classifyBallTick(G) : null;
+      const subRepl = phase === 'replacement' ? (G.ball.launched ? 'refeed' : 'serve') : null;
+      tick(G); ticks++;
+      if (phase) {
+        cur.total += TICK;
+        cur[phase] += TICK;
+        if (subRepl) cur[subRepl] += TICK;
+      }
       for (const b of G.w.balls) {
         if (!b.held && b.layer === 1 && b.y < 200 && b.y > 70 && b.x > 110 && b.x < 375) {
           const tr = ballTrack.get(b.id);
@@ -172,7 +204,20 @@ export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls 
         if (c.k === 'kickback') { agg.kickbacks++; agg.outlaneHits++; }
         if (c.k === 'sound' && c.name === 'outlane') agg.outlaneHits++;
         if (c.k === 'sound' && c.name === 'drain') { agg.drains[drainSide(G.lastDrainX)]++; }
-        if (c.k === 'bonus') { agg.ballTimes.push(G.t - ballStart); ballStart = c.until; }
+        if (c.k === 'sound' && c.name === 'shootAgain') isExtraBall = true;
+        if (c.k === 'bonus') {
+          agg.ballTimes.push(G.t - ballStart);
+          ballStart = c.until;
+          dur.balls++;
+          const bucket = isExtraBall ? dur.eb : dur.reg;
+          if (isExtraBall) dur.ebBalls++; else dur.regBalls++;
+          for (const k of ['total', 'live', 'replacement', 'serve', 'refeed', 'cradle', 'multiball']) {
+            dur[k] += cur[k];
+            bucket[k] += cur[k];
+          }
+          cur = emptyPhase();
+          isExtraBall = false;
+        }
       }
       G.cues.length = 0;
     }
@@ -195,7 +240,23 @@ export function simulate({ games = 30, skill = 0.8, seed = 1, difficulty, balls 
     saved: v.saved, flipperReach: v.flipperReach,
     firstIntAvg: v.firstIntCount ? +(v.firstIntSum / v.firstIntCount).toFixed(3) : null,
   }]));
-  return { ...agg, drainRoutes, rotate, drainTotal: total, sideShare: total ? (d.outL + d.outR) / total : 0, ballAvg: avg(agg.ballTimes), ballMedian: pct(agg.ballTimes, 0.5), ballP10: pct(agg.ballTimes, 0.1), ballP90: pct(agg.ballTimes, 0.9),
+  const bN = dur.balls || 1, tAll = dur.total || 1;
+  const phaseSummary = (k) => ({ total: +dur[k].toFixed(3), avg: +(dur[k] / bN).toFixed(3), share: +(dur[k] / tAll).toFixed(4) });
+  const turnSummary = (count, bucket) => ({
+    count, total: +bucket.total.toFixed(3), avg: count ? +(bucket.total / count).toFixed(3) : 0,
+    perGame: +(bucket.total / games).toFixed(3), share: +(bucket.total / tAll).toFixed(4),
+    live: +bucket.live.toFixed(3), replacement: +bucket.replacement.toFixed(3), cradle: +bucket.cradle.toFixed(3), multiball: +bucket.multiball.toFixed(3),
+  });
+  const duration = {
+    balls: dur.balls, total: +dur.total.toFixed(3), avg: dur.balls ? +(dur.total / dur.balls).toFixed(3) : 0,
+    live: phaseSummary('live'),
+    replacement: { ...phaseSummary('replacement'), serveTotal: +dur.serve.toFixed(3), serveAvg: +(dur.serve / bN).toFixed(3), refeedTotal: +dur.refeed.toFixed(3), refeedAvg: +(dur.refeed / bN).toFixed(3) },
+    cradle: phaseSummary('cradle'),
+    multiball: phaseSummary('multiball'),
+    regulation: turnSummary(dur.regBalls, dur.reg),
+    extraBall: turnSummary(dur.ebBalls, dur.eb),
+  };
+  return { ...agg, drainRoutes, duration, rotate, drainTotal: total, sideShare: total ? (d.outL + d.outR) / total : 0, ballAvg: avg(agg.ballTimes), ballMedian: pct(agg.ballTimes, 0.5), ballP10: pct(agg.ballTimes, 0.1), ballP90: pct(agg.ballTimes, 0.9),
     scoreAvg: avg(agg.scores), scoreMedian: pct(agg.scores, 0.5), scoreP90: pct(agg.scores, 0.9), gameAvg: avg(agg.gameTimes), reachShare: Object.fromEntries(Object.entries(agg.reach).map(([k, v]) => [k, v / games])),
     winShare: Object.fromEntries(Object.entries(agg.ends).map(([k, e]) => [k, agg.modes[k] ? e.wins / agg.modes[k] : 0])), winsAvg: avg(agg.winsPerGame), boilsPerGame: agg.boils / games,
     superShare: agg.soaks ? agg.soakSupers / agg.soaks : 0, valleyShare: agg.reach.valley / games };
@@ -422,6 +483,10 @@ export function report(r, A = null) {
   const out = [];
   out.push(`games ${r.games}, skill ${r.skill}, ${r.capped} hit the 60-minute cap`);
   out.push(`ball time avg ${r.ballAvg.toFixed(1)} s, median ${r.ballMedian.toFixed(1)}, p10 ${r.ballP10.toFixed(1)}, p90 ${r.ballP90.toFixed(1)}; game length avg ${(r.gameAvg / 60).toFixed(1)} min`);
+  if (r.duration && r.duration.balls > 0) {
+    const u = r.duration;
+    out.push(`ball time breakdown (W1-S3-03): live ${u.live.avg.toFixed(1)} s (${pc(u.live.share)}), replacement ${u.replacement.avg.toFixed(1)} s (serve ${u.replacement.serveAvg.toFixed(1)} s, refeed ${u.replacement.refeedAvg.toFixed(1)} s; ${pc(u.replacement.share)}), cradle ${u.cradle.avg.toFixed(1)} s (${pc(u.cradle.share)}), multiball ${u.multiball.avg.toFixed(1)} s (${pc(u.multiball.share)}); extra balls ${u.extraBall.count}/${u.balls} (${u.extraBall.avg.toFixed(1)} s/EB vs ${u.regulation.avg.toFixed(1)} s/reg, ${u.extraBall.perGame.toFixed(1)} s/game, ${pc(u.extraBall.share)} of play)`);
+  }
   out.push(`score avg ${Math.round(r.scoreAvg).toLocaleString()}, median ${Math.round(r.scoreMedian).toLocaleString()}, p90 ${Math.round(r.scoreP90).toLocaleString()}`);
   out.push(`drains ${JSON.stringify(r.drains)}: side ${(r.sideShare * 100).toFixed(0)}% of ${r.drainTotal} (left:right ${r.drains.outL}:${r.drains.outR}${r.drains.outR ? ', ' + (r.drains.outL / r.drains.outR).toFixed(2) + ' to 1' : ''}); outlane entries ${r.outlaneHits} (${r.kickbacks} returned by a kickback); ball saves ${r.saves}; auto-feeds ${r.autoFeeds || 0}; tilts ${r.tilts}`);
   if (r.drainRoutes && Object.keys(r.drainRoutes).length) {
@@ -462,7 +527,7 @@ if (isMain) {
     const all = has('targets'), res = runGates({ seed, rotate });
     const A = aimWindows(), win = windowVerdict(A);   // the shot-window floors (tools/shot-map.mjs --aim) on the table as it is; --tune and --seed do not apply to them
     const makes = validateMakes(A), flagged = res.flatMap(({ gate, r }) => shotTable(r, A).filter((x) => x.flag).map((x) => `${gate.label}: ${shotLine(x)}`));
-    if (has('json')) console.log(JSON.stringify({ gates: res.map(({ gate, r, misses }) => ({ gate: gate.id, misses, ballAvg: r.ballAvg, sideShare: r.sideShare, drains: r.drains, drainRoutes: r.drainRoutes, winShare: r.winShare, winsAvg: r.winsAvg, boilsPerGame: r.boilsPerGame, superShare: r.superShare, valleyShare: r.valleyShare, reachShare: r.reachShare, aim: r.aim, shots: shotTable(r, A) })), windows: win, makes }));
+    if (has('json')) console.log(JSON.stringify({ gates: res.map(({ gate, r, misses }) => ({ gate: gate.id, misses, ballAvg: r.ballAvg, duration: r.duration, sideShare: r.sideShare, drains: r.drains, drainRoutes: r.drainRoutes, winShare: r.winShare, winsAvg: r.winsAvg, boilsPerGame: r.boilsPerGame, superShare: r.superShare, valleyShare: r.valleyShare, reachShare: r.reachShare, aim: r.aim, shots: shotTable(r, A) })), windows: win, makes }));
     else {
       for (const { gate, r, misses } of res) console.log(`\n== ${gate.label}, ${gate.games} games (held to: ${gate.checks.join(', ')})\n` + report(r, A) + (misses.length ? '\n  missed: ' + misses.join('\n  missed: ') : '\n  meets its targets'));
       console.log(`\n== shot-window floors (tools/shot-map.mjs --aim: ${WINDOW_FLOORS.map(([s, f, sides, min]) => `${s} ${f} ${sides} ${min}`).join(', ')}; every bathhouse ${HOUSE_FLOOR})` + (win.length ? '\n  missed: ' + win.join('\n  missed: ') : '\n  meets its floors'));
@@ -477,10 +542,15 @@ if (isMain) {
     process.exitCode = fail.length ? 1 : 0;
   } else if (has('ladder')) {
     const rows = LADDER.map((skill) => simulate({ games, skill, seed, difficulty, rotate }));
-    if (has('json')) console.log(JSON.stringify(rows.map((r) => ({ skill: r.skill, ballAvg: r.ballAvg, sideShare: r.sideShare, scoreMedian: r.scoreMedian, reachShare: r.reachShare, winsAvg: r.winsAvg, boilsPerGame: r.boilsPerGame, valleyShare: r.valleyShare }))));
+    if (has('json')) console.log(JSON.stringify(rows.map((r) => ({ skill: r.skill, ballAvg: r.ballAvg, duration: r.duration, sideShare: r.sideShare, scoreMedian: r.scoreMedian, reachShare: r.reachShare, winsAvg: r.winsAvg, boilsPerGame: r.boilsPerGame, valleyShare: r.valleyShare }))));
     else {
       console.log('skill  ball avg  median   side drains  score median   modes reached (' + MODES.map((m) => m.short.toLowerCase()).join(' ') + ')  arlington  wins/game  boils/game  valley');
       for (const r of rows) console.log(`${r.skill.toFixed(2)}   ${r.ballAvg.toFixed(1).padStart(6)} s ${r.ballMedian.toFixed(1).padStart(6)}   ${(r.sideShare * 100).toFixed(0).padStart(5)}%     ${Math.round(r.scoreMedian).toLocaleString().padStart(10)}   ${MODES.map((m) => (r.reachShare[m.id] * 100).toFixed(0).padStart(3) + '%').join(' ')}   ${((r.reachShare.arlington * 100).toFixed(0) + '%').padStart(9)}  ${r.winsAvg.toFixed(2).padStart(9)}  ${r.boilsPerGame.toFixed(2).padStart(10)}  ${pc(r.valleyShare).padStart(6)}`);
+      console.log('\nduration split (W1-S3-03, s/ball):\nskill  ball avg    live    repl (serve/refeed)  cradle  multiball  extra balls (avg/EB, share)');
+      for (const r of rows) {
+        const u = r.duration;
+        console.log(`${r.skill.toFixed(2)}   ${r.ballAvg.toFixed(1).padStart(6)} s  ${u.live.avg.toFixed(1).padStart(5)} s  ${u.replacement.avg.toFixed(1).padStart(4)} s (${u.replacement.serveAvg.toFixed(1)}/${u.replacement.refeedAvg.toFixed(1)})  ${u.cradle.avg.toFixed(1).padStart(5)} s   ${u.multiball.avg.toFixed(1).padStart(6)} s  ${String(u.extraBall.count).padStart(3)}/${String(u.balls).padEnd(3)} (${u.extraBall.avg.toFixed(1).padStart(5)} s, ${pc(u.extraBall.share).padStart(3)})`);
+      }
     }
   } else {
     const r = simulate({ games, skill: +arg('skill', 0.8), seed, difficulty, rotate });

@@ -1,13 +1,15 @@
 // Pipeline dec12 Wave 4, Batch W4-B02: WF-1 opposition_pacing
 // W1-S3-07: shared derbySurging predicate across rules.js tickMode, main.js derbyScreen, and music.js sceneMix crowd updates.
+// W1-S3-03: balance.mjs duration split (live, replacement serve/refeed, cradle, multiball, extra ball) & Standard 0.8 short-session verification.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import * as RULES from '../src/js/sim/rules.js';
-import { LAYER, TICK } from '../src/js/sim/physics.js';
+import { LAYER, TICK, setFlipper } from '../src/js/sim/physics.js';
 import { sceneMix } from '../src/js/ui/music.js';
+import * as BAL from '../tools/balance.mjs';
 
 const { createGame, newGame, tick, api, MODES, DERBY } = RULES;
 const T = compileTable(spec);
@@ -293,6 +295,120 @@ export const tests = [
 
       await t.game('applySettings', { motion: 'full' });
       await t.game('resume');
+    },
+  },
+  {
+    name: 'W1-S3-03 (s3-standard-ball-length) Node unit: classifyBallTick, isCradled, inShooterCorridor partition live/replacement/cradle/multiball cleanly and keep protection constants intact',
+    node: true,
+    async run(t) {
+      t.expect(typeof BAL.inShooterCorridor === 'function', 'balance.mjs exports inShooterCorridor');
+      t.expect(typeof BAL.isCradled === 'function', 'balance.mjs exports isCradled');
+      t.expect(typeof BAL.classifyBallTick === 'function', 'balance.mjs exports classifyBallTick');
+
+      // 1. inShooterCorridor geometry checks
+      t.equal(BAL.inShooterCorridor({ x: 498, y: 120, layer: LAYER.FIELD, held: null }), true, 'ball resting in shooter lane is in corridor');
+      t.equal(BAL.inShooterCorridor({ x: 498, y: 860, layer: LAYER.FIELD, held: null }), true, 'ball climbing shooter lane below y=872 is in corridor');
+      t.equal(BAL.inShooterCorridor({ x: 498, y: 880, layer: LAYER.FIELD, held: null }), false, 'ball past shooterLane exit trigger (y>=872) is outside corridor');
+      t.equal(BAL.inShooterCorridor({ x: 510, y: 500, layer: LAYER.WIRE, held: null }), false, 'ball on elevated wire above shooter lane is outside corridor');
+      t.equal(BAL.inShooterCorridor({ x: 250, y: 500, layer: LAYER.FIELD, held: null }), false, 'ball on playfield is outside corridor');
+
+      // 2. Controlled game states for classifyBallTick & isCradled
+      const G = createGame(T, { seed: 11 });
+      newGame(G, { balls: 3, seed: 11 });
+      t.equal(BAL.classifyBallTick(G), 'replacement', 'initial served ball in shooter lane classifies as replacement');
+      t.equal(G.ball.launched, false, 'initial serve is before launched=true (serve sub-phase)');
+
+      // Live playfield ball
+      const b = G.w.balls[0];
+      Object.assign(G.ball, { inLane: false, launched: true, saveUntil: 0 });
+      Object.assign(b, { x: 250, y: 500, vx: 0, vy: -500, layer: LAYER.FIELD, held: null });
+      t.equal(BAL.isCradled(G), false, 'free moving ball on upper playfield is not cradled');
+      t.equal(BAL.classifyBallTick(G), 'live', 'free moving single ball classifies as live');
+
+      // Raised left flipper with ball settled on bat -> cradle
+      const fL = G.w.flippers.find((f) => f.side === 'L');
+      setFlipper(G.w, 'L', true);
+      Object.assign(b, { x: fL.x + 25, y: fL.y + 18, vx: 5, vy: -10, layer: LAYER.FIELD, held: null });
+      t.equal(BAL.isCradled(G), true, 'slow ball on raised flipper is cradled');
+      t.equal(BAL.classifyBallTick(G), 'cradle', 'slow ball on raised flipper classifies as cradle');
+
+      // Raised left flipper while ball has bounced upfield -> live (NOT cradle!)
+      Object.assign(b, { x: 250, y: 600, vx: 20, vy: -120, layer: LAYER.FIELD, held: null });
+      t.equal(BAL.isCradled(G), false, 'held flipper with ball upfield is not cradled');
+      t.equal(BAL.classifyBallTick(G), 'live', 'held flipper with ball upfield classifies as live');
+
+      // Raised left flipper while fast ball zooms past bat -> live
+      Object.assign(b, { x: fL.x + 25, y: fL.y + 18, vx: 0, vy: 900, layer: LAYER.FIELD, held: null });
+      t.equal(BAL.isCradled(G), false, 'fast ball (>400 mm/s) near held flipper is not cradled');
+      t.equal(BAL.classifyBallTick(G), 'live', 'fast ball near held flipper classifies as live');
+      setFlipper(G.w, 'L', false);
+
+      // Replacement wait (0 live balls between save/kickback/lock removal and spawn)
+      const savedBalls = G.w.balls.splice(0);
+      t.equal(BAL.classifyBallTick(G), 'replacement', '0 live balls waiting for replacement spawn classifies as replacement');
+      G.w.balls.push(...savedBalls);
+
+      // Multiball takes precedence even if one ball is near a held flipper
+      setFlipper(G.w, 'L', true);
+      Object.assign(b, { x: fL.x + 25, y: fL.y + 18, vx: 0, vy: 0, layer: LAYER.FIELD, held: null });
+      api.startArlington(G);
+      t.equal(BAL.classifyBallTick(G), 'multiball', 'active multiball classifies as multiball');
+
+      // 3. Protection & target invariants stay untouched (CD-WF0-05, CD-WF1-05, CD-WF6-10)
+      t.equal(RULES.STANDARD.saveSecs, 10, 'Standard single-ball save stays 10 s');
+      t.equal(RULES.STANDARD.saveSecsMulti, 15, 'Standard multiball save stays 15 s');
+      t.equal(RULES.STANDARD.kickbacks, 1, 'Standard keeps 1 kickback per side');
+      t.equal(RULES.DIFFICULTY.expert.saveSecs, 0, 'Expert keeps 0 s ball save');
+      t.equal(RULES.DIFFICULTY.expert.kickbacks, 0, 'Expert keeps 0 kickbacks');
+      t.equal([BAL.TARGETS.ballMin, BAL.TARGETS.ballMax, BAL.TARGETS.sideMax, BAL.TARGETS.boilsMin], [35, 90, 0.35, 0.5], 'TARGETS thresholds unchanged');
+    },
+  },
+  {
+    name: 'W1-S3-03 (s3-standard-ball-length) Node sim: 30 rotating Standard 0.8 games split duration across live, replacement (serve/refeed), cradle, multiball, and extra balls while meeting 35-90 s and all floors',
+    node: true,
+    async run(t) {
+      const r = BAL.simulate({ games: 30, skill: 0.8, seed: 1, rotate: true });
+      const u = r.duration;
+      t.expect(u && typeof u === 'object', 'simulate() returns duration breakdown object');
+      t.equal(u.balls, r.ballTimes.length, 'duration.balls matches ballTimes.length');
+      t.equal(u.regulation.count + u.extraBall.count, u.balls, 'regulation + extraBall counts equal total balls');
+
+      // Exact mutually exclusive tick partition & reconciliation with original ballTimes counting method
+      const phaseSum = u.live.total + u.replacement.total + u.cradle.total + u.multiball.total;
+      const replSubSum = u.replacement.serveTotal + u.replacement.refeedTotal;
+      const turnSum = u.regulation.total + u.extraBall.total;
+      const origTotal = r.ballTimes.reduce((a, b) => a + b, 0);
+      t.expect(Math.abs(phaseSum - u.total) < 0.02, `live+replacement+cradle+multiball (${phaseSum.toFixed(3)}) reconciles with duration.total (${u.total.toFixed(3)})`);
+      t.expect(Math.abs(replSubSum - u.replacement.total) < 0.02, `serve+refeed (${replSubSum.toFixed(3)}) reconciles with replacement (${u.replacement.total.toFixed(3)})`);
+      t.expect(Math.abs(turnSum - u.total) < 0.02, `regulation+extraBall (${turnSum.toFixed(3)}) reconciles with duration.total (${u.total.toFixed(3)})`);
+      t.expect(Math.abs(u.total - origTotal) / r.ballTimes.length < 0.05, `duration breakdown reconciles with original ballTimes within 0.05 s/ball (diff=${((u.total - origTotal) / r.ballTimes.length).toFixed(4)} s/ball)`);
+      t.expect(Math.abs(u.avg - r.ballAvg) < 0.05, `duration.avg (${u.avg.toFixed(3)}) matches original ballAvg (${r.ballAvg.toFixed(3)})`);
+
+      // Every category is measured and physically meaningful in 30 real games
+      t.expect(u.live.avg > 20, `live control average is substantial (${u.live.avg.toFixed(1)} s/ball)`);
+      t.expect(u.replacement.serveAvg > 0.5 && u.replacement.refeedAvg > 0.5, `replacement splits initial serve (${u.replacement.serveAvg.toFixed(2)} s) and refeed (${u.replacement.refeedAvg.toFixed(2)} s)`);
+      t.expect(u.cradle.total > 0, `cradle time is measured (${u.cradle.avg.toFixed(2)} s/ball)`);
+      t.expect(u.multiball.total > 0, `multiball time is measured (${u.multiball.avg.toFixed(2)} s/ball)`);
+      t.expect(u.extraBall.count > 0 && u.extraBall.avg > 0, `extra balls are tracked separately (${u.extraBall.count} EBs, ${u.extraBall.avg.toFixed(1)} s/EB vs ${u.regulation.avg.toFixed(1)} s/reg)`);
+
+      // Acceptance targets for s3-standard-ball-length on the original counting method
+      t.expect(r.ballAvg >= 35 && r.ballAvg <= 90, `Standard 0.8 original ballAvg is in 35-90 s (${r.ballAvg.toFixed(1)} s)`);
+      t.equal(r.capped, 0, '0 games hit the 60-minute cap');
+      t.expect(r.sideShare < 0.35, `side drains stay under 35% (${(r.sideShare * 100).toFixed(1)}%)`);
+      t.expect(r.boilsPerGame >= 0.5, `Boils/game stay >= 0.5 (${r.boilsPerGame.toFixed(2)})`);
+      for (const m of MODES) t.expect(r.reachShare[m.id] >= 0.1, `rotated mode ${m.id} reach >= 10% (${(r.reachShare[m.id] * 100).toFixed(0)}%)`);
+      t.expect(r.reachShare.arlington >= 0.2, `Arlington reach >= 20% (${(r.reachShare.arlington * 100).toFixed(0)}%)`);
+      t.equal(BAL.verdict(r, ['ball', 'side', 'reach', 'boil'], 'standard-0.8'), [], 'verdict has zero misses for ball, side, reach, and boil');
+
+      // report() prints the W1-S3-03 breakdown line and degrades safely when duration is absent
+      const txt = BAL.report(r);
+      t.expect(/ball time breakdown \(W1-S3-03\):.*live .*replacement .*serve .*refeed .*cradle .*multiball .*extra balls /.test(txt), 'report() includes complete W1-S3-03 duration breakdown line');
+      t.expect(typeof BAL.report({ ...r, duration: undefined }) === 'string', 'report() handles synthetic fixtures without duration');
+
+      t.log('W1-S3-03 Standard 0.8 (30 rotating games): ' + JSON.stringify({
+        ballAvg: +r.ballAvg.toFixed(2), ballMedian: +r.ballMedian.toFixed(2), ballP10: +r.ballP10.toFixed(2), ballP90: +r.ballP90.toFixed(2), capped: r.capped,
+        sideShare: +r.sideShare.toFixed(3), boilsPerGame: +r.boilsPerGame.toFixed(2), winsAvg: +r.winsAvg.toFixed(2), duration: u,
+      }));
     },
   },
 ];
