@@ -580,6 +580,15 @@ function recordsStats() {
 // what the Records screen and the title show, read fresh from the saves (plus the active ranked game's live tally when open mid-game)
 app.progress = () => { const today = todayKey(), daily = loadDaily(today), stats = liveStats(); return { stats, rank: rankOf(stats.score), daily, today, streak: streakOf(daily.days, today) }; };
 app.recordsProgress = () => { const today = todayKey(), daily = loadDaily(today), { stats, inProgress } = recordsStats(); return { stats, rank: rankOf(stats.score), daily, today, streak: streakOf(daily.days, today), inProgress }; };
+app.markFactsSeen = (keys) => {
+  if (!keys || !keys.length) return;
+  const drop = new Set(keys), st = storageFailed() ? app.stats : loadStats();
+  if (!st.factsNew || !st.factsNew.some((k) => drop.has(k))) return;
+  const rest = st.factsNew.filter((k) => !drop.has(k));
+  if (rest.length) st.factsNew = rest; else delete st.factsNew;
+  app.stats = st;
+  saveStats(st);
+};
 // a ball is loose: not held in a saucer or lock and not waiting in the shooter lane (the resume beat is for these only, W6-S5-03)
 const looseBall = () => !demo && G.scene === 'game' && G.w.balls.some((b) => !b.held && !(b.x > 480 && b.y < 150));
 app.resume = () => {
@@ -1001,7 +1010,12 @@ function noteFact(text) {
   const st = storageFailed() ? app.stats : loadStats();
   const list = (st.facts ||= []);
   app.stats = st;
-  if (!list.includes(k)) { list.push(k); saveStats(st); }
+  if (!list.includes(k)) {
+    list.push(k);
+    const fresh = (st.factsNew ||= []);
+    if (!fresh.includes(k)) fresh.push(k);
+    saveStats(st);
+  }
 }
 function now() { return renderClock != null ? renderClock : playClock; }
 const depthOf = (c) => (c && c.y != null ? Math.max(0, Math.min(1, c.y / G.T.height)) : null);

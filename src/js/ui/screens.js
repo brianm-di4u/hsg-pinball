@@ -844,10 +844,10 @@ export function createScreens(root, app) {
       if (!refresh) {
         if (current === 'title' || current === 'pause') pushTrigger(current, openerId);
         recBack = back || 'title';
-        recState = { tab: 'a', day: null, scrollTop: 0, portrait, anchor: null, tabFocus: null };
+        recState = { tab: 'a', day: null, scrollTop: 0, portrait, anchor: null, tabFocus: null, newFacts: new Set() };
       } else {
         if (back) recBack = back;
-        if (!recState) recState = { tab: 'a', day: null, scrollTop: 0, portrait, anchor: null, tabFocus: null };
+        if (!recState) recState = { tab: 'a', day: null, scrollTop: 0, portrait, anchor: null, tabFocus: null, newFacts: new Set() };
         crossed = recState.portrait !== null && recState.portrait !== portrait;
         const prevSec = root.querySelector('.records-screen'), prevBody = root.querySelector('.records-screen .cols');
         if (prevSec && prevSec.dataset.tab) recState.tab = prevSec.dataset.tab;
@@ -874,6 +874,9 @@ export function createScreens(root, app) {
       const have = (id) => st.earned[id];
       const nGoals = GOALS.filter((g) => have(g.id)).length;
       const factKeys = Object.keys(FACTS), seenFacts = new Set(st.facts || []), nFacts = factKeys.filter((k) => seenFacts.has(k)).length;
+      const newFacts = new Set([...(recState.newFacts || []), ...(st.factsNew || [])].filter((k) => seenFacts.has(k)));
+      recState.newFacts = newFacts;
+      const nNew = newFacts.size;
       const best = (k) => (st.best[k] ? fmt(st.best[k]) : '·');
       const stat = (k, v) => `<tr><th>${k}</th><td>${fmt(v)}</td></tr>`;
       const wins = st.modeWins.reduce((a, b) => a + b, 0);
@@ -892,16 +895,16 @@ export function createScreens(root, app) {
       }
       const todayRec = d.days[P.today];
       const activeTab = recState && ['a', 'b', 'c'].includes(recState.tab) ? recState.tab : 'a';
-      const tabBtn = (id, label) => {
+      const tabBtn = (id, label, mark = false) => {
         const onTab = activeTab === id;
-        return `<button type="button" role="tab" id="rt-${id}" class="btn sm tab${onTab ? ' active' : ''}" data-tab="${id}" aria-selected="${onTab}" aria-controls="rp-${id}"${onTab ? '' : ' tabindex="-1"'}>${label}</button>`;
+        return `<button type="button" role="tab" id="rt-${id}" class="btn sm tab${onTab ? ' active' : ''}${mark ? ' has-new' : ''}" data-tab="${id}" aria-selected="${onTab}" aria-controls="rp-${id}"${onTab ? '' : ' tabindex="-1"'}${mark ? ` title="${label} — ${nNew} new ${nNew === 1 ? 'discovery' : 'discoveries'}"` : ''}>${label}</button>`;
       };
       el(`<section class="screen dialog wide records-screen"${portrait ? ` data-tab="${activeTab}"` : ''} role="dialog" aria-modal="true" aria-labelledby="r-h">
         <h2 id="r-h">Records</h2>
         ${portrait ? `<div class="rec-tabs" role="tablist" aria-label="Records sections">
           ${tabBtn('a', 'Overview')}
           ${tabBtn('b', 'Goals')}
-          ${tabBtn('c', 'Scrapbook')}
+          ${tabBtn('c', 'Scrapbook', nNew > 0 && activeTab !== 'c')}
         </div>` : ''}
         <div class="cols" tabindex="0" role="region" aria-label="Records">
           <div>
@@ -933,8 +936,9 @@ export function createScreens(root, app) {
             </div>
             <div class="rp rp-c" id="rp-c" tabindex="-1"${portrait ? ' role="tabpanel" aria-labelledby="rt-c"' : ' role="region" aria-label="Hot Springs Scrapbook"'}>
             <h3>Hot Springs Scrapbook (${nFacts} of ${factKeys.length})</h3>
-            <p class="small">Sourced town facts spotted on the display during ranked games.</p>
-            <ul class="scrapbook" id="r-scrapbook">${factKeys.map((k, i) => seenFacts.has(k) ? `<li class="got">${ico('pipOn')}<b>${esc(FACTS[k].text)}</b></li>` : `<li class="todo">${ico('pip')}Fact #${i + 1} · not yet discovered · <span class="where">found ${esc(FACT_WHERE[k] || 'in play')}</span></li>`).join('')}</ul>
+            <p class="small" id="r-scrapbook-desc">Sourced town facts earned through ranked play, kept here even when another callout takes the display.</p>
+            ${nNew ? `<p class="small live-note" id="r-scrapbook-new">${nNew} new ${nNew === 1 ? 'discovery' : 'discoveries'} since your last visit — marked New below.</p>` : ''}
+            <ul class="scrapbook" id="r-scrapbook">${factKeys.map((k, i) => seenFacts.has(k) ? `<li class="got${newFacts.has(k) ? ' new' : ''}" data-fact="${k}"${newFacts.has(k) ? ' data-new="1" title="New since your last visit"' : ''}>${ico('pipOn')}<b>${esc(FACTS[k].text)}</b></li>` : `<li class="todo" data-fact="${k}">${ico('pip')}Fact #${i + 1} · not yet discovered · <span class="where">found ${esc(FACT_WHERE[k] || 'in play')}</span></li>`).join('')}</ul>
             </div>
           </div>
         </div>
@@ -969,6 +973,7 @@ export function createScreens(root, app) {
       const onMq = () => { if (current === 'records') S.records(); };
       mq.addEventListener('change', onMq);
       onClean(() => mq.removeEventListener('change', onMq));
+      const ackNewFacts = () => { if (newFacts.size && app.markFactsSeen) app.markFactsSeen([...newFacts]); };
       if (portrait) {
         const tabs = [...root.querySelectorAll('.rec-tabs [role=tab]')];
         const showTab = (id, focus = false) => {
@@ -977,6 +982,11 @@ export function createScreens(root, app) {
           recState.anchor = { tab: id, rel: 0, idx: -1, delta: 0 };
           sec.dataset.tab = id;
           for (const b of tabs) { const active = b.dataset.tab === id; b.setAttribute('aria-selected', String(active)); b.tabIndex = active ? 0 : -1; b.classList.toggle('active', active); if (active && focus) b.focus(); }
+          if (id === 'c') {
+            const cTab = tabs.find((b) => b.dataset.tab === 'c');
+            if (cTab) { cTab.classList.remove('has-new'); cTab.removeAttribute('title'); }
+            ackNewFacts();
+          }
           body.scrollTop = 0; recState.scrollTop = 0; fits();
         };
         for (const b of tabs) b.addEventListener('click', () => { app.sfx('ui'); showTab(b.dataset.tab); });
@@ -986,6 +996,7 @@ export function createScreens(root, app) {
           e.preventDefault(); showTab(tabs[(tabs.findIndex((b) => b.dataset.tab === sec.dataset.tab) + k + tabs.length) % tabs.length].dataset.tab, true);
         });
       }
+      if (!portrait || activeTab === 'c') ackNewFacts();
       const showDay = (btn, select) => {
         const k = btn.dataset.day, rec = d.days[k];
         if (!rec || !calDetail) return;

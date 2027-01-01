@@ -628,6 +628,11 @@ body:not(.reduced) .bar i { animation: bar-fill 250ms var(--ease-settle); }
 .scrapbook li { padding: 4px 0 4px 22px; border-bottom: 1px solid #3a3358; position: relative; font-size: 0.88em; }
 .scrapbook li > .ico-pip { position: absolute; left: 1px; top: 7px; color: var(--muted); }
 .scrapbook li.got > .ico-pip { color: var(--gold-2); }
+.scrapbook li.new { background: #2a2334; border-left: 3px solid var(--gold-2); padding-left: 24px; padding-right: 6px; border-radius: 4px; }
+.scrapbook li.new > .ico-pip { left: 4px; }
+.scrapbook li.new::after { content: 'NEW'; display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: #2e230d; color: #ffd877; border: 1px solid var(--gold); font: 700 0.72em/1.35 var(--font); letter-spacing: 0.06em; vertical-align: middle; }
+.rec-tabs .tab.has-new { position: relative; }
+.rec-tabs .tab.has-new::after { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--gold-2); border: 1px solid #1d1405; }
 .scrapbook li.todo { color: var(--muted); }
 /* W1-S3-10 / CD-WF5-08: reflow 28 chronological Daily cells into 4-7 columns so every played target keeps >=44x44 visible CSS px with room for the dual-ring focus outline and zero horizontal panning */
 .cal-wrap { position: relative; }

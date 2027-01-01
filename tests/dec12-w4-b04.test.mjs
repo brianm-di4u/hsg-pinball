@@ -1,6 +1,8 @@
 // Pipeline Dec 12 Wave 4, Batch W4-B04 (WF-2 discovery & sightlines):
 // - W2-S5-04 (pin-s5-jp-choice): paired Orbit/Reserve Arlington jackpot relight cue in DMD, #modeline, #callout, and Help,
 //   preserving ramp emphasis on relight, Reserve's Mystery award, ball save time, and stacked mode status.
+// - W2-S5-05 (pin-s5-fact-recovery): ranked Scrapbook facts earned on the event and highlighted as new on the next Records
+//   visit even when rapid hits or major awards preempt the bounded DMD queue (including Practice control & blocked storage).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +10,9 @@ import { compileTable } from '../src/js/sim/table.js';
 import { spec } from '../src/js/sim/table-spa-city.js';
 import { createGame, newGame, tick, api, MODES } from '../src/js/sim/rules.js';
 import { buildLamps, lampStates, IDLE_ARROW, MYSTERY_PULSE } from '../src/js/sim/lamps.js';
-import { textWidth, DW } from '../src/js/ui/dmd.js';
+import { FACTS, FACT_WHERE } from '../src/js/sim/facts.js';
+import { DMD, textWidth, DW } from '../src/js/ui/dmd.js';
+import { loadStats, saveStats, refreshNewer } from '../src/js/save.js';
 
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const T = compileTable(spec);
@@ -304,6 +308,249 @@ export const tests = [
       t.expect(/Central Avenue orbit/i.test(arlText) && /Reserve Street/i.test(arlText) && /relight/i.test(arlText),
         'Help Arlington entry explains both Orbit and Reserve relight routes: ' + arlText);
       await t.checkLayout({ allowScrollY: true });
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W2-S5-05 (Node)
+  {
+    name: 'W2-S5-05 (pin-s5-fact-recovery) Node: DMD keeps bounded priority queue (Hale displaced on 3-house burst), save.js sanitizes factsNew while preserving v1/v2 saves, and all 51 facts/hints stay intact',
+    node: true,
+    async run(t) {
+      // 1. Bounded priority queue behavior preserved: Superior active, Hale queued then displaced by Maurice, prio-3 award preempts
+      const d = new DMD();
+      d.push({ text: 'SUPERIOR', sub: FACTS.bhSuperior.text, ms: 1500, prio: 1 });
+      d.frame(0, () => {}, false);
+      d.push({ text: 'HALE', sub: FACTS.bhHale.text, ms: 1500, prio: 1 });
+      d.frame(100, () => {}, false);
+      t.equal([d.cur.text, d.queue.map((q) => q.text)], ['SUPERIOR', ['HALE']], 'Superior active and Hale queued');
+      d.push({ text: 'MAURICE', sub: FACTS.bhMaurice.text, ms: 1500, prio: 1 });
+      d.frame(200, () => {}, false);
+      t.equal([d.cur.text, d.queue.map((q) => q.text)], ['SUPERIOR', ['MAURICE']], 'bounded prio<=1 queue replaces queued Hale with Maurice');
+      d.push({ text: 'JACKPOT', sub: '75,000', ms: 1800, prio: 3, anim: 'jackpot' });
+      d.frame(250, () => {}, false);
+      t.equal(d.cur.text, 'JACKPOT', 'prio-3 major award preempts immediately');
+      t.expect(d.queue.length <= 3, 'DMD queue stays bounded <= 3');
+
+      // 2. All 51 sourced facts and hints intact (CD-WF6-16)
+      t.equal(Object.keys(FACTS).length, 51, '51 sourced facts preserved');
+      t.equal(Object.keys(FACT_WHERE).length, 51, '51 Scrapbook hints preserved');
+
+      // 3. save.js factsNew sanitization, uniqueness, legacy v1 compatibility, and CD-WF0-01 v2 preservation
+      const mem = {};
+      globalThis.localStorage = {
+        getItem: (k) => (k in mem ? mem[k] : null),
+        setItem: (k, v) => { mem[k] = String(v); },
+        removeItem: (k) => { delete mem[k]; },
+      };
+      try {
+        refreshNewer();
+        mem['hsg-pinball:stats'] = JSON.stringify({ v: 1, games: 3, facts: ['bhSuperior'] });
+        let st = loadStats();
+        t.equal([st.facts, st.factsNew], [['bhSuperior'], undefined], 'legacy v1 stats without factsNew loads cleanly without factsNew');
+
+        mem['hsg-pinball:stats'] = JSON.stringify({
+          v: 1, games: 3,
+          facts: ['bhSuperior', 'bhHale', 'bhSuperior', 'bhMaurice'],
+          factsNew: ['bhHale', 'bhHale', 'bhFordyce', 'bogus', 7, 'bhMaurice'],
+        });
+        st = loadStats();
+        t.equal(st.facts, ['bhSuperior', 'bhHale', 'bhMaurice'], 'facts keys deduplicated');
+        t.equal(st.factsNew, ['bhHale', 'bhMaurice'], 'factsNew deduplicated, sanitized, and restricted to discovered facts');
+        saveStats(st);
+        const rt = loadStats();
+        t.equal([rt.facts, rt.factsNew], [['bhSuperior', 'bhHale', 'bhMaurice'], ['bhHale', 'bhMaurice']], 'factsNew round-trips cleanly');
+
+        // CD-WF0-01: v2 save stays untouched
+        const v2 = JSON.stringify({ v: 2, games: 99, facts: ['tower'] });
+        mem['hsg-pinball:stats'] = v2;
+        refreshNewer();
+        saveStats({ ...rt, facts: ['bhSuperior'], factsNew: ['bhSuperior'] });
+        t.equal(mem['hsg-pinball:stats'], v2, 'CD-WF0-01: v2 stats key untouched in localStorage');
+      } finally {
+        delete globalThis.localStorage;
+        refreshNewer();
+      }
+    },
+  },
+
+  // ---------------------------------------------------------------------------------------------- W2-S5-05 (Browser)
+  {
+    name: 'W2-S5-05 (pin-s5-fact-recovery) live browser: rapid Superior/Hale/Maurice hits preempted by major award stay individually findable & marked new on next Records visit (with Practice control & blocked storage)',
+    viewports: ['desktop', 'mobile'],
+    async run(t) {
+      await clearSave(t);
+      await t.game('applySettings', { tipsSeen: true, motion: 'reduced', textScale: 1 });
+
+      const hitThreeAndPreempt = async () => {
+        const trace = [];
+        const recordDmd = async (label) => {
+          const st = await t.state();
+          trace.push({ label, cur: st.dmd.text, sub: st.dmd.sub, queue: st.dmd.queue });
+        };
+        await t.game('act', 'dmdClear');
+        await t.game('step', 1);
+        await t.game('act', 'switch', 'bhSuperior', 'target');
+        await t.game('step', 2);
+        await recordDmd('afterSuperior');
+        await t.game('act', 'switch', 'bhHale', 'target');
+        await t.game('step', 2);
+        await recordDmd('afterHale');
+        await t.game('act', 'switch', 'bhMaurice', 'target');
+        await t.game('step', 2);
+        await recordDmd('afterMaurice');
+        // Preempt queue with prio-3 major award (Arlington Multiball) and verify re-hitting Superior adds no duplicate
+        await t.game('act', 'multiball', 'arlington');
+        await t.game('step', 2);
+        await recordDmd('afterMajorAward');
+        await t.game('act', 'switch', 'bhSuperior', 'target');
+        await t.game('step', 2);
+        return trace;
+      };
+
+      // --- Part 1: Practice control — zero Scrapbook or factsNew credit ---
+      await t.game('newGame', { balls: 3, seed: 5, practice: true });
+      await t.game('pause');
+      await t.game('step', 40);
+      await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 1e9 } });
+      await hitThreeAndPreempt();
+      const pracProg = await t.game('progress');
+      t.equal(pracProg.stats.facts, [], 'Practice control records zero Scrapbook facts');
+      t.equal(pracProg.stats.factsNew || [], [], 'Practice control records zero factsNew');
+
+      // --- Part 2: Fresh ranked game — rapid 3-house burst + major-award preemption ---
+      await t.game('newGame', { balls: 3, seed: 5, practice: false });
+      await t.game('pause');
+      await t.game('step', 40);
+      await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 1e9 } });
+      const trace = await hitThreeAndPreempt();
+
+      // Confirm Hale was displaced/preempted on the DMD queue while gameplay stayed uninterrupted
+      t.equal(trace[0].cur, 'SUPERIOR', 'Superior took the DMD first');
+      t.equal(trace[1].queue, ['HALE'], 'Hale entered bounded queue behind Superior');
+      t.equal([trace[2].cur, trace[2].queue], ['SUPERIOR', ['MAURICE']], 'Maurice displaced queued Hale before Hale reached display');
+      t.equal(trace[3].cur, 'ARLINGTON MULTIBALL', 'major award preempted DMD cleanly');
+      const liveSt = await t.state();
+      t.equal([liveSt.scene, liveSt.screen], ['game', null], 'play stays completely uninterrupted (no forced reading)');
+
+      // Confirm unique stored keys in localStorage
+      const stored = await t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-pinball:stats') || '{}'));
+      t.equal(stored.facts, ['bhSuperior', 'bhHale', 'bhMaurice'], 'stored stats.facts holds all 3 unique keys despite Hale preemption');
+      t.equal(stored.factsNew, ['bhSuperior', 'bhHale', 'bhMaurice'], 'stored stats.factsNew holds all 3 newly earned keys');
+
+      // Reload before opening Records -> newly earned facts still identified on next Records visit
+      await t.reload();
+      await t.waitIdle(30000);
+      await t.page.click('#b-records');
+      await t.waitFrames(2);
+      t.equal((await t.state()).screen, 'records', 'Records opened after reload');
+
+      if (t.viewport === 'mobile') {
+        t.equal(await t.page.locator('.rec-tabs [role=tab]').allTextContents(), ['Overview', 'Goals', 'Scrapbook'], 'mobile Records keeps exact tab labels');
+        t.equal(await t.page.locator('#rt-c').evaluate((el) => el.classList.contains('has-new')), true, 'mobile Scrapbook tab indicates new discoveries before visit');
+        await t.page.click('#rt-c');
+        await t.waitFrames(2);
+        t.equal(await t.page.locator('#rt-c').evaluate((el) => el.classList.contains('has-new')), false, 'mobile Scrapbook tab clears indicator once opened');
+      }
+
+      const readScrapbook = () => t.page.evaluate(() => {
+        const desc = (document.getElementById('r-scrapbook-desc') || {}).textContent || '';
+        const newNote = (document.getElementById('r-scrapbook-new') || {}).textContent || '';
+        const rows = [...document.querySelectorAll('#r-scrapbook li')].map((li) => ({
+          fact: li.dataset.fact || '',
+          got: li.classList.contains('got'),
+          isNew: li.classList.contains('new') && li.dataset.new === '1',
+          text: li.textContent.trim(),
+          after: getComputedStyle(li, '::after').content,
+        }));
+        return { desc, newNote, rows };
+      });
+
+      const sb1 = await readScrapbook();
+      t.expect(/earned through ranked play/i.test(sb1.desc) && !/spotted on the display/i.test(sb1.desc),
+        'Scrapbook copy describes discoveries as earned through ranked play: ' + sb1.desc);
+      t.expect(/3 new discoveries since your last visit/i.test(sb1.newNote), 'Scrapbook shows 3 new discoveries note: ' + sb1.newNote);
+      const newRows = sb1.rows.filter((r) => r.isNew);
+      t.equal(newRows.map((r) => r.fact), ['bhSuperior', 'bhHale', 'bhMaurice'], 'all 3 facts (including preempted Hale) marked new on next Records visit');
+      for (const key of ['bhSuperior', 'bhHale', 'bhMaurice']) {
+        const row = sb1.rows.find((r) => r.fact === key);
+        t.expect(!!row && row.got && row.isNew && row.text === FACTS[key].text && /NEW/.test(row.after),
+          `${key} row shows exact text + NEW badge: ${JSON.stringify(row)}`);
+      }
+      const contrast = await t.contrastReport({ selector: '#screens' });
+      t.equal(contrast.fails.length, 0, 'Scrapbook with new-fact highlights passes WCAG contrast: ' + JSON.stringify(contrast.fails.slice(0, 3)));
+      await t.checkLayout({ allowScrollY: true });
+      await t.page.locator('#rp-c h3').scrollIntoViewIfNeeded();
+      await t.waitFrames(2);
+      await saveShot(t, 'w2-s5-05-scrapbook-top');
+      await t.page.locator('#r-scrapbook li[data-fact="bhSuperior"]').scrollIntoViewIfNeeded();
+      await t.waitFrames(2);
+      await saveShot(t, 'w2-s5-05-scrapbook-new');
+
+      // Guarded 320px @ 130% text layout check on mobile Scrapbook with new-fact rows
+      if (t.viewport === 'mobile') {
+        const origVp = t.page.viewportSize();
+        await t.page.setViewportSize({ width: 320, height: 568 });
+        await t.game('applySettings', { textScale: 1.3 });
+        await t.waitFrames(3);
+        const sb320 = await readScrapbook();
+        t.equal(sb320.rows.filter((r) => r.isNew).map((r) => r.fact), ['bhSuperior', 'bhHale', 'bhMaurice'], 'new markers survive 320px/130% resize within same Records visit');
+        await t.checkLayout({ allowScrollY: true });
+        await t.game('applySettings', { textScale: 1 });
+        await t.page.setViewportSize(origVp);
+      }
+
+      // Close & reopen Records -> facts stay discovered, new markers clear
+      await t.page.click('#b-back');
+      await t.waitFrames(2);
+      const storedAfter = await t.page.evaluate(() => JSON.parse(localStorage.getItem('hsg-pinball:stats') || '{}'));
+      t.equal(storedAfter.facts, ['bhSuperior', 'bhHale', 'bhMaurice'], 'discovered facts remain persisted');
+      t.equal(storedAfter.factsNew, undefined, 'factsNew cleared from storage after Scrapbook visit');
+
+      await t.page.click('#b-records');
+      await t.waitFrames(2);
+      if (t.viewport === 'mobile') {
+        t.equal(await t.page.locator('#rt-c').evaluate((el) => el.classList.contains('has-new')), false, 'no new dot on subsequent Records visit');
+        await t.page.click('#rt-c');
+        await t.waitFrames(2);
+      }
+      const sb2 = await readScrapbook();
+      t.equal([sb2.newNote, sb2.rows.filter((r) => r.isNew).length], ['', 0], 'subsequent Records visit clears new markers');
+      t.equal(sb2.rows.filter((r) => r.got).map((r) => r.fact), ['bhSuperior', 'bhHale', 'bhMaurice'], 'all 3 facts remain individually findable on subsequent visit');
+
+      // --- Part 3: Blocked-storage session ---
+      await clearSave(t);
+      await t.game('applySettings', { tipsSeen: true, motion: 'reduced', textScale: 1 });
+      await t.page.evaluate(() => {
+        const err = () => { throw new DOMException('blocked', 'SecurityError'); };
+        Storage.prototype.setItem = err;
+        Storage.prototype.getItem = err;
+      });
+      await t.game('newGame', { balls: 3, seed: 7, practice: false });
+      await t.game('pause');
+      await t.game('step', 40);
+      await t.game('setState', { ball: { inLane: false, launched: true, saveUntil: 1e9 } });
+      await hitThreeAndPreempt();
+      const blkProg = await t.game('progress');
+      t.equal(blkProg.stats.facts, ['bhSuperior', 'bhHale', 'bhMaurice'], 'blocked-storage session keeps all 3 unique facts in memory');
+      t.equal(blkProg.stats.factsNew, ['bhSuperior', 'bhHale', 'bhMaurice'], 'blocked-storage session keeps all 3 factsNew in memory');
+      if (await t.page.locator('#save-notice').isVisible()) {
+        await t.page.click('#save-notice-close');
+        await t.waitFrames(1);
+      }
+
+      await t.game('scene', 'records');
+      await t.waitFrames(2);
+      if (t.viewport === 'mobile') { await t.page.click('#rt-c'); await t.waitFrames(2); }
+      const sbBlk1 = await readScrapbook();
+      t.equal(sbBlk1.rows.filter((r) => r.isNew).map((r) => r.fact), ['bhSuperior', 'bhHale', 'bhMaurice'], 'blocked-storage Records highlights all 3 newly earned facts');
+      await t.page.click('#b-back');
+      await t.waitFrames(2);
+      await t.page.click('#b-records');
+      await t.waitFrames(2);
+      if (t.viewport === 'mobile') { await t.page.click('#rt-c'); await t.waitFrames(2); }
+      const sbBlk2 = await readScrapbook();
+      t.equal([sbBlk2.rows.filter((r) => r.got).map((r) => r.fact), sbBlk2.rows.filter((r) => r.isNew).length],
+        [['bhSuperior', 'bhHale', 'bhMaurice'], 0], 'blocked-storage second visit keeps all 3 discovered and clears new markers');
     },
   },
 ];

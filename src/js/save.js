@@ -318,12 +318,14 @@ const cnt = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(MAXN,
 const cntArr = (v, len) => Array.from({ length: len }, (_, i) => (Array.isArray(v) ? cnt(v[i]) : 0));
 const dateKey = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 const cleanRuns = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => typeof x === 'string' && RUN_ID.test(x)))].slice(-MAX_RUNS) : []);
+const cleanFacts = (v) => (Array.isArray(v) ? [...new Set(v.filter((k) => typeof k === 'string' && FACT_SET.has(k)))] : []);
 export function loadStats() {
   const s = store.get('stats', null), d = emptyTally();
   if (!isObj(s) || s.v !== 1) return { v: 1, ...d, seed: 2, started: 0, best: { easy: 0, standard: 0, expert: 0 }, bestWins: 0, earned: {}, facts: [] };
   const earned = {};
   if (isObj(s.earned)) for (const g of GOALS) { const when = dateKey(s.earned[g.id]); if (when) earned[g.id] = when; }
-  const facts = Array.isArray(s.facts) ? [...new Set(s.facts.filter((k) => typeof k === 'string' && FACT_SET.has(k)))] : [];
+  const facts = cleanFacts(s.facts);
+  const factsNew = cleanFacts(s.factsNew).filter((k) => facts.includes(k));
   const b = isObj(s.best) ? s.best : {};
   const mbs = cntArr(s.mbs, 3), modeWins = cntArr(s.modeWins, 6), wizards = cnt(s.wizards);
   // W6-S2-04: the most modes won in one game (0..LADDER.wizardWins). A record from before it has none: it starts at what the lifetime tallies prove
@@ -332,7 +334,7 @@ export function loadStats() {
   const bestWins = Math.max(proven, Math.min(LADDER.wizardWins, cnt(s.bestWins)));
   const runs = cleanRuns(s.runs);
   return { v: 1, seed: s.seed === 2 ? 2 : 1, games: cnt(s.games), matches: cnt(s.matches), score: cnt(s.score), skillShots: cnt(s.skillShots), baths: cnt(s.baths), rows: cnt(s.rows), boils: cnt(s.boils), jackpots: cnt(s.jackpots), wizards,
-    extraBalls: cnt(s.extraBalls), started: cnt(s.started), mbs, modeWins, best: { easy: cnt(b.easy), standard: cnt(b.standard), expert: cnt(b.expert) }, bestWins, earned, facts, ...(runs.length ? { runs } : {}) };
+    extraBalls: cnt(s.extraBalls), started: cnt(s.started), mbs, modeWins, best: { easy: cnt(b.easy), standard: cnt(b.standard), expert: cnt(b.expert) }, bestWins, earned, facts, ...(factsNew.length ? { factsNew } : {}), ...(runs.length ? { runs } : {}) };
 }
 export function saveStats(s) { return store.set('stats', s); }
 
