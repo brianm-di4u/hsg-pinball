@@ -209,7 +209,7 @@ export const tests = [
         await t.game('step', 1);
         const afterDeq = await readAll();
         t.equal(afterDeq.s.dmd.text, null, `${label}: after JACKPOT expires, retired JACKPOT IS LIT never dequeues (got ${afterDeq.s.dmd.text})`);
-        t.equal(afterDeq.s.dmd.line, 'ORBIT LIGHTS JP', `${label}: live actionable Arlington status remains available on DMD base`);
+        t.equal(afterDeq.s.dmd.line, 'JP VIA ORBIT/RESERVE', `${label}: live actionable Arlington status remains available on DMD base`);
 
         // C. Multiball ending (real drain down to 1 ball) while ARLINGTON MULTIBALL intro is active retires it together across DMD, #callout, and #live
         await t.game('act', 'multiball', 'arlington');
@@ -554,8 +554,8 @@ export const tests = [
         await t.game('act', 'clock', 30200);
         await t.game('step', 2);
         const jp = await readLayout();
-        t.equal(jp.dmd.line, 'ORBIT LIGHTS JP', `${cfg.label}: jackpot flips DMD line to ORBIT LIGHTS JP`);
-        t.expect(/Arlington Multiball · Orbit lights JP/.test(jp.modeline), `${cfg.label}: #modeline flips to Orbit lights JP: ${jp.modeline}`);
+        t.equal(jp.dmd.line, 'JP VIA ORBIT/RESERVE', `${cfg.label}: jackpot flips DMD line to JP VIA ORBIT/RESERVE`);
+        t.expect(/Arlington Multiball · JP via Orbit\/Reserve/.test(jp.modeline), `${cfg.label}: #modeline flips to JP via Orbit/Reserve: ${jp.modeline}`);
         t.expect(!jp.hidden && !meets(jp.co, jp.tb) && !meets(jp.co, jp.dmdBox), `${cfg.label}: jackpot #callout stays clear of #table & .dmd-frame`);
       }
 

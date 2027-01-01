@@ -355,7 +355,7 @@ export const tests = [
       await t.game('act', 'multiball', 'arlington'); await t.game('step', 2);
       t.equal(await line(), 'RAMP JP LIT', 'Arlington: the ramp jackpot is lit');
       await t.game('act', 'switch', 'rampMade'); await t.game('step', 2);
-      t.equal(await line(), 'ORBIT LIGHTS JP', 'collected: the orbit lights it again');
+      t.equal(await line(), 'JP VIA ORBIT/RESERVE', 'collected: orbit or Reserve lights it again (W2-S5-04)');
       await fresh(97);
       await t.game('act', 'multiball', 'soak'); await t.game('step', 2);
       t.equal(await line(), 'GRAND SOAK 0/8', 'Grand Soak: none of 8');

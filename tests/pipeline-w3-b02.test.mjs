@@ -49,7 +49,7 @@ export const tests = [
         })),
       }));
 
-      // 1. Arlington Multiball alone: DMD shows RAMP JP LIT -> ORBIT LIGHTS JP; #modeline mirrors jackpot readiness live while entry #callout stays concise (W5-S3-05)
+      // 1. Arlington Multiball alone: DMD shows RAMP JP LIT -> JP VIA ORBIT/RESERVE; #modeline mirrors jackpot readiness live while entry #callout stays concise (W5-S3-05 / W2-S5-04)
       await fresh(21);
       await t.game('setState', { player: { score: 88500 } });
       await t.game('act', 'multiball', 'arlington');
@@ -68,10 +68,10 @@ export const tests = [
       await t.game('act', 'switch', 'rampMade');
       await t.game('step', 2);
       h = await readHud();
-      t.equal(h.dmdLine, 'ORBIT LIGHTS JP', 'after jackpot, DMD shows ORBIT LIGHTS JP');
+      t.equal(h.dmdLine, 'JP VIA ORBIT/RESERVE', 'after jackpot, DMD shows JP VIA ORBIT/RESERVE');
       if (t.viewport === 'desktop') {
-        t.expect(/Arlington Multiball · Orbit lights JP/.test(h.modeline), 'desktop #modeline flips to Orbit lights JP: ' + h.modeline);
-        t.expect(/Arlington Multiball · Orbit lights JP/.test(h.coM), 'desktop #co-m flips to Orbit lights JP: ' + h.coM);
+        t.expect(/Arlington Multiball · JP via Orbit\/Reserve/.test(h.modeline), 'desktop #modeline flips to JP via Orbit/Reserve: ' + h.modeline);
+        t.expect(/Arlington Multiball · JP via Orbit\/Reserve/.test(h.coM), 'desktop #co-m flips to JP via Orbit/Reserve: ' + h.coM);
       }
 
       // 2. Stacked Mode + Multiball (Tower + Arlington, then Raid Phase 2 + Grand Soak)
@@ -95,7 +95,7 @@ export const tests = [
       await t.game('step', 2);
       h = await readHud();
       if (t.viewport === 'desktop') {
-        t.expect(/Tower · 1\/3 · \d+s · Arlington · Orbit lights JP/.test(h.modeline), 'desktop stacked updates both mode count and Orbit lights JP: ' + h.modeline);
+        t.expect(/Tower · 1\/3 · \d+s · Arlington · JP via Orbit\/Reserve/.test(h.modeline), 'desktop stacked updates both mode count and JP via Orbit/Reserve: ' + h.modeline);
       }
       await shot(t, 'w5-s1-04-stacked-arlington');
 

@@ -1782,22 +1782,22 @@ function modeStatus(m) {
 function mbStatus(mb) {
   if (mb.cooldown) return 'THE VAPORS CLEAR';
   if (mb.kind === 'valley') { const eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return 'VALLEY ' + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + (mb.superCollect ? 'SUPER!' : valleyCollectArmed(G) ? 'VAPORS!' : eff + 'X · ' + mb.shots + '/6'); }
-  if (mb.kind === 'arlington') return mb.jackpotLit ? 'RAMP JP LIT' : 'ORBIT LIGHTS JP';
+  if (mb.kind === 'arlington') return mb.jackpotLit ? 'RAMP JP LIT' : 'JP VIA ORBIT/RESERVE';
   if (mb.kind === 'soak') return mb.superLit ? 'SUPER AT VAPORS' : 'GRAND SOAK ' + mb.hit.filter(Boolean).length + '/8';
   return MB_LINE[mb.kind];
 }
-// the side line's words for the same (W5-S1-04: desktop surfaces Arlington jackpot readiness and stacked mode+MB state; portrait stays compact)
+// the side line's words for the same (W5-S1-04 / W2-S5-04: desktop surfaces Arlington jackpot readiness and stacked mode+MB state; portrait stays compact)
 function mbWords(mb, short) {
   if (mb.cooldown) return 'The Vapors Clear';
   if (mb.kind === 'valley') { const compact = short || !!G.mode, eff = Math.min(WIZARD.maxMult, mb.mult * (isBoiling(G) ? 2 : 1)); return (compact ? 'Valley ' : 'Valley of the Vapors · ') + Math.max(0, Math.ceil(mb.end - G.t)) + 's · ' + eff + 'x · ' + (mb.superCollect ? 'Super Vapors!' : valleyCollectArmed(G) ? 'Vapors!' : mb.shots + '/6') + (!compact && mb.total ? ' · pot ' + fmt(mb.total) : ''); }
   if (short) {
     if (G.mode) return MB_SHORT[mb.kind];
     if (mb.kind === 'soak') return 'Grand Soak Multiball · ' + (mb.superLit ? 'super at the Vapors' : mb.hit.filter(Boolean).length + '/8');
-    if (mb.kind === 'arlington') return 'Arlington Multiball · ' + (mb.jackpotLit ? 'Ramp JP lit' : 'Orbit lights JP');
+    if (mb.kind === 'arlington') return 'Arlington Multiball · ' + (mb.jackpotLit ? 'Ramp JP lit' : 'JP via Orbit/Reserve');
     return MB_SHORT[mb.kind] || '';
   }
   if (mb.kind === 'soak') return (G.mode ? 'Grand Soak' : 'Grand Soak Multiball') + ' · ' + (mb.superLit ? 'super at the Vapors' : mb.hit.filter(Boolean).length + '/8');
-  if (mb.kind === 'arlington') return (G.mode ? 'Arlington' : 'Arlington Multiball') + ' · ' + (mb.jackpotLit ? 'Ramp JP lit' : 'Orbit lights JP');
+  if (mb.kind === 'arlington') return (G.mode ? 'Arlington' : 'Arlington Multiball') + ' · ' + (mb.jackpotLit ? 'Ramp JP lit' : 'JP via Orbit/Reserve');
   return MB_SHORT[mb.kind] || '';
 }
 // the status line on a phone in portrait (W5-S3-01): the ball save first, then the mode and its clock and the multiball; with neither, the wins and tower, and what the Vapors serves next.
