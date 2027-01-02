@@ -96,7 +96,7 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2, { rowTints = true } =
   // (`rowTints`; the 3D table's Low tier keeps 0.28 under its LDR glow)
   const tints = {};
   for (const l of lamps) tints[l.name] = (rowTints && l.group === 'row' && INSERT_ART.rowTint[l.name.slice(2)]) || INSERT_ART.base;
-  for (const l of lamps) paintInsert(g, l, X(l.x), Y(l.y), k, tints[l.name]);
+  for (const l of lamps) paintInsert(g, l, X(l.x), Y(l.y), k, tints[l.name], rowTints && l.group === 'row' ? (tints[l.name] <= 0.045 ? -1 : tints[l.name] <= 0.08 ? -0.5 : 0) : 0);
   return { canvas: cv, W, H, k, tints };
 }
 
@@ -105,36 +105,36 @@ export function paintPlayfield(T, lamps, art, pxPerMm = 2, { rowTints = true } =
 // its tinted body falls from its middle to a deeper edge (`lens`: its tint times lens[0] in the middle, as tinted lens[1] of the way out, times
 // lens[2] at the edge), a small soft facet glint lies near its edge toward the table's upper left (`glint`), and the light rim stays. An unhit
 // insert stays unlit (CD-WF2-07): its lamp is 0, and the plastic itself carries the contrast.
-// Each Row house has its own tint (`rowTint`, its colour times the tint), chosen against the painting round it as the 3D table shows it with
-// bloom (W6-B04's insert probe, the band 2.5 to 4 mm outside its edge, High and Medium on a desktop and a phone): a deep amber where the painting
-// round it is light (Fordyce, Ozark, Buckstaff; under a near-black plastic the room light still reads about 0.01), a pale one where it is dark
-// or where a deep one would not reach 1.5:1 (Superior, Hale, Maurice, Lamar), and Quapaw's between. A pale tint stays near 0.1 on screen, so a
-// house a mode wants still stands 4:1 over it (W6-S4-01). Every other insert keeps `base` (0.28, the 3D floor's tint before); the flat table
-// measures its own (view2d.js), and the 3D table's Low keeps `base` under its LDR glow (view3d.js).
-// W6-S4-05 (round 4): Superior is paler (0.5 -> 0.6). When Hale beside it is lit in the Raid or Soak, Hale's bloom brightens Superior's surround,
-// and at 0.5 it read 1.18-1.49:1 on a phone (High and Medium). At 0.6 it reads 1.66:1 or more on a desktop and a phone at High and Medium, and a
-// wanted house still stands 3.3:1 or more over it (0.7 fell to 2.7:1). The flat table measures its own and is not changed by this tint.
+// W3-S2-06: after W1-S3-01 moved Bathhouse Row onto updated ground, deep obsidian-amber tints (0.04 with -1 contained dark backing on Superior,
+// Hale, Fordyce, Quapaw, Buckstaff; 0.05 with -0.5 backing on Maurice to balance the 16.8 mm neighbor band into Fordyce) paired with pale 0.60
+// lenses on Ozark and Lamar (where settled Raid mood dims the surround to ~0.024-0.032) hold every unlit Row insert >= 1.5:1 across DPR 1 & 2
+// and High/Medium while wanted shots hold well above 3:1.
+// Every other insert keeps `base` (0.28); the flat table measures its own (view2d.js), and 3D Low keeps `base` under its LDR glow (view3d.js).
 export const INSERT_ART = {
-  base: 0.28, rowTint: { Superior: 0.6, Hale: 0.41, Maurice: 0.48, Fordyce: 0.05, Quapaw: 0.16, Ozark: 0.1, Buckstaff: 0.06, Lamar: 0.49 },
+  base: 0.28, rowTint: { Superior: 0.04, Hale: 0.04, Maurice: 0.05, Fordyce: 0.04, Quapaw: 0.04, Ozark: 0.6, Buckstaff: 0.04, Lamar: 0.6 },
   lens: [1.08, 0.55, 0.72], glint: { at: [-0.72, 0.3], r: 0.2, alpha: 0.16 },
   bezel: { color: '#2b200e', mm: 0.8 }, rim: { color: 'rgba(255,240,210,0.55)', mm: 0.9 },
 };
-/** Paint insert `l`'s plastic (INSERT_ART) on `g` at (cx, cy) px, `k` px a mm, at tint `f` of its colour. */
-export function paintInsert(g, l, cx, cy, k, f) {
-  const A = INSERT_ART, r = l.size * k;
+/** Paint insert `l`'s plastic (INSERT_ART) on `g` at (cx, cy) px, `k` px a mm, at tint `f` of its colour; optional `back` (< 0 deepens the contained socket backing inside the bezel without touching surrounding art). */
+export function paintInsert(g, l, cx, cy, k, f, back = 0) {
+  const A = INSERT_ART, r = l.size * k, d = back < 0 ? Math.min(1, -back) : 0;
+  const ef = d ? Math.max(0.01, f * (1 - 0.78 * d)) : f;
   g.save(); g.translate(cx, cy); g.rotate(-l.angle); g.lineJoin = 'round';
   shapePath(g, l.shape, r); g.lineWidth = 2 * A.bezel.mm * k; g.strokeStyle = A.bezel.color; g.stroke();   // the bezel: its inner half is under the body
   const lens = g.createRadialGradient(0, 0, 0, 0, 0, r);
-  lens.addColorStop(0, shade(l.color, f * A.lens[0])); lens.addColorStop(A.lens[1], shade(l.color, f)); lens.addColorStop(1, shade(l.color, f * A.lens[2]));
+  lens.addColorStop(0, shade(l.color, ef * A.lens[0])); lens.addColorStop(A.lens[1], shade(l.color, ef)); lens.addColorStop(1, shade(l.color, ef * A.lens[2]));
   g.fillStyle = lens; g.fill();
   // the glint: toward the table's upper left whatever the insert's angle
   const ca = Math.cos(l.angle), sa = Math.sin(l.angle), [wx, wy] = A.glint.at, gx = (wx * ca + wy * sa) * r, gy = (wx * sa - wy * ca) * r, gr = A.glint.r * r;
   g.save(); g.clip();
   const gl = g.createRadialGradient(gx, gy, 0, gx, gy, gr);
-  gl.addColorStop(0, `rgba(255,250,236,${A.glint.alpha})`); gl.addColorStop(1, 'rgba(255,250,236,0)');
+  gl.addColorStop(0, `rgba(255,250,236,${+(A.glint.alpha * (1 - 0.96 * d)).toFixed(4)})`); gl.addColorStop(1, 'rgba(255,250,236,0)');
   g.fillStyle = gl; g.fillRect(gx - gr, gy - gr, 2 * gr, 2 * gr);
   g.restore();
-  g.lineWidth = A.rim.mm * k; g.strokeStyle = A.rim.color; g.stroke();   // the light rim
+  g.save();
+  if (d) g.globalAlpha = +(1 - 0.98 * d).toFixed(4);
+  g.lineWidth = A.rim.mm * k * (1 - 0.55 * d); g.strokeStyle = A.rim.color; g.stroke();   // the light rim
+  g.restore();
   g.restore();
 }
 

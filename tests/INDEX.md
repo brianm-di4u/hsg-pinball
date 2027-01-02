@@ -83,7 +83,7 @@ Helper files (not test suites):
 - `tests/pipeline-w3-b09.test.mjs` — W4-S3-04 dirty-checked lamp/halo/rim GPU uploads, W4-S3-02 snap-out/deceleration curves
 - `tests/pipeline-w4-b12.test.mjs` — W4-S3-05 `LIT_RIM` steady NormalBlending dark separation keyline
 - `tests/pipeline-w6-b03.test.mjs` — W6-S2-05 every shot a mode credits is lit
-- `tests/pipeline-w6-b04.test.mjs` — W6-S4-01 wanted Row blink trough >= 0.55, rest pad + gold under-ring, >= 3:1 wanted contrast & >= 1.5:1 3D unlit contrast (W6-S4-05)
+- `tests/pipeline-w6-b04.test.mjs` — W6-S4-01 wanted Row blink trough >= 0.55, rest pad + gold under-ring, >= 3:1 wanted contrast & >= 1.5:1 unlit contrast across both 3D and flat 2D (W6-S4-05, W3-S2-06)
 - `tests/pipeline-w6-b05.test.mjs` — W6-S4-04 flat-table insert contrast across 20 blink phases
 - `tests/pipeline-w6-post.test.mjs` — H3 (OQ-WF6-R3-05) unlit Bathhouse Row insert plastics, jewel bezel, zero unhit bloom
 
@@ -290,8 +290,4 @@ Helper files (not test suites):
 - `tests/dec12-w4-b02.test.mjs` — W1-S3-07 shared `derbySurging` predicate across `tickMode`, `derbyScreen`, `sceneMix` crowd updates, reduced motion, and pause shifts; W1-S3-03 `tools/balance.mjs` duration split (`live`, `replacement` serve/refeed, `cradle`, `multiball`, `extraBall`) and Standard 0.8 short-session verification
 - `tests/dec12-w4-b03.test.mjs` — W2-S4-02 (`pb-coach-idle-serve`) patient 61 s first serve across lane change, cancelled pull, pause/resume, mid-lane ascent vs real shooter-lane departure, flip, returned ball save vs new manual serve distinction, and voluntary Skip on desktop (`1280×800`) and small phone (`320×568`)
 - `tests/dec12-w4-b04.test.mjs` — W2-S5-04 (`pin-s5-jp-choice`) paired Orbit/Reserve Arlington jackpot relight cue in DMD, `#modeline`, `#callout`, lamps, and Help (standalone & stacked with mode/save/Mystery); W2-S5-05 (`pin-s5-fact-recovery`) bounded DMD priority queue with `factsNew` tracking, Scrapbook `NEW` highlights and copy recovery across reload, Practice control, and blocked storage
-
-
-
-
-
+- `tests/dec12-w4-b05.test.mjs` — W3-S2-06 (`superior-socket-floor`) exact 0.06/0.42/0.62 flat plastic endpoint search, local interval refinement, contained socket backing inside bezel, per-tier 1.5:1 unlit floor (above/below & neighbor glow) and >= 3:1 wanted contrast across DPR 1 & 2 on desktop & mobile in 2D and 3D High/Medium/Low

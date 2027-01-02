@@ -237,7 +237,7 @@ export const pageTests = [
     },
   },
   {
-    name: 'W6-S4-01 the m3 Raid capture, at the top and the bottom of the blink: every wanted Row insert is at least 3:1 in luminance against every unwanted one, in 3D and on the flat table; the unlit inserts against their surround are held to 1.5:1 in 3D (W6-S4-05) and measured and held to 1.3:1 on the flat table',
+    name: 'W6-S4-01 the m3 Raid capture, at the top and the bottom of the blink: every wanted Row insert is at least 3:1 in luminance against every unwanted one, in 3D and on the flat table; the unlit inserts against their surround are held to 1.5:1 in both 3D and on the flat table (W6-S4-05, W3-S2-06)',
     async run(t) {
       await t.waitIdle(30000);
       await t.game('applySettings', { motion: 'full', tipsSeen: true });
@@ -256,18 +256,14 @@ export const pageTests = [
           t.log(`${tier} ${phase}: ` + rows.map((r, i) => `${BATHHOUSES[i]}${lit.includes(i) ? '*' : ''} ${r.core.toFixed(3)}/${r.ring.toFixed(3)}`).join(', ') + ' (inside/surround; * wanted)');
           const worst = Math.min(...want.flatMap((w) => others.map((o) => (w.core > o.core ? ratio(w.core, o.core) : 0))));
           t.expect(worst >= 3, `${tier}, ${phase} of the blink: every wanted insert is 3:1 or more against every unwanted one (worst ${worst.toFixed(2)}:1)`);
-          // W6-S4-01's other acceptance line, unlit inserts 1.5:1 against their surround: an unhit Row insert stays dark (CD-WF2-07) and the painted
-          // band is not touched (CD-WF6-13), so the post-wave-6 insert plastics (H3, owner decision OQ-WF6-R3-05, playfield.js INSERT_ART) carry it.
-          // Before W6-B04 the worst was 1.20 (3D desktop), 1.15 (3D phone), 1.02 and 1.00 (flat); with the plastics every unlit house reads 1.5:1 or
-          // more here but Superior on a phone at the top of the blink, when Hale lit beside it brightens its ring (1.35). It is measured and reported,
-          // and held to 1.3 (it was held to 1.1 and 0.95, no worse than before W6-B04).
-          // W6-S4-05 (round 4): Superior's plastic is paler (INSERT_ART.rowTint 0.6), so in 3D every unlit house now stands 1.5:1 at both phases on a
-          // desktop and a phone, and the bar here is the owner's 1.5. On the flat table Superior reads 1.45-1.47:1 on a desktop (its own search, view2d.js:
-          // the 6 mm ring the W6-S4-04 test holds at 1.5 takes its bright name plate, this band is dark): that case is reported to the owner with its
-          // numbers (W7-B03 report), and the flat table is held to 1.3 as before, not lower.
-          const unlit = others.filter((o) => !(lv['bh' + BATHHOUSES[o.i]] > 0)), worstU = Math.min(...unlit.map((o) => ratio(o.core, o.ring))), bar = tier === '3d' ? 1.5 : 1.3;
-          t.log(`${tier}, ${phase}: the worst unlit insert is ${worstU.toFixed(2)}:1 against its surround (target 1.5:1)`);
-          t.expect(unlit.length > 0 && worstU >= bar, `${tier}, ${phase}: the unlit inserts stand ${bar}:1 or more from their surround (worst ${worstU.toFixed(2)}:1)`);
+          // W3-S2-06: both 3D and flat 2D are held to the full 1.5:1 unlit separation floor (tightened from the previous 1.3 flat allowance)
+          // and log the weakest unlit house + raw core/ring luminance pair separately by tier.
+          const unlit = others.filter((o) => !(lv['bh' + BATHHOUSES[o.i]] > 0));
+          const worstObj = unlit.reduce((a, b) => (ratio(b.core, b.ring) < ratio(a.core, a.ring) ? b : a), unlit[0]);
+          const worstU = worstObj ? ratio(worstObj.core, worstObj.ring) : 0;
+          const tierTag = tier === '3d' ? `3d:${(await t.state()).tier}` : '2d';
+          t.log(`${tierTag}, ${phase}: weakest unlit house ${worstObj ? `${BATHHOUSES[worstObj.i]} ${worstObj.core.toFixed(3)}/${worstObj.ring.toFixed(3)}` : 'none'} (${worstU.toFixed(2)}:1 against its surround, target 1.5:1)`);
+          t.expect(unlit.length > 0 && worstU >= 1.5, `${tierTag}, ${phase}: the unlit inserts stand 1.5:1 or more from their surround (worst ${worstU.toFixed(2)}:1)`);
         }
         await t.game('act', 'clock', 32000); await t.game('step', 0);
         await t.shot('w6-s4-01-m3-mode-raid-' + tier);

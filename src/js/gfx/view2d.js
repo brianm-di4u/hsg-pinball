@@ -277,6 +277,22 @@ export function plasticShade(hex, ring, top = PLASTIC_2D.light, alphas = [0]) {
   }
   return best;
 }
+/** W3-S2-06: coarse tint candidates walking from `from` in direction `first` then opposite, always including exact `lo` and `hi` endpoints. */
+export function plasticCandidates(from, lo, hi, step = 0.04, first = -1, includeFrom = false) {
+  const out = [], seen = new Set(), add = (v) => { const x = Math.round(Math.max(lo, Math.min(hi, v)) * 1e4) / 1e4; if (!seen.has(x)) { seen.add(x); out.push(x); } };
+  for (const [dir, inc] of [[first, includeFrom], [-first, false]]) {
+    if (inc) add(from);
+    for (let g = from + dir * step; dir < 0 ? g > lo + 1e-9 : g < hi - 1e-9; g += dir * step) add(g);
+    add(dir < 0 ? lo : hi);
+  }
+  return out;
+}
+/** W3-S2-06: local interval refinement around the best coarse candidate within `[lo, hi]`. */
+export function plasticRefine(center, lo, hi, span = 0.04, step = 0.01) {
+  const out = [], a = Math.max(lo, center - span), b = Math.min(hi, center + span);
+  for (let v = a; v <= b + 1e-9; v += step) { const x = Math.round(Math.min(hi, v) * 1e4) / 1e4; if (Math.abs(x - center) > 1e-6) out.push(x); }
+  return out;
+}
 export const lampAlpha2D = (v) => (v > 0 ? Math.min(1, Math.max(v, LAMP_2D.ldr[0] + v * (LAMP_2D.ldr[1] - LAMP_2D.ldr[0]))) : 0);
 // W6-S4-04 (wave-6 follow-up): a lit insert's colour laid at strength `a` over a plastic set apart from its surround passes, as `a` rises, through
 // a range where its middle reads as light as the floor round it (a slow blink's 0.2 low, a lamp held at 0.5 or 0.6 on a light floor: 1.2 to
@@ -382,7 +398,7 @@ export function createView2D(canvas, T, lamps) {
   let W = 0, H = 0, s = 1, ox = 0, oy = 0, dpr = 1;
   // The playfield painting the 3D table wears, drawn under the flat parts so the light tier is the same place (S4-09). It is
   // painted once into a canvas at the current size, with the 3D table's night grade, and that canvas is what each frame draws.
-  let paint = null, paintImg = null, paintFor = '', plastic = {}, litZone = {}, zc = null, zg = null, paintGen = 0, labelsGen = 0;   // paintGen: counts each painting of the floor or the lettering
+  let paint = null, paintImg = null, paintFor = '', plastic = {}, plasticBack = {}, litZone = {}, zc = null, zg = null, paintGen = 0, labelsGen = 0;   // paintGen: counts each painting of the floor or the lettering
   const labelList = allLabels(lamps);
   const rowLamp = BATHHOUSES.map((h) => lamps.find((l) => l.name === 'bh' + h));   // W6-S4-01: the Row's inserts, in Row order
   const padRgba = (a) => { const c = [1, 3, 5].map((i) => parseInt(ROW_PAD.dark.slice(i, i + 2), 16)); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
@@ -856,7 +872,7 @@ export function createView2D(canvas, T, lamps) {
     return paint;
   };
   // an insert's plastic painted on the floor `g` at tint `f` of its colour: the 3D table's own (playfield.js INSERT_ART, post-wave-6 H3)
-  const paintPlastic = (g, l, cx, cy, k, f) => paintInsert(g, l, cx, cy, k, f);
+  const paintPlastic = (g, l, cx, cy, k, f, b = 0) => paintInsert(g, l, cx, cy, k, f, b);
   let paintTints = {};   // the tints paintPlayfield gave each insert (the Row's set against the painting, the rest INSERT_ART.base)
   // Each insert's plastic (PLASTIC_2D) and lit range, set against the surround a frame really draws, its middle and ring read at the frame's own
   // pixels, where the capture reads them. W6-S4-04: an unlit insert's plastic stands want:1 apart from its surround (a shot arrow at its idle
@@ -913,7 +929,7 @@ export function createView2D(canvas, T, lamps) {
     if (p && p.plastics) { paintFor = ''; p = ensurePaint(); }   // plastics of a build before (the lettering was painted again since): a clean floor
     const lab = ensureLabels();
     if (!p || !lab) return null;
-    plastic = {}; litZone = {}; p.plastics = true;
+    plastic = {}; plasticBack = {}; litZone = {}; p.plastics = true;
     perf2d.deferredFrames = 0; perf2d.deferredTotalMs = 0;
     const ow = canvas.width, oh = canvas.height;
     return { key: buildKey(), p, lab, w: p.width, h: p.height, ow, oh, over: new Uint8ClampedArray(ow * oh * 4), fl: new Uint8ClampedArray(p.width * p.height * 4), overBand: 0, flBand: 0, i: 0, z: 0, list: [] };
@@ -968,73 +984,90 @@ export function createView2D(canvas, T, lamps) {
         if (fx < 0 || fy < 0 || fx >= ow || fy >= oh || fx - ox < 0 || fy - oy < 0 || fx - ox > w - 1 || fy - oy > h - 1) return null;
         return { fx, fy, qo: (fy * ow + fx) * 4, c: fx >= bx && fy >= by && fx < bx + bw && fy < by + bh ? ((fy - by) * bw + (fx - bx)) * 4 : -1 };
       };
-      const ring = [], mid = [], near = [], ca = Math.cos(l.angle), sa = Math.sin(l.angle), u0 = l.shape === 'arrow' ? 0.25 * l.size : 0, rr = (l.shape === 'rect' ? 0.3 : 0.25) * l.size;
+      const ring = [], mid = [], nearAbv = [], nearBlw = [], nearSid = [], ca = Math.cos(l.angle), sa = Math.sin(l.angle), u0 = l.shape === 'arrow' ? 0.25 * l.size : 0, rr = (l.shape === 'rect' ? 0.3 : 0.25) * l.size;
       const T2 = (u, v) => at(l.x + ca * u - sa * v, l.y + sa * u + ca * v);
       for (let i = 0; i < 16; i++) { const a = (i * Math.PI) / 8, q = at(l.x + (l.size + P.ring) * Math.cos(a), l.y + (l.size + P.ring) * Math.sin(a)); if (q) ring.push(q); }
       for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const q = T2(u0 + (i / 2) * rr, (j / 2) * rr * (l.shape === 'rect' ? 0.5 : 1)); if (q) mid.push(q); }
-      const midB = [];
-      if (l.group === 'row') {   // a Row insert is also held against the band 2.5 to 4 mm outside its edge, its middle read as W6-B04's insert probe reads it
+      const midB = [], row = l.group === 'row';
+      if (row) {   // W6-B04 & W3-S2-06: Row insert held against full 2.5-4 mm surround plus separate above/below bands and composed neighbor glow
         const hw = l.size * 0.45;
         for (let u = -0.6; u <= 0.61; u += 0.2) for (const v of [-0.5, 0, 0.5]) { const q = T2(u * l.size, v * hw); if (q) midB.push(q); }
-        for (const d of [2.5, 3.25, 4]) { for (let u = -1; u <= 1.001; u += 0.25) near.push(T2(u * (l.size + d), hw + d), T2(u * (l.size + d), -hw - d)); for (const v of [-0.5, 0, 0.5]) near.push(T2(l.size + d, v * hw), T2(-l.size - d, v * hw)); }
+        for (const d of [2.5, 3.25, 4]) {
+          for (let u = -1; u <= 1.001; u += 0.25) { const qa = T2(u * (l.size + d), hw + d), qb = T2(u * (l.size + d), -hw - d); if (qa) nearAbv.push(qa); if (qb) nearBlw.push(qb); }
+          for (const v of [-0.5, 0, 0.5]) { const qr = T2(l.size + d, v * hw), ql = T2(-l.size - d, v * hw); if (qr) nearSid.push(qr); if (ql) nearSid.push(ql); }
+        }
       }
-      const nearPts = near.filter(Boolean);
+      const nearPts = row ? [...nearAbv, ...nearBlw, ...nearSid] : [];
       if (!ring.length || !mid.length) continue;
       if (zc.width < bw || zc.height < bh) { zc.width = Math.max(zc.width, bw); zc.height = Math.max(zc.height, bh); }
       zg.setTransform(1, 0, 0, 1, 0, 0); zg.globalAlpha = 1; zg.clearRect(0, 0, zc.width, zc.height);
       zg.save(); zg.translate(cx - bx, cy - by); zg.rotate(-l.angle); zg.fillStyle = '#ffffff'; shape(zg, l.shape, l.size * k); zg.restore();
       const cv = zg.getImageData(0, 0, bw, bh).data;
       for (const pt of [...mid, ...midB]) pt.cov = pt.c < 0 ? 0 : cv[pt.c + 3] / 255;
-      // the other inserts in its box at full light: a neighbour lit in a mode lays its colour over this one's ring (the Tower's three steps, the locks)
+      // the other inserts in its box at full light (for Row sockets, with composed neighbor shadowBlur glow)
       zg.clearRect(0, 0, zc.width, zc.height);
       for (const m of lamps) {
         if (m === l) continue;
-        const mx = ox + m.x * k, my = oy + (T.height - m.y) * k, mr = m.size * k + 2;
+        const mx = ox + m.x * k, my = oy + (T.height - m.y) * k, mr = m.size * k + (row ? 10 * k + 2 : 2);
         if (mx + mr < bx || my + mr < by || mx - mr > bx + bw || my - mr > by + bh) continue;
-        zg.save(); zg.translate(mx - bx, my - by); zg.rotate(-m.angle); zg.fillStyle = m.color; shape(zg, m.shape, m.size * k); zg.restore();
+        zg.save(); zg.translate(mx - bx, my - by); zg.rotate(-m.angle); zg.fillStyle = m.color;
+        if (row) { zg.shadowColor = m.color; zg.shadowBlur = 10 * k; }
+        shape(zg, m.shape, m.size * k); zg.restore();
       }
       const nb = zg.getImageData(0, 0, bw, bh).data;
-      for (const pt of ring) pt.nb = pt.c >= 0 && nb[pt.c + 3] ? [[nb[pt.c], nb[pt.c + 1], nb[pt.c + 2]], nb[pt.c + 3] / 255] : null;
+      for (const pt of row ? [...ring, ...nearPts] : ring) pt.nb = pt.c >= 0 && nb[pt.c + 3] ? [[nb[pt.c], nb[pt.c + 1], nb[pt.c + 2]], nb[pt.c + 3] / 255] : null;
       const col = [1, 3, 5].map((i) => parseInt(l.color.slice(i, i + 2), 16));
       const mov = l.group === 'kick' ? null : ov;   // a kickback's insert is drawn over its kicker plate
       bld.list.push({ l, ring, mid, col, mov });
-      // its plastic: plasticShade's guess, painted and measured, moved on the same way while it reads short; the floor's copy follows what is painted
+      // its plastic: exact-endpoint search + local interval refinement + contained socket backing where art still competes
+      const litMean = (pts) => pts.reduce((acc, pt) => acc + (pt.nb ? compositeRGB(base(pt), ov, pt.qo, pt.nb[0], pt.nb[1]) : compositeRGB(base(pt), ov, pt.qo, col, 0)), 0) / pts.length;
       const ringL = meanOf(groups(ring, null, ov), ([pt, b]) => compositeRGB(b, ov, pt.qo, col, 0));
-      const ringLit = ring.reduce((acc, pt) => acc + (pt.nb ? compositeRGB(base(pt), ov, pt.qo, pt.nb[0], pt.nb[1]) : compositeRGB(base(pt), ov, pt.qo, col, 0)), 0) / ring.length;
-      const rings = [ringL, ringLit], nearL = nearPts.length && midB.length ? meanOf(groups(nearPts, null, ov), ([pt, b]) => compositeRGB(b, ov, pt.qo, col, 0)) : null;
+      const ringLit = litMean(ring);
+      const rings = [ringL, ringLit], nearRings = [];
+      if (row && midB.length) {
+        for (const pts of [nearPts, nearAbv, nearBlw]) if (pts.length) {
+          nearRings.push(meanOf(groups(pts, null, ov), ([pt, b]) => compositeRGB(b, ov, pt.qo, col, 0)), litMean(pts));
+        }
+      }
       const alphas = l.shape === 'arrow' ? [lampAlpha2D(IDLE_ARROW), lampAlpha2D(0.2)] : [0];
       const coreOf = (floor, pts, a) => pts.reduce((acc, pt) => acc + compositeRGB(floor(pt), mov, pt.qo, col, a * pt.cov), 0) / pts.length;
-      const worst = (floor) => Math.min(...alphas.flatMap((a) => { const core = coreOf(floor, mid, a); return [...rings.map((rg) => ratio2D(core, rg)), ...(nearL === null ? [] : [ratio2D(coreOf(floor, midB, a), nearL)])]; }));
-      const f0 = paintTints[l.name] ?? P.base, row = l.group === 'row';
-      let f = f0;
+      const worst = (floor) => Math.min(...alphas.flatMap((a) => {
+        const core = coreOf(floor, mid, a);
+        const coreB = nearRings.length ? coreOf(floor, midB, a) : 0;
+        return [...rings.map((rg) => ratio2D(core, rg)), ...nearRings.map((rg) => ratio2D(coreB, rg))];
+      }));
+      const f0 = paintTints[l.name] ?? P.base;
+      let f = f0, bk = 0;
       const r0 = worst(base);
-      // post-wave-6 H3: a Row insert is measured afresh on the flat table (the 3D table's tints are set for its room light): darker first from
-      // `base` (an unlit house darker than the lit ones a mode wants keeps them apart, W6-S4-01), then lighter, to `row`
+      // post-wave-6 H3 & W3-S2-06: Row inserts measure afresh on the flat table (darker first to exact 0.06, then lighter to exact 0.42, refining locally and backing only the contained socket where art still competes)
       if (r0 < P.want || (row && f0 !== P.base)) {
-        // the nearer way first (plasticShade's guess), the other after; each tint painted and measured, 0.04 apart, to `dark` or `top`
         const top = row ? P.row : P.light, guess = plasticShade(l.color, ringL, top, alphas), from = row ? P.base : f0;
         const first = row ? -1 : guess !== P.base ? Math.sign(guess - P.base) : mid.reduce((acc, pt) => acc + compositeRGB(base(pt), mov, pt.qo, col, 0), 0) / mid.length < ringL ? -1 : 1;
         const pcx = l.x * k, pcy = h - l.y * k, px0 = Math.max(0, Math.floor(pcx - R - 3)), py0 = Math.max(0, Math.floor(pcy - R - 3)), pw = Math.min(w - px0, Math.ceil(2 * R + 7)), ph = Math.min(h - py0, Math.ceil(2 * R + 7));
-        // each tint is tried on a copy of the floor's box in the scratch canvas (no read back from the floor's canvas), the chosen one painted once
         const box = new ImageData(pw, ph);
         for (let y = 0; y < ph; y++) box.data.set(fl.subarray(((py0 + y) * w + px0) * 4, ((py0 + y) * w + px0 + pw) * 4), y * pw * 4);
         if (zc.width < pw || zc.height < ph) { zc.width = Math.max(zc.width, pw); zc.height = Math.max(zc.height, ph); }
-        let best = row ? { f: null, r: -1, d: null } : { f, r: r0, d: null };
-        search: for (const [dir, g0] of row ? [[-1, from], [1, from + 0.04]] : [[first, f0 + first * 0.04], [-first, f0 - first * 0.04]]) {
-          for (let i = 1, g = g0; i <= 12 && g >= P.dark - 1e-9 && g <= top + 1e-9; i++, g += dir * 0.04) {
-            zg.setTransform(1, 0, 0, 1, 0, 0); zg.globalAlpha = 1; zg.putImageData(box, 0, 0); paintPlastic(zg, l, pcx - px0, pcy - py0, k, g);
-            const d = zg.getImageData(0, 0, pw, ph).data, rg = worst((pt) => floorAt(d, px0, py0, pw, ph, pt.fx, pt.fy));
-            if (rg > best.r) best = { f: g, r: rg, d };
-            if (rg >= P.want) break search;
-          }
+        let best = row ? { f: null, b: 0, r: -1, d: null } : { f, b: 0, r: r0, d: null };
+        const tryOne = (g, b = 0) => {
+          zg.setTransform(1, 0, 0, 1, 0, 0); zg.globalAlpha = 1; zg.putImageData(box, 0, 0); paintPlastic(zg, l, pcx - px0, pcy - py0, k, g, b);
+          const d = zg.getImageData(0, 0, pw, ph).data, rg = worst((pt) => floorAt(d, px0, py0, pw, ph, pt.fx, pt.fy));
+          if (rg > best.r) best = { f: g, b, r: rg, d };
+          return rg >= P.want;
+        };
+        let met = false;
+        for (const g of plasticCandidates(from, P.dark, top, 0.04, first, row)) if (tryOne(g, 0)) { met = true; break; }
+        if (!met && best.f !== null) for (const g of plasticRefine(best.f, P.dark, top, 0.04, 0.01)) if (tryOne(g, 0)) { met = true; break; }
+        if (!met && best.f !== null) {
+          const fs = row && best.f > P.dark + 1e-6 ? [best.f, P.dark] : [best.f];
+          backSearch: for (const g of fs) for (const b of [-0.35, -0.7, -1]) if (tryOne(g, b)) break backSearch;
         }
-        f = best.f ?? f0;
+        f = best.f ?? f0; bk = best.b;
         if (best.d) {   // painted: the floor's copy takes the box as it now is
-          if (f !== f0) { pg.putImageData(box, px0, py0); paintPlastic(pg, l, pcx, pcy, k, f); }
+          pg.putImageData(box, px0, py0); paintPlastic(pg, l, pcx, pcy, k, f, bk);
           for (let y = 0; y < ph; y++) fl.set(best.d.subarray(y * pw * 4, (y + 1) * pw * 4), ((py0 + y) * w + px0) * 4);
         }
       }
-      plastic[l.name] = f;
+      plastic[l.name] = f; plasticBack[l.name] = bk;
     }
     if (bld.i < lamps.length) return;
     // its lit range, over the floor as it now is
@@ -1234,7 +1267,7 @@ export function createView2D(canvas, T, lamps) {
       const drawLamp = (l, over = false) => {
         const v = lampOn[l.name] || 0;
         ctx.save(); ctx.translate(X(l.x), Y(l.y)); ctx.rotate(-l.angle);
-        if (over) { ctx.globalAlpha = 1; ctx.save(); ctx.rotate(l.angle); paintInsert(ctx, l, 0, 0, s, plastic[l.name] ?? paintTints[l.name] ?? PLASTIC_2D.base); ctx.restore(); }   // post-wave-6 H3: its plastic as on the floor
+        if (over) { ctx.globalAlpha = 1; ctx.save(); ctx.rotate(l.angle); paintInsert(ctx, l, 0, 0, s, plastic[l.name] ?? paintTints[l.name] ?? PLASTIC_2D.base, plasticBack[l.name] || 0); ctx.restore(); }   // post-wave-6 H3: its plastic as on the floor
         // W6-S4-01: a wanted Row house is lit plastic over its dark pad: at the bottom of its blink it is still 0.84 opaque (it was 0.66 at 0.55, and the pad
         // under it showed through), so it stays 3:1 over every house not wanted at every phase, as in 3D
         // W6-S4-04: an unlit insert is its plastic on the floor (paintPlayfield), nothing over it; a lit one is its colour at `v` over the plastic, and
