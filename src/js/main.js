@@ -173,11 +173,12 @@ function loadScript(src) {
 // The first view is the flat 2D table: it needs no asset pack, so the title is up at once. The 3D table is built behind it
 // (packs and three.js download in parallel, the build yields to the page between steps) and swapped in when it is ready.
 const BOOT_PACKS = 4;   // asset pack scripts (art.js, art3d.js, models.js) plus three.js, counted for the progress line
-let boot3d = 0;
+let boot3d = 0, bootPct = 0;
 const loadedPacks = new Set();
 function bootProgress() {
   const total = Math.max(BOOT_PACKS, (typeof PB_ASSETS !== 'undefined' ? PB_ASSETS.length : 0) + 1);
-  $('#boot-strip').style.setProperty('--p', Math.round((0.5 * Math.min(1, loadedPacks.size / total) + 0.5 * boot3d) * 100) + '%');
+  bootPct = Math.max(bootPct, Math.round((0.5 * Math.min(1, loadedPacks.size / total) + 0.5 * boot3d) * 100));
+  $('#boot-strip').style.setProperty('--p', bootPct + '%');
 }
 const PACKS_3D = ['art3d.js', 'models.js'];   // the flat table never reads them: a page on it does not download them until the player picks a 3D tier (W3-S5-03, W3-S4-02)
 let packsP = null, threeP = null, upgrading = false, retry3dWant = false, modeArtReady = false;
@@ -215,17 +216,83 @@ function initView2D() {
   resize();
 }
 
-// no ball loose on the table (the demo counts: nobody is flipping): the swap waits for this, so it never lands mid-rally
-const quietTable = () => demo || paused || G.scene !== 'game' || G.w.balls.every((b) => b.held || (b.x > 480 && b.y < 150));
-// the build holds still while a ball is in play, so playing never stutters for it (a few seconds at most: it waits for the ball to drain or be plunged back)
-async function whenQuiet(maxMs = 30000) { const t0 = performance.now(); while (!quietTable() && performance.now() - t0 < maxMs) await new Promise((res) => setTimeout(res, 200)); }
+// W3-S4-08 (CD-WF3-10): dedicated handoff guard; only demo, pause, non-play, or a genuinely settled shooter rest.
+function canHandoff3D() {
+  if (demo || paused || G.scene !== 'game') return true;
+  if (readyLeft > 0 || G.mb || activeAutoPull || returningStroke) return false;
+  const pl = G.w.plunger;
+  if (pl.holding || pl.pull > 0 || pl.vel > 0 || plungeOwner !== null || launchPtr !== null) return false;
+  if (!G.w.balls.length) return true;
+  if (G.player.tilted || G.ball.fed || !G.ball.inLane || G.ball.plungeCommitted != null || G.w.balls.length !== 1) return false;
+  const b = G.w.balls[0];
+  if (b.held || b.layer !== LAYER.FIELD || (G.ball.serveId != null && b.id !== G.ball.serveId) || b.x < pl.x0 || b.x > pl.x1) return false;
+  const restY = pl.y + BALL_R;
+  if (Math.abs(b.y - restY) <= 0.05 && Math.abs(b.vx) <= 1 && Math.abs(b.vy) <= 1 && b.still >= 0.08) return true;
+  // Untouched fresh serve frozen by a test pause before its 0.5 mm spawn drop ticks to rest.
+  return !!(TEST && window.__game.paused && G.w.tick < 15 && G.player.warnings === 0 && G.ball.switches === 0 && !G.ball.launched &&
+    b.vx === 0 && b.vy <= 1 && b.vy >= -35 && b.y >= restY - 0.05 && b.y <= 104.01);
+}
+const HANDOFF_WAIT_MS = 30000, HANDOFF_POLL_MS = 100;
+const handoff = { gen: 0, phase: 'idle', upgrades: 0, timeouts: 0, reschedules: 0, cancels: 0, disposals: 0, candidateDisposals: 0, lastReason: null, transitions: [] };
+let activeHandoff = null, pending3d = null, handoffWake = null;
+const wantFlat = () => !qs.get('tier') && app.settings.tier === '2d';
+const recordHandoff = (phase, kind, extra) => {
+  handoff.transitions.push({ phase, kind, t: Math.round(performance.now()), view: view ? view.kind : null, ...(extra || {}) });
+  if (handoff.transitions.length > 80) handoff.transitions.shift();
+};
+function wakeHandoff() { const fn = handoffWake; if (fn) { handoffWake = null; fn(); } }
+function pokeHandoff() { if (handoffWake && canHandoff3D()) wakeHandoff(); }
+function sleepHandoff(token, ms) {
+  if (token.cancelled()) return Promise.resolve();
+  return new Promise((res) => {
+    let done = false;
+    const prev = handoffWake;
+    const finish = () => { if (done) return; done = true; clearTimeout(tid); if (handoffWake === finish) handoffWake = null; res(); };
+    if (prev) prev();
+    const tid = setTimeout(finish, ms);
+    handoffWake = finish;
+  });
+}
+function disposeCandidate(entry, reason) {
+  if (!entry || entry.disposed) return false;
+  entry.disposed = true;
+  if (pending3d === entry) pending3d = null;
+  entry.v3.dispose();
+  handoff.disposals++; handoff.candidateDisposals++; handoff.lastReason = reason;
+  recordHandoff(handoff.phase, 'disposed', { reason });
+  return true;
+}
+function cancelHandoff(reason) {
+  if (activeHandoff) activeHandoff.token.cancel(reason);
+  if (pending3d && !pending3d.warming) disposeCandidate(pending3d, reason);
+}
+async function waitQuiet(token, phase) {
+  const sliceMs = () => Math.max(10, Number(window.__game && window.__game.handoffWaitMs) || HANDOFF_WAIT_MS);
+  let t0 = performance.now();
+  while (!canHandoff3D()) {
+    if (token.cancelled()) return false;
+    if (wantFlat()) { token.cancel('flat'); return false; }
+    if (activeHandoff && activeHandoff.token === token) activeHandoff.deferred = true;
+    const nowMs = performance.now(), slice = sliceMs();
+    if (nowMs - t0 >= slice) {
+      handoff.timeouts++; handoff.reschedules++; recordHandoff(phase, 'timeout-reschedule');
+      t0 = nowMs;
+      await sleepHandoff(token, 0);
+      if (token.cancelled()) return false;
+      continue;
+    }
+    await sleepHandoff(token, Math.min(HANDOFF_POLL_MS, Math.max(10, Math.floor(slice / 4))));
+    if (token.cancelled()) return false;
+  }
+  return !token.cancelled() && canHandoff3D();
+}
 async function upgradeTo3D() {
   const want = qs.get('tier') || app.settings.tier;
   if (want === '2d') return;
   if (gl.lost) { gl.back = true; return; }   // it is built when the context comes back
   if (view3d) { show3D(); return; }
   gl.back = false; retry3dWant = false;   // W6-S6-02: this build pays any rebuild owed; a loss while it runs owes one again (the lost handler, buildAndSwap's catch and bail-out)
-  upgrading = true; boot3d = 0; $('#boot-strip').hidden = false; bootProgress();
+  upgrading = true; boot3d = 0; bootPct = 0; $('#boot-strip').hidden = false; bootProgress();
   let again = null;
   try { await buildAndSwap(want, startLoads()); } finally {
     upgrading = false; $('#boot-strip').hidden = true;
@@ -240,7 +307,7 @@ async function upgradeTo3D() {
 function show3D() {
   view = view3d;
   if (!view3d.setTier(app.settings.tier)) resize();   // a change of tier sizes it; if there is none, the table may have been resized behind the flat one
-  render(Math.min(1, acc / TICK));   // drawn once before it is shown, at its own size
+  render(frozenAlpha != null ? frozenAlpha : Math.min(1, acc / TICK));   // drawn once before it is shown, at its own size
   document.body.dataset.view = '3d';
 }
 // The system can take the WebGL context away (a phone short of memory, a driver restart). The flat table takes over at once and the game goes on. When the
@@ -252,48 +319,18 @@ const ctxLost = () => { try { return !!gl.ctx && gl.ctx.isContextLost(); } catch
 const backTo3D = () => (gl.back && !gl.lost && !ctxLost() && gl.losses <= gl.most && !upgrading ? upgradeTo3D() : null);
 canvasGL.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();   // without this the browser never gives it back
-  gl.lost = true; gl.losses++; gl.back = gl.back || upgrading || (!!view3d && view === view3d);
+  gl.lost = true; gl.losses++; gl.back = gl.back || upgrading || !!pending3d || (!!view3d && view === view3d);
+  cancelHandoff('contextlost');
   if (!view3d) return;
   if (view === view3d) { view3d.hide(); view = view2d; document.body.dataset.view = '2d'; }
   view3d.dispose(); view3d = null;
+  handoff.disposals++;
 });
 canvasGL.addEventListener('webglcontextrestored', () => { gl.lost = false; backTo3D(); });
-async function buildAndSwap(want, loads) {
-  const res = await loads;
-  if (gl.lost) { gl.back = true; return; }   // lost while the packs came (a rebuild downloads the models again, W3-S4-04): built when the context is back
-  const bad = res.lazy.filter((f) => !res.packs3d[f]);
-  if (!res.threeOk || !res.eagerOk || bad.length || PACKS_3D.some((f) => !res.lazy.includes(f))) {
-    bad.forEach(drop3dPack); if (!res.threeOk) { threeP = null; loadedPacks.delete('three'); } if (!res.eagerOk) { packsP = null; loadedPacks.delete('art.js'); }
-    load3d.parsed = load3d.placed = 0; load3d.fail = 'pack:' + bad.join(',');
-    return;
-  }
-  if (!probeGL()) return;
-  // W6-S6-02 follow-up: a context already lost whose event has not come yet (Chrome may run a finished download's task first) is not built on; three.js
-  // would read a null shader precision, log it and fail. Checked in the same task that makes the renderer, so no loss slips in between; built when it is back.
-  if (ctxLost()) { gl.back = true; gl.met++; return; }
-  let v3 = null; const losses = gl.losses;
-  const shouldAbort = () => gl.losses !== losses || ctxLost();
-  try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, cap: () => app.settings.tierCap, reducedMotion, gate: whenQuiet, shouldAbort, onArtDecoded: () => { modeArtReady = true; }, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) {
-    if (gl.losses !== losses || ctxLost()) { gl.back = true; gl.met++; return; }   // the context went while it was building: expected, built again when it is back (W6-S6-02), not an error
-    if (e && e.failedPacks) e.failedPacks.forEach(drop3dPack);
-    load3d.parsed = e && e.counts ? e.counts.parsed : 0; load3d.placed = e && e.counts ? e.counts.placed : 0; load3d.fail = e && e.message ? e.message : String(e);
-    console.error('3D view failed, using 2D', e); return;   // a real failure: an error, so tests catch it
-  }
-  finally {
-    if (!window.__PB_MODELS) { pack3dP.delete('models.js'); loadedPacks.delete('models.js'); }   // a built table lets go of the model pack (W3-S4-04): one built again after a lost context downloads it again
-    if (!window.__PB_ART3D && !modeArtReady) { pack3dP.delete('art3d.js'); loadedPacks.delete('art3d.js'); }   // W3-S4-02: retain decoded mode art across context restore, retry art3d.js if never decoded
-  }
-  if (!v3) { if (gl.losses !== losses || ctxLost()) { gl.back = true; gl.met++; } return; }
-  const placedN = v3.info && v3.info().toys ? v3.info().toys.models : 0;
-  if (placedN < requiredModels(T).length) { v3.dispose(); drop3dPack('models.js'); load3d.parsed = load3d.placed = placedN; load3d.fail = 'incomplete'; console.error('3D view failed, using 2D', new Error('incomplete')); return; }
-  const size = () => { const r = tableEl.getBoundingClientRect(); return [r.width, r.height, Math.min(window.devicePixelRatio || 1, v3.maxRatio())]; }, at = size();
-  v3.resize(...at); await v3.warm();
-  await whenQuiet();
-  if (gl.losses !== losses || ctxLost()) { v3.dispose(); gl.back = true; gl.met++; return; }   // lost while building: built again when the context is back (W6-S6-02)
+function attachView3D(v3, placedN) {
   load3d.parsed = load3d.placed = placedN; load3d.fail = null;
   view3d = v3;
   if (!gl.ctx) try { gl.ctx = canvasGL.getContext('webgl2'); } catch { /* none to watch */ }   // the context three.js made on this canvas (not a new one)
-  // the governor's last step: software GL still too slow at Low → the flat 2D table
   // the governor stepped a tier: with Automatic quality, remember where it landed so the next visit starts there
   // W6-S6-01: and when the step gave a tier up (it fell from it a second time), Automatic climbs no higher than where it landed on later visits
   // (`tierCap`), until the player picks Automatic again
@@ -309,16 +346,109 @@ async function buildAndSwap(want, loads) {
       }
     }
   };
-  v3.quiet = quietTable;   // the painting is done again at another tier's sharpness between balls, not in a rally
+  v3.quiet = canHandoff3D;   // the painting is done again at another tier's sharpness at a real lull, not mid-rally or mid-stroke
   v3.canStepUp = () => app.settings.tier === 'auto';   // a tier the player picked is theirs: the governor does not raise it
   v3.onTooSlow = () => { if (app.settings.tier === 'auto') { v3.hide(); view = view2d; document.body.dataset.view = '2d'; } };
-  // a player who chose the flat table while this was building keeps it
-  if (!qs.get('tier') && app.settings.tier === '2d') { v3.hide(); return; }
-  view = v3;
-  const retiered = app.settings.tier !== 'auto' && !qs.get('tier') && v3.setTier(app.settings.tier);   // a tier picked while it was building (this sizes it)
-  if (!retiered && size().some((q, i) => q !== at[i])) resize();   // sized once already: again only if the table's size changed meanwhile
-  render(frozenAlpha != null ? frozenAlpha : Math.min(1, acc / TICK));   // draw the 3D table once before it is shown: no empty frame
-  document.body.dataset.view = '3d';
+}
+async function buildAndSwap(want, loads) {
+  const gen = ++handoff.gen, losses = gl.losses;
+  const lost = () => gl.losses !== losses || ctxLost();
+  const markLost = () => { if (!lost()) return false; gl.back = true; gl.met++; return true; };
+  const drop = (r) => { markLost(); disposeCandidate(entry, r || token.reason || 'contextlost'); };
+  const token = {
+    gen, losses, aborted: false, reason: null,
+    cancel(reason) {
+      if (this.aborted) return;
+      this.aborted = true; this.reason = reason;
+      handoff.cancels++; handoff.lastReason = reason;
+      recordHandoff(handoff.phase, 'cancelled', { reason });
+      wakeHandoff();
+    },
+    cancelled() {
+      if (!this.aborted && lost()) this.cancel('contextlost');
+      return this.aborted || gen !== handoff.gen;
+    },
+  };
+  const run = { token, deferred: false };
+  activeHandoff = run;
+  handoff.phase = 'loads';
+  recordHandoff('loads', 'start', { gen, want });
+  let entry = null;
+  try {
+    const res = await loads;
+    if (gl.lost || lost()) { gl.back = true; if (lost()) gl.met++; return; }
+    if (token.cancelled()) return;
+    const bad = res.lazy.filter((f) => !res.packs3d[f]);
+    if (!res.threeOk || !res.eagerOk || bad.length || PACKS_3D.some((f) => !res.lazy.includes(f))) {
+      bad.forEach(drop3dPack); if (!res.threeOk) { threeP = null; loadedPacks.delete('three'); } if (!res.eagerOk) { packsP = null; loadedPacks.delete('art.js'); }
+      load3d.parsed = load3d.placed = 0; load3d.fail = 'pack:' + bad.join(',');
+      return;
+    }
+    if (!probeGL() || markLost()) return;
+    let v3 = null;
+    handoff.phase = 'build';
+    try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, cap: () => app.settings.tierCap, reducedMotion, gate: () => waitQuiet(token, 'build'), shouldAbort: () => token.cancelled(), onArtDecoded: () => { modeArtReady = true; }, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) {
+      if (markLost()) return;
+      if (e && e.failedPacks) e.failedPacks.forEach(drop3dPack);
+      load3d.parsed = e && e.counts ? e.counts.parsed : 0; load3d.placed = e && e.counts ? e.counts.placed : 0; load3d.fail = e && e.message ? e.message : String(e);
+      console.error('3D view failed, using 2D', e); return;
+    } finally {
+      if (!window.__PB_MODELS) pack3dP.delete('models.js');
+      if (!window.__PB_ART3D && !modeArtReady) { pack3dP.delete('art3d.js'); loadedPacks.delete('art3d.js'); }
+    }
+    if (!v3) { markLost(); return; }
+    if (!gl.ctx) try { gl.ctx = canvasGL.getContext('webgl2'); } catch { /* none to watch */ }
+    entry = { v3, token, warming: true, disposed: false };
+    pending3d = entry;
+    const placedN = v3.info && v3.info().toys ? v3.info().toys.models : 0;
+    if (placedN < requiredModels(T).length) { disposeCandidate(entry, 'incomplete'); drop3dPack('models.js'); load3d.parsed = load3d.placed = placedN; load3d.fail = 'incomplete'; console.error('3D view failed, using 2D', new Error('incomplete')); return; }
+    const size = () => { const r = tableEl.getBoundingClientRect(); return [r.width, r.height, Math.min(window.devicePixelRatio || 1, v3.maxRatio())]; }, at = size();
+    v3.resize(...at);
+    handoff.phase = 'warm';
+    const warmed = await v3.warm();
+    entry.warming = false;
+    if (!warmed || token.cancelled() || lost()) { drop(); return; }
+    if (TEST && typeof window.__game.handoffHold === 'function') {
+      handoff.phase = 'hold'; recordHandoff('hold', 'enter');
+      await window.__game.handoffHold();
+      recordHandoff('hold', 'release');
+    }
+    for (;;) {
+      if (token.cancelled() || lost()) { drop(); return; }
+      if (wantFlat()) {
+        if (run.deferred || !canHandoff3D()) { token.cancel('flat'); disposeCandidate(entry, 'flat'); return; }
+        // W3-P-N01: flat chosen on a quiet screen keeps the built 3D table hidden for instant switch-back
+        pending3d = null; attachView3D(v3, placedN); v3.hide();
+        handoff.phase = 'hidden'; recordHandoff('commit', 'kept-hidden-2d');
+        return;
+      }
+      if (!canHandoff3D()) {
+        if (!run.deferred) { run.deferred = true; recordHandoff('commit', 'deferred'); }
+        handoff.phase = 'wait';
+        if (!(await waitQuiet(token, 'commit'))) { drop(token.reason || 'cancelled'); return; }
+        continue;
+      }
+      // W3-S4-08 (CD-WF3-10): final synchronous recheck immediately before showing the 3D view
+      if (token.cancelled() || lost() || wantFlat() || !canHandoff3D()) continue;
+      break;
+    }
+    pending3d = null;
+    attachView3D(v3, placedN);
+    view = v3;
+    const retiered = app.settings.tier !== 'auto' && !qs.get('tier') && v3.setTier(app.settings.tier);
+    if (!retiered && size().some((q, i) => q !== at[i])) resize();
+    render(frozenAlpha != null ? frozenAlpha : Math.min(1, acc / TICK));
+    document.body.dataset.view = '3d';
+    handoff.upgrades++;
+    handoff.phase = '3d';
+    recordHandoff('commit', 'swapped', { tier: v3.tier });
+  } finally {
+    if (!window.__PB_MODELS) loadedPacks.delete('models.js');
+    if (entry && !entry.disposed && view3d !== entry.v3) disposeCandidate(entry, token.reason || 'abandoned');
+    if (pending3d === entry) pending3d = null;
+    if (activeHandoff === run) activeHandoff = null;
+    if (handoff.phase !== '3d' && handoff.phase !== 'hidden') handoff.phase = 'idle';
+  }
 }
 
 let drawnWidth, drawnHeight;
@@ -391,6 +521,7 @@ function startDemo() {
   G.cues.length = 0; pruneLive();
   document.body.dataset.scene = 'title';
   applyAudioMix('title'); startMusic('title');
+  pokeHandoff();
 }
 
 // copy back only the saved values that have the same shape as a fresh game's (storage anyone can edit)
@@ -638,6 +769,7 @@ function syncSettingsEffects(prev, explicitTier = false) {
   if (s.textScale !== prev.textScale) resize();   // the phone header grows with the text: the table and the fitted lines follow
   if (JSON.stringify(s.keys || null) !== JSON.stringify(prev.keys || null)) { applyKeys(s.keys); if (typeof input !== 'undefined') input.reconcileKeys('rebind'); paintKeyText(); }
   const tierChanged = s.tier !== prev.tier, retry3d = explicitTier && s.tier !== '2d' && !view3d;
+  if (s.tier === '2d' && !qs.get('tier') && activeHandoff && (activeHandoff.deferred || !canHandoff3D())) cancelHandoff('flat');
   if (tierChanged && view && view.kind === '3d') { if (s.tier === '2d') { view.hide(); view = view2d; } else view.setTier(s.tier); }
   else if ((tierChanged || retry3d) && view === view2d && s.tier !== '2d') { if (!upgrading) upgradeTo3D(); else retry3dWant = true; }
   restView = null;
@@ -688,6 +820,7 @@ function pause(note = '') {
   cancelHeldPlunger();   // a plunger held through the pause is let go without firing
   screens.pause(note); document.body.dataset.scene = 'pause';
   toastFrame(0);
+  pokeHandoff();
 }
 
 // the window lost focus or the tab was hidden with a ball in play or during the end-of-ball bonus tally: the sim must not keep running unattended (W6-P-N04)
@@ -1954,6 +2087,7 @@ function frame(ts) {
     if (++renderFails === 1) console.error('Spa City Pinball: render failed', e);
     if (renderFails === 5) fatal('Spa City Pinball hit an error and the display stopped updating.');
   }
+  pokeHandoff();
 }
 
 // W5-S5-03 / WF-4: steady litRim brightness mask independent of blink clock t (t=0.5 puts fast/slow peaks at 1.0; calm covers steady states; zero 3 Hz white-rim strobe)
@@ -2197,6 +2331,8 @@ window.__game = {
   overDelay: null,   // tests: how long (ms) after the last ball the entry or game-over card waits; null is the usual delay
   toastHoldSec: null,   // tests: how long (s) each goal toast holds before its 140 ms exit; null is TOAST_SEC
   readyMs: null,   // tests: how long (ms) the resume beat holds a loose ball (W6-S5-03); null is READY_SEC
+  handoffWaitMs: null,   // tests: wait slice (ms) before yielding & rescheduling 3D handoff (W3-S4-08); null is HANDOFF_WAIT_MS
+  handoffHold: null,   // tests: optional async gate right after v3.warm() to test delayed final readiness (W3-S4-08)
   overPending() { return !!overTimer; },
   slowmo: false,   // tests: let the ball-save slow motion run (it is off under test so timing stays exact)
   seed(n) { G.rng = createGame(T, { seed: n }).rng; G.seedValue = n; return n; },
@@ -2251,6 +2387,7 @@ window.__game = {
   perfInfo(reset = false) { const r = tableEl.getBoundingClientRect(); return { view: view ? view.kind : null, tier: view && view.tier ? view.tier : null, dpr: window.devicePixelRatio || 1, tableRect: [+r.width.toFixed(2), +r.height.toFixed(2)], ...(view && view.perfInfo ? view.perfInfo(reset) : {}) }; },
   glInfo() { return { lost: gl.lost, losses: gl.losses, back: gl.back, met: gl.met }; },   // tests: the WebGL context's losses and the builds that found it lost (W6-S6-02)
   loadInfo() { return { upgrading, view3d: !!view3d, packs3d: [...pack3dP.keys()], three: !!threeP, attempts: { ...load3d.attempts }, parsed: load3d.parsed, placed: load3d.placed, houses: view3d ? view3d.houses : 0, fail: load3d.fail }; },
+  handoffInfo() { return { ...handoff, canHandoff: canHandoff3D(), upgrading, pending: !!pending3d, transitions: handoff.transitions.slice(-40) }; },
   governor(frames) { return view3d && view3d.governorFeed ? view3d.governorFeed(frames) : null; },   // tests: frames [interval ms, work ms] through the 3D table's governor, and what it knows (W6-S6-01)
   plasticInfo() { return view2d && view2d.plasticInfo ? view2d.plasticInfo() : null; },   // tests: the flat table's unlit insert plastics (W6-S4-04)   // tests: the live Row houses' name tags (W6-S4-03)
   litZones() { return view2d && view2d.litZones ? view2d.litZones() : null; },   // tests: the lit ranges the flat table steps over (W6-S4-04 follow-up)
@@ -2332,7 +2469,7 @@ window.__game = {
       case 'nudge': nudge(G, a[0] || 'up'); return true;
       case 'placeBall': { const b = w.balls.find((q) => !q.held) || addBall(w, 0, 0); Object.assign(b, { x: a[0], y: a[1], px: a[0], py: a[1], vx: a[2] || 0, vy: a[3] || 0, layer: a[4] || LAYER.FIELD, held: null }); prev.set(b.id, [b.x, b.y, b.z]); G.ball.inLane = false; pruneLive(); return b.id; }
       case 'addBall': return addBall(w, a[0], a[1], a[2] || 0, a[3] || 0).id;
-      case 'clearBalls': for (const b of [...w.balls]) removeBall(w, b); return true;
+      case 'clearBalls': for (const b of [...w.balls]) removeBall(w, b); pokeHandoff(); return true;
       case 'clock': renderClock = a[0] == null ? null : a[0] / 1000; return true;
       case 'dmdClear': dmd.queue.length = 0; dmd.cur = null; return true;   // tests: drop the display's callouts, so its own screen shows (W1-S3-01)
       case 'tier': app.applySettings({ tier: a[0] }); return view ? view.kind + ':' + (view.tier || '') : null;

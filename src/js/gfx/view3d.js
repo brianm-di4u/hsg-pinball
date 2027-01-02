@@ -420,7 +420,15 @@ function parseGLB(THREE, b64) {
 const yieldUI = () => new Promise((res) => setTimeout(res, 0));
 export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = null, cap = null, reducedMotion = () => false, progress = () => {}, gate = null, shouldAbort = null, onArtDecoded = null } = {}) {
   const THREE = window.THREE;
-  const step = async (p) => { progress(p); await yieldUI(); if (gate) await gate(); };
+  const ABORT = Symbol('abort');
+  const step = async (p) => {
+    if (shouldAbort && shouldAbort()) throw ABORT;
+    progress(p);
+    await yieldUI();
+    if (shouldAbort && shouldAbort()) throw ABORT;
+    if (gate) await gate();
+    if (shouldAbort && shouldAbort()) throw ABORT;
+  };
   // W3-P-N02 / W3-S4-02 (CD-WF3-09): verify all required mode art and 14 models before caching decoded images or allocating WebGL resources
   const packs = await loadPacks();
   const artChk = validateArtPack(packs.art);
@@ -429,9 +437,10 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   if (onArtDecoded) onArtDecoded();
   const modChk = validateModelPack(T, packs.models);
   if (!modChk.ok) throw fail3d(['models.js'], 'missing models: ' + modChk.missing.join(','));
-  await step(0.1);
-  if (shouldAbort && shouldAbort()) return null;
   const models = {}, freeModels = () => { for (const k of Object.keys(models)) { disposeObj(models[k]); delete models[k]; } };
+  let renderer = null, scene = null, envRT = null;
+  try {
+  await step(0.1);
   let parsedN = 0;
   for (let i = 0; i < modChk.required.length; i++) {
     const k = modChk.required[i], parsed = await parseGLB(THREE, packs.models[k]);
@@ -440,12 +449,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     if (!parsed || !hasMesh || missNode) { disposeObj(parsed); freeModels(); throw fail3d(['models.js'], 'bad model: ' + k, parsedN); }
     models[k] = parsed; parsedN++;
     await step(0.1 + 0.35 * (i + 1) / modChk.required.length);
-    if (shouldAbort && shouldAbort()) { freeModels(); return null; }
   }
   packs.models = null;   // parsed: this view never reads the pack's text again (W3-S4-04)
-
-  let renderer = null, scene = null, envRT = null;
-  try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!window.__TEST__ });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NeutralToneMapping;
@@ -1837,6 +1842,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     sb.endDrift = endMax;
     sb.posAttr.needsUpdate = true;
   }
+  let disposed = false;
   const view = {
     kind: '3d',
     houses: houses.length,
@@ -1891,6 +1897,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     },
     /** Free everything this view holds on the GPU (W3-P-N01). The canvas keeps its context, so a new view can be made on it; this one is not drawn again. */
     dispose() {
+      if (disposed) return;
+      disposed = true;
       if (typeof document !== 'undefined' && document.fonts && document.fonts.removeEventListener) document.fonts.removeEventListener('loadingdone', bumpFontRev);
       freeCube();   // while the ball's material still knows its reflection
       const geos = new Set(), mats = new Set([...Object.values(M), pfMat, pfLow]), texs = new Set([...Object.values(nameTex), ...Object.values(tagTex), ...Object.values(hintTagTex), ...Object.values(decals).flatMap((d) => (d.isTexture ? d : Object.values(d))).filter((x) => x && x.isTexture)]);   // (decals also holds its painters and the font hook)
@@ -1912,20 +1920,27 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       // part (shader variants for the screen, the bloom pass and the ball's reflection pass, texture uploads) is the slow one.
       const parts = scene.children.filter((o) => !o.isLight), was = parts.map((o) => o.visible), per = Math.max(1, Math.ceil(parts.length / 8));
       try {
+        if (shouldAbort && shouldAbort()) return false;
         const seen = new Set();
         scene.traverse((o) => { for (const m of o.material ? [].concat(o.material) : []) for (const k of Object.keys(m)) { const v = m[k]; if (v && v.isTexture && !seen.has(v)) { seen.add(v); renderer.initTexture(v); } } });
         // the reflection pass and the bloom pass render to a target (their own shader variants); the screen's variants only matter without bloom
         renderer.setRenderTarget(cubeRT); await renderer.compileAsync(scene, camera); renderer.setRenderTarget(null);
+        if (shouldAbort && shouldAbort()) return false;
         if (!composer) await renderer.compileAsync(scene, camera);
+        if (shouldAbort && shouldAbort()) return false;
         for (let i = 0; i < parts.length; i += per) {
+          if (shouldAbort && shouldAbort()) return false;
           parts.forEach((o, k) => { o.visible = k >= i && k < i + per ? was[k] : false; });
           cubeCam.update(renderer, scene);
           if (composer) composer.render(); else renderer.render(scene, camera);
           progress(0.9 + 0.1 * Math.min(1, (i + per) / parts.length));
           await yieldUI();
+          if (shouldAbort && shouldAbort()) return false;
           if (gate) await gate();
+          if (shouldAbort && shouldAbort()) return false;
         }
-      } catch { /* the first real draw does the work instead */ } finally { parts.forEach((o, k) => { o.visible = was[k]; }); renderer.setRenderTarget(null); }
+        return true;
+      } catch { return !(shouldAbort && shouldAbort()); } finally { parts.forEach((o, k) => { o.visible = was[k]; }); renderer.setRenderTarget(null); }
     },
     /** For tests: where a table point (mm) lands on the canvas, in CSS pixels, and what the ball highlight is showing. */
     toScreen(x, y, h = 0) { const v = P(x, y, h).project(camera), r = canvas.getBoundingClientRect(); return [(v.x + 1) / 2 * r.width, (1 - v.y) / 2 * r.height]; },
@@ -2694,6 +2709,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   return view;
   } catch (err) {
     freeModels(); if (scene) disposeObj(scene); if (envRT) envRT.dispose(); if (renderer) renderer.dispose();
+    if (err === ABORT) return null;
     throw err;
   }
 }
