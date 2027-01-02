@@ -103,8 +103,8 @@ export { CAP_EMBLEMS };
 // name, or "<model> <name>" for one toy's own (applied after the name's row).
 export const TOY_FINISH = {
   glass_lit: { emissive: '#ffc46a', emissiveIntensity: 0.9, glow: 1 },
-  neon_turquoise: { emissive: 'own', emissiveIntensity: 2.2, glow: 1 },
-  neon_coral: { emissive: 'own', emissiveIntensity: 2.2, glow: 1 },
+  neon_turquoise: { emissive: 'own', emissiveIntensity: 1.5, glow: 1 },
+  neon_coral: { emissive: 'own', emissiveIntensity: 1.5, glow: 1 },
   bumper_body: { emissive: '#3fe0c5', emissiveIntensity: 0.35 },   // toys.py's translucent spring-water teal, lit from inside
   bumper_cap: { map: 'cap', envMapIntensity: 0.3 },
   bumper_base: { envMapIntensity: 0.2 },
@@ -115,6 +115,26 @@ export const TOY_FINISH = {
   'bumper chrome': { envMapIntensity: 0.2 },   // toys.py's OWN_FINISH: brushed, roughness 0.45
   'spinner chrome': { envMapIntensity: 0.2 },   // toys.py's OWN_FINISH: brushed, roughness 0.5
 };
+export const GLOW_MOD = { mid: 0.88, amp: 0.12, rate: 3 };
+export function applyToyFinish(m, model, { finish = TOY_FINISH, decals = null, glow = null, color = null } = {}) {
+  let hasGlow = false;
+  for (const row of [finish[m.name], finish[model + ' ' + m.name]]) if (row) for (const [k, v] of Object.entries(row)) {
+    if (k === 'glow') hasGlow = true;
+    else if (k === 'map' || k === 'emissiveMap') { if (decals) m[k] = decals[v]; }
+    else if (k === 'emissive') m.emissive = v === 'own' ? (m.color && m.color.clone ? m.color.clone() : m.color) : (color ? color(v) : v);
+    else if (k === 'color') { if (m.color && m.color.set) m.color.set(v); else m.color = v; }
+    else m[k] = v;
+  }
+  if (hasGlow && glow && !glow.some((e) => e.m === m)) glow.push(Object.freeze({ m, base: m.emissiveIntensity }));
+  return m;
+}
+export function stepToyGlow(glow, t, reduced = false) {
+  const { mid, amp, rate } = GLOW_MOD;
+  for (const e of glow) {
+    const m = e.m;
+    if (m && m.name && /glass_lit|neon|sign/.test(m.name)) m.emissiveIntensity = e.base * (mid + amp * (reduced ? 0 : Math.sin(t * rate + m.id)));
+  }
+}
 // A ball's contact shadow (W3-S2-01, W2-S1-11): on the floor a tight dark centered contact collar (`field`, `size` * BALL_R, `offset` mm) so the
 // chrome ball keeps crisp dark-edge separation over bright water, ramp and bloom; on the solid ramp a soft centered collar (`ramp`); on the wire
 // ramp there is nothing under the ball between its two rails, so the shadow lies on the floor below, `wire.at` faded with height (1 - z / `wire.fade`,
@@ -1021,16 +1041,8 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     if (own || !sharedMats.has(key)) { const c = own ? m.clone() : m; finish(c, model); toys.mats.add(c); if (!toyMats.has(model + ' ' + m.name)) toyMats.set(model + ' ' + m.name, c); if (own) return c; sharedMats.set(key, c); }
     return sharedMats.get(key);
   };
-  // W3-S3-16: a toy's material is as toys.py authored it, plus its TOY_FINISH row (by name, then the toy's own "<model> <name>" row)
-  const finish = (m, model) => {
-    for (const row of [TOY_FINISH[m.name], TOY_FINISH[model + ' ' + m.name]]) if (row) for (const [k, v] of Object.entries(row)) {
-      if (k === 'glow') glowMats.push(m);
-      else if (k === 'map' || k === 'emissiveMap') m[k] = decals[v];
-      else if (k === 'emissive') m.emissive = v === 'own' ? m.color.clone() : new THREE.Color(v);
-      else if (k === 'color') m.color.set(v);
-      else m[k] = v;
-    }
-  };
+  // W3-S3-16 / W3-S2-08: a toy's material is as toys.py authored it, plus its TOY_FINISH row (by name, then "<model> <name>"), caching immutable glow bases
+  const finish = (m, model) => applyToyFinish(m, model, { decals, glow: glowMats, color: (v) => new THREE.Color(v) });
   const place = (name, x, y, h, rotY, scale = 1000) => {
     const src = models[name];
     if (!src) return null;
@@ -1111,7 +1123,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
   if (towerHalo) { towerHalo.rotation.x = -Math.PI / 2; towerHalo.position.copy(P(TW.x, TW.y, 102)); towerHalo.renderOrder = 1; towerHalo.visible = false; scene.add(towerHalo); }
   const ar = place('arlington', CX, 766, 0, 0, 820); if (ar) ar.scale.set(...MODE_ART.arlSize);
   // their lit windows follow the game (below), not the shared shimmer
-  const glassOf = (o) => { const out = []; if (o) o.traverse((n) => { if (n.isMesh) for (const m of (Array.isArray(n.material) ? n.material : [n.material])) if (/glass_lit/.test(m.name)) { out.push(m); const i = glowMats.indexOf(m); if (i >= 0) glowMats.splice(i, 1); } }); return out; };
+  const glassOf = (o) => { const out = []; if (o) o.traverse((n) => { if (n.isMesh) for (const m of (Array.isArray(n.material) ? n.material : [n.material])) if (/glass_lit/.test(m.name)) { out.push(m); const i = glowMats.findIndex((e) => e.m === m); if (i >= 0) glowMats.splice(i, 1); } }); return out; };
   const towerGlass = glassOf(tw), arlGlass = glassOf(ar);
   for (const h of houses) h.glass = glassOf(h.o);
   const prog = { tower: 0, arl: 0, wash: 0, lock: LOCK_LAMP.standby, towerLevel: -1, arlLevel: -1 };   // eased values: the tower's level (0 to 3) and the windows' glow
@@ -1122,7 +1134,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
     if (o) return { c, o };
     const g = new THREE.Group(); const body = new THREE.Mesh(new THREE.CylinderGeometry(c.r * 0.72, c.r * 0.72, 22, 24), new THREE.MeshStandardMaterial({ color: '#ff5aa0', emissive: '#ff2a80', emissiveIntensity: 0.6, roughness: 0.3 }));
     body.position.y = 13; const cap = new THREE.Mesh(new THREE.CylinderGeometry(c.r, c.r, 6, 28), new THREE.MeshStandardMaterial({ color: '#fff4dc', roughness: 0.3 })); cap.position.y = 27;
-    g.add(body, cap); g.position.copy(P(c.x, c.y, 0)); scene.add(g); glowMats.push(body.material); return { c, o: g };
+    g.add(body, cap); g.position.copy(P(c.x, c.y, 0)); scene.add(g); glowMats.push(Object.freeze({ m: body.material, base: body.material.emissiveIntensity })); return { c, o: g };
   });
   for (const b of bumperObjs) {
     b.mats = []; b.skirt = b.o.getObjectByName('bumper_skirt'); b.body = []; b.emblem = CAP_EMBLEMS[bumperObjs.indexOf(b) % CAP_EMBLEMS.length];
@@ -1930,7 +1942,16 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
       }));
     },
     /** For tests: where each steam particle is, how often they were sent to the GPU, and the level of every lit window and neon. */
-    glowInfo() { const at = (l) => l.map((m) => m.emissiveIntensity); return { at: Array.from(sPos, Math.round), uploads: sGeo.attributes.position.version, windows: { row: at(glowMats.filter((m) => /glass_lit|neon|sign/.test(m.name || ''))), tower: at(towerGlass), arlington: at(arlGlass) } }; },
+    glowInfo() {
+      const at = (l) => l.map((m) => m.emissiveIntensity);
+      const row = glowMats.filter((e) => e.m.name && /glass_lit|neon|sign/.test(e.m.name));
+      return {
+        at: Array.from(sPos, Math.round),
+        uploads: sGeo.attributes.position.version,
+        windows: { row: row.map((e) => e.m.emissiveIntensity), tower: at(towerGlass), arlington: at(arlGlass) },
+        finishes: row.map((e) => ({ name: e.m.name, id: e.m.id, base: e.base, intensity: e.m.emissiveIntensity })),
+      };
+    },
     /** For tests (W4-S3-04 / W4-S3-02): dirty-checked GPU upload counters, pooled sparks, steam puffs/fade, and bumper ring state. */
     vfxInfo() {
       const freshBySrc = [0, 0, 0];
@@ -2475,7 +2496,7 @@ export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = 
         if (sc > 0) { spMesh.instanceMatrix.needsUpdate = true; spMesh.instanceColor.needsUpdate = true; }
       }
       const shimmer = (m) => (o.reduced ? 0 : Math.sin(t * 3 + m.id));   // the lit windows and neon: steady, at their middle level, under reduced motion
-      for (const m of glowMats) if (m.name && /glass_lit|neon|sign/.test(m.name)) m.emissiveIntensity = (/neon/.test(m.name) ? 1.5 : /sign/.test(m.name) ? 0.85 : 0.9) * (0.88 + 0.12 * shimmer(m));
+      stepToyGlow(glowMats, t, o.reduced);
       // spinner (W6-S5-07: pendulum gravity-restoring torque + low-speed flutter damping so plate always settles vertical)
       for (const e of fx) if (e.k === 'spin' && !e.used) { e.used = true; spinVel += e.n * 3.5 * (e.dir || 1); }
       if (o.reduced) {
