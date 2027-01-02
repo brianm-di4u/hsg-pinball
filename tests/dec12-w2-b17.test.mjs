@@ -421,7 +421,7 @@ export const tests = [
       const drawBlock = v2.slice(iMarks, iOut);
       t.expect(!/fillText|strokeText|createElement|OffscreenCanvas/.test(drawBlock), 'view2d drawToys uses pure path drawing with zero canvas or text allocations');
       const assets = fs.readdirSync(path.join(GAME, 'assets')).sort();
-      t.equal(assets, ['art.js', 'manifest.json', 'models.js'], 'assets/ stays at exact 3 files');
+      t.equal(assets, ['art.js', 'art3d.js', 'manifest.json', 'models.js'], 'assets/ strictly 4 files (W3-S4-02 deferred art3d.js)');
       t.equal(BUMPERS.map((b) => b.r), [25, 25, 25], 'all three Thermal Springs bumpers keep r = 25 mm');
     },
   },

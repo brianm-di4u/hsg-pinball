@@ -315,7 +315,7 @@ export const tests = [
       const freeB = 1536 * 1024 - flatTot;
       t.expect(freeB >= 40 * 1024, `flat total ${flatTot} B keeps >= 40 KiB free (${(freeB / 1024).toFixed(2)} KiB free)`);
       const assets = fs.readdirSync(path.join(GAME, 'assets')).sort();
-      t.equal(assets, ['art.js', 'manifest.json', 'models.js'], 'assets/ strictly 3 files');
+      t.equal(assets, ['art.js', 'art3d.js', 'manifest.json', 'models.js'], 'assets/ strictly 4 files (W3-S4-02 deferred art3d.js)');
     },
   },
   // ---------------------------------------------------------------------------------------------- W1-S5-03 (Browser)

@@ -172,32 +172,37 @@ function loadScript(src) {
 
 // The first view is the flat 2D table: it needs no asset pack, so the title is up at once. The 3D table is built behind it
 // (packs and three.js download in parallel, the build yields to the page between steps) and swapped in when it is ready.
-const BOOT_PACKS = 3;   // asset pack scripts plus three.js, counted for the progress line
-let bootLoaded = 0, boot3d = 0;
-function bootProgress() { $('#boot-strip').style.setProperty('--p', Math.round((0.5 * bootLoaded / BOOT_PACKS + 0.5 * boot3d) * 100) + '%'); }
-const PACKS_3D = ['models.js'];   // the flat table never reads them: a page on it does not download them until the player picks a 3D tier (W3-S5-03)
-let packsP = null, threeP = null, upgrading = false, retry3dWant = false;
+const BOOT_PACKS = 4;   // asset pack scripts (art.js, art3d.js, models.js) plus three.js, counted for the progress line
+let boot3d = 0;
+const loadedPacks = new Set();
+function bootProgress() {
+  const total = Math.max(BOOT_PACKS, (typeof PB_ASSETS !== 'undefined' ? PB_ASSETS.length : 0) + 1);
+  $('#boot-strip').style.setProperty('--p', Math.round((0.5 * Math.min(1, loadedPacks.size / total) + 0.5 * boot3d) * 100) + '%');
+}
+const PACKS_3D = ['art3d.js', 'models.js'];   // the flat table never reads them: a page on it does not download them until the player picks a 3D tier (W3-S5-03, W3-S4-02)
+let packsP = null, threeP = null, upgrading = false, retry3dWant = false, modeArtReady = false;
 const pack3dP = new Map();
 function drop3dPack(f) {
-  if (f === 'models.js') { pack3dP.delete(f); window.__PB_MODELS = null; }
+  if (f === 'models.js') { pack3dP.delete(f); loadedPacks.delete(f); window.__PB_MODELS = null; }
   else if (f === 'art') {
     const d = PACKS_3D.filter((p) => p !== 'models.js');
-    if (d.length) { d.forEach((p) => pack3dP.delete(p)); if ('__PB_ART3D' in window) window.__PB_ART3D = null; } else packsP = null;
-  } else { pack3dP.delete(f); if (f === 'art3d.js' && '__PB_ART3D' in window) window.__PB_ART3D = null; }
+    if (d.length) { d.forEach((p) => { pack3dP.delete(p); loadedPacks.delete(p); }); if ('__PB_ART3D' in window) window.__PB_ART3D = null; }
+    else { packsP = null; loadedPacks.delete('art.js'); }
+  } else { pack3dP.delete(f); loadedPacks.delete(f); if (f === 'art3d.js' && '__PB_ART3D' in window) window.__PB_ART3D = null; }
 }
 function startLoads() {
   const want = qs.get('tier') || app.settings.tier;
-  const one = (p) => p.then((ok) => { bootLoaded++; bootProgress(); return ok; });
+  const one = (k, p) => p.then((ok) => { if (ok) loadedPacks.add(k); else loadedPacks.delete(k); bootProgress(); return ok; });
   const packs = typeof PB_ASSETS !== 'undefined' ? PB_ASSETS : [];
   if (!packsP) {
-    packsP = Promise.all(packs.filter((f) => !PACKS_3D.includes(f)).map((f) => one(loadScript('assets/' + f).then((ok) => { if (ok && f === 'art.js' && window.__PB_ART && window.__PB_ART.backglass) { $('.glass-art').style.backgroundImage = `url(${window.__PB_ART.backglass})`; document.documentElement.style.setProperty('--backglass', `url(${window.__PB_ART.backglass})`); } return ok; })))).then((oks) => { const ok = oks.every(Boolean); if (!ok) packsP = null; return ok; });
+    packsP = Promise.all(packs.filter((f) => !PACKS_3D.includes(f)).map((f) => one(f, loadScript('assets/' + f).then((ok) => { if (ok && f === 'art.js' && window.__PB_ART && window.__PB_ART.backglass) { $('.glass-art').style.backgroundImage = `url(${window.__PB_ART.backglass})`; document.documentElement.style.setProperty('--backglass', `url(${window.__PB_ART.backglass})`); } return ok; })))).then((oks) => { const ok = oks.every(Boolean); if (!ok) packsP = null; return ok; });
   }
   const lazy = packs.filter((f) => PACKS_3D.includes(f));
   let lazyP = Promise.resolve({}), tP = Promise.resolve(false);
-  if (want !== '2d') {   // a download that failed is tried again the next time a 3D tier is picked (W3-P-N02)
-    for (const f of lazy) if (!pack3dP.has(f)) pack3dP.set(f, one(loadScript('assets/' + f)).then((ok) => { if (!ok) drop3dPack(f); return ok; }));
+  if (want !== '2d') {   // a download that failed is tried again the next time a 3D tier is picked (W3-P-N02, W3-S4-02)
+    for (const f of lazy) if (!pack3dP.has(f)) pack3dP.set(f, one(f, loadScript('assets/' + f)).then((ok) => { if (!ok) drop3dPack(f); return ok; }));
     lazyP = Promise.all(lazy.map((f) => pack3dP.get(f).then((ok) => [f, ok]))).then(Object.fromEntries);
-    if (!threeP) threeP = window.THREE ? Promise.resolve(true) : one(loadScript('vendor/three-r186.min.js')).then((ok) => { const has = ok && !!window.THREE; if (!has) threeP = null; return has; });
+    if (!threeP) threeP = window.THREE ? (loadedPacks.add('three'), bootProgress(), Promise.resolve(true)) : one('three', loadScript('vendor/three-r186.min.js')).then((ok) => { const has = ok && !!window.THREE; if (!has) { threeP = null; loadedPacks.delete('three'); } return has; });
     tP = threeP;
   }
   return Promise.all([packsP, lazyP, tP]).then(([eagerOk, packs3d, threeOk]) => ({ eagerOk: !!eagerOk, packs3d, threeOk: !!threeOk, lazy }));
@@ -220,7 +225,7 @@ async function upgradeTo3D() {
   if (gl.lost) { gl.back = true; return; }   // it is built when the context comes back
   if (view3d) { show3D(); return; }
   gl.back = false; retry3dWant = false;   // W6-S6-02: this build pays any rebuild owed; a loss while it runs owes one again (the lost handler, buildAndSwap's catch and bail-out)
-  upgrading = true; bootLoaded = 0; boot3d = 0; $('#boot-strip').hidden = false;
+  upgrading = true; boot3d = 0; $('#boot-strip').hidden = false; bootProgress();
   let again = null;
   try { await buildAndSwap(want, startLoads()); } finally {
     upgrading = false; $('#boot-strip').hidden = true;
@@ -257,8 +262,8 @@ async function buildAndSwap(want, loads) {
   const res = await loads;
   if (gl.lost) { gl.back = true; return; }   // lost while the packs came (a rebuild downloads the models again, W3-S4-04): built when the context is back
   const bad = res.lazy.filter((f) => !res.packs3d[f]);
-  if (!res.threeOk || !res.eagerOk || bad.length || !res.lazy.includes('models.js')) {
-    bad.forEach(drop3dPack); if (!res.threeOk) threeP = null; if (!res.eagerOk) packsP = null;
+  if (!res.threeOk || !res.eagerOk || bad.length || PACKS_3D.some((f) => !res.lazy.includes(f))) {
+    bad.forEach(drop3dPack); if (!res.threeOk) { threeP = null; loadedPacks.delete('three'); } if (!res.eagerOk) { packsP = null; loadedPacks.delete('art.js'); }
     load3d.parsed = load3d.placed = 0; load3d.fail = 'pack:' + bad.join(',');
     return;
   }
@@ -268,13 +273,16 @@ async function buildAndSwap(want, loads) {
   if (ctxLost()) { gl.back = true; gl.met++; return; }
   let v3 = null; const losses = gl.losses;
   const shouldAbort = () => gl.losses !== losses || ctxLost();
-  try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, cap: () => app.settings.tierCap, reducedMotion, gate: whenQuiet, shouldAbort, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) {
+  try { v3 = await createView3D(canvasGL, T, LAMPS, { tier: want, learned: () => app.settings.tierLearned, cap: () => app.settings.tierCap, reducedMotion, gate: whenQuiet, shouldAbort, onArtDecoded: () => { modeArtReady = true; }, progress: (p) => { boot3d = p; bootProgress(); } }); } catch (e) {
     if (gl.losses !== losses || ctxLost()) { gl.back = true; gl.met++; return; }   // the context went while it was building: expected, built again when it is back (W6-S6-02), not an error
     if (e && e.failedPacks) e.failedPacks.forEach(drop3dPack);
     load3d.parsed = e && e.counts ? e.counts.parsed : 0; load3d.placed = e && e.counts ? e.counts.placed : 0; load3d.fail = e && e.message ? e.message : String(e);
     console.error('3D view failed, using 2D', e); return;   // a real failure: an error, so tests catch it
   }
-  finally { if (!window.__PB_MODELS) pack3dP.delete('models.js'); }   // a built table lets go of the model pack (W3-S4-04): one built again after a lost context downloads it again
+  finally {
+    if (!window.__PB_MODELS) { pack3dP.delete('models.js'); loadedPacks.delete('models.js'); }   // a built table lets go of the model pack (W3-S4-04): one built again after a lost context downloads it again
+    if (!window.__PB_ART3D && !modeArtReady) { pack3dP.delete('art3d.js'); loadedPacks.delete('art3d.js'); }   // W3-S4-02: retain decoded mode art across context restore, retry art3d.js if never decoded
+  }
   if (!v3) { if (gl.losses !== losses || ctxLost()) { gl.back = true; gl.met++; } return; }
   const placedN = v3.info && v3.info().toys ? v3.info().toys.models : 0;
   if (placedN < requiredModels(T).length) { v3.dispose(); drop3dPack('models.js'); load3d.parsed = load3d.placed = placedN; load3d.fail = 'incomplete'; console.error('3D view failed, using 2D', new Error('incomplete')); return; }

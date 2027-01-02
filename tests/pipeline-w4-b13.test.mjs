@@ -181,16 +181,16 @@ export const tests = [
     name: 'Ruling 61 built index.html frees >= 40 KB below 1536 KB flat-table budget and bundled script parses cleanly',
     node: true,
     async run(t) {
-      const htmlBytes = fs.statSync(path.join(GAME, 'index.html')).size;
-      const artBytes = fs.statSync(path.join(GAME, 'assets', 'art.js')).size;
-      const flatKb = (htmlBytes + artBytes) / 1024;
-      const headroomKb = 1536 - flatKb;
-      t.log(`index.html ${htmlBytes} B (${(htmlBytes / 1024).toFixed(2)} KB), flat total ${flatKb.toFixed(2)} KB, headroom ${headroomKb.toFixed(2)} KB`);
+      const { sizes } = await import('../tools/report-stats.mjs');
+      const s = sizes(GAME);
+      const flatKb = s.flat / 1024;
+      const headroomKb = s.headroom / 1024;
+      t.log(`index.html ${s.html} B (${(s.html / 1024).toFixed(2)} KB), eager packs ${Object.keys(s.eagerPacks).join('+')} ${s.eagerTotal} B, flat total ${flatKb.toFixed(2)} KB, headroom ${headroomKb.toFixed(2)} KB`);
       t.expect(headroomKb >= 40, `flat-table download keeps >= 40 KB headroom below 1536 KB: ${headroomKb.toFixed(2)} KB`);
       const html = fs.readFileSync(path.join(GAME, 'index.html'), 'utf8');
       const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
       t.expect(scripts.length >= 2, 'built page holds inline scripts');
-      for (const s of scripts) new vm.Script(s, { filename: 'index.html' });
+      for (const sc of scripts) new vm.Script(sc, { filename: 'index.html' });
     },
   },
 ];

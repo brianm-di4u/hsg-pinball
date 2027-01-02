@@ -376,6 +376,7 @@ export function validateArtPack(art) {
   const required = requiredModeArt(), src = art && typeof art === 'object' ? art : {}, missing = required.filter((k) => !src[k]);
   return { ok: !missing.length, required, missing };
 }
+export function hasDecodedModeArt() { return validateArtPack(decodedArt).ok; }
 function disposeObj(root) {
   if (!root || !root.traverse) return;
   const geos = new Set(), mats = new Set(), texs = new Set();
@@ -386,10 +387,11 @@ function disposeObj(root) {
 }
 const fail3d = (packs, msg, parsed = 0, placed = 0) => Object.assign(new Error(msg), { failedPacks: packs, counts: { parsed, placed } });
 async function loadPacks() {
-  const art = {}, src = Object.assign({}, window.__PB_ART || {}, window.__PB_ART3D || {});
+  // W3-S4-02: disjoint eager (__PB_ART) + deferred (__PB_ART3D) merge independent of script arrival order; explicit __PB_ART test overrides still take precedence
+  const art = {}, src = Object.assign({}, window.__PB_ART3D || {}, window.__PB_ART || {});
   const decode = (keys) => Promise.all([...new Set(keys)].filter((k) => !art[k] && (decodedArt[k] || src[k])).map((k) => new Promise((res) => {
     if (decodedArt[k]) { art[k] = decodedArt[k]; res(); return; }
-    const img = new Image(); img.onload = () => { art[k] = decodedArt[k] = img; res(); }; img.onerror = () => res(); img.src = src[k];
+    const img = new Image(); img.onload = () => { art[k] = img; res(); }; img.onerror = () => res(); img.src = src[k];
   })));
   await decode(['pf-full', ...requiredModeArt()]);   // only the paintings this view draws
   if (!art['pf-full']) await decode(['pf-mountain', 'pf-row']);   // the floor painted in zones, if the one painting cannot be read
@@ -416,13 +418,15 @@ function parseGLB(THREE, b64) {
 // Give the page's own work (frames, input, the title) a turn between the heavy build steps, say how far along we are, and let the
 // caller hold the build (gate) while something more important, a ball in play, is going on.
 const yieldUI = () => new Promise((res) => setTimeout(res, 0));
-export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = null, cap = null, reducedMotion = () => false, progress = () => {}, gate = null, shouldAbort = null } = {}) {
+export async function createView3D(canvas, T, lamps, { tier = 'auto', learned = null, cap = null, reducedMotion = () => false, progress = () => {}, gate = null, shouldAbort = null, onArtDecoded = null } = {}) {
   const THREE = window.THREE;
   const step = async (p) => { progress(p); await yieldUI(); if (gate) await gate(); };
-  // W3-P-N02 (CD-WF3-09): verify all required mode art and 14 models before allocating WebGL resources
+  // W3-P-N02 / W3-S4-02 (CD-WF3-09): verify all required mode art and 14 models before caching decoded images or allocating WebGL resources
   const packs = await loadPacks();
   const artChk = validateArtPack(packs.art);
-  if (!artChk.ok) throw fail3d(['art'], 'missing art: ' + artChk.missing.join(','));
+  if (!artChk.ok) throw fail3d(['art3d.js'], 'missing art: ' + artChk.missing.join(','));
+  for (const [k, img] of Object.entries(packs.art)) if (img) decodedArt[k] = img;
+  if (onArtDecoded) onArtDecoded();
   const modChk = validateModelPack(T, packs.models);
   if (!modChk.ok) throw fail3d(['models.js'], 'missing models: ' + modChk.missing.join(','));
   await step(0.1);

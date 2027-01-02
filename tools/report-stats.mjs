@@ -15,13 +15,44 @@ const fmtNum = (n, d = 0) => n.toLocaleString('en-US', { minimumFractionDigits: 
 const kb = (b) => fmtNum(b / 1024, 1) + ' KB';
 const readLF = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 
-/** The sizes m5 AC33 checks. */
+/** Deferred 3D asset packs parsed from PACKS_3D in src/js/main.js (or built index.html when src/ is omitted in isolated copies). */
+export function deferredPacks(root = GAME) {
+  for (const rel of ['src/js/main.js', 'index.html']) {
+    const p = path.join(root, rel);
+    if (!fs.existsSync(p)) continue;
+    const m = /(?:const|let|var)\s+PACKS_3D\s*=\s*(\[[^\]]*\])/.exec(readLF(p));
+    if (m) return JSON.parse(m[1].replace(/'/g, '"'));
+  }
+  return ['art3d.js', 'models.js'];
+}
+
+/** The sizes m5 AC33 checks (CD-WF3-14: count every eager script from PACKS_3D, not a single hardcoded art filename). */
 export function sizes(root = GAME) {
   const bytes = (f) => fs.statSync(path.join(root, f)).size;
   const packs = fs.readdirSync(path.join(root, 'assets')).filter((f) => f.endsWith('.js')).sort().map((f) => ['assets/' + f, bytes('assets/' + f)]);
+  const lazySet = new Set(deferredPacks(root));
+  const eagerPacks = packs.filter(([f]) => !lazySet.has(f.slice(7)));
+  const lazyPacks = packs.filter(([f]) => lazySet.has(f.slice(7)));
   const html = bytes('index.html'), art = bytes('assets/art.js'), vendor = bytes('vendor/three-r186.min.js');
+  const eagerB = eagerPacks.reduce((a, [, b]) => a + b, 0);
+  const lazyPacksB = lazyPacks.reduce((a, [, b]) => a + b, 0);
   const packsB = packs.reduce((a, [, b]) => a + b, 0);
-  return { html, art, vendor, packs: Object.fromEntries(packs), packsTotal: packsB, lazy: packsB + vendor, lazyLimit: LAZY_LIMIT_KB * 1024, flat: html + art, flatLimit: FLAT_LIMIT_KB * 1024, headroom: FLAT_LIMIT_KB * 1024 - (html + art), total: html + packsB + vendor, totalLimit: 3584 * 1024 };
+  return {
+    html, art, vendor,
+    packs: Object.fromEntries(packs),
+    eagerPacks: Object.fromEntries(eagerPacks),
+    lazyPacks: Object.fromEntries(lazyPacks),
+    eagerTotal: eagerB,
+    lazyPacksTotal: lazyPacksB,
+    packsTotal: packsB,
+    lazy: lazyPacksB + vendor,
+    lazyLimit: LAZY_LIMIT_KB * 1024,
+    flat: html + eagerB,
+    flatLimit: FLAT_LIMIT_KB * 1024,
+    headroom: FLAT_LIMIT_KB * 1024 - (html + eagerB),
+    total: html + packsB + vendor,
+    totalLimit: 3584 * 1024,
+  };
 }
 
 /** A suite's report.json: the given one, else the newest full one under screenshots/. */
@@ -75,8 +106,9 @@ export function scanTests(root = GAME) {
 
 /** Generated REPORT.md AC33 table row. */
 export function ac33Row(s = sizes()) {
-  const packList = Object.entries(s.packs).map(([f, b]) => `\`${f.slice(7)}\` ${kb(b)}`).join(', ');
-  return `| AC33 size and load | met | \`index.html\` ${fmtNum(s.html)} B (${kb(s.html)}); the flat table downloads \`index.html\` + \`assets/art.js\` = ${kb(s.flat)} of ${fmtNum(FLAT_LIMIT_KB)} KB (${kb(s.headroom)} free; \`pipeline-w4-b13\` keeps ${HEADROOM_KB} KB); lazy packs ${kb(s.packsTotal)} (${packList}) + \`three.js\` ${kb(s.vendor)} = ${kb(s.lazy)} of ${fmtNum(LAZY_LIMIT_KB)} KB; warm boot to interactive about 0.2 s |`;
+  const eagerList = Object.keys(s.eagerPacks).map((f) => `\`${f}\``).join(' + ');
+  const lazyList = Object.entries(s.lazyPacks).map(([f, b]) => `\`${f.slice(7)}\` ${kb(b)}`).join(', ');
+  return `| AC33 size and load | met | \`index.html\` ${fmtNum(s.html)} B (${kb(s.html)}); the flat table downloads \`index.html\` + ${eagerList} = ${kb(s.flat)} of ${fmtNum(FLAT_LIMIT_KB)} KB (${kb(s.headroom)} free; \`pipeline-w4-b13\` keeps ${HEADROOM_KB} KB); additional 3D scripts ${kb(s.lazyPacksTotal)} (${lazyList}) + \`three.js\` ${kb(s.vendor)} = ${kb(s.lazy)} of ${fmtNum(LAZY_LIMIT_KB)} KB; full local package ${kb(s.total)} of 3,584 KB; warm boot to interactive about 0.2 s |`;
 }
 
 /** Generated REPORT.md AC35 table row. */
@@ -210,7 +242,7 @@ if (isMain) {
     const s = sizes(), facts = Object.keys(FACTS).length, scan = scanTests(), t = suite(reportArg);
     if (process.argv.includes('--json')) console.log(JSON.stringify({ sizes: s, facts, coverage: scan, suite: t }));
     else {
-      console.log(`AC33 size and load: index.html ${fmtNum(s.html)} B (${kb(s.html)}); the flat table downloads index.html + assets/art.js = ${kb(s.flat)} of ${fmtNum(FLAT_LIMIT_KB)} KB (${kb(s.headroom)} free; pipeline-w4-b13 keeps ${HEADROOM_KB} KB); lazy packs ${kb(s.packsTotal)} (${Object.entries(s.packs).map(([f, b]) => `${f.slice(7)} ${kb(b)}`).join(', ')}) + vendor three.js ${kb(s.vendor)} = ${kb(s.lazy)} of ${fmtNum(LAZY_LIMIT_KB)} KB`);
+      console.log(`AC33 size and load: index.html ${fmtNum(s.html)} B (${kb(s.html)}); the flat table downloads index.html + ${Object.keys(s.eagerPacks).join(' + ')} = ${kb(s.flat)} of ${fmtNum(FLAT_LIMIT_KB)} KB (${kb(s.headroom)} free; pipeline-w4-b13 keeps ${HEADROOM_KB} KB); additional 3D scripts ${kb(s.lazyPacksTotal)} (${Object.entries(s.lazyPacks).map(([f, b]) => `${f.slice(7)} ${kb(b)}`).join(', ')}) + vendor three.js ${kb(s.vendor)} = ${kb(s.lazy)} of ${fmtNum(LAZY_LIMIT_KB)} KB; full local package ${kb(s.total)} of 3,584 KB`);
       console.log(`AC35 facts sourced: ${facts} facts in src/js/sim/facts.js (npm run verify runs tools/check-facts.mjs on each)`);
       console.log(`Coverage: ${scan.files.length} test files (${scan.activeFiles.length} default + ${scan.optInFiles.length} opt-in; ${scan.slowFiles.length} slow; ${scan.gamepadFiles.length} gamepad; ${scan.landscapeFiles.length} phone landscape)`);
       console.log(t ? `Tests: ${t.passed}/${t.total} passed (${t.node} node, ${t.desktop} desktop, ${t.mobile} mobile runs) in ${t.file}, milestone ${t.milestone}${t.gpu ? ', real GPU' : ''}${t.finished ? ', finished ' + t.finished : ''}` + (t.failing.length ? `; failing: ${t.failing.join('; ')}` : '')

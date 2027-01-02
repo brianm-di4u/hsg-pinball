@@ -17,10 +17,11 @@ const seen = (t, v) => t.page.waitForFunction((q) => document.body.dataset.view 
 const held = (t) => t.page.evaluate(() => {
   const s = window.__game.getState(), a = window.__game.artInfo();
   return { models: window.__PB_MODELS === null ? null : Object.keys(window.__PB_MODELS || {}).length, art: Object.keys(window.__PB_ART || {}).sort(),
+    art3d: window.__PB_ART3D === null ? null : Object.keys(window.__PB_ART3D || {}).sort(),
     toys: s.gfx && s.gfx.toys ? s.gfx.toys.models : -1, drawn: a ? Object.keys(a).sort() : null };
 });
 /** How many times the page asked for each pack (a script element each time it is loaded). */
-const asked = (t) => t.page.evaluate(() => Object.fromEntries(['art.js', 'models.js'].map((f) => [f, document.querySelectorAll(`script[src$="/${f}"]`).length])));
+const asked = (t) => t.page.evaluate(() => Object.fromEntries(['art.js', 'art3d.js', 'models.js'].map((f) => [f, document.querySelectorAll(`script[src$="/${f}"]`).length])));
 
 export const tests = [
   {
@@ -45,9 +46,10 @@ export const tests = [
       t.log('after the build: ' + JSON.stringify(h));
       t.equal(h.models, null, 'the model pack is let go');
       t.equal(h.art, ['backglass', 'pf-full'], 'the art pack keeps the flat table\'s painting and the backglass only');
+      t.equal(h.art3d, null, 'the deferred 3D art pack is let go');
       t.equal(h.toys, MODELS, `the table placed all ${MODELS} models`);
       t.equal(h.drawn, PAINTINGS, 'and draws every mode painting');
-      t.equal(await asked(t), { 'art.js': 1, 'models.js': 1 }, 'each pack downloaded once');
+      t.equal(await asked(t), { 'art.js': 1, 'art3d.js': 1, 'models.js': 1 }, 'each pack downloaded once');
       await shot(t, 'w3-s4-04-3d');
       // the flat table still has its painting to draw: a page switched to it paints the floor from pf-full
       await t.game('applySettings', { tier: '2d' }); await seen(t, '2d'); await t.waitFrames(6);
@@ -56,7 +58,7 @@ export const tests = [
       await shot(t, 'w3-s4-04-flat');
       await t.game('applySettings', { tier: 'high' }); await seen(t, '3d');
       t.equal((await held(t)).toys, MODELS, 'and back in 3D it is the same table');
-      t.equal(await asked(t), { 'art.js': 1, 'models.js': 1 }, 'with nothing downloaded again');
+      t.equal(await asked(t), { 'art.js': 1, 'art3d.js': 1, 'models.js': 1 }, 'with nothing downloaded again');
     },
   },
   {
@@ -75,8 +77,8 @@ export const tests = [
       t.equal(after.toys, MODELS, `the rebuilt table placed all ${MODELS} models`);
       t.equal(after.drawn, before.drawn, 'and draws the same mode paintings');
       t.equal(after.drawn, PAINTINGS, 'all of them');
-      t.equal([after.models, after.art], [null, ['backglass', 'pf-full']], 'and the page lets go of the packs again');
-      t.equal(await asked(t), { 'art.js': 1, 'models.js': 2 }, 'the model pack was downloaded again, the art pack was not');
+      t.equal([after.models, after.art, after.art3d], [null, ['backglass', 'pf-full'], null], 'and the page lets go of the packs again');
+      t.equal(await asked(t), { 'art.js': 1, 'art3d.js': 1, 'models.js': 2 }, 'the model pack was downloaded again, the art packs were not');
       await shot(t, 'w3-s4-04-rebuilt');
     },
   },

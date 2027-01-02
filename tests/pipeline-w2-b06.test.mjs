@@ -19,15 +19,21 @@ function webpSize(b) {
   if (kind === 'VP8L') { const n = b.readUInt32LE(21); return [(n & 0x3fff) + 1, ((n >> 14) & 0x3fff) + 1]; }
   return [1 + b.readUIntLE(24, 3), 1 + b.readUIntLE(27, 3)];
 }
-const art = () => JSON.parse(/window\.__PB_ART = (\{.*\});/.exec(read('assets', 'art.js'))[1]);
+const art = () => {
+  const flat = JSON.parse(/window\.__PB_ART = (\{.*\});/.exec(read('assets', 'art.js'))[1]);
+  const lazy = JSON.parse(/window\.__PB_ART3D = (\{.*\});/.exec(read('assets', 'art3d.js'))[1]);
+  const overlap = Object.keys(flat).filter((k) => k in lazy);
+  if (overlap.length) throw new Error('art.js and art3d.js overlap: ' + overlap.join(', '));
+  return { ...flat, ...lazy };
+};
 const USED = [...new Set(['pf-full', ...Object.values(MODE_ART.map)])];   // what the 3D table draws (deduplicated: tower & valley share pf-mountain after W1-S1-11)
 
-/** Which of art.js's pictures the page has decoded as an image, and how often. */
+/** Which of art.js + art3d.js's pictures the page has decoded as an image, and how often. */
 const countImages = () => {
   const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src'), list = (window.__decoded = []);
   Object.defineProperty(HTMLImageElement.prototype, 'src', { ...d, set(v) { list.push(String(v)); d.set.call(this, v); } });
 };
-// (the pack as shipped, read here: once the 3D table is built the page keeps only the flat table's paintings of it, W3-S4-04)
+// (the packs as shipped, read here: once the 3D table is built the page keeps only the flat table's paintings of them, W3-S4-04)
 const decoded = (t) => t.page.evaluate((pack) => Object.fromEntries(Object.entries(pack).map(([k, u]) => [k, window.__decoded.filter((s) => s === u).length])), art());
 
 export const artTests = [
@@ -35,9 +41,13 @@ export const artTests = [
     name: 'W3-S4-02 the art pack is 0.85 MB: no painting without a use, the two spare ones are 512 px squares of about 40 KB or less, and every painting it ever shipped is archived in full',
     node: true,
     async run(t) {
-      const pack = art(), items = JSON.parse(read('art-src', 'art.json')).items, kb = fs.statSync(path.join(GAME, 'assets', 'art.js')).size / 1024;
-      t.log(`art.js ${kb.toFixed(0)} KB`);
-      t.expect(kb <= 0.85 * 1024, `assets/art.js is ${kb.toFixed(0)} KB, under 870`);
+      const pack = art(), items = JSON.parse(read('art-src', 'art.json')).items;
+      const flatKb = fs.statSync(path.join(GAME, 'assets', 'art.js')).size / 1024;
+      const lazyKb = fs.statSync(path.join(GAME, 'assets', 'art3d.js')).size / 1024;
+      const kb = flatKb + lazyKb;
+      t.log(`art.js ${flatKb.toFixed(0)} KB + art3d.js ${lazyKb.toFixed(0)} KB = ${kb.toFixed(0)} KB`);
+      t.expect(kb <= 0.85 * 1024, `assets/art.js + assets/art3d.js is ${kb.toFixed(0)} KB, under 870`);
+      t.expect(flatKb <= 670, `eager assets/art.js is ${flatKb.toFixed(0)} KB, under 670`);
       t.equal(Object.keys(pack).sort(), ['backglass', ...USED].sort(), 'what it holds: what the table draws and the backglass (W1-S1-11 mapped tower/valley to pf-mountain and soak to pf-row; ruling 41 took the undrawn pf-vapors out)');
       for (const n of ['pf-mountain', 'pf-row']) {
         const b = Buffer.from(pack[n].split(',')[1], 'base64');
@@ -66,7 +76,7 @@ export const artTests = [
         const other = fs.readFileSync(at('art-src', 'packed', 'pf-row-512x512.webp')); fs.writeFileSync(at('art-src', 'packed', 'pf-mountain-512x512.webp'), other);
         const r = spawnSync(process.execPath, ['tools/build-art.mjs', '--only', 'pf-mountain'], { cwd: dir, encoding: 'utf8' });
         t.equal(r.status, 0, 'exit code: ' + r.stdout + r.stderr);
-        t.expect(Buffer.from(JSON.parse(/window\.__PB_ART = (\{.*\});/.exec(fs.readFileSync(at('assets', 'art.js'), 'utf8'))[1])['pf-mountain'].split(',')[1], 'base64').equals(other), 'the archived picture, byte for byte');
+        t.expect(Buffer.from(JSON.parse(/window\.__PB_ART3D = (\{.*\});/.exec(fs.readFileSync(at('assets', 'art3d.js'), 'utf8'))[1])['pf-mountain'].split(',')[1], 'base64').equals(other), 'the archived picture, byte for byte');
       } finally { try { fs.rmdirSync(link); } catch { try { fs.unlinkSync(link); } catch { /* not made */ } } fs.rmSync(dir, { recursive: true, force: true }); }
     },
   },

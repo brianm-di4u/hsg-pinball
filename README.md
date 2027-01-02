@@ -23,7 +23,7 @@ If your high score cannot be saved, keep your letters and choose **Try again**, 
 ```bash
 npm run setup                 # once: test-harness dependencies + Chromium
 npm run vendor                # vendor/three-r186.min.js (needs tools/dev: npm install there once)
-npm run pack:art              # Codex paintings (art-src/packed, or the git-ignored PNGs) → assets/art.js
+npm run pack:art              # Codex paintings (art-src/packed, or the git-ignored PNGs) → assets/art.js + assets/art3d.js
 python art-src/blender/toys.py art-src/models   # Blender toys → art-src/models (BLENDER_BIN names Blender)
 npm run pack:models           # art-src/models → assets/models.js
 npm run build                 # src/ → index.html

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { governorUnderLoad } from './governor-load.mjs';
+import { deferredPacks } from '../tools/report-stats.mjs';
 const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const kb = (f) => fs.statSync(path.join(GAME, f)).size / 1024;
 
@@ -17,14 +18,17 @@ export const tests = [
     name: 'AC33 size budgets', node: true,
     async run(t) {
       const html = kb('index.html');
-      const assets = fs.readdirSync(path.join(GAME, 'assets')).filter((f) => f.endsWith('.js')).reduce((a, f) => a + kb('assets/' + f), 0);
+      const assetJs = fs.readdirSync(path.join(GAME, 'assets')).filter((f) => f.endsWith('.js')).sort();
+      const lazySet = new Set(deferredPacks(GAME));
+      const eagerAssets = assetJs.filter((f) => !lazySet.has(f)).reduce((a, f) => a + kb('assets/' + f), 0);
+      const assets = assetJs.reduce((a, f) => a + kb('assets/' + f), 0);
       const vendor = kb('vendor/three-r186.min.js');
-      t.log(`index.html ${html.toFixed(0)} KB, asset packs ${assets.toFixed(0)} KB, vendor ${vendor.toFixed(0)} KB`);
+      t.log(`index.html ${html.toFixed(0)} KB, eager packs ${eagerAssets.toFixed(0)} KB, all asset packs ${assets.toFixed(0)} KB, vendor ${vendor.toFixed(0)} KB`);
       t.expect(html <= 2048, 'index.html ≤ 2 MB');
       t.expect(assets + vendor <= 2560, 'lazy packs ≤ 2.5 MB (6 MB before W3-S4-02 and W3-S4-01)');
-      t.expect(html + kb('assets/art.js') <= 1536, 'all the flat table downloads ≤ 1.5 MB (2.5 MB before W3-S4-02)');
+      t.expect(html + eagerAssets <= 1536, 'all the flat table downloads ≤ 1.5 MB (2.5 MB before W3-S4-02)');
       t.expect(html + assets + vendor <= 3584, `all a 3D page downloads ≤ 3.5 MB: ${(html + assets + vendor).toFixed(0)} KB (6.2 MB before W3-S4-01, W3-S4-02 and W3-S4-04; W6-S6-03)`);
-      t.equal(fs.readdirSync(path.join(GAME, 'assets')).sort(), ['art.js', 'manifest.json', 'models.js'], 'and nothing else ships in assets/');
+      t.equal(fs.readdirSync(path.join(GAME, 'assets')).sort(), ['art.js', 'art3d.js', 'manifest.json', 'models.js'], 'and nothing else ships in assets/');
     },
   },
   {

@@ -127,7 +127,7 @@ export const tests = [
       const artB = fs.statSync(path.join(GAME, 'assets', 'art.js')).size;
       const freeB = 1536 * 1024 - (idxB + artB);
       t.expect(freeB >= 40 * 1024, `flat download keeps >= 40 KiB reserve (${(freeB / 1024).toFixed(2)} KiB free)`);
-      t.equal(fs.readdirSync(path.join(GAME, 'assets')).sort(), ['art.js', 'manifest.json', 'models.js'], 'assets/ strictly 3 files');
+      t.equal(fs.readdirSync(path.join(GAME, 'assets')).sort(), ['art.js', 'art3d.js', 'manifest.json', 'models.js'], 'assets/ strictly 4 files (W3-S4-02 deferred art3d.js)');
     },
   },
   // ---------------------------------------------------------------------------------------------- W2-S2-02 (Browser: Seat-2 mouth + wire + viewports)

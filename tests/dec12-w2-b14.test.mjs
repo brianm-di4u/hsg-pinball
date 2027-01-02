@@ -166,7 +166,7 @@ export const tests = [
       t.expect(pArgs.length >= 5 && pArgs.every((n) => n === 4), 'view3d draw() preserves 4-arg P(...) arity (Ruling 48): ' + pArgs);
       const flatB = fs.statSync(path.join(GAME, 'index.html')).size + fs.statSync(path.join(GAME, 'assets', 'art.js')).size;
       t.expect(1536 * 1024 - flatB >= 40 * 1024, `flat download keeps >= 40 KiB free (${((1536 * 1024 - flatB) / 1024).toFixed(2)} KiB)`);
-      t.equal(fs.readdirSync(path.join(GAME, 'assets')).sort(), ['art.js', 'manifest.json', 'models.js'], 'assets/ strictly 3 files');
+      t.equal(fs.readdirSync(path.join(GAME, 'assets')).sort(), ['art.js', 'art3d.js', 'manifest.json', 'models.js'], 'assets/ strictly 4 files (W3-S4-02 deferred art3d.js)');
     },
   },
 

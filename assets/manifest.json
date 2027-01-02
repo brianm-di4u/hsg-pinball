@@ -3,48 +3,64 @@
   "file": "backglass.webp",
   "w": 768,
   "h": 1152,
-  "bytes": 265334
+  "bytes": 265334,
+  "pack": "art.js",
+  "sha256": "6172f128c7f7652c9bd1a614848f36abe60c12d40a90d18daf9d83ce2dba1c84"
  },
  "pf-mountain": {
   "file": "pf-mountain.webp",
   "w": 512,
   "h": 512,
-  "bytes": 41198
+  "bytes": 41198,
+  "pack": "art3d.js",
+  "sha256": "2f2cff91a6859e364cbb40c64b1c997c315c020a2b738b84f896a73e33cab28a"
  },
  "pf-row": {
   "file": "pf-row.webp",
   "w": 512,
   "h": 512,
-  "bytes": 17880
+  "bytes": 17880,
+  "pack": "art3d.js",
+  "sha256": "ed039fb0eede8dac094435ac4eca9208f6ac9f91169bdc3e411fd728955fc64b"
  },
  "pf-derby": {
   "file": "pf-derby.webp",
   "w": 256,
   "h": 256,
-  "bytes": 21600
+  "bytes": 21600,
+  "pack": "art3d.js",
+  "sha256": "3307a6b2b7b2fa38a6cb0fc45250d1ccf04000dbe0cd544fae2800ce74db6a3c"
  },
  "pf-raid": {
   "file": "pf-raid.webp",
   "w": 256,
   "h": 256,
-  "bytes": 21850
+  "bytes": 21850,
+  "pack": "art3d.js",
+  "sha256": "c222906e79523aff09e8889eed479761ea8f1dfbdc1a0d9b6d6a554c58497c24"
  },
  "pf-tub": {
   "file": "pf-tub.webp",
   "w": 256,
   "h": 256,
-  "bytes": 24948
+  "bytes": 24948,
+  "pack": "art3d.js",
+  "sha256": "65ffb1e31579cecf3a4a134e92a08981a2c5d32c028ee408e3e4cc317171ae64"
  },
  "pf-coaster": {
   "file": "pf-coaster.webp",
   "w": 256,
   "h": 256,
-  "bytes": 21838
+  "bytes": 21838,
+  "pack": "art3d.js",
+  "sha256": "2fce1b24f052190570bb032a23cc415989bd6c8531af04ff037ed87dc617a8c5"
  },
  "pf-full": {
   "file": "pf-full.webp",
   "w": 640,
   "h": 1349,
-  "bytes": 231326
+  "bytes": 231326,
+  "pack": "art.js",
+  "sha256": "6267fb88098e8917ddef7d73307b5b12a177f0d7dc88935ff829c7e7233d9246"
  }
 }

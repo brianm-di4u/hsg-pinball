@@ -10,8 +10,8 @@ const GAME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...p) => fs.readFileSync(path.join(GAME, ...p), 'utf8');
 
 /** How many times the page has asked for each of its packs, as scripts on the page or as downloads (a second script of a file it holds need not be one). */
-const asked = (t) => t.page.evaluate(() => Object.fromEntries(['art.js', 'models.js', 'three-r186.min.js'].map((f) => [f, Math.max(document.querySelectorAll(`script[src$="/${f}"]`).length, performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/' + f)).length)])));
-const FLAT = { 'art.js': 1, 'models.js': 0, 'three-r186.min.js': 0 }, ALL = { 'art.js': 1, 'models.js': 1, 'three-r186.min.js': 1 };
+const asked = (t) => t.page.evaluate(() => Object.fromEntries(['art.js', 'art3d.js', 'models.js', 'three-r186.min.js'].map((f) => [f, Math.max(document.querySelectorAll(`script[src$="/${f}"]`).length, performance.getEntriesByType('resource').filter((e) => e.name.endsWith('/' + f)).length)])));
+const FLAT = { 'art.js': 1, 'art3d.js': 0, 'models.js': 0, 'three-r186.min.js': 0 }, ALL = { 'art.js': 1, 'art3d.js': 1, 'models.js': 1, 'three-r186.min.js': 1 };
 const seen = (t, v) => t.page.waitForFunction((q) => document.body.dataset.view === q && document.getElementById('boot-strip').hidden, v, { timeout: 30000 });
 const flatPlayer = () => { if (!localStorage.getItem('hsg-pinball:settings')) localStorage.setItem('hsg-pinball:settings', JSON.stringify({ v: 1, tier: '2d', motion: 'reduced' })); };   // a visitor whose saved Quality is Flat 2D
 
@@ -57,8 +57,8 @@ export const loadTests = [
       let give; const held = new Promise((res) => { give = res; });
       await t.page.route(/\/assets\/models\.js$/, async (route) => { await held; await route.continue(); });
       await t.game('applySettings', { tier: 'high' });
-      await t.page.waitForFunction(() => !!window.THREE, null, { timeout: 20000 }); await t.waitFrames(60);
-      t.equal(await t.page.evaluate(() => [document.body.dataset.view, document.getElementById('boot-strip').hidden, document.getElementById('boot-strip').style.getPropertyValue('--p')]), ['2d', false, '17%'], 'three.js is here and the models are not: the flat table, the line at one of three, and nothing being built');
+      await t.page.waitForFunction(() => !!window.THREE && !!window.__PB_ART3D, null, { timeout: 20000 }); await t.waitFrames(60);
+      t.equal(await t.page.evaluate(() => [document.body.dataset.view, document.getElementById('boot-strip').hidden, document.getElementById('boot-strip').style.getPropertyValue('--p')]), ['2d', false, '38%'], 'art.js, art3d.js and three.js are here and the models are not: the flat table, the line at three of four packs, and nothing being built');
       give();
       await seen(t, '3d');
       t.equal(await asked(t), ALL, 'picked: each is downloaded once');
@@ -191,7 +191,7 @@ export const buildTests = [
         'a source that does not build': [(d) => fs.appendFileSync(path.join(d, 'src', 'js', 'main.js'), '\nexport * from "./gone.js";\n'), /the build fails/],
         'a pack that is not listed': [(d) => fs.writeFileSync(path.join(d, 'assets', 'more.js'), ''), /assets\.json does not list/],
         'a listed pack that is gone': [(d) => fs.rmSync(path.join(d, 'assets', 'models.js')), /assets\.json does not list/],
-        'a picture taken out of art.json': [(d) => { const f = path.join(d, 'art-src', 'art.json'), j = JSON.parse(fs.readFileSync(f, 'utf8')); j.items.pop(); fs.writeFileSync(f, JSON.stringify(j)); }, /art\.js does not hold[\s\S]*manifest\.json does not list/],
+        'a picture taken out of art.json': [(d) => { const f = path.join(d, 'art-src', 'art.json'), j = JSON.parse(fs.readFileSync(f, 'utf8')); j.items.pop(); fs.writeFileSync(f, JSON.stringify(j)); }, /art(?:3d)?\.js does not hold[\s\S]*manifest\.json does not list/],
       };
       for (const [what, [change, says]] of Object.entries(BREAKS)) { const r = run(change); t.expect(r.code === 1 && says.test(r.out), `${what}: exit ${r.code}, ${r.out.trim()}`); }
       const again = run((d) => { const f = path.join(d, 'index.html'); fs.writeFileSync(f, before.replace(/(inline\.mjs from src\/ – edit src\/, not this file\. )\S+/, '$12001-01-01T00:00:00.000Z')); });
